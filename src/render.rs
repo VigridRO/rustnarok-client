@@ -44,6 +44,12 @@ struct Vertex {
     alpha: f32,
 }
 
+/// A `Texture` that can be painted over (`Gpu::canvas`).
+pub struct Canvas {
+    texture: wgpu::Texture,
+    pub picture: Texture,
+}
+
 #[derive(Clone)]
 pub struct Texture {
     bind_group: wgpu::BindGroup,
@@ -368,6 +374,43 @@ impl Gpu {
 
     pub fn texture(&self, image: &RgbaImage, smooth: bool) -> Texture {
         self.texture_with_sampler(image, if smooth { &self.smooth_sampler } else { &self.pixel_sampler })
+    }
+
+    /// A picture painted anew each frame (a window drawn on the CPU): `old`'s texture rewritten in place when it is the
+    /// same size, else a new one. Saves a texture and a bind group a frame.
+    pub fn canvas(&self, old: Option<Canvas>, image: &RgbaImage) -> Canvas {
+        let size = wgpu::Extent3d { width: image.width(), height: image.height(), depth_or_array_layers: 1 };
+        if let Some(canvas) = old.filter(|canvas| canvas.texture.size() == size) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &canvas.texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                image,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: None },
+                size,
+            );
+            return canvas;
+        }
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("canvas"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.pixel_sampler) },
+            ],
+        });
+        let canvas =
+            Canvas { texture, picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None } };
+        self.canvas(Some(canvas), image)
     }
 
     pub fn texture_with_sampler(&self, image: &RgbaImage, sampler: &wgpu::Sampler) -> Texture {

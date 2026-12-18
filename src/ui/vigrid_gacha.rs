@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::text::Font;
 
-use crate::render::{Gpu, Texture};
+use crate::render::{Canvas, Gpu};
 use crate::vigrid::{self, Bridge, Reply};
 use crate::window::Frame;
 use crate::{Layer, screen};
@@ -74,7 +74,7 @@ pub struct Gacha {
     pub rewards_frame: Frame,
     /// Its scroll bar is held: the rows follow the pointer.
     bar_held: bool,
-    rewards_texture: Option<Texture>,
+    rewards_texture: Option<Canvas>,
     /// The newest request of each kind: only its reply is the state's.
     newest: [Option<u16>; 3],
     replay: Option<replay::Replay>,
@@ -85,7 +85,7 @@ pub struct Gacha {
     /// The machine the frame was placed for.
     placed: Option<&'static model::Machine>,
     painter: Painter,
-    texture: Option<Texture>,
+    texture: Option<Canvas>,
     /// What the texture shows: painted again when it changes, or every frame while something moves.
     painted: Option<Look>,
 }
@@ -488,6 +488,7 @@ impl Gacha {
         }
         let now = secs(crate::control::now());
         // The Rewards panel: its shown tab breathes, so it is painted every frame it is up.
+        let old_rewards = self.rewards_texture.take();
         self.rewards_texture = self.rewards_shown().then(|| {
             let at = rewards_cursor.map(|cursor| self.rewards_local(cursor));
             let hover = at.and_then(|at| self.rhot_at(at));
@@ -496,7 +497,7 @@ impl Gacha {
             let start = Instant::now();
             let image = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
             let painted = start.elapsed();
-            let texture = gpu.texture(&image, false);
+            let texture = gpu.canvas(old_rewards, &image);
             timing("rewards", painted, start.elapsed());
             texture
         });
@@ -521,14 +522,14 @@ impl Gacha {
         let start = Instant::now();
         let image = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
         let painted = start.elapsed();
-        self.texture = Some(gpu.texture(&image, false));
+        self.texture = Some(gpu.canvas(self.texture.take(), &image));
         timing(&format!("machine {:?}{}", s.phase(), if look::fx_on(s, now) { " fx" } else { "" }), painted, start.elapsed());
         self.painted = if moving { None } else { Some(look) };
     }
 
     /// The painted window, where it is.
     pub fn draw<'a>(&'a self, layer: &mut Layer<'a>) {
-        let Some(texture) = &self.texture else { return };
+        let Some(Canvas { picture: texture, .. }) = &self.texture else { return };
         let l = self.layout();
         let pad = look::popup_pad(l);
         layer.sprites.push((texture, [self.frame.position[0], self.frame.position[1] - pad], texture.size));
@@ -536,7 +537,7 @@ impl Gacha {
 
     /// The Rewards panel, where it is.
     pub fn draw_rewards<'a>(&'a self, layer: &mut Layer<'a>) {
-        if let Some(texture) = &self.rewards_texture {
+        if let Some(Canvas { picture: texture, .. }) = &self.rewards_texture {
             layer.sprites.push((texture, self.rewards_frame.position, texture.size));
         }
     }
