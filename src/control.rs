@@ -1737,6 +1737,12 @@ fn game_state(app: &App, game: &Game) -> Value {
         .chain(game.vigrid_quick.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_db.targets(&app.font).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
+            game.vigrid_auto
+                .targets(&app.font, crate::vigrid_auto::bridge_state(game.vigrid.as_ref()))
+                .into_iter()
+                .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
+        )
+        .chain(
             game.skill_description
                 .iter()
                 .filter_map(|window| window.close_box())
@@ -2617,6 +2623,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         |bridge| json!({"state": format!("{:?}", bridge.state()), "running": bridge.value("running"), "mapok": bridge.value("mapok")}),
     );
     state["vigrid_db"] = crate::vigrid_db::state(&game.vigrid_db);
+    state["vigrid_auto"] = crate::vigrid_auto::state(&game.vigrid_auto);
     // The status icon tooltip's lines while one shows.
     state["status_tip"] = json!(game.status_tip);
     // The item whose name the enchant window's tooltip shows.
@@ -2724,6 +2731,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("other_equipment_at", Fair),
         ("level_ups", Fair),
         ("vigrid", Fair),
+        ("vigrid_auto", Fair),
         ("vigrid_db", Fair),
         ("macro_lines", Fair),
         ("emotion_shown", Fair),

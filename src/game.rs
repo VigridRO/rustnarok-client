@@ -903,6 +903,7 @@ impl Game {
             esc(QueueAsked, asked(self.queue_asked.is_some())),
             esc(BattleQueue, self.queue_window.covers(cursor)),
             esc(VigridDb, self.vigrid_db.covers(cursor)),
+            esc(VigridAuto, self.vigrid_auto.covers(cursor)),
             self.storage_log.as_ref().is_some_and(|log| log.covers(cursor)).then_some(Top::GuildStorageLog),
             self.cart_choice.as_ref().is_some_and(|choice| choice.hit(cursor).is_some()).then_some(Top::CartChoice),
             esc(Memorial, self.memorial.frame.open && self.memorial.hit(cursor).is_some()),
@@ -4185,6 +4186,7 @@ impl Game {
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
             title(&mut self.vigrid_db.frame, vigrid_db::HEIGHT, Top::Esc(VigridDb)),
+            title(&mut self.vigrid_auto.frame, vigrid_auto::HEIGHT, Top::Esc(VigridAuto)),
             own(&mut self.vigrid_quick.frame, vigrid_quick::HEIGHT),
         ];
         // Another player's equipment, a member too, ahead of the other windows that come and go (`chained` keeps
@@ -4541,6 +4543,7 @@ impl Game {
             PartyBooking => self.booking.is_some(),
             BattleQueue => self.queue_window.frame.open,
             VigridDb => self.vigrid_db.frame.open,
+            VigridAuto => self.vigrid_auto.frame.open,
             Memorial => self.memorial.frame.open,
             MemorialAsked => self.memorial_asked,
             PackagePick => self.package_pick.is_some(),
@@ -4894,6 +4897,7 @@ impl Game {
             PartyBooking => self.booking = None,
             BattleQueue => self.queue_window.frame.open = false,
             VigridDb => self.vigrid_db.close(),
+            VigridAuto => self.vigrid_auto.close(),
             Memorial => {
                 self.memorial.frame.open = false;
                 self.memorial_asked = false;
@@ -5813,6 +5817,7 @@ mod tests {
         ("stylist", 1, 0),
         ("trade", 1, 0),
         ("vend", 4, 0),
+        ("vigrid_auto", 1, 0),
         ("vigrid_db", 1, 0),
         ("vigrid_quick", 1, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.

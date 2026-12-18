@@ -27,6 +27,8 @@ impl App {
                     db.client.on_reply(reply.req_id, &reply.lines, vigrid_db::now_ms());
                     continue;
                 }
+                // The Auto window's: `[vgauto] open`, its Profiles, and every settings reply, whoever asked.
+                game.vigrid_auto.heard(&reply, &mut vigrid_db::BridgeIo(Some(bridge)));
                 game.vigrid_quick.heard(&reply);
             }
         }
@@ -34,6 +36,7 @@ impl App {
         let mut io = vigrid_db::BridgeIo(game.vigrid.as_ref());
         db.client.on_bridge_state(ready, &mut io);
         db.client.tick(db.frame.open, &mut io);
+        game.vigrid_auto.tick(ready, &mut io);
         db.refresh(&self.font, &self.items);
         game.vigrid_quick.sync(game.vigrid.as_ref(), db.client.support() != vigrid::db_client::Support::No);
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.

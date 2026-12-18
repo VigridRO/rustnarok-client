@@ -1551,6 +1551,8 @@ struct Game {
     vigrid_quick: vigrid_quick::QuickBar,
     /// Vigrid's Database window.
     vigrid_db: vigrid_db::Window,
+    /// Vigrid's Auto window.
+    vigrid_auto: vigrid_auto::Window,
     /// The server's overweight point, in percent of the weight limit.
     overweight: u32,
     /// A new quest's icon (until the quest window opens), and hunts' progress banners.
@@ -3198,6 +3200,7 @@ struct Assets {
     level_up: level_up::Assets,
     vigrid_quick: vigrid_quick::Assets,
     vigrid_db: vigrid_db::Assets,
+    vigrid_auto: vigrid_auto::Assets,
     quest_notice: quest_notice::Assets,
     battle_queue: battle_queue::Assets,
     mercenary: mercenary::Assets,
@@ -3351,6 +3354,7 @@ impl Assets {
             level_up: level_up::Assets::load(gpu, grf),
             vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
             vigrid_db: vigrid_db::Assets::load(gpu, grf),
+            vigrid_auto: vigrid_auto::Assets::load(gpu, grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),
             battle_queue: battle_queue::Assets::load(gpu, grf, &lua::entry_queue(grf).unwrap_or_default()),
             mercenary: mercenary::Assets::load(gpu, grf),

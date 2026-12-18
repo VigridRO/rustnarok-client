@@ -5,7 +5,7 @@
 //!
 //! A third button, Database, shows while the server hasn't said it has no Database (`crate::vigrid_db`).
 //!
-//! ponytail: Config opens nothing: the Auto window isn't ported.
+//! Config opens and closes the Auto window (`crate::vigrid_auto`), which also opens on `[vgauto] open` (`@auto`).
 
 use std::time::Instant;
 
@@ -136,7 +136,6 @@ impl QuickBar {
     }
 
     /// A reply or push from the bridge. The bar reads its state from the bridge's values; nothing else to do yet.
-    // ponytail: Caravan's bar also opens the Auto window on `[vgauto] open`, which isn't ported.
     pub fn heard(&mut self, _reply: &crate::vigrid::Reply) {}
 
     /// A click on `button`: Start/Stop asks the server, then reads the state back.

@@ -142,6 +142,8 @@ pub enum WindowId {
     AwayMessage,
     /// Vigrid's Database window.
     VigridDb,
+    /// Vigrid's Auto window.
+    VigridAuto,
     /// The memorial dungeon window.
     Memorial,
     /// Destroy asks yes or no in the message box.
@@ -263,6 +265,7 @@ impl WindowId {
         Self::PartyBooking,
         Self::BattleQueue,
         Self::VigridDb,
+        Self::VigridAuto,
         Self::Memorial,
         Self::MemorialAsked,
         Self::PackagePick,
@@ -369,6 +372,7 @@ impl WindowId {
             Self::FriendSetup => "FriendSetup",
             Self::AwayMessage => "AwayMessage",
             Self::VigridDb => "VigridDb",
+            Self::VigridAuto => "VigridAuto",
             Self::Memorial => "Memorial",
             Self::MemorialAsked => "MemorialAsked",
             Self::PackagePick => "PackagePick",

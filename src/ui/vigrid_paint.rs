@@ -168,8 +168,8 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look([x, y, size, size], Look::Icon(item));
     }
 
-    pub fn image(&mut self, x: i32, y: i32, size: i32, path: String) {
-        self.look([x, y, size, size], Look::Image(path));
+    pub fn image(&mut self, rect: [i32; 4], path: String) {
+        self.look(rect, Look::Image(path));
     }
 
     /// What follows covers everything drawn so far.
@@ -293,7 +293,10 @@ pub fn paint<'a, H>(
         let [x, y, w, h] = part.rect.map(|value| value as f32);
         let at = [origin[0] + x, origin[1] + y];
         let texture = match part.look {
-            Some(Look::Fill(color)) => colors.get(&color),
+            Some(Look::Fill(color)) => {
+                debug_assert!(colors.contains_key(&color), "{color:06X} isn't in the palette");
+                colors.get(&color)
+            }
             Some(Look::Text(text, color)) => {
                 layer.texts.push((text, at, rgb(color)));
                 None

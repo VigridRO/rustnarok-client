@@ -1840,6 +1840,8 @@ impl App {
         trade_icons.extend(game.catalog.as_ref().map(|catalog| catalog.icons(items)).unwrap_or_default());
         let said = game.dialog.iter().flat_map(|dialog| npc_say::pictures(&dialog.lines));
         trade_icons.extend(said.filter_map(|id| items.get(&id)).map(|info| inventory::icon_path(info, true)));
+        let vigrid_state = vigrid_auto::bridge_state(game.vigrid.as_ref());
+        trade_icons.extend(game.vigrid_auto.icon_paths(font, items, vigrid_state));
         for path in skill_icons.chain(status_paths).chain(shop_icons).chain(pick_icons).chain(game.storage.icons(items)).chain(trade_icons) {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
         }
@@ -2906,6 +2908,15 @@ impl App {
             game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.chrome, &assets.vigrid_db, icons, items, font, pointer.0);
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridDb))
                 && let Some(text) = game.vigrid_db.tip_at(pointer.0, font)
+            {
+                window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+            }
+        }
+        if game.vigrid_auto.frame.open {
+            let auto = &game.vigrid_auto;
+            auto.draw(shop_layer.esc(W::VigridAuto), &assets.chrome, &assets.vigrid_auto, icons, items, font, vigrid_state, pointer.0);
+            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridAuto))
+                && let Some(text) = auto.tip_at(pointer.0, font, vigrid_state)
             {
                 window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
             }

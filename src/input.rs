@@ -840,6 +840,13 @@ impl App {
                     game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
                 }
             }
+            // Vigrid's Auto window: tabs, switches, choices, numbers, lists and its popups.
+            Scene::Game(game) if on(Esc(W::VigridAuto)) => {
+                let state = vigrid_auto::bridge_state(game.vigrid.as_ref());
+                if let Some(hit) = game.vigrid_auto.hit(cursor, &self.font, state) {
+                    game.vigrid_auto.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
+                }
+            }
             // The queue window: a battleground picked, applying, cancelling.
             Scene::Game(game) if on(Esc(W::BattleQueue)) && game.queue_window.hit(cursor, &self.battlegrounds, game.queued.is_some()).is_some() => {
                 match game.queue_window.hit(cursor, &self.battlegrounds, game.queued.is_some()) {
@@ -906,6 +913,10 @@ impl App {
             }
             Scene::Game(game) if on(Top::VigridQuick) => {
                 if let Some(button) = game.vigrid_quick.hit(cursor) {
+                    if button == vigrid_quick::Button::Config {
+                        game.vigrid_auto.toggle();
+                        game.sync_esc();
+                    }
                     if button == vigrid_quick::Button::Database {
                         if game.vigrid_db.frame.open {
                             game.vigrid_db.close();
@@ -2715,6 +2726,8 @@ impl App {
                 .is_some_and(|menu| menu.frame(&game.npc_menu).local(self.cursor, menu.size()[1]).is_some());
             let on_vigrid_db =
                 self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::VigridDb)));
+            let on_vigrid_auto =
+                self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::VigridAuto)));
             let on_settings =
                 self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::GameSettings)));
             match game.window_at(self.cursor) {
@@ -2737,6 +2750,10 @@ impl App {
                     game.dressroom.as_mut().unwrap().scroll_by(rows, &game.dress_lists)
                 }
                 _ if on_vigrid_db => game.vigrid_db.wheel(self.cursor, rows, &self.font),
+                _ if on_vigrid_auto => {
+                    let state = vigrid_auto::bridge_state(game.vigrid.as_ref());
+                    game.vigrid_auto.wheel(self.cursor, rows, &self.font, state)
+                }
                 _ if on_synthesis => game.synthesis.as_mut().unwrap().scroll_by(rows, &game.inventory.items),
                 _ if game.package_pick.as_ref().is_some_and(|pick| pick.hit(self.cursor).is_some()) => {
                     game.package_pick.as_mut().unwrap().wheel(self.cursor, rows)
