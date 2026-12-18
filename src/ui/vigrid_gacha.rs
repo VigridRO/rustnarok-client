@@ -471,7 +471,7 @@ impl Gacha {
         l.stats.contains(at).then(|| model::pity_tip(state.machine(), state.pity_at()).replace('\n', " "))
     }
 
-    /// Paints the window again if its look changed (or it animates) and uploads it. `hover` is the control under the
+    /// Paints the window again if its look changed (or it animates), where it changed, and uploads it. `hover` is the control under the
     /// pointer when the window is on top there.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
@@ -489,7 +489,7 @@ impl Gacha {
             return;
         }
         let now = secs(crate::control::now());
-        // The Rewards panel: its shown tab breathes, so it is painted every frame it is up.
+        // The Rewards panel: its shown tab breathes, so it is listed every frame it is up (and painted where it changed).
         let old_rewards = self.rewards_texture.take();
         self.rewards_texture = self.rewards_shown().then(|| {
             let at = rewards_cursor.map(|cursor| self.rewards_local(cursor));

@@ -2,11 +2,13 @@
 //! `DrawStats`, `DrawControls`, `DrawPopup` and `DrawMessage`, in the DLL's order: the art and reels, the drum's front,
 //! the stats, the controls, the "Your Pull" popup, the message.
 //!
-//! ponytail: Caravan keeps the still parts (art with still reels, the stats, the controls) as cached overlays; here the
-//! art is copied in and the rest painted again each time the look changes, and every frame while something moves
-//! (`RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`, release build on a WSL box: about 4 ms a still paint, 7 ms spinning, 12 ms
-//! a frame under the popup waiting for its OK, 26 ms under the jackpot's rays and rain, plus a new texture each time).
-//! Caching the still parts as Caravan does is the next step if that matters.
+//! Caravan keeps the still parts (art with still reels, the stats, the controls) as overlays blended in, a rounding
+//! step off where they overlap. Here each paint is written down as a `paint::List` and the window's `paint::Layer`
+//! paints again only the pixels where it changed since the last frame, the same pixels a whole paint makes (the
+//! golden test holds it to that); the art is a canvas of its own, the popup's art is resampled once. What still
+//! costs is the jackpot's rays, which turn over the whole window every frame: painted in bands on several threads
+//! (`RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`, release build on a WSL box: under 1 ms a frame under the waiting popup,
+//! about 4 ms under the rays and rain).
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
