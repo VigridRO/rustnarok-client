@@ -2,9 +2,11 @@
 //! `DrawStats`, `DrawControls`, `DrawPopup` and `DrawMessage`, in the DLL's order: the art and reels, the drum's front,
 //! the stats, the controls, the "Your Pull" popup, the message.
 //!
-//! ponytail: Caravan keeps the still parts (art with still reels, the stats, the controls) as cached overlays to paint
-//! in under a millisecond on its software surface; here the art is copied in and the rest painted again each time the
-//! look changes (every frame only while something moves), a few ms in a release build.
+//! ponytail: Caravan keeps the still parts (art with still reels, the stats, the controls) as cached overlays; here the
+//! art is copied in and the rest painted again each time the look changes, and every frame while something moves
+//! (`RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`, release build on a WSL box: about 4 ms a still paint, 7 ms spinning, 12 ms
+//! a frame under the popup waiting for its OK, 26 ms under the jackpot's rays and rain, plus a new texture each time).
+//! Caching the still parts as Caravan does is the next step if that matters.
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -25,6 +27,8 @@ pub struct Art {
 }
 
 impl Art {
+    // ponytail: every PNG decoded at start (about 20 MB as f32 pixels; a GRF without them says so on stderr). Loading
+    // on the first open would spare a player who never meets a machine.
     pub fn load(grf: &Grf) -> Self {
         let names = [layout::ZENY.art, layout::ZENY.over_art, layout::MVP.art, layout::MVP.over_art, layout::PNG_POPUP, layout::PNG_REWARDS]
             .into_iter()

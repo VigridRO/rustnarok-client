@@ -10,7 +10,8 @@
 //! the others (centred when it opens), and Esc closes it the way its Close does.
 //!
 //! Dev switches: `RUSTNAROK_CLIENT_VIGRID_GACHA_OPEN=zeny|mvp` opens a machine once the bridge (or the replay) is
-//! ready, without its NPC; `RUSTNAROK_CLIENT_VIGRID_GACHA_REPLAY=<dir>` answers from fixtures (`replay`).
+//! ready, without its NPC; `RUSTNAROK_CLIENT_VIGRID_GACHA_REPLAY=<dir>` answers from fixtures (`replay`);
+//! `RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING=1` says on stderr how long each paint and upload took.
 
 #[cfg(test)]
 mod fixtures;
@@ -47,6 +48,14 @@ pub fn secs(at: Instant) -> f64 {
     static EPOCH: OnceLock<Instant> = OnceLock::new();
     let epoch = *EPOCH.get_or_init(|| at.checked_sub(Duration::from_secs(1000)).unwrap_or(at));
     at.saturating_duration_since(epoch).as_secs_f64()
+}
+
+/// `RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`: a paint's time and with its upload, on stderr.
+fn timing(what: &str, painted: Duration, total: Duration) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING").is_some()) {
+        eprintln!("vigrid gacha paint {what}: {:.2} ms, {:.2} ms with the upload", painted.as_secs_f64() * 1e3, total.as_secs_f64() * 1e3);
+    }
 }
 
 fn kind_index(kind: Req) -> usize {
@@ -206,6 +215,8 @@ impl Gacha {
         }
         if self.state.visible() {
             self.state.tick(now);
+            // A machine switch deferred until a pull was handed over happens in the tick: the window's size changes.
+            self.place();
         }
         for line in self.state.take_requests() {
             let kind = request_kind(&line);
@@ -482,7 +493,12 @@ impl Gacha {
             let hover = at.and_then(|at| self.rhot_at(at));
             let held = if self.bar_held { Some(RHot::Bar) } else { hover.filter(|_| held) };
             let pointer = RPointer { hover, held, slot: at.and_then(|at| self.slot_at(at)).map(|(slot, _)| slot) };
-            gpu.texture(&self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art }), false)
+            let start = Instant::now();
+            let image = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
+            let painted = start.elapsed();
+            let texture = gpu.texture(&image, false);
+            timing("rewards", painted, start.elapsed());
+            texture
         });
         let hover = cursor.and_then(|cursor| self.hot_at(self.local(cursor), now));
         let pointer = Pointer { hover, held: held && hover.is_some() };
@@ -502,8 +518,11 @@ impl Gacha {
         if !moving && self.texture.is_some() && self.painted.as_ref() == Some(&look) {
             return;
         }
+        let start = Instant::now();
         let image = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
+        let painted = start.elapsed();
         self.texture = Some(gpu.texture(&image, false));
+        timing(&format!("machine {:?}{}", s.phase(), if look::fx_on(s, now) { " fx" } else { "" }), painted, start.elapsed());
         self.painted = if moving { None } else { Some(look) };
     }
 
