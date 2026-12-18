@@ -15,6 +15,7 @@ impl App {
         // Vigrid's replies and pushes, to the windows that asked or that a push opens.
         // The Database's pushes first (a new session forgets it, `db open` opens it), then its own replies.
         let db = &mut game.vigrid_db;
+        let gacha_now = vigrid_gacha::secs(crate::control::now());
         if let Some(bridge) = &game.vigrid {
             for reply in bridge.take_replies() {
                 let push = (reply.req_id == 0).then(|| reply.lines.first().map(String::as_str)).flatten().unwrap_or_default();
@@ -28,6 +29,7 @@ impl App {
                     continue;
                 }
                 game.vigrid_quick.heard(&reply);
+                game.vigrid_gacha.heard(&reply, gacha_now);
             }
         }
         let ready = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
@@ -36,6 +38,7 @@ impl App {
         db.client.tick(db.frame.open, &mut io);
         db.refresh(&self.font, &self.items);
         game.vigrid_quick.sync(game.vigrid.as_ref(), db.client.support() != vigrid::db_client::Support::No);
+        game.vigrid_gacha.pump(game.vigrid.as_ref(), gacha_now);
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.
         if let Some(id) = game.unit_names.pump(now) {
             let _ = game.session.ask_name(id);

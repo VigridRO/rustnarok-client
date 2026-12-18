@@ -1736,6 +1736,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         .chain(game.level_ups.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_quick.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_db.targets(&app.font).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
+        .chain(game.vigrid_gacha.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
             game.skill_description
                 .iter()
@@ -2617,6 +2618,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         |bridge| json!({"state": format!("{:?}", bridge.state()), "running": bridge.value("running"), "mapok": bridge.value("mapok")}),
     );
     state["vigrid_db"] = crate::vigrid_db::state(&game.vigrid_db);
+    state["vigrid_gacha"] = game.vigrid_gacha.state_json();
     // The status icon tooltip's lines while one shows.
     state["status_tip"] = json!(game.status_tip);
     // The item whose name the enchant window's tooltip shows.
@@ -2725,6 +2727,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("level_ups", Fair),
         ("vigrid", Fair),
         ("vigrid_db", Fair),
+        ("vigrid_gacha", Fair),
         ("macro_lines", Fair),
         ("emotion_shown", Fair),
         ("map", Fair),

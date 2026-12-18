@@ -925,6 +925,8 @@ impl Game {
             esc(LaphineSynthesis, self.synthesis.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Materials, self.materials.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Stylist, self.stylist.as_ref().is_some_and(|window| window.covers(cursor))),
+            esc(VigridGachaRewards, self.vigrid_gacha.rewards_covers(cursor)),
+            esc(VigridGacha, self.vigrid_gacha.covers(cursor)),
             esc(Attendance, self.attendance.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Enchant, self.enchant.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(GradeEnchant, self.grade.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -3512,6 +3514,9 @@ impl Game {
     /// talk with an NPC.
     pub(crate) fn close_windows(&mut self) {
         self.package_pick = None;
+        if self.vigrid_gacha.visible() {
+            self.vigrid_gacha.close();
+        }
         // The mailbox is closed the way its close button closes it: the server is told.
         if self.mail.list.frame.open {
             let _ = self.session.close_mailbox();
@@ -4153,6 +4158,7 @@ impl Game {
         let (skills, storage, party, guild) = (self.skill_window.height(), self.storage.height(), self.party_window.height(), self.guild_window.height());
         let (clan, cart, memorial, say) = (self.clan_window.height(), self.cart.height(), self.memorial.height(), self.say.size()[1]);
         let search = self.storage.search_window.height();
+        let gacha = self.vigrid_gacha.height();
         let owners =
             [self.guild.is_some(), self.clan.is_some(), self.cart.cart.is_some(), self.pet.is_some(), self.mercenary.is_some(), self.homunculus.is_some()];
         let details = self.quest_window.frame.open && self.quest_window.picked.is_some();
@@ -4186,6 +4192,8 @@ impl Game {
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
             title(&mut self.vigrid_db.frame, vigrid_db::HEIGHT, Top::Esc(VigridDb)),
             own(&mut self.vigrid_quick.frame, vigrid_quick::HEIGHT),
+            own(&mut self.vigrid_gacha.frame, gacha),
+            own(&mut self.vigrid_gacha.rewards_frame, vigrid_gacha::REWARDS_H),
         ];
         // Another player's equipment, a member too, ahead of the other windows that come and go (`chained` keeps
         // places in this list from a press on the basic info window).
@@ -4470,6 +4478,8 @@ impl Game {
             Enchant => self.enchant.is_some(),
             Stylist => self.stylist.is_some(),
             Attendance => self.attendance.is_some(),
+            VigridGacha => self.vigrid_gacha.visible(),
+            VigridGachaRewards => self.vigrid_gacha.rewards_visible(),
             Materials => self.materials.is_some(),
             PartySetup => docked == Some(party::DialogKind::Setup),
             PartyCreate => docked == Some(party::DialogKind::Create),
@@ -4776,6 +4786,8 @@ impl Game {
                 self.stylist = None;
             }
             Attendance => self.attendance = None,
+            VigridGacha => self.vigrid_gacha.close(),
+            VigridGachaRewards => self.vigrid_gacha.close_rewards(),
             Materials => self.materials = None,
             PartySetup | PartyCreate | PartyInviteName => self.party_dialog = None,
             DressRoom => {
@@ -5814,6 +5826,7 @@ mod tests {
         ("trade", 1, 0),
         ("vend", 4, 0),
         ("vigrid_db", 1, 0),
+        ("vigrid_gacha", 2, 0),
         ("vigrid_quick", 1, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.
         ("whisper", 1, 1),
