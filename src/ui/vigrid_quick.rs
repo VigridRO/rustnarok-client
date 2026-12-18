@@ -115,7 +115,8 @@ impl QuickBar {
         let Some(from) = self.press else { return };
         if (cursor[0] - from[0]).abs() >= DRAG_START || (cursor[1] - from[1]).abs() >= DRAG_START {
             self.press = None;
-            self.frame.start_drag(cursor);
+            // Held where the press went down, so the bar catches up with the 4 px at once.
+            self.frame.start_drag(from);
         }
     }
 
@@ -212,6 +213,9 @@ mod tests {
         assert!(!bar.frame.dragging());
         bar.moved([244.0, 200.0]);
         assert!(bar.frame.dragging());
+        // The whole way from the press, as `Game::frames` moves it.
+        assert!(bar.frame.drag_to([340.0, 300.0], HEIGHT));
+        assert_eq!(bar.frame.position, [332.0, 296.0]);
     }
 
     /// Fails until `Gate::allow` holds Caravan's rule.
