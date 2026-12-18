@@ -102,6 +102,8 @@ pub(crate) enum Top {
     Chat,
     QuestIcon,
     LevelUp,
+    /// Vigrid's Quick bar.
+    VigridQuick,
     /// The pickup popup: a window among the others, though no press reaches it.
     Pickup,
 }
@@ -965,6 +967,7 @@ impl Game {
             (self.chat.on_list(cursor) || self.chat.blocks(cursor)).then_some(Top::Chat),
             (self.quest_icon && quest_notice::on_icon(cursor)).then_some(Top::QuestIcon),
             self.level_ups.hit(cursor).is_some().then_some(Top::LevelUp),
+            self.vigrid_quick.hit(self.vigrid.as_ref(), cursor).is_some().then_some(Top::VigridQuick),
         ];
         self.front.pick(hits.into_iter().flatten().filter(|&top| !self.close_tabs.hides(top)))
     }

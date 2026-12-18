@@ -166,6 +166,7 @@ impl App {
                 }) {
                     Ok(session) => {
                         self.entering = Some((session, map));
+                        self.entering_vigrid = Some(self.start_vigrid(&ticket));
                         self.early_events.clear();
                         // From here the map server's limit counts.
                         if let Scene::Waiting(wait, _) = &mut self.scene {
@@ -244,11 +245,19 @@ impl App {
                 self.message(self.messages.get(DISCONNECTED_MESSAGE).cloned().unwrap_or_default(), Scene::Login);
             }
             NetEvent::Map(event) => self.map_event(event),
-            NetEvent::Control(_) | NetEvent::Addon(_) => unreachable!("user_event runs commands"),
+            NetEvent::Control(_) | NetEvent::Addon(_) | NetEvent::Vigrid => unreachable!("user_event runs commands"),
         }
     }
 
     /// Loads the map the map server put us on and starts playing.
+    /// Vigrid's bridge to the map server of `ticket`; it waits a settle delay first, so it may start with the connection.
+    fn start_vigrid(&self, ticket: &MapTicket) -> vigrid::Bridge {
+        let proxy = self.proxy.clone();
+        vigrid::Bridge::start(ticket, move || {
+            let _ = proxy.send_event(NetEvent::Vigrid);
+        })
+    }
+
     pub(crate) fn enter_map(&mut self, position: [u16; 2], direction: u8) {
         let (Some((mut session, map)), Some(me), Some(account), Some(gpu)) = (self.entering.take(), self.playing.clone(), &self.account, &self.gpu) else {
             return;
@@ -548,6 +557,8 @@ impl App {
                     pickup_popup: None,
                     new_items: false,
                     level_ups: level_up::LevelUps::default(),
+                    vigrid: self.entering_vigrid.take(),
+                    vigrid_quick: vigrid_quick::QuickBar::default(),
                     overweight: basic_info::OVERWEIGHT,
                     quest_icon: false,
                     banners: quest_notice::Banners::default(),
@@ -890,6 +901,7 @@ impl App {
         // The map is on another map server: leave this one and enter there, as after the char server's HC_NOTIFY_ZONESVR.
         if let MapEvent::ServerMove { map, address, .. } = event {
             let (client_tick, proxy) = (self.client_tick(), self.proxy.clone());
+            let vigrid_proxy = self.proxy.clone();
             let (Scene::Game(game), Some(account)) = (&mut self.scene, &self.account) else { return };
             let ticket = MapTicket { address, account_id: account.account_id, character_id: game.me.id, login_id1: account.login_id1, sex: account.sex };
             match MapSession::connect(&ticket, client_tick, move |event| {
@@ -897,6 +909,9 @@ impl App {
             }) {
                 Ok(session) => {
                     game.session = session;
+                    game.vigrid = Some(vigrid::Bridge::start(&ticket, move || {
+                        let _ = vigrid_proxy.send_event(NetEvent::Vigrid);
+                    }));
                     game.server_move = Some(map);
                     game.leaving_server = true;
                 }

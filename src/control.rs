@@ -570,7 +570,7 @@ pub fn observe(event: &NetEvent) {
         NetEvent::Login(Err(error)) => ("LoginRefused".to_owned(), format!("LoginRefused({error:?})")),
         NetEvent::Char(event) => (String::new(), format!("{event:?}")),
         NetEvent::Map(event) => (String::new(), format!("{event:?}")),
-        NetEvent::Control(_) | NetEvent::Addon(_) => return,
+        NetEvent::Control(_) | NetEvent::Addon(_) | NetEvent::Vigrid => return,
     };
     let name = if name.is_empty() { debug.split(|character: char| !character.is_alphanumeric()).next().unwrap_or_default().to_owned() } else { name };
     let end = debug.char_indices().nth(300).map_or(debug.len(), |(at, _)| at);
@@ -1734,6 +1734,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         })
         .chain(game.hotkeys.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.level_ups.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
+        .chain(game.vigrid_quick.button_boxes(game.vigrid.as_ref()).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
             game.skill_description
                 .iter()
@@ -2610,6 +2611,10 @@ fn game_state(app: &App, game: &Game) -> Value {
     });
     // The level up buttons up in the bottom corners.
     state["level_ups"] = json!({"base": game.level_ups.base, "job": game.level_ups.job});
+    state["vigrid"] = game.vigrid.as_ref().map_or(
+        serde_json::Value::Null,
+        |bridge| json!({"state": format!("{:?}", bridge.state()), "running": bridge.value("running"), "mapok": bridge.value("mapok")}),
+    );
     // The status icon tooltip's lines while one shows.
     state["status_tip"] = json!(game.status_tip);
     // The item whose name the enchant window's tooltip shows.
@@ -2716,6 +2721,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("item_window_box", Fair),
         ("other_equipment_at", Fair),
         ("level_ups", Fair),
+        ("vigrid", Fair),
         ("macro_lines", Fair),
         ("emotion_shown", Fair),
         ("map", Fair),

@@ -897,6 +897,11 @@ impl App {
                 game.quest_icon = false;
                 game.sync_esc();
             }
+            Scene::Game(game) if on(Top::VigridQuick) => {
+                if let Some(button) = game.vigrid_quick.hit(game.vigrid.as_ref(), cursor) {
+                    game.vigrid_quick.click(button, game.vigrid.as_ref());
+                }
+            }
             // A level up button: the status window (base level) or the skill window (job level), restored if minimised.
             Scene::Game(game) if on(Top::LevelUp) => {
                 match game.level_ups.hit(cursor).unwrap() {

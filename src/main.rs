@@ -84,6 +84,7 @@ mod sound;
 mod talk;
 mod tick;
 mod versus;
+mod vigrid;
 mod window_place;
 mod world;
 
@@ -1155,6 +1156,8 @@ enum NetEvent {
     Control(control::Request),
     /// What the server's add-on asks for (see addon.rs).
     Addon(addon::Action),
+    /// The Vigrid bridge's state changed (see vigrid.rs): only a redraw.
+    Vigrid,
 }
 
 /// On a map: the connection, the world and everyone in view.
@@ -1543,6 +1546,9 @@ struct Game {
     new_items: bool,
     /// The level up buttons in the bottom corners.
     level_ups: level_up::LevelUps,
+    /// Vigrid's bridge to this map server, and its Quick bar.
+    vigrid: Option<vigrid::Bridge>,
+    vigrid_quick: vigrid_quick::QuickBar,
     /// The server's overweight point, in percent of the weight limit.
     overweight: u32,
     /// A new quest's icon (until the quest window opens), and hunts' progress banners.
@@ -3188,6 +3194,7 @@ struct Assets {
     pickup: pickup::Assets,
     navi_window: navi_window::Assets,
     level_up: level_up::Assets,
+    vigrid_quick: vigrid_quick::Assets,
     quest_notice: quest_notice::Assets,
     battle_queue: battle_queue::Assets,
     mercenary: mercenary::Assets,
@@ -3339,6 +3346,7 @@ impl Assets {
             pickup: pickup::Assets::load(gpu, grf),
             navi_window: navi_window::Assets::load(gpu, grf),
             level_up: level_up::Assets::load(gpu, grf),
+            vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),
             battle_queue: battle_queue::Assets::load(gpu, grf, &lua::entry_queue(grf).unwrap_or_default()),
             mercenary: mercenary::Assets::load(gpu, grf),
@@ -4926,6 +4934,8 @@ struct App {
     /// Connected to the map server, waiting to enter: session and map name; and what the server sent meanwhile (the
     /// achievements, at login), handled once the game is on.
     entering: Option<(MapSession, String)>,
+    /// The Vigrid bridge started with that connection, handed to the game with it.
+    entering_vigrid: Option<vigrid::Bridge>,
     early_events: Vec<MapEvent>,
     /// Map packets heard since the last frame, applied at the start of the next.
     frame_events: Vec<MapEvent>,
@@ -5541,6 +5551,7 @@ impl ApplicationHandler<NetEvent> for App {
         }
         match event {
             NetEvent::Control(request) => control::run(self, event_loop, request),
+            NetEvent::Vigrid => {}
             NetEvent::Addon(addon::Action::Whisper { to, text }) => {
                 if let Scene::Game(game) = &mut self.scene {
                     let _ = game.session.whisper(&to, &text);
@@ -6215,6 +6226,7 @@ fn main() {
         account: None,
         playing: None,
         entering: None,
+        entering_vigrid: None,
         early_events: Vec::new(),
         frame_events: Vec::new(),
         frame_current: false,

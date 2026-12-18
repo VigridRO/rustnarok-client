@@ -2159,6 +2159,7 @@ impl App {
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
         game.level_ups.draw(&mut announce_layer, &assets.level_up, pointer);
+        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, game.vigrid.as_ref());
         // ponytail: the new-quest icon covers the base level button when both are up.
         if game.quest_icon {
             quest_notice::draw_icon(&mut announce_layer, &assets.quest_notice, pointer);
