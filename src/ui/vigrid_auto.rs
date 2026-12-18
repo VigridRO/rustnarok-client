@@ -195,6 +195,10 @@ pub enum Hit {
     SkillPage(usize),
     /// A Skill slot's "-" / "+": (page, slot, step).
     SkillLevel(usize, i32, i32),
+    /// Loot's Rarity: Off, All Items, Percentage.
+    Rarity(usize),
+    /// A Loot Type's switch, by its place in `LOOT_TYPES`.
+    LootType(usize),
     Window,
 }
 
@@ -223,6 +227,8 @@ impl Hit {
             Self::PickerSearch => "vigrid_auto_picker_search".into(),
             Self::PickerClose => "vigrid_auto_picker_close".into(),
             Self::SkillPage(page) => format!("vigrid_auto_skill_page_{page}"),
+            Self::Rarity(choice) => format!("vigrid_auto_rarity_{choice}"),
+            Self::LootType(index) => format!("vigrid_auto_loot_type_{index}"),
             Self::SkillLevel(page, slot, delta) => format!("vigrid_auto_skill_{}_{page}_{slot}", if delta < 0 { "minus" } else { "plus" }),
             Self::Title(_) | Self::Scroll(..) | Self::Window => return None,
         })
@@ -426,6 +432,9 @@ impl Window {
                     self.session.query(&format!("lv {}", view.skill_id), io);
                 }
             }
+        }
+        if self.tab == 4 {
+            self.session.want_list(list::ITEMSLOT, 0, io);
         }
         if self.tab == 3 {
             // The slot lists name the items and skills.
@@ -789,6 +798,19 @@ impl Window {
                     if level != view.level {
                         self.set(page.lv_field, level, slot, io);
                     }
+                }
+            }
+            Hit::Rarity(choice) => {
+                use crate::vigrid::auto_model::{Rarity, percent_start, rarity_ops};
+                let rate = self.session.get("pickup_rate", 100, 0);
+                for op in rarity_ops(Rarity::from_index(choice), percent_start(rate)) {
+                    self.set(op.field, op.value, 0, io);
+                }
+            }
+            Hit::LootType(index) => {
+                let (mode, mask) = (self.session.get("pickup_mode", 1, 0), self.session.get("pickup_types", 0, 0));
+                for op in crate::vigrid::auto_model::loot_toggle_ops(mode, mask, index) {
+                    self.set(op.field, op.value, 0, io);
                 }
             }
             Hit::Scroll(..) | Hit::Window => {}

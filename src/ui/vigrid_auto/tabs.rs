@@ -426,6 +426,8 @@ pub(super) fn rows<'a>(w: &'a Window, font: &'a Font) -> Vec<Row<'a>> {
         1 => target(&kit),
         2 => skill(&kit),
         3 => recovery(&kit),
+        4 => items(&kit),
+        5 => loot(&kit),
         _ => vec![kit.hint(COMING)],
     }
 }
@@ -928,8 +930,9 @@ fn leak_res(res: &str) -> &'static str {
 
 // ---- Recovery ----
 
-/// Caravan's LABEL_W: past the label column, where the slots' controls start.
+/// Caravan's LABEL_W: past the label column, where the slots' controls start (Recovery's; Items' is 70).
 const LABEL_W: i32 = 150;
+const ITEMS_LABEL_W: i32 = 70;
 const BUY_BOX_W: i32 = 70;
 
 /// Auto Potion (HP / SP item and threshold, Auto Buy), Auto Heal (self) and Auto Support (party).
@@ -941,12 +944,12 @@ fn recovery<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     vec![
         k.band("Auto Potion"),
         k.switch(Icon::Item(504), "Auto Potion", "potion", "Drinks the chosen HP and SP items from your inventory when the level drops below the threshold."),
-        item_slot(k, Icon::Item(501), "HP Potion", potion("hp_item", 0)),
+        item_slot(k, Icon::Item(501), "HP Potion", LABEL_W, potion("hp_item", 0)),
         k.number(Icon::None, "Use below", num("hp_pct", 0, 99), "% HP", ""),
-        autobuy(k, 0, s.get("hp_item", 0, 0) != 0),
-        item_slot(k, Icon::Item(505), "SP Potion", potion("sp_item", 1)),
+        autobuy(k, LABEL_W, 0, s.get("hp_item", 0, 0) != 0),
+        item_slot(k, Icon::Item(505), "SP Potion", LABEL_W, potion("sp_item", 1)),
         k.number(Icon::None, "Use below", num("sp_pct", 0, 99), "% SP", "0 turns that potion off."),
-        autobuy(k, 1, s.get("sp_item", 0, 0) != 0),
+        autobuy(k, LABEL_W, 1, s.get("sp_item", 0, 0) != 0),
         k.band("Auto Heal"),
         k.switch(
             Icon::Skill("al_heal"),
@@ -976,21 +979,81 @@ fn recovery<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     ]
 }
 
+// ---- Items ----
+
+/// Buff Items: five consumable slots kept topped up, each with its Auto Buy row.
+fn items<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::{BAG_BUFFITEM, list};
+    let s = &k.w.session;
+    let mut rows = vec![
+        k.band("Buff Items"),
+        k.switch(Icon::Item(12016), "Buff Items", "buffitem", "Combat buff consumables, kept topped up. Slots are tried in order."),
+        k.band("Slots"),
+    ];
+    for slot in 1..=5 {
+        let pick = Pick::Bag { field: "itemslot", index: slot, list: list::ITEMSLOT, row: slot as usize - 1, bag: BAG_BUFFITEM };
+        rows.push(item_slot(k, Icon::None, &format!("Slot {slot}"), ITEMS_LABEL_W, pick));
+        // Auto Buy's slots are 0-based after the two potions: Buff Item N is N + 1.
+        rows.push(autobuy(k, ITEMS_LABEL_W, slot + 1, s.get("itemslot", 0, slot) != 0));
+    }
+    rows
+}
+
+// ---- Loot ----
+
+/// One icon per Loot Type, in `LOOT_TYPES` order.
+const LOOT_ICONS: [u32; 9] = [501, 601, 909, 2301, 1201, 4001, 9001, 10013, 1750];
+
+/// Auto Pickup, Rarity (Off / All Items / Percentage), the rate for Percentage, and the nine Loot Types.
+fn loot<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::{LOOT_TYPES, Rarity, loot_on};
+    let s = &k.w.session;
+    let rarity = Rarity::of(s.get("pickup_mode", 1, 0), s.get("pickup_rate", 0, 0));
+    let hint = match rarity {
+        Rarity::Off => "Off: pick up by Loot Type only.",
+        Rarity::Percent => "Picks up drops at the rate below or rarer.",
+        Rarity::All => "Every drop is picked up.",
+    };
+    let choice = Control::Choice {
+        labels: ["Off", "All Items", "Percentage"].map(str::to_owned).to_vec(),
+        selected: rarity as i32,
+        hits: (0..3).map(Hit::Rarity).collect(),
+    };
+    let mut rows = vec![
+        k.band("Auto Pickup"),
+        k.switch(Icon::Item(7444), "Auto Pickup", "pickup", "Picks up by Rarity, plus every drop of a selected Loot Type."),
+        k.band("What to pick up"),
+        k.setting(Icon::Item(617), "Rarity", hint, choice),
+    ];
+    if rarity == Rarity::Percent {
+        rows.push(k.number(Icon::Item(644), "Rarity rate", Num { field: "pickup_rate", index: 0, lo: 1, hi: 100 }, "%", ""));
+    }
+    rows.push(k.band("Loot Types"));
+    rows.push(k.hint("Types switched ON are always picked up, on top of Rarity."));
+    let mask = s.get("pickup_types", 0, 0);
+    for (index, (&(name, _), icon)) in LOOT_TYPES.iter().zip(LOOT_ICONS).enumerate() {
+        let on = loot_on(mask, index);
+        rows.push(k.setting(Icon::Item(icon), name, "", Control::Switch { on, hit: Hit::LootType(index) }));
+    }
+    rows
+}
+
 /// A slot row's label: the 32 px icon, the bold label in the label column; returns where the control starts.
-fn slot_label(p: &mut Parts<Hit>, icon: Icon, label: &str, [x, y, h]: [i32; 3]) -> i32 {
+fn slot_label(p: &mut Parts<Hit>, icon: Icon, label: &str, label_w: i32, [x, y, h]: [i32; 3]) -> i32 {
     draw_icon(p, icon, x + 4, y + (h - lay::ICON) / 2, lay::ICON.min(h));
-    let shown = p.fit(label, LABEL_W - lay::SPACING);
+    let shown = p.fit(label, label_w - lay::SPACING);
     p.bold(x + lay::ICON_COL, y + (h - SMALL_H) / 2 + 1, &shown, TEXT);
-    x + lay::ICON_COL + LABEL_W
+    x + lay::ICON_COL + label_w
 }
 
 /// "[label] [icon name] [Clear]" (Caravan's `ItemSlotRow`): the button opens the inventory picker.
-fn item_slot<'a>(k: &Kit<'a>, icon: Icon, label: &'static str, pick: Pick) -> Row<'a> {
+fn item_slot<'a>(k: &Kit<'a>, icon: Icon, label: &str, label_w: i32, pick: Pick) -> Row<'a> {
+    let label = label.to_owned();
     let (w, on) = (k.w, k.on);
     Row::new(lay::SLOT_ROW_H, lay::SPACING, move |p, [x, y, row_w, h]| {
         let Pick::Bag { field, index, list, row, .. } = pick else { return };
         let view = crate::vigrid::auto_model::item_view(&w.session.model, field, index, list, row);
-        let at = slot_label(p, icon, label, [x, y, h]);
+        let at = slot_label(p, icon, &label, label_w, [x, y, h]);
         let main_w = x + row_w - at - lay::CLEAR_W - lay::SPACING;
         let rect = [at, y, main_w, h];
         let open = on.then_some(Hit::OpenPick(pick));
@@ -1011,7 +1074,7 @@ fn heal_skill<'a>(k: &Kit<'a>, icon: Icon, label: &'static str, field: &'static 
     let (w, on) = (k.w, k.on);
     Row::new(lay::SLOT_ROW_H, lay::SPACING, move |p, [x, y, row_w, h]| {
         let view = crate::vigrid::auto_model::heal_view(&w.session.model, field, list);
-        let at = slot_label(p, icon, label, [x, y, h]);
+        let at = slot_label(p, icon, label, LABEL_W, [x, y, h]);
         // Auto (id 0) has no icon: its name starts 8 in.
         let shown = if view.id != 0 { PickIcon::Image(Icon::Skill(leak_res(&view.res))) } else { PickIcon::None };
         pick_button(p, [at, y, x + row_w - at, h], shown, &view.name, TEXT, "", HINT, on.then_some(Hit::OpenPick(Pick::Heal { field, list })));
@@ -1020,14 +1083,14 @@ fn heal_skill<'a>(k: &Kit<'a>, icon: Icon, label: &'static str, field: &'static 
 
 /// "Auto Buy" in the label column, then "below [n] buy [n]" and the grey hint (Caravan's `AutobuyRow`). Usable with
 /// an item chosen that the Tool Dealer sells, and not while a change waits for its re-read.
-fn autobuy<'a>(k: &Kit<'a>, slot: i32, filled: bool) -> Row<'a> {
+fn autobuy<'a>(k: &Kit<'a>, label_w: i32, slot: i32, filled: bool) -> Row<'a> {
     let (w, on) = (k.w, k.on);
     Row::new(lay::BUTTON_H, lay::SPACING, move |p, [x, y, _, h]| {
         let s = &w.session;
         let (price, below, amount) = (s.get("buy_price", 0, slot), s.get("buy_below", 0, slot), s.get("buy_amount", 0, slot));
         let locked = w.locks.locked(slot, |id| s.get_waiting(id), now_ms());
         let enabled = on && filled && price > 0 && !locked;
-        let at = slot_label(p, Icon::None, "Auto Buy", [x, y, h]);
+        let at = slot_label(p, Icon::None, "Auto Buy", label_w, [x, y, h]);
         let text_y = y + (h - SMALL_H) / 2 + 1;
         let words = if enabled { TEXT } else { HINT };
         let mut at = at + p.text(at, text_y, "below", words) + lay::SPACING;
