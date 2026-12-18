@@ -22,6 +22,9 @@ use std::time::{Duration, Instant};
 
 use rustnarok_client::net::MapTicket;
 
+pub mod auto_layout;
+pub mod auto_model;
+pub mod auto_session;
 pub mod db_client;
 pub mod db_layout;
 pub mod db_model;

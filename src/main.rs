@@ -1552,6 +1552,8 @@ struct Game {
     /// Vigrid's Database window.
     vigrid_db: vigrid_db::Window,
     vigrid_gacha: vigrid_gacha::Gacha,
+    /// Vigrid's Auto window.
+    vigrid_auto: vigrid_auto::Window,
     /// The server's overweight point, in percent of the weight limit.
     overweight: u32,
     /// A new quest's icon (until the quest window opens), and hunts' progress banners.
@@ -3200,6 +3202,7 @@ struct Assets {
     vigrid_quick: vigrid_quick::Assets,
     vigrid_db: vigrid_db::Assets,
     vigrid_gacha: vigrid_gacha::Assets,
+    vigrid_auto: vigrid_auto::Assets,
     quest_notice: quest_notice::Assets,
     battle_queue: battle_queue::Assets,
     mercenary: mercenary::Assets,
@@ -3354,6 +3357,7 @@ impl Assets {
             vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
             vigrid_db: vigrid_db::Assets::load(gpu, grf),
             vigrid_gacha: vigrid_gacha::Assets::load(grf),
+            vigrid_auto: vigrid_auto::Assets::load(gpu, grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),
             battle_queue: battle_queue::Assets::load(gpu, grf, &lua::entry_queue(grf).unwrap_or_default()),
             mercenary: mercenary::Assets::load(gpu, grf),
@@ -5230,6 +5234,7 @@ impl App {
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
+                None if game.vigrid_auto.typing() => game.vigrid_auto.type_text(text),
                 None if game.booking.as_ref().is_some_and(|window| window.focus.is_some()) => game.booking.as_mut().unwrap().type_text(text),
                 None if game.guild_window.typing.is_some() => {
                     if let Some(guild) = &game.guild {

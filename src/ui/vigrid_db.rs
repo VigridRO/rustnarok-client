@@ -26,8 +26,9 @@ use crate::vigrid::db_layout::{self, LEFT_WIDTH};
 use crate::vigrid::db_model::{self, field};
 use crate::vigrid::db_page_view::{self, RowKind, STATS_CELL, STATS_GAP, ViewRow};
 use crate::vigrid::text_wrap::{fit_px, wrap_px};
+use crate::vigrid_paint::*;
 use crate::window::{Chrome, Frame, TITLE_HEIGHT, TitleHit};
-use crate::{Layer, UI, inventory};
+use crate::{Layer, UI};
 
 pub const WIDTH: f32 = 760.0;
 pub const HEIGHT: f32 = 480.0;
@@ -55,7 +56,6 @@ const CHIPS_Y: i32 = INNER_TOP + SEARCH_H + LEFT_SPACING;
 const LIST_ROW: i32 = 36;
 const FOOTER_H: i32 = 30;
 const BAR: i32 = 10;
-const SMALL_H: i32 = 14;
 const SPACING: i32 = 8;
 const STATE_Y: i32 = INNER_TOP + SMALL_H + SPACING;
 const HINT_Y: i32 = INNER_TOP + 30 + SPACING;
@@ -76,57 +76,15 @@ const ACT_PAD_X: i32 = 8;
 const SEARCH_MAX: usize = 64;
 
 // The DLL's palette (Caravan's vg_style.hpp).
-const WINDOW_BG: u32 = 0xE8EFF9;
-const PANEL: u32 = 0xFFFFFF;
-const STRIP: u32 = 0xEEF2F9;
-const BORDER: u32 = 0xBFCBE3;
-const TEXT: u32 = 0x2E3546;
-const HINT: u32 = 0x7D8699;
-const DANGER: u32 = 0xC0504D;
-const OK: u32 = 0x2E9D57;
 const GOLD: u32 = 0xB07A10;
-const ACCENT: u32 = 0x3F6DCC;
-const ACCENT_HIGH: u32 = 0x5A86DE;
-const DISABLED: u32 = 0xA9BBE3;
-const TAB_BOTTOM: u32 = 0xDDE6F6;
 const LIST_SELECTED: u32 = 0xDDE6F6;
-const LIST_HOVER: u32 = 0xF3F6FB;
 const DESC_BOX: u32 = 0xFFFDF3;
 const DESC_BORDER: u32 = 0xF1E4B8;
-const ROW_SEPARATOR: u32 = 0xD9E2F2;
-const SECTION_TITLE: u32 = 0x3B67C4;
 const BLUE: u32 = 0x6D8FD6;
 const ORANGE: u32 = 0xD9822B;
 const HELL: u32 = 0x7A1F1F;
-const NO_ICON: u32 = 0xCFD8EA;
-const WHITE: u32 = 0xFFFFFF;
-const PALETTE: [u32; 25] = [
-    WINDOW_BG,
-    PANEL,
-    STRIP,
-    BORDER,
-    TEXT,
-    HINT,
-    DANGER,
-    OK,
-    GOLD,
-    ACCENT,
-    ACCENT_HIGH,
-    DISABLED,
-    TAB_BOTTOM,
-    LIST_HOVER,
-    DESC_BOX,
-    DESC_BORDER,
-    ROW_SEPARATOR,
-    SECTION_TITLE,
-    BLUE,
-    ORANGE,
-    HELL,
-    NO_ICON,
-    0x9AA3B5,
-    0xA9BFEA,
-    0x000000,
-];
+/// The Database's own colours, besides `vigrid_paint::SHARED`.
+const OWN_COLORS: [u32; 10] = [GOLD, LIST_SELECTED, DESC_BOX, DESC_BORDER, BLUE, ORANGE, HELL, 0x9AA3B5, 0xA9BFEA, 0x000000];
 
 const EMPTY_HINT: &str = "Pick an entry on the left. Every underlined name is a link: click it to open that entry.";
 const MORE_MARK: &str = "... ›";
@@ -192,129 +150,6 @@ impl Hit {
             Self::Act(i, act) => format!("vigrid_db_act_{i}_{act}"),
             Self::Title(_) | Self::Window => return None,
         })
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Look {
-    Fill(u32),
-    Text(String, u32),
-    Bold(String, u32),
-    /// An item's icon (a grey square when it has none).
-    Icon(u32),
-}
-
-/// One piece of the window: what it draws, where (window px), and what a click there does.
-#[derive(Debug, Clone)]
-struct Part {
-    rect: [i32; 4],
-    look: Option<Look>,
-    hit: Option<Hit>,
-    tip: Option<String>,
-}
-
-fn inside([x, y, w, h]: [i32; 4], [px, py]: [f32; 2]) -> bool {
-    px >= x as f32 && px < (x + w) as f32 && py >= y as f32 && py < (y + h) as f32
-}
-
-/// The parts as they're laid out, with the font to measure and the pointer (window px) for hover looks.
-struct Parts<'a> {
-    parts: Vec<Part>,
-    font: &'a Font,
-    pointer: [f32; 2],
-}
-
-impl Parts<'_> {
-    fn width(&self, text: &str) -> i32 {
-        self.font.width(text).ceil() as i32
-    }
-
-    fn fit(&self, text: &str, width: i32) -> String {
-        fit_px(text, width, &|piece| self.width(piece))
-    }
-
-    fn hovered(&self, rect: [i32; 4]) -> bool {
-        inside(rect, self.pointer)
-    }
-
-    fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
-        if w > 0 && h > 0 {
-            self.parts.push(Part { rect: [x, y, w, h], look: Some(Look::Fill(rgb)), hit: None, tip: None });
-        }
-    }
-
-    fn outline(&mut self, x: i32, y: i32, w: i32, h: i32, rgb: u32) {
-        self.fill(x, y, w, 1, rgb);
-        self.fill(x, y + h - 1, w, 1, rgb);
-        self.fill(x, y, 1, h, rgb);
-        self.fill(x + w - 1, y, 1, h, rgb);
-    }
-
-    /// Text with its top left at (x, y); its width.
-    fn text(&mut self, x: i32, y: i32, text: &str, rgb: u32) -> i32 {
-        let w = self.width(text);
-        if !text.is_empty() {
-            self.parts.push(Part { rect: [x, y, w, SMALL_H], look: Some(Look::Text(text.into(), rgb)), hit: None, tip: None });
-        }
-        w
-    }
-
-    fn bold(&mut self, x: i32, y: i32, text: &str, rgb: u32) -> i32 {
-        let w = self.font.bold_width(text).ceil() as i32;
-        if !text.is_empty() {
-            self.parts.push(Part { rect: [x, y, w, SMALL_H], look: Some(Look::Bold(text.into(), rgb)), hit: None, tip: None });
-        }
-        w
-    }
-
-    fn icon(&mut self, x: i32, y: i32, size: i32, item: u32) {
-        self.parts.push(Part { rect: [x, y, size, size], look: Some(Look::Icon(item)), hit: None, tip: None });
-    }
-
-    fn hit(&mut self, rect: [i32; 4], hit: Hit, tip: Option<String>) {
-        self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
-    }
-
-    /// An underlined link in the accent colour, cut to `width`; its width. A cut one tells its whole text on hover.
-    fn link(&mut self, x: i32, y: i32, text: &str, width: i32, hit: Hit) -> i32 {
-        let shown = self.fit(text, width);
-        let rect = [x, y, self.width(&shown).max(1), SMALL_H + 2];
-        let rgb = if self.hovered(rect) { ACCENT_HIGH } else { ACCENT };
-        let w = self.text(x, y, &shown, rgb);
-        self.fill(x, y + SMALL_H, w, 1, rgb);
-        self.hit(rect, hit, (shown != text).then(|| text.to_owned()));
-        w
-    }
-
-    /// A filled button with its label centred; `on` false draws it switched off.
-    fn button(&mut self, rect: [i32; 4], label: &str, on: bool, hit: Option<Hit>, tip: Option<String>) {
-        let [x, y, w, h] = rect;
-        let fill = if !on {
-            DISABLED
-        } else if self.hovered(rect) {
-            ACCENT_HIGH
-        } else {
-            ACCENT
-        };
-        self.fill(x, y, w, h, fill);
-        let label_w = self.width(label);
-        self.text(x + (w - label_w) / 2, y + (h - SMALL_H) / 2 + 1, label, WHITE);
-        if hit.is_some() || tip.is_some() {
-            self.parts.push(Part { rect, look: None, hit, tip });
-        }
-    }
-
-    /// A scroll bar's track and thumb at the right of `[x, y, h]`: `shown` of `total` from `top`.
-    fn scroll_bar(&mut self, x: i32, y: i32, h: i32, top: usize, shown: usize, total: usize) {
-        if total <= shown || total == 0 {
-            return;
-        }
-        self.fill(x, y, BAR, h, STRIP);
-        let thumb = ((h as f32 * shown as f32 / total as f32) as i32).max(12).min(h);
-        let room = (h - thumb).max(0);
-        let max_top = total - shown;
-        let at = (room as f32 * top.min(max_top) as f32 / max_top.max(1) as f32) as i32;
-        self.fill(x + 2, y + at, BAR - 4, thumb, BORDER);
     }
 }
 
@@ -465,8 +300,8 @@ impl Window {
     }
 
     /// Every part, in window px, in drawing order.
-    fn parts(&self, font: &Font, now: u64, pointer: [f32; 2]) -> Vec<Part> {
-        let mut p = Parts { parts: Vec::new(), font, pointer };
+    fn parts(&self, font: &Font, now: u64, pointer: [f32; 2]) -> Vec<Part<Hit>> {
+        let mut p = Parts::new(font, pointer);
         // The window's own background under the client's title bar.
         p.fill(0, TITLE_HEIGHT as i32, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32, WINDOW_BG);
         p.outline(0, TITLE_HEIGHT as i32 - 1, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32 + 1, BORDER);
@@ -483,7 +318,7 @@ impl Window {
         p.parts
     }
 
-    fn tabs(&self, p: &mut Parts) {
+    fn tabs(&self, p: &mut Parts<Hit>) {
         let mut x = TABS_X;
         for (i, tab) in TABS.iter().enumerate() {
             let w = p.font.bold_width(tab.label).ceil() as i32 + TAB_PAD_X;
@@ -506,7 +341,7 @@ impl Window {
         }
     }
 
-    fn left(&self, p: &mut Parts) {
+    fn left(&self, p: &mut Parts<Hit>) {
         let tab = self.client.tab();
         let def = &TABS[tab];
         let st = self.client.tab_state(tab);
@@ -580,7 +415,7 @@ impl Window {
             p.text(x, y + 19, &sub, HINT);
             p.hit(rect, Hit::Row(i as usize), (name != row.name).then(|| row.name.clone()));
         }
-        p.scroll_bar(INNER_X + LEFT_WIDTH - BAR, list_y, INNER_BOTTOM - list_y, view.top as usize, view.rows as usize, st.rows.len());
+        p.scroll_bar(INNER_X + LEFT_WIDTH - BAR, list_y, BAR, INNER_BOTTOM - list_y, view.top as usize, view.rows as usize, st.rows.len());
         if view.footer {
             let y = list_y + view.rows * LIST_ROW + 4;
             let (note, more) = self.footer();
@@ -603,7 +438,7 @@ impl Window {
         }
     }
 
-    fn right(&self, p: &mut Parts, now: u64) {
+    fn right(&self, p: &mut Parts<Hit>, now: u64) {
         let client = &self.client;
         self.crumbs(p);
         let page = client.page();
@@ -638,7 +473,7 @@ impl Window {
     }
 
     /// Up to four crumbs, the oldest folded into "... ›" until the row ends 12 px before "← back".
-    fn crumbs(&self, p: &mut Parts) {
+    fn crumbs(&self, p: &mut Parts<Hit>) {
         let client = &self.client;
         let crumbs = client.nav().crumbs();
         let count = crumbs.len();
@@ -671,7 +506,7 @@ impl Window {
     }
 
     /// The page's head: the picture, the title with its #id, and the badges.
-    fn head(&self, p: &mut Parts, page: &db_model::Page) {
+    fn head(&self, p: &mut Parts<Hit>, page: &db_model::Page) {
         let h = &page.head;
         let map = page.kind == "map";
         let name = field(h, if map { 0 } else { 1 });
@@ -741,7 +576,7 @@ impl Window {
     }
 
     /// The page's rows from its scroll, as many as fit, and its scroll bar.
-    fn page(&self, p: &mut Parts, now: u64) {
+    fn page(&self, p: &mut Parts<Hit>, now: u64) {
         let rows = &self.rows;
         let top = self.client.page_top().min(rows.len().saturating_sub(1));
         let fit = db_page_view::rows_fit(rows, top, PAGE_H);
@@ -811,12 +646,12 @@ impl Window {
         }
         let bar_x = RIGHT_X + RIGHT_W - BAR;
         let max = db_page_view::scroll_max(rows, PAGE_H);
-        p.scroll_bar(bar_x, PAGE_TOP, PAGE_H, top, fit, fit + max);
+        p.scroll_bar(bar_x, PAGE_TOP, BAR, PAGE_H, top, fit, fit + max);
     }
 
     /// An entry: [icon] link  info ... right [buttons] on line 1; sub, or a place link and its x,y, on line 2. An act's
     /// result note takes line 2's place (or the info's, on a one-line row).
-    fn entry(&self, p: &mut Parts, i: usize, row: &ViewRow, y: i32, now: u64) {
+    fn entry(&self, p: &mut Parts<Hit>, i: usize, row: &ViewRow, y: i32, now: u64) {
         let client = &self.client;
         let two = row.two_lines();
         let x0 = RIGHT_X + if row.icon > 0 { 30 } else { 0 };
@@ -887,13 +722,13 @@ impl Window {
             return Some(Hit::Window);
         }
         let parts = self.parts(font, now_ms(), local);
-        Some(parts.iter().rev().filter(|part| part.hit.is_some() && inside(part.rect, local)).find_map(|part| part.hit).unwrap_or(Hit::Window))
+        Some(hit_at(&parts, local).unwrap_or(Hit::Window))
     }
 
     /// The hover text under the pointer, if any.
     pub fn tip_at(&self, cursor: [f32; 2], font: &Font) -> Option<String> {
         let local = self.frame.local(cursor, HEIGHT).filter(|_| !self.frame.minimized)?;
-        self.parts(font, now_ms(), local).into_iter().rev().find(|part| part.tip.is_some() && inside(part.rect, local))?.tip
+        tip_at(self.parts(font, now_ms(), local), local)
     }
 
     /// A click on `hit`.
@@ -985,59 +820,13 @@ impl Window {
         if !self.frame.open {
             return;
         }
-        // The Vigrid title bar: blue, the Database badge, the title in white bold; the game's minimize and close
-        // buttons on it.
-        // ponytail: Caravan's own rounded frame and close cross aren't drawn; the game's buttons stand in.
-        let [x0, y0] = self.frame.position;
-        if let Some(bar) = assets.colors.get(&SECTION_TITLE) {
-            layer.sprites.push((bar, [x0, y0], [WIDTH, TITLE_HEIGHT]));
-        }
-        let mut title_x = 6.0;
-        if let Some(badge) = &assets.badge {
-            let side = TITLE_HEIGHT - 3.0;
-            layer.sprites.push((badge, [x0 + 4.0, y0 + 1.5], [side, side]));
-            title_x += side + 2.0;
-        }
-        layer.bold.push(layer.texts.len());
-        layer.texts.push((TITLE.to_owned(), [x0 + title_x, y0 + 3.0], [255, 255, 255]));
-        for (button, place) in [(1, self.frame.minimize_button()), (2, self.frame.close_button())] {
-            let at = self.frame.at(place);
-            let image = chrome.button(button, crate::contains(at, crate::window::BUTTON_SIZE, pointer));
-            layer.sprites.push((image, at, image.size));
-        }
+        title_bar(layer, &self.frame, WIDTH, TITLE, chrome, &assets.colors, assets.badge.as_ref(), pointer);
         if self.frame.minimized {
             return;
         }
-        let local = [pointer[0] - x0, pointer[1] - y0];
-        for part in self.parts(font, now_ms(), local) {
-            let [x, y, w, h] = part.rect.map(|value| value as f32);
-            let at = [x0 + x, y0 + y];
-            let rgb = |value: u32| [(value >> 16) as u8, (value >> 8) as u8, value as u8];
-            match part.look {
-                Some(Look::Fill(color)) => {
-                    if let Some(texture) = assets.colors.get(&color) {
-                        layer.sprites.push((texture, at, [w, h]));
-                    }
-                }
-                Some(Look::Text(text, color)) => layer.texts.push((text, at, rgb(color))),
-                Some(Look::Bold(text, color)) => {
-                    layer.bold.push(layer.texts.len());
-                    layer.texts.push((text, at, rgb(color)));
-                }
-                Some(Look::Icon(item)) => {
-                    let icon = items.get(&item).map(|info| inventory::icon_path(info, true)).and_then(|path| icons.get(&path)).and_then(Option::as_ref);
-                    match icon {
-                        Some(texture) => layer.sprites.push((texture, at, [w, h])),
-                        None => {
-                            if let Some(texture) = assets.colors.get(&NO_ICON) {
-                                layer.sprites.push((texture, at, [w, h]));
-                            }
-                        }
-                    }
-                }
-                None => {}
-            }
-        }
+        let [x0, y0] = self.frame.position;
+        let parts = self.parts(font, now_ms(), [pointer[0] - x0, pointer[1] - y0]);
+        paint(layer, parts, [x0, y0], &assets.colors, icons, items, |_| {});
     }
 }
 
@@ -1050,7 +839,7 @@ pub struct Assets {
 
 impl Assets {
     pub fn load(gpu: &Gpu, grf: &Grf) -> Self {
-        let colors = PALETTE.iter().map(|&rgb| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]))).collect();
+        let colors = colors(gpu, &[&SHARED[..], &OWN_COLORS[..]].concat());
         let badge = gpu.try_load_texture(grf, &format!("{UI}vigrid\\db_badge.png"), true).ok();
         Self { colors, badge }
     }
