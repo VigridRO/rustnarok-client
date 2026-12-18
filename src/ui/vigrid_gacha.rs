@@ -497,9 +497,13 @@ impl Gacha {
             let held = if self.bar_held { Some(RHot::Bar) } else { hover.filter(|_| held) };
             let pointer = RPointer { hover, held, slot: at.and_then(|at| self.slot_at(at)).map(|(slot, _)| slot) };
             let start = Instant::now();
-            let image = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
+            let changed = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
             let painted = start.elapsed();
-            let texture = gpu.canvas(old_rewards, &image);
+            // Only the parts that change are painted again, and nothing is uploaded when none did.
+            let texture = match old_rewards {
+                Some(texture) if !changed => texture,
+                old => gpu.canvas(old, self.painter.rewards_image()),
+            };
             timing("rewards", painted, start.elapsed());
             texture
         });
@@ -522,9 +526,11 @@ impl Gacha {
             return;
         }
         let start = Instant::now();
-        let image = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
+        let changed = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
         let painted = start.elapsed();
-        self.texture = Some(gpu.canvas(self.texture.take(), &image));
+        if changed || self.texture.is_none() {
+            self.texture = Some(gpu.canvas(self.texture.take(), self.painter.image()));
+        }
         timing(&format!("machine {:?}{}", s.phase(), if look::fx_on(s, now) { " fx" } else { "" }), painted, start.elapsed());
         self.painted = if moving { None } else { Some(look) };
     }

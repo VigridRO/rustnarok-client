@@ -112,9 +112,14 @@ impl<'a> Run<'a> {
     fn machine(&mut self, s: &State, now: f64, pointer: Pointer) {
         let sources = self.env.sources();
         let start = Instant::now();
-        let image = self.painter.paint(s, now, pointer, &sources);
+        self.painter.paint(s, now, pointer, &sources);
         let ms = start.elapsed().as_secs_f64() * 1e3;
-        let cold = self.check.then(|| Painter::default().paint(s, now, pointer, &sources));
+        let image = self.painter.image().clone();
+        let cold = self.check.then(|| {
+            let mut cold = Painter::default();
+            cold.paint(s, now, pointer, &sources);
+            cold.image().clone()
+        });
         let what = format!("machine {:?}{}", s.phase(), if look::fx_on(s, now) { " fx" } else { "" });
         self.add(what, ms, &image, cold, now);
     }
@@ -122,9 +127,14 @@ impl<'a> Run<'a> {
     fn rewards(&mut self, s: &State, now: f64, pointer: RPointer) {
         let sources = self.env.sources();
         let start = Instant::now();
-        let image = self.painter.paint_rewards(s, now, pointer, &sources);
+        self.painter.paint_rewards(s, now, pointer, &sources);
         let ms = start.elapsed().as_secs_f64() * 1e3;
-        let cold = self.check.then(|| Painter::default().paint_rewards(s, now, pointer, &sources));
+        let image = self.painter.rewards_image().clone();
+        let cold = self.check.then(|| {
+            let mut cold = Painter::default();
+            cold.paint_rewards(s, now, pointer, &sources);
+            cold.rewards_image().clone()
+        });
         self.add("rewards".into(), ms, &image, cold, now);
     }
 }

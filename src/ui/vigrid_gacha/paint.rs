@@ -3,6 +3,16 @@
 //! The window is painted here into one image, uploaded as one texture and drawn as one sprite.
 //!
 //! Pixels are premultiplied RGBA in 0..1, in the images' own (sRGB) space, as `vg_paint` blends.
+//!
+//! A paint is first written down as a `List` of operations, each with the clip and offset it is painted under and the
+//! pixels it can touch. Every operation works pixel by pixel: a pixel's colour comes from that pixel's own colour
+//! before it and the operation's numbers, never from its neighbours. So a `Layer` keeps its last canvas and list, and
+//! paints only where the new list differs from the old one (the pixels either version of a changed operation
+//! touches), every operation again in order but only there, from the same start (the base art, or clear). The pixels
+//! come out exactly as from a whole paint, and a frame whose list didn't change isn't painted at all.
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use image::RgbaImage;
 
@@ -21,6 +31,7 @@ fn premul([r, g, b, a]: Rgba) -> [f32; 4] {
 }
 
 /// An image decoded once into premultiplied pixels, for painting.
+#[derive(Debug)]
 pub struct Image {
     pub w: usize,
     pub h: usize,
@@ -48,6 +59,41 @@ impl Image {
         let (p, q, r, s) = (self.at(xa, ya), self.at(xb, ya), self.at(xa, yb), self.at(xb, yb));
         std::array::from_fn(|c| (p[c] * (1.0 - fx) + q[c] * fx) * (1.0 - fy) + (r[c] * (1.0 - fx) + s[c] * fx) * fy)
     }
+
+    /// `sample`'s alpha alone, worked out the same way (what light reads).
+    fn sample_alpha(&self, u: f32, v: f32) -> f32 {
+        let (u, v) = (u - 0.5, v - 0.5);
+        let (x0, y0) = (u.floor(), v.floor());
+        let (fx, fy) = (u - x0, v - y0);
+        let clamp = |value: f32, size: usize| (value.max(0.0) as usize).min(size - 1);
+        let (xa, xb) = (clamp(x0, self.w), clamp(x0 + 1.0, self.w));
+        let (ya, yb) = (clamp(y0, self.h), clamp(y0 + 1.0, self.h));
+        let (p, q, r, s) = (self.at(xa, ya)[3], self.at(xb, ya)[3], self.at(xa, yb)[3], self.at(xb, yb)[3]);
+        (p * (1.0 - fx) + q * fx) * (1.0 - fy) + (r * (1.0 - fx) + s * fx) * fy
+    }
+}
+
+/// A shared decoded image: the same one when it is the same allocation (a `List` keeps the ones it names alive).
+#[derive(Debug, Clone)]
+pub struct Src(pub Rc<Image>);
+
+impl PartialEq for Src {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::ops::Deref for Src {
+    type Target = Image;
+    fn deref(&self) -> &Image {
+        &self.0
+    }
+}
+
+impl Src {
+    pub fn new(image: Image) -> Self {
+        Self(Rc::new(image))
+    }
 }
 
 /// How much of the pixel span [p, p + 1) lies in [a, b).
@@ -60,13 +106,26 @@ pub struct Canvas {
     pub h: usize,
     px: Vec<[f32; 4]>,
     clip: Rect,
+    /// The pixels the clip covers whole (x0, y0, x1, y1): there its coverage is exactly 1.
+    inner: [usize; 4],
     /// Where (0, 0) of what is painted lands: every position given is moved by it.
     off: [f32; 2],
+    /// The only pixels painted (x0, y0, x1, y1): a `Layer`'s changed part.
+    limit: [usize; 4],
 }
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        Self { w, h, px: vec![[0.0; 4]; w * h], clip: Self::full(w, h), off: [0.0; 2] }
+        let mut canvas = Self { w, h, px: vec![[0.0; 4]; w * h], clip: Self::full(w, h), inner: [0; 4], off: [0.0; 2], limit: [0, 0, w, h] };
+        canvas.set_clip(Self::full(w, h));
+        canvas
+    }
+
+    fn set_clip(&mut self, clip: Rect) {
+        self.clip = clip;
+        let whole = |a: f32, b: f32| (a.ceil().max(0.0) as usize, b.floor().max(0.0) as usize);
+        let ((x0, x1), (y0, y1)) = (whole(clip.x0, clip.x1), whole(clip.y0, clip.y1));
+        self.inner = [x0, y0, x1, y1];
     }
 
     /// Paints what follows `off` px further right and down (the clip set after it too).
@@ -83,34 +142,35 @@ impl Canvas {
     }
 
     /// Paints only inside `rect` (None: everywhere) until the next call.
+    #[cfg(test)]
     pub fn clip(&mut self, rect: Option<Rect>) {
         let full = Self::full(self.w, self.h);
         let rect = rect.map(|r| self.mv(r));
-        self.clip = rect.map_or(full, |r| Rect { x0: r.x0.max(0.0), y0: r.y0.max(0.0), x1: r.x1.min(full.x1), y1: r.y1.min(full.y1) });
+        self.set_clip(clip_rect(full, rect));
     }
 
-    /// The whole of `other` (the same size) in place of this one's pixels.
-    pub fn copy_from(&mut self, other: &Canvas) {
-        self.px.copy_from_slice(&other.px);
-    }
-
-    /// The pixels `rect` and the clip cover: (x range, y range), with the rect's bounds.
+    /// The pixels `rect` and the clip cover: (x range, y range), with the rect's bounds; only those in the limit.
     fn span(&self, rect: Rect) -> (std::ops::Range<usize>, std::ops::Range<usize>) {
-        let c = self.clip;
-        let (x0, x1) = (rect.x0.max(c.x0).floor().max(0.0) as usize, rect.x1.min(c.x1).ceil().max(0.0) as usize);
-        let (y0, y1) = (rect.y0.max(c.y0).floor().max(0.0) as usize, rect.y1.min(c.y1).ceil().max(0.0) as usize);
-        (x0..x1.min(self.w), y0..y1.min(self.h))
+        let [x0, y0, x1, y1] = span(self.clip, self.w, self.h, rect);
+        let [lx0, ly0, lx1, ly1] = self.limit;
+        (x0.max(lx0)..x1.min(lx1), y0.max(ly0)..y1.min(ly1))
     }
 
-    /// The clip's own coverage of pixel (x, y): a fractional clip edge blends.
+    /// The clip's own coverage of pixel (x, y): a fractional clip edge blends. Exactly 1 inside it.
     fn clip_cover(&self, x: usize, y: usize) -> f32 {
         let c = self.clip;
         overlap(x as f32, c.x0, c.x1) * overlap(y as f32, c.y0, c.y1)
     }
 
+    /// `cover` times the clip's coverage of pixel (x, y) (a pixel the clip covers whole is times 1: as it was).
+    fn clipped(&self, x: usize, y: usize, cover: f32) -> f32 {
+        let [x0, y0, x1, y1] = self.inner;
+        if x >= x0 && x < x1 && y >= y0 && y < y1 { cover } else { cover * self.clip_cover(x, y) }
+    }
+
     /// Source-over of premultiplied `s` at `cover`.
     fn over(&mut self, x: usize, y: usize, s: [f32; 4], cover: f32) {
-        let cover = cover * self.clip_cover(x, y);
+        let cover = self.clipped(x, y, cover);
         if cover <= 0.0 || s[3] <= 0.0 {
             return;
         }
@@ -124,7 +184,7 @@ impl Canvas {
     /// vg_paint's `add_light`: light `rgb` at `a` added. Over an opaque pixel the colour just brightens; over a
     /// see-through one it is summed with it and the alpha grows to the brightest channel's.
     fn add(&mut self, x: usize, y: usize, rgb: [f32; 3], a: f32) {
-        let a = a * self.clip_cover(x, y);
+        let a = self.clipped(x, y, a);
         if a <= 0.0 {
             return;
         }
@@ -179,8 +239,8 @@ impl Canvas {
         for y in ys {
             let v = (y as f32 + 0.5 - rect.y0) * sy;
             for x in xs.clone() {
-                let s = image.sample((x as f32 + 0.5 - rect.x0) * sx, v);
-                self.add(x, y, tint, s[3] * alpha);
+                let a = image.sample_alpha((x as f32 + 0.5 - rect.x0) * sx, v);
+                self.add(x, y, tint, a * alpha);
             }
         }
     }
@@ -208,8 +268,8 @@ impl Canvas {
                 if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
                     continue;
                 }
-                let s = image.sample(u * image.w as f32, v * image.h as f32);
-                self.add(x, y, tint, s[3] * alpha);
+                let a = image.sample_alpha(u * image.w as f32, v * image.h as f32);
+                self.add(x, y, tint, a * alpha);
             }
         }
     }
@@ -292,20 +352,477 @@ impl Canvas {
         }
     }
 
-    /// The pixels as an image to upload (straight alpha).
+    /// `draw` from a `Resampled` made for the same image, rect (moved) and alpha: the same pixels without sampling.
+    fn draw_resampled(&mut self, table: &Resampled) {
+        let (xs, ys) = self.span(table.rect);
+        for y in ys {
+            for x in xs.clone() {
+                let (s, cover) = table.px[(y - table.y0) * table.w + x - table.x0];
+                self.over(x, y, s, cover);
+            }
+        }
+    }
+
+    /// `draw`'s sampled colours and coverages for `rect` (moved) over the whole canvas, clip aside.
+    fn resample(&self, image: &Image, rect: Rect, alpha: f32) -> Resampled {
+        let (sx, sy) = (image.w as f32 / rect.width(), image.h as f32 / rect.height());
+        let [x0, y0, x1, y1] = span(Self::full(self.w, self.h), self.w, self.h, rect);
+        let w = x1.saturating_sub(x0);
+        let mut px = Vec::with_capacity(w * y1.saturating_sub(y0));
+        for y in y0..y1 {
+            let cy = overlap(y as f32, rect.y0, rect.y1);
+            let v = (y as f32 + 0.5 - rect.y0) * sy;
+            for x in x0..x1 {
+                let cover = overlap(x as f32, rect.x0, rect.x1) * cy;
+                let s = image.sample((x as f32 + 0.5 - rect.x0) * sx, v);
+                px.push((s.map(|c| c * alpha), cover));
+            }
+        }
+        Resampled { rect, x0, y0, w, px }
+    }
+
+    /// Paints only inside `limit` (x0, y0, x1, y1) until the next call.
+    fn limit(&mut self, limit: [usize; 4]) {
+        self.limit = limit;
+    }
+
+    /// Pixels `r` (x0, y0, x1, y1) from `base` (the same size), or clear.
+    fn reset(&mut self, base: Option<&Canvas>, [x0, y0, x1, y1]: [usize; 4]) {
+        for y in y0..y1 {
+            let row = &mut self.px[y * self.w + x0..y * self.w + x1];
+            match base {
+                Some(base) => row.copy_from_slice(&base.px[y * self.w + x0..y * self.w + x1]),
+                None => row.fill([0.0; 4]),
+            }
+        }
+    }
+
+    /// Pixels `r` (x0, y0, x1, y1) into `out` (straight alpha).
+    fn write(&self, out: &mut RgbaImage, [x0, y0, x1, y1]: [usize; 4]) {
+        let w = self.w;
+        let raw: &mut [u8] = out;
+        for y in y0..y1 {
+            let pixels = raw[(y * w + x0) * 4..(y * w + x1) * 4].chunks_exact_mut(4);
+            for (pixel, p) in pixels.zip(&self.px[y * w + x0..y * w + x1]) {
+                let a = p[3];
+                let bytes = if a <= 0.0 {
+                    [0; 4]
+                } else {
+                    let c = |v: f32| ((v / a).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    [c(p[0]), c(p[1]), c(p[2]), (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
+                };
+                pixel.copy_from_slice(&bytes);
+            }
+        }
+    }
+
+    /// The pixels as an image (straight alpha).
+    #[cfg(test)]
     pub fn image(&self) -> RgbaImage {
         let mut out = RgbaImage::new(self.w as u32, self.h as u32);
-        for (pixel, p) in out.pixels_mut().zip(&self.px) {
-            let a = p[3];
-            pixel.0 = if a <= 0.0 {
-                [0; 4]
-            } else {
-                let c = |v: f32| ((v / a).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                [c(p[0]), c(p[1]), c(p[2]), (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
-            };
-        }
+        self.write(&mut out, [0, 0, self.w, self.h]);
         out
     }
+
+    /// One operation of a list, under its clip and offset, inside the limit. `table`: its `Resampled` when it is a
+    /// draw that has one.
+    fn run(&mut self, entry: &Entry, table: Option<&Resampled>) {
+        self.set_clip(entry.clip);
+        self.off = entry.off;
+        match &entry.op {
+            Op::Blit { image, at, alpha } => self.blit(image, *at, *alpha),
+            Op::Draw { image, rect, alpha } => match table {
+                Some(table) if image.w != 0 && rect.width() > 0.0 && rect.height() > 0.0 => self.draw_resampled(table),
+                _ => self.draw(image, *rect, *alpha),
+            },
+            Op::Light { image, rect, tint, alpha } => self.light(image, *rect, *tint, *alpha),
+            Op::LightQuad { image, o, ex, ey, tint, alpha } => self.light_quad(image, *o, *ex, *ey, *tint, *alpha),
+            Op::Gradient { rect, radius, top, bottom } => self.round_gradient(*rect, *radius, *top, *bottom),
+            Op::Stroke { rect, radius, width, colour } => self.round_stroke(*rect, *radius, *width, *colour),
+            Op::Paint { bound, shape } => self.paint_fn(*bound, |x, y| shape.at(x, y)),
+            Op::Light2 { bound, shape } => self.light_fn(*bound, |x, y| shape.light_at(x, y)),
+        }
+    }
+}
+
+/// The clip `rect` (moved; None: everything) gives on a canvas `full`.
+fn clip_rect(full: Rect, rect: Option<Rect>) -> Rect {
+    rect.map_or(full, |r| Rect { x0: r.x0.max(0.0), y0: r.y0.max(0.0), x1: r.x1.min(full.x1), y1: r.y1.min(full.y1) })
+}
+
+/// The pixels (x0, y0, x1, y1) that `rect` and clip `c` cover on a `w` x `h` canvas (none when x0 >= x1 or y0 >= y1).
+fn span(c: Rect, w: usize, h: usize, rect: Rect) -> [usize; 4] {
+    let (x0, x1) = (rect.x0.max(c.x0).floor().max(0.0) as usize, rect.x1.min(c.x1).ceil().max(0.0) as usize);
+    let (y0, y1) = (rect.y0.max(c.y0).floor().max(0.0) as usize, rect.y1.min(c.y1).ceil().max(0.0) as usize);
+    [x0, y0, x1.min(w), y1.min(h)]
+}
+
+/// A draw's sampled pixels, kept while the same draw is in every paint: `draw_resampled`.
+struct Resampled {
+    /// The rect, moved.
+    rect: Rect,
+    x0: usize,
+    y0: usize,
+    w: usize,
+    /// Each pixel's colour (premultiplied, times the alpha) and coverage.
+    px: Vec<([f32; 4], f32)>,
+}
+
+/// A shape painted from its coverage at each pixel centre: `Canvas::paint_fn` (a colour) or `light_fn` (light).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Shape {
+    /// A filled circle (`look::disc`).
+    Disc { c: [f32; 2], r: f32, colour: Rgba },
+    /// A circle's outline `width` px wide on radius `r` (`look::ring`).
+    Ring { c: [f32; 2], r: f32, width: f32, colour: Rgba },
+    /// A sparkle's two diamonds, `r` long and `w` wide (`look::sparkle`).
+    Star { c: [f32; 2], r: f32, w: f32, colour: Rgba },
+    /// A card's glint: a slanted band `gw` wide from `gx` across `hole`, `hh` tall (`look`'s popup).
+    Glint { hole: Rect, gx: f32, gw: f32, hh: f32 },
+    /// A reel's shine: a tent `half` wide round a line slanting across `r` from `c` (`fx::shine`).
+    Shine { r: Rect, c: f32, half: f32, alpha: f32 },
+    /// A soft ring of light (`fx`'s ring_light).
+    RingLight { c: [f32; 2], rad: f32, width: f32, colour: [f32; 3], alpha: f32 },
+}
+
+impl Shape {
+    /// Its colour and coverage at pixel centre (x, y), as a paint.
+    fn at(&self, x: f32, y: f32) -> Option<(Rgba, f32)> {
+        match *self {
+            Shape::Disc { c, r, colour } => {
+                let d = ((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt();
+                let cover = (r - d + 0.5).clamp(0.0, 1.0);
+                (cover > 0.0).then_some((colour, cover))
+            }
+            Shape::Ring { c, r, width, colour } => {
+                let d = (((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt() - r).abs();
+                let cover = (width * 0.5 - d + 0.5).clamp(0.0, 1.0);
+                (cover > 0.0).then_some((colour, cover))
+            }
+            Shape::Star { c, r, w, colour } => {
+                let (dx, dy) = ((x - c[0]).abs(), (y - c[1]).abs());
+                // Two diamonds, r long and w wide; inside one when |dx|/r + |dy|/w <= 1, softened by a pixel.
+                let edge = |along: f32, across: f32| (1.0 - along / r - across / w) * w;
+                let cover = (edge(dx, dy).max(edge(dy, dx)) + 0.5).clamp(0.0, 1.0);
+                (cover > 0.0).then_some((colour, cover))
+            }
+            Shape::Glint { hole, gx, gw, hh } => {
+                let left = gx - hh * 0.5 * ((y - hole.y0) / hh);
+                let cover = (x + 0.5).min(left + gw) - (x - 0.5).max(left);
+                (cover > 0.0).then_some(([255, 255, 255, 70], cover.min(1.0)))
+            }
+            Shape::Shine { .. } | Shape::RingLight { .. } => None,
+        }
+    }
+
+    /// Its light and alpha at pixel centre (x, y).
+    fn light_at(&self, x: f32, y: f32) -> Option<([f32; 3], f32)> {
+        match *self {
+            Shape::Shine { r, c, half, alpha } => {
+                let centre = r.x0 + c - 0.6 * (y - r.y0);
+                let d = (x - centre).abs();
+                (d < half).then_some(([1.0; 3], alpha * (1.0 - d / half)))
+            }
+            Shape::RingLight { c, rad, width, colour, alpha } => {
+                let d = (((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt() - rad).abs();
+                let cover = (width * 0.5 - d + 0.5).clamp(0.0, 1.0);
+                (cover > 0.0).then_some((colour, cover * alpha))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// One painting operation: `Canvas`'s methods of the same names.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    Blit {
+        image: Src,
+        at: [f32; 2],
+        alpha: f32,
+    },
+    Draw {
+        image: Src,
+        rect: Rect,
+        alpha: f32,
+    },
+    Light {
+        image: Src,
+        rect: Rect,
+        tint: [f32; 3],
+        alpha: f32,
+    },
+    LightQuad {
+        image: Src,
+        o: [f32; 2],
+        ex: [f32; 2],
+        ey: [f32; 2],
+        tint: [f32; 3],
+        alpha: f32,
+    },
+    Gradient {
+        rect: Rect,
+        radius: f32,
+        top: Rgba,
+        bottom: Rgba,
+    },
+    Stroke {
+        rect: Rect,
+        radius: f32,
+        width: f32,
+        colour: Rgba,
+    },
+    /// `paint_fn` with a shape's colour.
+    Paint {
+        bound: Rect,
+        shape: Shape,
+    },
+    /// `light_fn` with a shape's light.
+    Light2 {
+        bound: Rect,
+        shape: Shape,
+    },
+}
+
+/// An operation with the clip (moved, on the canvas) and offset it is painted under, and the pixels it can touch
+/// (x0, y0, x1, y1).
+#[derive(Debug, Clone)]
+pub struct Entry {
+    op: Op,
+    clip: Rect,
+    off: [f32; 2],
+    span: [usize; 4],
+}
+
+impl PartialEq for Entry {
+    fn eq(&self, other: &Self) -> bool {
+        self.op == other.op && self.clip == other.clip && self.off == other.off
+    }
+}
+
+/// A paint written down: `Canvas`'s painting methods, kept in order to be painted by a `Layer`.
+pub struct List {
+    w: usize,
+    h: usize,
+    clip: Rect,
+    off: [f32; 2],
+    entries: Vec<Entry>,
+}
+
+impl List {
+    pub fn new(w: usize, h: usize) -> Self {
+        Self { w, h, clip: Canvas::full(w, h), off: [0.0; 2], entries: Vec::new() }
+    }
+
+    /// `Canvas::offset`.
+    pub fn offset(&mut self, off: [f32; 2]) {
+        self.off = off;
+    }
+
+    /// `Canvas::clip`.
+    pub fn clip(&mut self, rect: Option<Rect>) {
+        self.clip = clip_rect(Canvas::full(self.w, self.h), rect.map(|r| r.moved(self.off)));
+    }
+
+    /// `op`, touching what `bound` (on the canvas) and the clip cover.
+    fn push(&mut self, op: Op, bound: Rect) {
+        let span = span(self.clip, self.w, self.h, bound);
+        self.entries.push(Entry { op, clip: self.clip, off: self.off, span });
+    }
+
+    pub fn blit(&mut self, image: &Src, at: [f32; 2], alpha: f32) {
+        let (ox, oy) = ((at[0] + self.off[0]).round() as isize, (at[1] + self.off[1]).round() as isize);
+        let bound = Rect { x0: ox as f32, y0: oy as f32, x1: (ox + image.w as isize) as f32, y1: (oy + image.h as isize) as f32 };
+        self.push(Op::Blit { image: image.clone(), at, alpha }, bound);
+    }
+
+    pub fn draw(&mut self, image: &Src, rect: Rect, alpha: f32) {
+        self.push(Op::Draw { image: image.clone(), rect, alpha }, rect.moved(self.off));
+    }
+
+    pub fn light(&mut self, image: &Src, rect: Rect, tint: [f32; 3], alpha: f32) {
+        self.push(Op::Light { image: image.clone(), rect, tint, alpha }, rect.moved(self.off));
+    }
+
+    pub fn light_quad(&mut self, image: &Src, o: [f32; 2], ex: [f32; 2], ey: [f32; 2], tint: [f32; 3], alpha: f32) {
+        let o2 = [o[0] + self.off[0], o[1] + self.off[1]];
+        let corners = [o2, [o2[0] + ex[0], o2[1] + ex[1]], [o2[0] + ey[0], o2[1] + ey[1]], [o2[0] + ex[0] + ey[0], o2[1] + ex[1] + ey[1]]];
+        let bound = Rect {
+            x0: corners.iter().map(|c| c[0]).fold(f32::MAX, f32::min),
+            y0: corners.iter().map(|c| c[1]).fold(f32::MAX, f32::min),
+            x1: corners.iter().map(|c| c[0]).fold(f32::MIN, f32::max),
+            y1: corners.iter().map(|c| c[1]).fold(f32::MIN, f32::max),
+        };
+        self.push(Op::LightQuad { image: image.clone(), o, ex, ey, tint, alpha }, bound);
+    }
+
+    pub fn round_gradient(&mut self, rect: Rect, radius: f32, top: Rgba, bottom: Rgba) {
+        self.push(Op::Gradient { rect, radius, top, bottom }, rect.moved(self.off));
+    }
+
+    pub fn round_fill(&mut self, rect: Rect, radius: f32, colour: Rgba) {
+        self.round_gradient(rect, radius, colour, colour);
+    }
+
+    pub fn round_stroke(&mut self, rect: Rect, radius: f32, width: f32, colour: Rgba) {
+        self.push(Op::Stroke { rect, radius, width, colour }, rect.moved(self.off));
+    }
+
+    /// `Canvas::paint_fn` with `shape`'s colour, over `bound`.
+    pub fn paint(&mut self, bound: Rect, shape: Shape) {
+        self.push(Op::Paint { bound, shape }, bound.moved(self.off));
+    }
+
+    /// `Canvas::light_fn` with `shape`'s light, over `bound`.
+    pub fn light_shape(&mut self, bound: Rect, shape: Shape) {
+        self.push(Op::Light2 { bound, shape }, bound.moved(self.off));
+    }
+}
+
+/// What a canvas starts from: a base image (the same size), or clear. Its `key` changes when its pixels do.
+pub struct Start<'a> {
+    pub base: Option<&'a Canvas>,
+    pub key: u64,
+}
+
+/// A window's canvas and image kept between paints, with the list they show.
+#[derive(Default)]
+pub struct Layer {
+    canvas: Option<Canvas>,
+    /// The start the canvas was painted from.
+    key: u64,
+    entries: Vec<Entry>,
+    out: RgbaImage,
+    /// The draws in the last list (image, rect, alpha, offset, clip aside), and the sampled pixels of those that
+    /// were in the list before it too.
+    draws: HashSet<DrawKey>,
+    tables: HashMap<DrawKey, Resampled>,
+}
+
+/// A draw, clip aside: its image, rect, alpha and offset, by their bits.
+type DrawKey = (usize, [u32; 4], u32, [u32; 2]);
+
+fn draw_key(entry: &Entry) -> Option<DrawKey> {
+    let Op::Draw { image, rect, alpha } = &entry.op else { return None };
+    let bits = |r: Rect| [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()];
+    Some((Rc::as_ptr(&image.0) as usize, bits(*rect), alpha.to_bits(), entry.off.map(f32::to_bits)))
+}
+
+/// The tile size the changed pixels are gathered in.
+const TILE: usize = 16;
+
+impl Layer {
+    /// The last image painted.
+    pub fn image(&self) -> &RgbaImage {
+        &self.out
+    }
+
+    /// Paints `list` from `start`, only where it differs from the list painted last. False when nothing did (the
+    /// image is as it was).
+    pub fn paint(&mut self, list: List, start: Start) -> bool {
+        let (w, h) = (list.w, list.h);
+        let whole = self.canvas.as_ref().is_none_or(|canvas| canvas.w != w || canvas.h != h) || self.key != start.key;
+        let rects = if whole { vec![[0, 0, w, h]] } else { changed(&self.entries, &list.entries, w, h) };
+        if whole {
+            self.canvas = Some(Canvas::new(w, h));
+            self.out = RgbaImage::new(w as u32, h as u32);
+            self.key = start.key;
+        }
+        let draws: HashSet<DrawKey> = list.entries.iter().filter_map(draw_key).collect();
+        self.tables.retain(|key, _| draws.contains(key));
+        let canvas = self.canvas.as_mut().unwrap();
+        for &rect in &rects {
+            canvas.limit(rect);
+            canvas.reset(start.base, rect);
+            for entry in &list.entries {
+                let [x0, y0, x1, y1] = entry.span;
+                if x0.max(rect[0]) >= x1.min(rect[2]) || y0.max(rect[1]) >= y1.min(rect[3]) {
+                    continue;
+                }
+                // A draw also in the last list: its sampled pixels kept.
+                let key = draw_key(entry).filter(|key| self.draws.contains(key));
+                if let Some(key) = key
+                    && !self.tables.contains_key(&key)
+                    && let Op::Draw { image, rect, alpha } = &entry.op
+                    && image.w != 0
+                    && rect.width() > 0.0
+                    && rect.height() > 0.0
+                {
+                    let table = canvas.resample(image, rect.moved(entry.off), *alpha);
+                    self.tables.insert(key, table);
+                }
+                canvas.run(entry, key.and_then(|key| self.tables.get(&key)));
+            }
+            canvas.write(&mut self.out, rect);
+        }
+        canvas.limit([0, 0, w, h]);
+        self.draws = draws;
+        self.entries = list.entries;
+        !rects.is_empty()
+    }
+}
+
+/// The pixels where `new` may paint other than `old`, in rects of whole tiles: wherever either version of an
+/// operation that differs touches (by place in the lists; one only in one list counts as differing).
+fn changed(old: &[Entry], new: &[Entry], w: usize, h: usize) -> Vec<[usize; 4]> {
+    let (tw, th) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut tiles = vec![false; tw * th];
+    let mut any = false;
+    let mut mark = |[x0, y0, x1, y1]: [usize; 4]| {
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        any = true;
+        for ty in y0 / TILE..y1.div_ceil(TILE) {
+            for tx in x0 / TILE..x1.div_ceil(TILE) {
+                tiles[ty * tw + tx] = true;
+            }
+        }
+    };
+    for i in 0..old.len().max(new.len()) {
+        match (old.get(i), new.get(i)) {
+            (Some(a), Some(b)) if a == b => {}
+            (a, b) => {
+                for entry in [a, b].into_iter().flatten() {
+                    mark(entry.span);
+                }
+            }
+        }
+    }
+    if !any {
+        return Vec::new();
+    }
+    // Each row's runs of marked tiles, a run joined to the one above when it spans the same tiles.
+    let mut rects: Vec<[usize; 4]> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for ty in 0..th {
+        let mut next = Vec::new();
+        let mut tx = 0;
+        while tx < tw {
+            if !tiles[ty * tw + tx] {
+                tx += 1;
+                continue;
+            }
+            let start = tx;
+            while tx < tw && tiles[ty * tw + tx] {
+                tx += 1;
+            }
+            let (x0, x1) = (start * TILE, (tx * TILE).min(w));
+            let (y0, y1) = (ty * TILE, ((ty + 1) * TILE).min(h));
+            match open.iter().find(|&&i| rects[i][0] == x0 && rects[i][2] == x1) {
+                Some(&i) => {
+                    rects[i][3] = y1;
+                    next.push(i);
+                }
+                None => {
+                    next.push(rects.len());
+                    rects.push([x0, y0, x1, y1]);
+                }
+            }
+        }
+        open = next;
+    }
+    rects
 }
 
 #[cfg(test)]

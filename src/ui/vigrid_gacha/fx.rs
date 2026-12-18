@@ -6,7 +6,7 @@
 use super::layout::{self, Layout, Rect};
 use super::look::Art;
 use super::model::{self, Light, Tint};
-use super::paint::Canvas;
+use super::paint::{List, Shape};
 
 /// The middle reel's gold.
 const FX_GOLD: u32 = 0xffe08a;
@@ -32,7 +32,7 @@ fn light_rgb(t: Tint, tier: u32) -> u32 {
 }
 
 /// gacha_fx_light: a light sprite centred on `c`, `size` wide, tinted `rgb`, at `a` (at most 1).
-fn fx_light(canvas: &mut Canvas, fx: &Fx, sprite: usize, c: [f32; 2], size: f32, rgb: u32, a: f32) {
+fn fx_light(canvas: &mut List, fx: &Fx, sprite: usize, c: [f32; 2], size: f32, rgb: u32, a: f32) {
     let Some(image) = fx.art.get(layout::PNG_FX[sprite]) else { return };
     if a <= 0.003 || size < 1.0 {
         return;
@@ -46,12 +46,12 @@ const FLARE: usize = 1;
 const STREAK: usize = 2;
 const RAYS: usize = 3;
 
-fn put(canvas: &mut Canvas, fx: &Fx, sprite: usize, l: Light, tier: u32) {
+fn put(canvas: &mut List, fx: &Fx, sprite: usize, l: Light, tier: u32) {
     fx_light(canvas, fx, sprite, [l.x, l.y], l.size, light_rgb(l.tint, tier), l.alpha);
 }
 
 /// The rays behind the machine, turning slowly round the middle reel, kept off the three reel windows.
-pub fn rays(canvas: &mut Canvas, fx: &Fx, land3: f32) {
+pub fn rays(canvas: &mut List, fx: &Fx, land3: f32) {
     let a = model::rays_alpha(fx.level, land3);
     let Some(image) = fx.art.get(layout::PNG_FX[RAYS]) else { return };
     if a <= 0.003 {
@@ -84,7 +84,7 @@ pub fn rays(canvas: &mut Canvas, fx: &Fx, land3: f32) {
 }
 
 /// The diagonal shine across a stopped reel's symbols: a soft white band sweeping left to right.
-pub fn shine(canvas: &mut Canvas, fx: &Fx, reel: usize, land: f32) {
+pub fn shine(canvas: &mut List, fx: &Fx, reel: usize, land: f32) {
     let Some((u, alpha)) = model::shine(fx.level, reel == 2, land) else { return };
     let r = fx.l.reel[reel];
     let (w, h) = (r.width(), r.height());
@@ -92,27 +92,19 @@ pub fn shine(canvas: &mut Canvas, fx: &Fx, reel: usize, land: f32) {
     // Its gaussian as a tent of the same area.
     let half = w * 0.09 * 2.5;
     canvas.clip(Some(r));
-    canvas.light_fn(r, |x, y| {
-        let centre = r.x0 + c - 0.6 * (y - r.y0);
-        let d = (x - centre).abs();
-        (d < half).then_some(([1.0; 3], alpha * (1.0 - d / half)))
-    });
+    canvas.light_shape(r, Shape::Shine { r, c, half, alpha });
     canvas.clip(None);
 }
 
 /// A soft ring of light: `alpha` over a `width` px line on radius `rad`.
-fn ring_light(canvas: &mut Canvas, c: [f32; 2], rad: f32, width: f32, rgb: u32, alpha: f32) {
+fn ring_light(canvas: &mut List, c: [f32; 2], rad: f32, width: f32, rgb: u32, alpha: f32) {
     let o = rad + width;
     let colour = tint(rgb);
-    canvas.light_fn(Rect { x0: c[0] - o, y0: c[1] - o, x1: c[0] + o, y1: c[1] + o }, |x, y| {
-        let d = (((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt() - rad).abs();
-        let cover = (width * 0.5 - d + 0.5).clamp(0.0, 1.0);
-        (cover > 0.0).then_some((colour, cover * alpha))
-    });
+    canvas.light_shape(Rect { x0: c[0] - o, y0: c[1] - o, x1: c[0] + o, y1: c[1] + o }, Shape::RingLight { c, rad, width, colour, alpha });
 }
 
 /// One reel's landing: its bloom, the white core, the ring, the burst of flares and the twinkles that linger.
-pub fn reel_fx(canvas: &mut Canvas, fx: &Fx, reel: usize, land: f32) {
+pub fn reel_fx(canvas: &mut List, fx: &Fx, reel: usize, land: f32) {
     let l = fx.l;
     let rr = l.reel[reel];
     let last = reel == 2;
@@ -140,7 +132,7 @@ pub fn reel_fx(canvas: &mut Canvas, fx: &Fx, reel: usize, land: f32) {
 }
 
 /// The jackpot (a costume): a warm glow and a streak over the middle reel, and the gold rain.
-pub fn jackpot(canvas: &mut Canvas, fx: &Fx, land3: f32) {
+pub fn jackpot(canvas: &mut List, fx: &Fx, land3: f32) {
     if fx.level < 4 || land3 < 0.0 {
         return;
     }
