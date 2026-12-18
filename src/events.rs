@@ -559,6 +559,7 @@ impl App {
                     level_ups: level_up::LevelUps::default(),
                     vigrid: self.entering_vigrid.take(),
                     vigrid_quick: vigrid_quick::QuickBar::default(),
+                    vigrid_gacha: vigrid_gacha::Gacha::default(),
                     overweight: basic_info::OVERWEIGHT,
                     quest_icon: false,
                     banners: quest_notice::Banners::default(),

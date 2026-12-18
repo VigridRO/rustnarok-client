@@ -148,6 +148,8 @@ pub enum WindowId {
     PackagePick,
     /// Its Confirm asks yes or no.
     PackageAsked,
+    /// Vigrid's Gacha machine.
+    VigridGacha,
     /// The game menu Esc opens when nothing is left to close: an entry like any other once it is up.
     GameMenu,
     /// The new-quest notice.
@@ -264,6 +266,7 @@ impl WindowId {
         Self::MemorialAsked,
         Self::PackagePick,
         Self::PackageAsked,
+        Self::VigridGacha,
         Self::AdoptAsked,
         Self::QueueAsked,
         Self::GameMenu,
@@ -369,6 +372,7 @@ impl WindowId {
             Self::MemorialAsked => "MemorialAsked",
             Self::PackagePick => "PackagePick",
             Self::PackageAsked => "PackageAsked",
+            Self::VigridGacha => "VigridGacha",
             Self::GameMenu => "GameMenu",
             Self::QuestNotice => "QuestNotice",
             Self::ChatSettings => "ChatSettings",

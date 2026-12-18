@@ -2870,6 +2870,13 @@ impl App {
                 shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
             }
         }
+        // Vigrid's Gacha machine: painted on the CPU when its look changes, drawn as one picture.
+        let gacha_top = game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridGacha));
+        game.vigrid_gacha.prepare(gpu, grf, items, font, &assets.vigrid_gacha, gacha_top.then_some(pointer.0), pointer.1);
+        game.vigrid_gacha.draw(shop_layer.esc(W::VigridGacha));
+        if gacha_top && let Some(tip) = game.vigrid_gacha.tip(pointer.0) {
+            window::tooltip(&mut tooltip, &assets.chrome, font, &tip, offset(pointer.0, [16.0, 8.0]), [255; 3]);
+        }
         if let (Some(window), Some(images)) = (&game.attendance, &assets.attendance) {
             let server = self.account.as_ref().and_then(|account| account.char_servers.get(self.char_server)).map_or("", |server| server.name.as_str());
             window.draw(shop_layer.esc(W::Attendance), images, icons, items, font, messages, &self.attendance, server, pointer, now);

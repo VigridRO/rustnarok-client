@@ -809,6 +809,7 @@ impl App {
                     _ => {}
                 }
             }
+            Scene::Game(game) if on(Esc(W::VigridGacha)) => game.vigrid_gacha.click(cursor),
             // The memorial window: drag is a press; a click closes, or asks before Destroy.
             Scene::Game(game) if on(Esc(W::Memorial)) => match game.memorial.hit(cursor) {
                 Some(memorial::Hit::Title(title)) => {
@@ -3309,6 +3310,13 @@ impl App {
                     framed.frame.start_drag(cursor);
                 }
             }
+        }
+        // The Gacha machine: a press on its reels skips to the prizes; off its controls it grabs the window.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::VigridGacha))
+        {
+            game.vigrid_gacha.press(cursor);
+            return;
         }
         // A 1:1 window's title bar grabs it and its corner grip sizes it; a double click on the title copies the
         // partner's C-Code.

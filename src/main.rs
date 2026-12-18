@@ -1549,6 +1549,7 @@ struct Game {
     /// Vigrid's bridge to this map server, and its Quick bar.
     vigrid: Option<vigrid::Bridge>,
     vigrid_quick: vigrid_quick::QuickBar,
+    vigrid_gacha: vigrid_gacha::Gacha,
     /// The server's overweight point, in percent of the weight limit.
     overweight: u32,
     /// A new quest's icon (until the quest window opens), and hunts' progress banners.
@@ -3195,6 +3196,7 @@ struct Assets {
     navi_window: navi_window::Assets,
     level_up: level_up::Assets,
     vigrid_quick: vigrid_quick::Assets,
+    vigrid_gacha: vigrid_gacha::Assets,
     quest_notice: quest_notice::Assets,
     battle_queue: battle_queue::Assets,
     mercenary: mercenary::Assets,
@@ -3347,6 +3349,7 @@ impl Assets {
             navi_window: navi_window::Assets::load(gpu, grf),
             level_up: level_up::Assets::load(gpu, grf),
             vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
+            vigrid_gacha: vigrid_gacha::Assets::load(grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),
             battle_queue: battle_queue::Assets::load(gpu, grf, &lua::entry_queue(grf).unwrap_or_default()),
             mercenary: mercenary::Assets::load(gpu, grf),

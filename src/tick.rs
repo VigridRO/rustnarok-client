@@ -13,11 +13,14 @@ impl App {
         // A window that opened goes to the front of the Esc order the frame it shows, as the game puts it there when made.
         game.sync_esc();
         // Vigrid's replies and pushes, to the windows that asked or that a push opens.
+        let gacha_now = vigrid_gacha::secs(crate::control::now());
         if let Some(bridge) = &game.vigrid {
             for reply in bridge.take_replies() {
                 game.vigrid_quick.heard(&reply);
+                game.vigrid_gacha.heard(&reply, gacha_now);
             }
         }
+        game.vigrid_gacha.pump(game.vigrid.as_ref(), gacha_now);
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.
         if let Some(id) = game.unit_names.pump(now) {
             let _ = game.session.ask_name(id);
