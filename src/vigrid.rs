@@ -15,6 +15,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ const REQ_TEXT_MAX: usize = 512;
 const PENDING_MAX: usize = 1 << 20;
 const PREFIX: &str = "[vgauto] ";
 const END_LINE: &str = "[vgauto] end";
+/// Replies and pushes kept for the game to take; past this the oldest go.
+const KEPT_REPLIES: usize = 256;
 
 /// After a map login, before the first connect: the server only lets in a character that is already in game.
 const SETTLE: Duration = Duration::from_millis(3000);
@@ -166,18 +169,32 @@ struct Shared {
     state: State,
     /// Every `key=value` heard on this map login: `running`, `mapok`, ...
     values: HashMap<String, i32>,
+    /// Every reply and push not yet taken by the game (`Bridge::take_replies`).
+    replies: VecDeque<Reply>,
 }
 
 /// The game's end of the bridge. Dropping it closes the connection and ends the worker.
 pub struct Bridge {
     shared: Arc<Mutex<Shared>>,
-    requests: Sender<String>,
+    requests: Sender<(u16, String)>,
+    /// The last request id handed out; the worker's own `get` after a hello takes one too.
+    last_id: Arc<AtomicU16>,
+}
+
+/// The next request id: 1 to 65535, then 1 again.
+fn next_id(last: &AtomicU16) -> u16 {
+    let mut id = last.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    if id == 0 {
+        id = last.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    }
+    id
 }
 
 impl Bridge {
     /// Starts the worker for this map login; `wake` runs whenever the shared state changed.
     pub fn start(ticket: &MapTicket, wake: impl Fn() + Send + 'static) -> Self {
-        let shared = Arc::new(Mutex::new(Shared { state: State::Connecting, values: HashMap::new() }));
+        let shared = Arc::new(Mutex::new(Shared { state: State::Connecting, values: HashMap::new(), replies: VecDeque::new() }));
+        let last_id = Arc::new(AtomicU16::new(0));
         let (requests, queue) = mpsc::channel();
         let (ip, port) = ticket.address;
         let worker = Worker {
@@ -186,10 +203,10 @@ impl Bridge {
             shared: shared.clone(),
             queue,
             wake: Box::new(wake),
-            next_id: 0,
+            last_id: last_id.clone(),
         };
         std::thread::spawn(move || worker.run());
-        Self { shared, requests }
+        Self { shared, requests, last_id }
     }
 
     pub fn state(&self) -> State {
@@ -200,9 +217,18 @@ impl Bridge {
         self.shared.lock().unwrap().values.get(key).copied()
     }
 
-    /// Queues a request (`start`, `get`, ...); false when the bridge isn't Ready, and then nothing is sent.
-    pub fn send(&self, text: &str) -> bool {
-        self.state() == State::Ready && self.requests.send(text.to_owned()).is_ok()
+    /// Queues a request (`start`, `get`, ...) and returns its id, which its reply carries; None when the bridge isn't
+    /// Ready, and then nothing is sent.
+    pub fn send(&self, text: &str) -> Option<u16> {
+        (self.state() == State::Ready).then_some(())?;
+        let id = next_id(&self.last_id);
+        self.requests.send((id, text.to_owned())).ok()?;
+        Some(id)
+    }
+
+    /// The replies and pushes heard since the last call, oldest first. Emptied on every accepted hello.
+    pub fn take_replies(&self) -> Vec<Reply> {
+        self.shared.lock().unwrap().replies.drain(..).collect()
     }
 }
 
@@ -210,9 +236,9 @@ struct Worker {
     address: SocketAddr,
     hello: Vec<u8>,
     shared: Arc<Mutex<Shared>>,
-    queue: Receiver<String>,
+    queue: Receiver<(u16, String)>,
     wake: Box<dyn Fn() + Send>,
-    next_id: u16,
+    last_id: Arc<AtomicU16>,
 }
 
 /// How one connection ended.
@@ -279,8 +305,8 @@ impl Worker {
             if ready {
                 loop {
                     match self.queue.try_recv() {
-                        Ok(text) => {
-                            if stream.write_all(&self.request(&text)).is_err() {
+                        Ok((id, text)) => {
+                            if stream.write_all(&request(id, &text)).is_err() {
                                 return End::Lost;
                             }
                         }
@@ -306,27 +332,29 @@ impl Worker {
                 let first = reply.lines.first().map(String::as_str).unwrap_or("");
                 if reply.req_id == 0 && first.starts_with("[vgauto] hello ok") {
                     ready = true;
-                    self.shared.lock().unwrap().values.clear();
+                    let mut shared = self.shared.lock().unwrap();
+                    shared.values.clear();
+                    shared.replies.clear();
+                    drop(shared);
                     self.set_state(State::Ready);
-                    if stream.write_all(&self.request("get")).is_err() {
+                    if stream.write_all(&request(next_id(&self.last_id), "get")).is_err() {
                         return End::Lost;
                     }
                 } else if reply.req_id == 0 && first == "[vgauto] hello refused" {
                     return End::Refused;
                 }
-                let values = parse_kv(&reply.lines);
-                changed |= !values.is_empty();
-                self.shared.lock().unwrap().values.extend(values);
+                let mut shared = self.shared.lock().unwrap();
+                shared.values.extend(parse_kv(&reply.lines));
+                if shared.replies.len() == KEPT_REPLIES {
+                    shared.replies.pop_front();
+                }
+                shared.replies.push_back(reply);
+                changed = true;
             }
             if changed {
                 (self.wake)();
             }
         }
-    }
-
-    fn request(&mut self, text: &str) -> Vec<u8> {
-        self.next_id = self.next_id.checked_add(1).unwrap_or(1);
-        request(self.next_id, text)
     }
 
     fn set_state(&self, state: State) {
@@ -409,9 +437,9 @@ mod tests {
         };
         until("ready", &|bridge| bridge.state() == State::Ready && bridge.value("running").is_some());
         if bridge.value("running") == Some(0) && bridge.value("mapok") != Some(0) {
-            assert!(bridge.send("start") && bridge.send("get"));
+            assert!(bridge.send("start").is_some() && bridge.send("get").is_some());
             until("started", &|bridge| bridge.value("running") == Some(1));
-            assert!(bridge.send("stop") && bridge.send("get"));
+            assert!(bridge.send("stop").is_some() && bridge.send("get").is_some());
             until("stopped", &|bridge| bridge.value("running") == Some(0));
         } else {
             eprintln!("not toggled: Auto may not run here, or already runs");
@@ -441,6 +469,12 @@ mod tests {
         assert_eq!(reader.next(), Some(Reply { req_id: 3, lines: vec!["[vgauto] running=0 mapok=1".into(), "[vgauto] target_mob=0".into()] }));
         assert_eq!(reader.next(), None);
         assert!(!reader.broken());
+    }
+
+    #[test]
+    fn request_ids_skip_zero() {
+        let last = AtomicU16::new(65534);
+        assert_eq!([next_id(&last), next_id(&last), next_id(&last)], [65535, 1, 2]);
     }
 
     #[test]

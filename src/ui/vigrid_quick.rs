@@ -82,6 +82,10 @@ impl QuickBar {
         [Button::StartStop, Button::Config].into_iter().find(|button| contains(button.corner(), [BUTTON; 2], cursor))
     }
 
+    /// A reply or push from the bridge. The bar reads its state from the bridge's values; nothing else to do yet.
+    // ponytail: Caravan's bar also opens the Auto window on `[vgauto] open`, which isn't ported.
+    pub fn heard(&mut self, _reply: &crate::vigrid::Reply) {}
+
     /// A click on `button`: Start/Stop asks the server, then reads the state back.
     pub fn click(&mut self, button: Button, bridge: Option<&Bridge>) {
         let (Button::StartStop, Some(bridge)) = (button, bridge) else { return };
@@ -89,7 +93,7 @@ impl QuickBar {
         let Some(running) = bridge.value("running").map(|running| running != 0) else { return };
         let now = Instant::now();
         // Off the map rules the server refuses, and says why in the chat.
-        if self.gate.allow(running, now) && bridge.send(if running { "stop" } else { "start" }) {
+        if self.gate.allow(running, now) && bridge.send(if running { "stop" } else { "start" }).is_some() {
             bridge.send("get");
             self.gate.sent(running, now);
         }

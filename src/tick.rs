@@ -12,6 +12,12 @@ impl App {
         game.hotkeys.quick_window.open = self.graphics.quick_slot;
         // A window that opened goes to the front of the Esc order the frame it shows, as the game puts it there when made.
         game.sync_esc();
+        // Vigrid's replies and pushes, to the windows that asked or that a push opens.
+        if let Some(bridge) = &game.vigrid {
+            for reply in bridge.take_replies() {
+                game.vigrid_quick.heard(&reply);
+            }
+        }
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.
         if let Some(id) = game.unit_names.pump(now) {
             let _ = game.session.ask_name(id);
