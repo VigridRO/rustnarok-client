@@ -95,6 +95,29 @@ impl Num {
 pub enum Focus {
     Number(Num),
     ProfileName,
+    /// The picker's search box.
+    Search,
+}
+
+/// What a picker chooses for (Caravan's `VigridPickerSource`s).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pick {
+    /// A skill for slot `slot` of Skill page `page`.
+    Skill { page: usize, slot: i32 },
+    /// That slot's level: Auto or 1 up to the learned level.
+    Level { page: usize, slot: i32 },
+    /// An item from the inventory for `field` (`index`), named by row `row` of slot list `list`; `bag` is what the
+    /// server lists.
+    Bag { field: &'static str, index: i32, list: i32, row: usize, bag: i32 },
+    /// A learned heal skill for `field`, from list `list`; Auto first.
+    Heal { field: &'static str, list: i32 },
+}
+
+/// The picker over the window: what it picks for, the search typed, its first line shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picker {
+    pub pick: Pick,
+    pub search: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,6 +136,7 @@ pub enum ProfileOp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scroll {
     Log,
+    Picker,
     /// A list box, by the list it shows.
     List(i32),
 }
@@ -161,6 +185,16 @@ pub enum Hit {
     Answer(bool),
     /// A box the wheel scrolls, and its last first line.
     Scroll(Scroll, u16),
+    /// Opens a picker.
+    OpenPick(Pick),
+    /// A picker's line: its id.
+    Pick(i32),
+    PickerSearch,
+    PickerClose,
+    /// The Skill tab's page.
+    SkillPage(usize),
+    /// A Skill slot's "-" / "+": (page, slot, step).
+    SkillLevel(usize, i32, i32),
     Window,
 }
 
@@ -181,6 +215,15 @@ impl Hit {
             Self::Remove(field, slot, _) => format!("vigrid_auto_remove_{field}_{slot}"),
             Self::Ask(Ask { then: Then::Set(field, value, index), .. }) => return Self::Set(field, value, index).name(),
             Self::Answer(yes) => format!("vigrid_auto_confirm_{}", if yes { "yes" } else { "no" }),
+            Self::OpenPick(Pick::Skill { page, slot }) => format!("vigrid_auto_pick_skill_{page}_{slot}"),
+            Self::OpenPick(Pick::Level { page, slot }) => format!("vigrid_auto_pick_level_{page}_{slot}"),
+            Self::OpenPick(Pick::Bag { field, index: 0, .. } | Pick::Heal { field, .. }) => format!("vigrid_auto_pick_{field}"),
+            Self::OpenPick(Pick::Bag { field, index, .. }) => format!("vigrid_auto_pick_{field}_{index}"),
+            Self::Pick(id) => format!("vigrid_auto_picker_{id}"),
+            Self::PickerSearch => "vigrid_auto_picker_search".into(),
+            Self::PickerClose => "vigrid_auto_picker_close".into(),
+            Self::SkillPage(page) => format!("vigrid_auto_skill_page_{page}"),
+            Self::SkillLevel(page, slot, delta) => format!("vigrid_auto_skill_{}_{page}_{slot}", if delta < 0 { "minus" } else { "plus" }),
             Self::Title(_) | Self::Scroll(..) | Self::Window => return None,
         })
     }
@@ -263,6 +306,9 @@ pub struct Window {
     tops: HashMap<Scroll, usize>,
     /// The question asked, if any: it takes every click in the window until answered.
     pub confirm: Option<Ask>,
+    pub picker: Option<Picker>,
+    /// The Skill tab's page (`SKILL_PAGES`).
+    pub skill_page: usize,
     pub focus: Option<Focus>,
     /// What's typed in a number box.
     typed: String,
@@ -283,6 +329,8 @@ impl Default for Window {
             first: [0; 9],
             tops: HashMap::new(),
             confirm: None,
+            picker: None,
+            skill_page: 0,
             focus: None,
             typed: String::new(),
             epoch: 0,
@@ -337,6 +385,7 @@ impl Window {
             self.learned.reset();
             self.focus = None;
             self.confirm = None;
+            self.close_picker();
         }
         self.profiles.tick(&self.session, io);
         self.log.observe(&self.session);
@@ -351,7 +400,39 @@ impl Window {
 
     /// What the shown tab reads: its lists and bags (the session spaces them 2 s apart), learned levels.
     fn wants(&mut self, io: &mut dyn Io) {
-        use crate::vigrid::auto_model::list;
+        use crate::vigrid::auto_model::{SKILL_PAGES, list, slot_view};
+        if let Some(picker) = &self.picker {
+            match picker.pick {
+                Pick::Skill { page, .. } => {
+                    let page = &SKILL_PAGES[page];
+                    self.session.want_list(page.pick_a, 0, io);
+                    if page.pick_b >= 0 {
+                        self.session.want_list(page.pick_b, 0, io);
+                    }
+                }
+                Pick::Level { .. } => {}
+                Pick::Bag { bag, .. } => self.session.want_bag(bag, io),
+                Pick::Heal { list, .. } => self.session.want_list(list, 0, io),
+            }
+        }
+        if self.tab == 2 {
+            // The slot list names the skills; `lv <id>` tells how far each level can go (paced).
+            let page = &SKILL_PAGES[self.skill_page];
+            self.session.want_list(page.slot_list, 0, io);
+            let now = io.now();
+            for slot in 1..=page.slots {
+                let view = slot_view(&self.session.model, page, slot);
+                if view.filled && !view.pending && self.learned.want(&self.session.model, view.skill_id, now) {
+                    self.session.query(&format!("lv {}", view.skill_id), io);
+                }
+            }
+        }
+        if self.tab == 3 {
+            // The slot lists name the items and skills.
+            for kind in [list::POTIONSLOT, list::HEALSKILL, list::SUPPHEALSKILL] {
+                self.session.want_list(kind, 0, io);
+            }
+        }
         if self.tab == 1 {
             for kind in [list::MAPMOBS, list::TARGETMONSTERS, list::EXCLUDED] {
                 self.session.want_list(kind, 0, io);
@@ -385,6 +466,12 @@ impl Window {
                 let name = format!("{}{text}", self.profiles.name);
                 self.profiles.set_name(&name);
             }
+            Some(Focus::Search) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.search.extend(text.chars().filter(|character| !character.is_control()).take(40usize.saturating_sub(picker.search.chars().count())));
+                    self.tops.remove(&Scroll::Picker);
+                }
+            }
             None => {}
         }
     }
@@ -399,6 +486,11 @@ impl Window {
                 name.pop();
                 self.profiles.set_name(&name);
             }
+            Some(Focus::Search) => {
+                if let Some(picker) = &mut self.picker {
+                    picker.search.pop();
+                }
+            }
             None => {}
         }
     }
@@ -412,14 +504,60 @@ impl Window {
                     self.focus = None;
                 }
             }
+            Some(Focus::Search) => {}
             _ => self.blur(io),
         }
+    }
+
+    fn close_picker(&mut self) {
+        self.picker = None;
+        if self.focus == Some(Focus::Search) {
+            self.focus = None;
+        }
+    }
+
+    /// A picker's line was clicked: what it picks is set (unless it's what's there), and the picker closes.
+    fn pick(&mut self, id: i32, io: &mut dyn Io) {
+        use crate::vigrid::auto_model::{SKILL_PAGES, slot_view};
+        let Some(picker) = &self.picker else { return };
+        match picker.pick {
+            Pick::Skill { page, slot } => {
+                let page = &SKILL_PAGES[page];
+                // Re-picking what the slot holds would only reset its level to Auto.
+                if id != slot_view(&self.session.model, page, slot).skill_id {
+                    self.set(page.slot_field, id, slot, io);
+                }
+            }
+            Pick::Level { page, slot } => {
+                let page = &SKILL_PAGES[page];
+                let view = slot_view(&self.session.model, page, slot);
+                if view.filled && !view.pending && id != view.level {
+                    self.set(page.lv_field, id, slot, io);
+                }
+            }
+            Pick::Bag { field, index, list, row, .. } => {
+                if id != crate::vigrid::auto_model::item_view(&self.session.model, field, index, list, row).id {
+                    self.set(field, id, index, io);
+                }
+            }
+            Pick::Heal { field, list } => {
+                if id >= 0 && id != crate::vigrid::auto_model::heal_view(&self.session.model, field, list).id {
+                    self.set(field, id, 0, io);
+                }
+            }
+        }
+        // ponytail: Caravan keeps a picked picker dead for a double click's time so the second press can't land on
+        // the window under it; the game's clicks come one a release, so it just closes.
+        self.close_picker();
     }
 
     /// Esc while typing: a number box lets go unsent, the name editor closes.
     pub fn escape(&mut self) {
         if self.focus == Some(Focus::ProfileName) {
             self.profiles.cancel_edit();
+        }
+        if self.focus == Some(Focus::Search) {
+            self.picker = None;
         }
         self.focus = None;
         self.typed.clear();
@@ -430,7 +568,15 @@ impl Window {
         if let Some(Focus::Number(num)) = self.focus
             && let Some(value) = lay::parse_number_entry(&self.typed)
         {
-            self.set(num.field, value, num.index, io);
+            match num.field {
+                // Auto Buy's: kept in range, and the row waits for its re-read (locked by its slot).
+                "buy_below" | "buy_amount" => {
+                    let value = if num.field == "buy_below" { lay::clamp_buy_below(value) } else { lay::clamp_buy_amount(value) };
+                    self.set(num.field, value, num.index, io);
+                    self.locks.lock(num.index, self.session.last_get_id(), io.now());
+                }
+                _ => self.set(num.field, value, num.index, io),
+            }
         }
         if matches!(self.focus, Some(Focus::Number(_))) {
             self.focus = None;
@@ -458,7 +604,9 @@ impl Window {
 
     /// Every part, in window px, in drawing order.
     fn parts(&self, font: &Font, state: State, pointer: [f32; 2]) -> Vec<Part<Hit>> {
-        let mut p = Parts::new(font, pointer);
+        // Under a picker or a question nothing lights up.
+        let covered = self.picker.is_some() || self.confirm.is_some();
+        let mut p = Parts::new(font, if covered { [-1.0; 2] } else { pointer });
         let y = |dll: i32| dll - SHIFT;
         // The window's own background under the client's title bar.
         let top = TITLE_HEIGHT as i32;
@@ -503,7 +651,12 @@ impl Window {
             let shown = laid.y.iter().filter(|&&at| at >= 0).count().max(1);
             p.scroll_bar(ROWS_X + ROW_W + 1, page_top, SCROLL_W - 2, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
         }
+        if let Some(picker) = &self.picker {
+            p.pointer = if self.confirm.is_none() { pointer } else { [-1.0; 2] };
+            tabs::picker(&mut p, self, picker);
+        }
         if let Some(ask) = self.confirm {
+            p.pointer = pointer;
             Self::ask(&mut p, ask);
         }
         p.parts
@@ -614,6 +767,30 @@ impl Window {
                 }
                 self.confirm = None;
             }
+            Hit::OpenPick(pick) => {
+                self.picker = Some(Picker { pick, search: String::new() });
+                self.tops.remove(&Scroll::Picker);
+                self.focus = Some(Focus::Search);
+            }
+            Hit::Pick(id) => self.pick(id, io),
+            Hit::PickerSearch => self.focus = Some(Focus::Search),
+            Hit::PickerClose => self.close_picker(),
+            Hit::SkillPage(page) => {
+                self.skill_page = page;
+                self.first[2] = 0;
+            }
+            Hit::SkillLevel(page, slot, delta) => {
+                use crate::vigrid::auto_model::{SKILL_PAGES, slot_view};
+                let page = &SKILL_PAGES[page];
+                let view = slot_view(&self.session.model, page, slot);
+                let learned = if view.filled { self.session.model.learned_level(view.skill_id) } else { -1 };
+                if view.filled && !view.pending && learned >= 0 {
+                    let level = (view.level + delta).clamp(0, learned);
+                    if level != view.level {
+                        self.set(page.lv_field, level, slot, io);
+                    }
+                }
+            }
             Hit::Scroll(..) | Hit::Window => {}
         }
     }
@@ -643,14 +820,18 @@ impl Window {
         if self.confirm.is_some() {
             return;
         }
+        let in_picker = |scroll: Scroll| self.picker.is_none() || scroll == Scroll::Picker;
         // A box under the pointer scrolls before the page does.
         let boxed = parts.iter().rev().find_map(|part| match part.hit {
-            Some(Hit::Scroll(scroll, max)) if inside(part.rect, local) => Some((scroll, max)),
+            Some(Hit::Scroll(scroll, max)) if inside(part.rect, local) && in_picker(scroll) => Some((scroll, max)),
             _ => None,
         });
         if let Some((scroll, max)) = boxed {
             let top = self.tops.entry(scroll).or_default();
             *top = (*top as i32 + rows).clamp(0, i32::from(max)) as usize;
+            return;
+        }
+        if self.picker.is_some() {
             return;
         }
         let max = Self::lay_rows(&tabs::rows(self, font), 0, page_h).max_first;
@@ -757,6 +938,8 @@ pub fn state(window: &Window) -> serde_json::Value {
         "banner": session.banner(),
         "status": session.model.status_line(),
         "confirm": window.confirm.map(|ask| ask.text),
+        "picker": window.picker.as_ref().map(|picker| format!("{:?} {}", picker.pick, picker.search)),
+        "skill_page": window.skill_page,
         "typing": window.focus.map(|focus| format!("{focus:?}")),
         "typed": window.typed,
         "profile_name": window.profiles.name,

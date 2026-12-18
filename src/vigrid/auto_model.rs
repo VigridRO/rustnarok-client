@@ -676,6 +676,11 @@ pub fn level_label(level: i32) -> String {
     if level <= 0 { "Auto".into() } else { format!("Lv {level}") }
 }
 
+/// The level picker's lines: Auto, then 1 up to the learned level.
+pub fn learned_level_lines(learned: i32) -> Vec<(i32, String)> {
+    (0..=learned.max(0)).map(|level| (level, level_label(level))).collect()
+}
+
 // ---- Recovery, Items, Loot, Sell & Store ----
 
 /// An item slot (HP / SP potion, a Buff Item): the id from kv, the name from the slot list while its row agrees.

@@ -18,6 +18,19 @@ const LOG_LINE: i32 = 16;
 /// A list line: room for a 24 px icon.
 const LIST_LINE: i32 = 26;
 const CHECK: i32 = 18;
+/// A picker's and a slot's icons.
+const PICK_ICON: i32 = 24;
+const RIGHT_W: i32 = 110;
+/// The picker: a 380 px search box over a list of eight 30 px lines, in 12 x 10 padding.
+const PICKER_W: i32 = 380;
+const PICKER_LINE: i32 = 30;
+const PICKER_LINES: usize = 8;
+const PICKER_TITLE_H: i32 = 20;
+/// The skill tags' colours ("[GROUND]", "[TARGET]").
+const GROUND: u32 = 0xAA6600;
+const TARGET_TAG: u32 = 0x777777;
+/// A slot's level button (Caravan: "-", the level, "+").
+const LEVEL_W: i32 = 60;
 /// Caravan's 16 px label line and 14 px hint lines.
 const LABEL_H: i32 = lay::FONT;
 const HINT_LINE: i32 = 14;
@@ -34,6 +47,7 @@ const ESCAPE: [&str; 5] = ["10%", "20%", "30%", "40%", "50%"];
 /// A row's picture in its icon column.
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
+    None,
     Item(u32),
     /// A skill's, by its resource name (`al_heal`).
     Skill(&'static str),
@@ -47,6 +61,7 @@ fn draw_icon(p: &mut Parts<Hit>, icon: Icon, x: i32, y: i32, size: i32) {
     match icon {
         Icon::Item(item) => p.icon(x, y, size, item),
         Icon::Skill(res) => p.image([x, y, size, size], skill_icon(res)),
+        Icon::None => {}
     }
 }
 
@@ -187,21 +202,7 @@ impl<'a> Kit<'a> {
         let mut row = Row::new(visible as i32 * LIST_LINE + 4, lay::SPACING, move |p, [x, y, row_w, h]| {
             // Shrunk at the page's foot: fewer lines.
             let visible = (((h - 4) / LIST_LINE).max(1) as usize).min(visible);
-            let h = visible as i32 * LIST_LINE + 4;
-            p.framed([x, y, row_w, h], PANEL, BORDER);
-            let max = lines.len().saturating_sub(visible);
-            let top = w.tops.get(&scroll).copied().unwrap_or(0).min(max);
-            p.hit([x, y, row_w, h], Hit::Scroll(scroll, max as u16), None);
-            if lines.is_empty() {
-                p.text(x + 8, y + 2 + (LIST_LINE - SMALL_H) / 2 + 1, &placeholder, HINT);
-            }
-            let line_w = row_w - lay::SCROLL_W - 4;
-            for (i, line) in lines.iter().skip(top).take(visible).enumerate() {
-                list_line(p, line, [x + 1, y + 2 + i as i32 * LIST_LINE, line_w, LIST_LINE], on);
-            }
-            if max > 0 {
-                p.scroll_bar(x + row_w - lay::SCROLL_W - 1, y + 1, lay::SCROLL_W - 2, h - 2, top, visible, lines.len());
-            }
+            list_body(p, w, [x, y, row_w], scroll, visible, LIST_LINE, &lines, &placeholder, on);
         });
         row.min = visible.min(3) as i32 * LIST_LINE + 4;
         row
@@ -215,7 +216,6 @@ impl<'a> Kit<'a> {
         self.setting(icon, label, hint, Control::Choice { labels: names.iter().map(|&name| name.to_owned()).collect(), selected, hits })
     }
 
-    #[allow(dead_code)] // ponytail: the Skill, Recovery and Loot tabs use it.
     fn number(&self, icon: Icon, label: &'static str, num: Num, unit: &'static str, hint: &str) -> Row<'a> {
         self.setting(icon, label, hint, Control::Number { num, unit })
     }
@@ -293,19 +293,7 @@ fn control_paint(p: &mut Parts<Hit>, w: &Window, control: &Control, [x, y]: [i32
             }
         }
         Control::Number { num, unit } => {
-            let focused = w.focus == Some(Focus::Number(*num));
-            let rect = [x, y, lay::NUMBER_W, lay::BUTTON_H];
-            p.framed(rect, PANEL, if focused { ACCENT } else { BORDER });
-            let value = w.session.get(num.field, 0, num.index).to_string();
-            let (text, rgb) = match (focused, w.typed.is_empty()) {
-                (true, false) => (format!("{}|", w.typed), TEXT),
-                (true, true) => (format!("{value}|"), HINT),
-                _ => (value, if on { TEXT } else { HINT }),
-            };
-            p.text(x + 6, y + (lay::BUTTON_H - SMALL_H) / 2 + 1, &text, rgb);
-            if on {
-                p.hit(rect, Hit::NumBox(*num), None);
-            }
+            number_box(p, w, [x, y, lay::NUMBER_W, lay::BUTTON_H], *num, w.session.get(num.field, 0, num.index), on);
             let minus = x + lay::NUMBER_W + lay::SPACING;
             button(p, [minus, y, lay::STEP_W, lay::BUTTON_H], "-", on.then_some(Hit::Step(*num, -1)));
             button(p, [minus + lay::STEP_W + lay::SPACING, y, lay::STEP_W, lay::BUTTON_H], "+", on.then_some(Hit::Step(*num, 1)));
@@ -327,11 +315,63 @@ pub(super) struct Line {
     pub enabled: bool,
     /// Right-aligned.
     pub buttons: Vec<(&'static str, Hit)>,
+    pub icon: Option<Icon>,
+    /// Grey, right-aligned before the buttons ("Slot 2").
+    pub right: String,
+    /// The line holds what's chosen now.
+    pub selected: bool,
+    /// What a click on the line does.
+    pub click: Option<Hit>,
+    /// The tag's colour (grey if none).
+    pub tag_rgb: Option<u32>,
+}
+
+/// A bordered box of `visible` lines `line_h` high at `[x, y]`, `w` wide, scrolled by `w.tops[scroll]`.
+#[allow(clippy::too_many_arguments)]
+fn list_body(
+    p: &mut Parts<Hit>,
+    w: &Window,
+    [x, y, row_w]: [i32; 3],
+    scroll: Scroll,
+    visible: usize,
+    line_h: i32,
+    lines: &[Line],
+    placeholder: &str,
+    on: bool,
+) {
+    let h = visible as i32 * line_h + 4;
+    p.framed([x, y, row_w, h], PANEL, BORDER);
+    let max = lines.len().saturating_sub(visible);
+    let top = w.tops.get(&scroll).copied().unwrap_or(0).min(max);
+    p.hit([x, y, row_w, h], Hit::Scroll(scroll, max as u16), None);
+    if lines.is_empty() {
+        let text = p.fit(placeholder, row_w - 16);
+        p.text(x + 8, y + 2 + (line_h - SMALL_H) / 2 + 1, &text, HINT);
+    }
+    let line_w = row_w - lay::SCROLL_W - 4;
+    for (i, line) in lines.iter().skip(top).take(visible).enumerate() {
+        list_line(p, line, [x + 1, y + 2 + i as i32 * line_h, line_w, line_h], on);
+    }
+    if max > 0 {
+        p.scroll_bar(x + row_w - lay::SCROLL_W - 1, y + 1, lay::SCROLL_W - 2, h - 2, top, visible, lines.len());
+    }
 }
 
 fn list_line(p: &mut Parts<Hit>, line: &Line, [x, y, w, h]: [i32; 4], connected: bool) {
     let live = connected && line.enabled;
+    if line.selected {
+        p.fill(x, y, w, h, BUTTON_HOVER);
+    } else if live && line.click.is_some() && p.hovered([x, y, w, h]) {
+        p.fill(x, y, w, h, LIST_HOVER);
+    }
+    if let (true, Some(hit)) = (live, line.click) {
+        p.hit([x, y, w, h], hit, None);
+    }
     let mut at = x + 4;
+    if let Some(icon) = line.icon {
+        draw_icon(p, icon, at, y + (h - PICK_ICON) / 2, PICK_ICON);
+        at += PICK_ICON + 6;
+    }
     if let Some((ticked, hit)) = line.check {
         let rect = [at, y + (h - CHECK) / 2, CHECK, CHECK];
         if ticked {
@@ -352,13 +392,19 @@ fn list_line(p: &mut Parts<Hit>, line: &Line, [x, y, w, h]: [i32; 4], connected:
         button(p, [right, y + (h - SMALL_BUTTON_H) / 2, bw, SMALL_BUTTON_H], label, live.then_some(hit));
         right -= 4;
     }
+    if !line.right.is_empty() {
+        right -= RIGHT_W;
+        let text = p.fit(&line.right, RIGHT_W);
+        p.text(right, y + (h - SMALL_H) / 2 + 1, &text, HINT);
+        right -= 4;
+    }
     let text = if line.tag.is_empty() { line.text.clone() } else { format!("{}  {}", line.text, line.tag) };
     let text = p.fit(&text, (right - at).max(8));
     let text_y = y + (h - SMALL_H) / 2 + 1;
     let main = text.get(..line.text.len().min(text.len())).unwrap_or(&text).to_owned();
     let main_w = p.text(at, text_y, &main, if line.grey || !live { HINT } else { TEXT });
     if text.len() > main.len() {
-        p.text(at + main_w, text_y, &text[main.len()..], HINT);
+        p.text(at + main_w, text_y, &text[main.len()..], line.tag_rgb.unwrap_or(HINT));
     }
 }
 
@@ -378,6 +424,8 @@ pub(super) fn rows<'a>(w: &'a Window, font: &'a Font) -> Vec<Row<'a>> {
     match w.tab {
         0 => basic(&kit),
         1 => target(&kit),
+        2 => skill(&kit),
+        3 => recovery(&kit),
         _ => vec![kit.hint(COMING)],
     }
 }
@@ -687,6 +735,469 @@ fn target<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     let waiting = if excluded_pending { "...".to_owned() } else { "Nothing excluded. Excluded monsters are never targeted.".to_owned() };
     rows.push(k.list(Scroll::List(list::EXCLUDED), 5, excluded, waiting));
     rows
+}
+
+// ---- Skill ----
+
+/// One page a slot group (Attack, Preparation, Buffs, AP Skill, Crowd Control), chosen with the buttons on top;
+/// Preparation only with a combat profile (Monk family).
+fn skill<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::SKILL_PAGES;
+    let w = k.w;
+    let profile = w.session.get("has_profile", 0, 0) != 0;
+    let pages: Vec<usize> = (0..SKILL_PAGES.len()).filter(|&i| profile || !SKILL_PAGES[i].needs_profile).collect();
+    let chosen = if pages.contains(&w.skill_page) { w.skill_page } else { 0 };
+    let mut rows = vec![page_buttons(pages, chosen)];
+    let page = &SKILL_PAGES[chosen];
+    let num = |field, lo, hi| Num { field, index: 0, lo, hi };
+    match page.name {
+        "Attack" => {
+            rows.push(k.switch(
+                Icon::Item(1550),
+                "Auto Skill",
+                "skill",
+                "Skills are tried in order; the AI scores readiness, fit and the target's element. Normal attack is the fallback.",
+            ));
+            rows.push(k.number(Icon::Item(505), "Minimum SP", num("minsp", 0, 99), "%", "Skills are not cast below this SP percentage."));
+            if profile {
+                rows.push(k.switch(Icon::None, "Combo Participation", "combo", ""));
+            }
+        }
+        "Preparation" => rows.push(k.hint("Tried in order, before the Attack slots, at the start of every cycle. Works with Auto Skill.")),
+        "Buffs" => {
+            rows.push(k.switch(
+                Icon::Skill("al_blessing"),
+                "Auto Buff",
+                "buff",
+                "Self, party, guild and ground-support buffs - whichever a skill actually is gets figured out automatically.",
+            ));
+            rows.push(k.number(Icon::None, "Recast when", num("refresh", 3, 60), "seconds remain", ""));
+        }
+        "AP Skill" => rows.push(k.switch(
+            Icon::Item(12208),
+            "AP Skill",
+            "ap",
+            "When your AP is full these skills are tried first, in order. Other modules do not spend AP while a slot is filled.",
+        )),
+        _ => {
+            rows.push(k.switch(
+                Icon::Item(7005),
+                "Crowd Control",
+                "cc",
+                "While this many monsters are attacking you, these skills are tried before the Attack slots.",
+            ));
+            rows.push(k.number(Icon::None, "Trigger at", num("cc_trigger", 2, 10), "monsters", ""));
+        }
+    }
+    rows.push(k.band("Slots"));
+    rows.extend((1..=page.slots).map(|slot| skill_slot(k, chosen, slot)));
+    rows
+}
+
+/// The pages' buttons, the chosen one filled.
+fn page_buttons<'a>(pages: Vec<usize>, chosen: usize) -> Row<'a> {
+    use crate::vigrid::auto_model::SKILL_PAGES;
+    Row::new(lay::SEGMENT_H, lay::SPACING, move |p, [x, y, _, h]| {
+        let mut at = x;
+        for &page in &pages {
+            let name = SKILL_PAGES[page].name;
+            let rect = [at, y, p.bold_width(name) + 28, h];
+            if page == chosen {
+                p.fill(rect[0], rect[1], rect[2], rect[3], ACCENT);
+                p.centred(rect, name, WHITE, true);
+            } else {
+                p.framed(rect, if p.hovered(rect) { BUTTON_HOVER } else { STRIP }, BORDER);
+                p.centred(rect, name, TEXT, true);
+                p.hit(rect, Hit::SkillPage(page), None);
+            }
+            at += rect[2] + lay::SEGMENT_GAP;
+        }
+    })
+}
+
+/// What a pick button shows in its icon column.
+enum PickIcon {
+    /// No column: the name 8 px in.
+    None,
+    /// The column, empty (a slot waiting for its re-read).
+    Blank,
+    /// The empty slot's outline.
+    Box,
+    Image(Icon),
+}
+
+/// A slot's button (Caravan's `PickButton`): the icon, the name cut to fit, a tag after it.
+#[allow(clippy::too_many_arguments)]
+fn pick_button(p: &mut Parts<Hit>, rect: [i32; 4], icon: PickIcon, name: &str, rgb: u32, tag: &str, tag_rgb: u32, hit: Option<Hit>) {
+    let [x, y, w, h] = rect;
+    let fill = if hit.is_none() {
+        STRIP
+    } else if p.hovered(rect) {
+        BUTTON_HOVER
+    } else {
+        PANEL
+    };
+    p.framed(rect, fill, BORDER);
+    let icon_y = y + (h - PICK_ICON) / 2;
+    let text_x = match icon {
+        PickIcon::None => x + 8,
+        PickIcon::Blank => x + PICK_ICON + 16,
+        PickIcon::Box => {
+            p.outline(x + 6, icon_y, PICK_ICON, PICK_ICON, BORDER);
+            x + PICK_ICON + 16
+        }
+        PickIcon::Image(icon) => {
+            draw_icon(p, icon, x + 6, icon_y, PICK_ICON);
+            x + PICK_ICON + 16
+        }
+    };
+    let tag_w = if tag.is_empty() { 0 } else { p.width(tag) + 6 };
+    let shown = p.fit(name, x + w - text_x - lay::SPACING - tag_w);
+    let text_y = y + (h - SMALL_H) / 2 + 1;
+    let name_w = p.text(text_x, text_y, &shown, if hit.is_some() { rgb } else { HINT });
+    if !tag.is_empty() {
+        p.text(text_x + name_w + 6, text_y, tag, tag_rgb);
+    }
+    if let Some(hit) = hit {
+        p.hit(rect, hit, None);
+    }
+}
+
+/// "N [skill] [-] [level] [+] [Clear]" (Caravan's `SkillSlotRow`): the skill opens the picker, the level the list of
+/// levels; "-" / "+" step it.
+fn skill_slot<'a>(k: &Kit<'a>, page_index: usize, slot: i32) -> Row<'a> {
+    use crate::vigrid::auto_model::{SKILL_PAGES, level_label, slot_view};
+    let (w, on) = (k.w, k.on);
+    Row::new(lay::SLOT_ROW_H, lay::SPACING, move |p, [x, y, row_w, h]| {
+        let page = &SKILL_PAGES[page_index];
+        let model = &w.session.model;
+        let view = slot_view(model, page, slot);
+        let level_group = 2 * lay::STEP_W + 2 * lay::SPACING + LEVEL_W;
+        let button_x = x + 26 - lay::BODY_PAD_X;
+        let button_w = row_w - (button_x - x) - level_group - lay::CLEAR_W - 2 * lay::SPACING;
+        let control_y = y + (h - lay::BUTTON_H) / 2;
+        p.text(x, y + (h - SMALL_H) / 2 + 1, &slot.to_string(), HINT);
+        let open = on.then_some(Hit::OpenPick(Pick::Skill { page: page_index, slot }));
+        let rect = [button_x, y, button_w, h];
+        let tag = |ground: bool| {
+            if !page.ground_tag {
+                ""
+            } else if ground {
+                "[GROUND]"
+            } else {
+                "[TARGET]"
+            }
+        };
+        if !view.filled {
+            pick_button(p, rect, PickIcon::Box, "Empty - click to choose a skill", HINT, "", HINT, open);
+        } else if view.pending {
+            pick_button(p, rect, PickIcon::Blank, &view.name, HINT, "", HINT, None);
+        } else if view.unlearned {
+            pick_button(p, rect, PickIcon::Blank, &view.name, HINT, "not learned any more", HINT, open);
+        } else {
+            let icon = PickIcon::Image(Icon::Skill(leak_res(&view.res)));
+            pick_button(p, rect, icon, &view.name, TEXT, tag(view.ground), if view.ground { GROUND } else { TARGET_TAG }, open);
+        }
+        let learned = if view.filled { model.learned_level(view.skill_id) } else { -1 };
+        let stepper = on && view.filled && !view.pending && learned >= 0;
+        let minus_x = button_x + button_w + lay::SPACING;
+        let level_x = minus_x + lay::STEP_W + lay::SPACING;
+        let plus_x = level_x + LEVEL_W + lay::SPACING;
+        button(p, [minus_x, control_y, lay::STEP_W, lay::BUTTON_H], "-", (stepper && view.level > 0).then_some(Hit::SkillLevel(page_index, slot, -1)));
+        let label = if view.filled { level_label(view.level) } else { "-".to_owned() };
+        let level_hit = stepper.then_some(Hit::OpenPick(Pick::Level { page: page_index, slot }));
+        pick_button(p, [level_x, control_y, LEVEL_W, lay::BUTTON_H], PickIcon::None, &label, TEXT, "", HINT, level_hit);
+        button(p, [plus_x, control_y, lay::STEP_W, lay::BUTTON_H], "+", (stepper && view.level < learned).then_some(Hit::SkillLevel(page_index, slot, 1)));
+        let clear = (on && view.filled && !view.pending).then_some(Hit::Set(page.slot_field, 0, slot));
+        button(p, [x + row_w - lay::CLEAR_W, control_y, lay::CLEAR_W, lay::BUTTON_H], "Clear", clear);
+    })
+}
+
+/// A skill's resource name for an `Icon` (which holds `&'static str`), kept once per name.
+fn leak_res(res: &str) -> &'static str {
+    use std::sync::{Mutex, OnceLock};
+    static NAMES: OnceLock<Mutex<std::collections::HashSet<&'static str>>> = OnceLock::new();
+    let mut names = NAMES.get_or_init(Default::default).lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(&name) = names.get(res) {
+        return name;
+    }
+    let name: &'static str = Box::leak(res.to_owned().into_boxed_str());
+    names.insert(name);
+    name
+}
+
+// ---- Recovery ----
+
+/// Caravan's LABEL_W: past the label column, where the slots' controls start.
+const LABEL_W: i32 = 150;
+const BUY_BOX_W: i32 = 70;
+
+/// Auto Potion (HP / SP item and threshold, Auto Buy), Auto Heal (self) and Auto Support (party).
+fn recovery<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::{BAG_POTION, list};
+    let s = &k.w.session;
+    let num = |field, lo, hi| Num { field, index: 0, lo, hi };
+    let potion = |field, row| Pick::Bag { field, index: 0, list: list::POTIONSLOT, row, bag: BAG_POTION };
+    vec![
+        k.band("Auto Potion"),
+        k.switch(Icon::Item(504), "Auto Potion", "potion", "Drinks the chosen HP and SP items from your inventory when the level drops below the threshold."),
+        item_slot(k, Icon::Item(501), "HP Potion", potion("hp_item", 0)),
+        k.number(Icon::None, "Use below", num("hp_pct", 0, 99), "% HP", ""),
+        autobuy(k, 0, s.get("hp_item", 0, 0) != 0),
+        item_slot(k, Icon::Item(505), "SP Potion", potion("sp_item", 1)),
+        k.number(Icon::None, "Use below", num("sp_pct", 0, 99), "% SP", "0 turns that potion off."),
+        autobuy(k, 1, s.get("sp_item", 0, 0) != 0),
+        k.band("Auto Heal"),
+        k.switch(
+            Icon::Skill("al_heal"),
+            "Auto Heal",
+            "heal",
+            "Casts the selected Heal skill on yourself below the threshold. Auto picks the best skill you have learned.",
+        ),
+        heal_skill(k, Icon::Skill("al_heal"), "Heal Skill", "heal_skill", list::HEALSKILL),
+        k.number(Icon::None, "Heal below", num("heal_pct", 0, 99), "% HP", "0 turns Auto Heal's casting off."),
+        k.band("Auto Support"),
+        k.switch(
+            Icon::Skill("al_blessing"),
+            "Auto Support",
+            "support",
+            "Party assistance, never yourself. Priority when several apply: Resurrection, Party Heal, Recovery.",
+        ),
+        heal_skill(k, Icon::Skill("ab_highnessheal"), "Party Heal Skill", "support_heal_skill", list::SUPPHEALSKILL),
+        k.number(
+            Icon::None,
+            "Heal party below",
+            num("support_pct", 0, 99),
+            "% HP",
+            "0 turns Party Heal off; Resurrection and Recovery have their own switches.",
+        ),
+        k.switch(Icon::Item(610), "Resurrection", "support_resurrect", ""),
+        k.switch(Icon::Item(511), "Recovery", "support_recovery", ""),
+    ]
+}
+
+/// A slot row's label: the 32 px icon, the bold label in the label column; returns where the control starts.
+fn slot_label(p: &mut Parts<Hit>, icon: Icon, label: &str, [x, y, h]: [i32; 3]) -> i32 {
+    draw_icon(p, icon, x + 4, y + (h - lay::ICON) / 2, lay::ICON.min(h));
+    let shown = p.fit(label, LABEL_W - lay::SPACING);
+    p.bold(x + lay::ICON_COL, y + (h - SMALL_H) / 2 + 1, &shown, TEXT);
+    x + lay::ICON_COL + LABEL_W
+}
+
+/// "[label] [icon name] [Clear]" (Caravan's `ItemSlotRow`): the button opens the inventory picker.
+fn item_slot<'a>(k: &Kit<'a>, icon: Icon, label: &'static str, pick: Pick) -> Row<'a> {
+    let (w, on) = (k.w, k.on);
+    Row::new(lay::SLOT_ROW_H, lay::SPACING, move |p, [x, y, row_w, h]| {
+        let Pick::Bag { field, index, list, row, .. } = pick else { return };
+        let view = crate::vigrid::auto_model::item_view(&w.session.model, field, index, list, row);
+        let at = slot_label(p, icon, label, [x, y, h]);
+        let main_w = x + row_w - at - lay::CLEAR_W - lay::SPACING;
+        let rect = [at, y, main_w, h];
+        let open = on.then_some(Hit::OpenPick(pick));
+        if !view.filled {
+            pick_button(p, rect, PickIcon::Box, "Empty - click to choose an item", HINT, "", HINT, open);
+        } else if view.pending {
+            pick_button(p, rect, PickIcon::Blank, &view.name, HINT, "", HINT, None);
+        } else {
+            pick_button(p, rect, PickIcon::Image(Icon::Item(view.id as u32)), &view.name, TEXT, "", HINT, open);
+        }
+        let clear = (on && view.filled && !view.pending).then_some(Hit::Set(field, 0, index));
+        button(p, [x + row_w - lay::CLEAR_W, y, lay::CLEAR_W, h], "Clear", clear);
+    })
+}
+
+/// "[label] [icon name]" to the row's end (Caravan's `HealSkillRow`).
+fn heal_skill<'a>(k: &Kit<'a>, icon: Icon, label: &'static str, field: &'static str, list: i32) -> Row<'a> {
+    let (w, on) = (k.w, k.on);
+    Row::new(lay::SLOT_ROW_H, lay::SPACING, move |p, [x, y, row_w, h]| {
+        let view = crate::vigrid::auto_model::heal_view(&w.session.model, field, list);
+        let at = slot_label(p, icon, label, [x, y, h]);
+        // Auto (id 0) has no icon: its name starts 8 in.
+        let shown = if view.id != 0 { PickIcon::Image(Icon::Skill(leak_res(&view.res))) } else { PickIcon::None };
+        pick_button(p, [at, y, x + row_w - at, h], shown, &view.name, TEXT, "", HINT, on.then_some(Hit::OpenPick(Pick::Heal { field, list })));
+    })
+}
+
+/// "Auto Buy" in the label column, then "below [n] buy [n]" and the grey hint (Caravan's `AutobuyRow`). Usable with
+/// an item chosen that the Tool Dealer sells, and not while a change waits for its re-read.
+fn autobuy<'a>(k: &Kit<'a>, slot: i32, filled: bool) -> Row<'a> {
+    let (w, on) = (k.w, k.on);
+    Row::new(lay::BUTTON_H, lay::SPACING, move |p, [x, y, _, h]| {
+        let s = &w.session;
+        let (price, below, amount) = (s.get("buy_price", 0, slot), s.get("buy_below", 0, slot), s.get("buy_amount", 0, slot));
+        let locked = w.locks.locked(slot, |id| s.get_waiting(id), now_ms());
+        let enabled = on && filled && price > 0 && !locked;
+        let at = slot_label(p, Icon::None, "Auto Buy", [x, y, h]);
+        let text_y = y + (h - SMALL_H) / 2 + 1;
+        let words = if enabled { TEXT } else { HINT };
+        let mut at = at + p.text(at, text_y, "below", words) + lay::SPACING;
+        for (field, value, word) in [("buy_below", below, "buy"), ("buy_amount", amount, "")] {
+            let num = Num { field, index: slot, lo: 0, hi: 0 };
+            number_box(p, w, [at, y, BUY_BOX_W, h], num, value, enabled);
+            at += BUY_BOX_W + lay::SPACING;
+            if !word.is_empty() {
+                at += p.text(at, text_y, word, words) + lay::SPACING;
+            }
+        }
+        let hint = if filled { crate::vigrid::auto_model::autobuy_hint(price, below, amount) } else { "Choose an item first".to_owned() };
+        p.text(at, text_y, &hint, HINT);
+    })
+}
+
+/// A number box: the server's value, or what's typed while it has the keys.
+fn number_box(p: &mut Parts<Hit>, w: &Window, rect: [i32; 4], num: Num, value: i32, enabled: bool) {
+    let focused = w.focus == Some(Focus::Number(num));
+    p.framed(rect, if enabled { PANEL } else { STRIP }, if focused { ACCENT } else { BORDER });
+    let (text, rgb) = match (focused, w.typed.is_empty()) {
+        (true, false) => (format!("{}|", w.typed), TEXT),
+        (true, true) => (format!("{value}|"), HINT),
+        _ => (value.to_string(), if enabled { TEXT } else { HINT }),
+    };
+    p.text(rect[0] + 6, rect[1] + (rect[3] - SMALL_H) / 2 + 1, &text, rgb);
+    if enabled {
+        p.hit(rect, Hit::NumBox(num), None);
+    }
+}
+
+// ---- Pickers ----
+
+/// What a picker shows: its title, whether it searches, its lines and what it says with none.
+struct PickerView {
+    title: String,
+    search: bool,
+    lines: Vec<Line>,
+    placeholder: String,
+}
+
+fn picker_view(w: &Window, picker: &Picker) -> PickerView {
+    use crate::vigrid::auto_model::{SKILL_PAGES, learned_level_lines, merge_picker, name_matches, slot_holding, slot_view};
+    let model = &w.session.model;
+    match picker.pick {
+        Pick::Skill { page, slot } => {
+            let page = &SKILL_PAGES[page];
+            let current = slot_view(model, page, slot).skill_id;
+            let all = merge_picker(model.list(page.pick_a), if page.pick_b >= 0 { model.list(page.pick_b) } else { &[] });
+            let loaded = model.lists.contains_key(&page.pick_a) && (page.pick_b < 0 || model.lists.contains_key(&page.pick_b));
+            let placeholder = if !loaded {
+                model.list_wait_text("Loading...")
+            } else if all.is_empty() {
+                "You have no skills of this type yet.".into()
+            } else {
+                "No match.".into()
+            };
+            let lines = all
+                .iter()
+                .filter(|row| name_matches(&row.name, &picker.search))
+                .map(|row| {
+                    let held = if page.mark_used { slot_holding(model, page, row.id) } else { 0 };
+                    Line {
+                        text: row.name.clone(),
+                        icon: Some(Icon::Skill(leak_res(&row.res))),
+                        tag: if !page.ground_tag {
+                            String::new()
+                        } else if row.ground {
+                            "[GROUND]".into()
+                        } else {
+                            "[TARGET]".into()
+                        },
+                        tag_rgb: Some(if row.ground { GROUND } else { TARGET_TAG }),
+                        right: if held != 0 && held != slot { format!("Slot {held}") } else { String::new() },
+                        selected: row.id == current,
+                        click: Some(Hit::Pick(row.id)),
+                        enabled: true,
+                        ..Line::default()
+                    }
+                })
+                .collect();
+            PickerView { title: format!("Slot {slot} - choose a skill"), search: true, lines, placeholder }
+        }
+        Pick::Level { page, slot } => {
+            let view = slot_view(model, &SKILL_PAGES[page], slot);
+            let learned = if view.filled { model.learned_level(view.skill_id) } else { -1 };
+            let lines = learned_level_lines(learned)
+                .into_iter()
+                .map(|(level, text)| Line { text, selected: level == view.level, click: Some(Hit::Pick(level)), enabled: true, ..Line::default() })
+                .collect();
+            PickerView { title: format!("Slot {slot} - skill level"), search: false, lines, placeholder: String::new() }
+        }
+        Pick::Bag { field, index, list, row, bag } => {
+            let current = crate::vigrid::auto_model::item_view(model, field, index, list, row).id;
+            let rows = w.session.bag(bag);
+            let lines = rows
+                .iter()
+                .filter(|item| item.id > 0 && name_matches(&item.name, &picker.search))
+                .map(|item| Line {
+                    text: item.name.clone(),
+                    icon: Some(Icon::Item(item.id as u32)),
+                    selected: item.id == current,
+                    click: Some(Hit::Pick(item.id)),
+                    enabled: true,
+                    ..Line::default()
+                })
+                .collect();
+            let placeholder = if !w.session.bag_loaded(bag) {
+                "Loading...".into()
+            } else if rows.is_empty() {
+                "You are not carrying any usable items.".into()
+            } else {
+                "No match.".into()
+            };
+            PickerView { title: "Choose an item from your inventory".into(), search: true, lines, placeholder }
+        }
+        Pick::Heal { field, list } => {
+            let current = crate::vigrid::auto_model::heal_view(model, field, list).id;
+            let mut lines =
+                vec![Line { text: "Auto (recommended)".into(), selected: current == 0, click: Some(Hit::Pick(0)), enabled: true, ..Line::default() }];
+            if !model.lists.contains_key(&list) {
+                lines.push(Line { text: model.list_wait_text("Loading..."), grey: true, ..Line::default() });
+            }
+            lines.extend(model.list(list).iter().filter(|row| row.id > 0).map(|row| Line {
+                text: row.name.clone(),
+                icon: Some(Icon::Skill(leak_res(&row.res))),
+                selected: row.id == current,
+                click: Some(Hit::Pick(row.id)),
+                enabled: true,
+                ..Line::default()
+            }));
+            PickerView { title: "Only skills you have learned are listed".into(), search: false, lines, placeholder: String::new() }
+        }
+    }
+}
+
+/// The picker over the middle of the window (Caravan's `CUIVigridPickerWnd`): title, search, the list, Done.
+pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
+    let view = picker_view(w, picker);
+    p.above();
+    p.hit([0, TITLE_HEIGHT as i32, lay::W, HEIGHT as i32], Hit::Window, None);
+    let box_w = PICKER_W + 2 * PAD_X;
+    let list_h = PICKER_LINES as i32 * PICKER_LINE + 4;
+    let search_h = if view.search { lay::BUTTON_H + lay::SPACING } else { 0 };
+    let h = PICKER_TITLE_H + lay::PAD_Y + search_h + list_h + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
+    let (x, y) = ((lay::W - box_w) / 2, (HEIGHT as i32 - h) / 2);
+    p.framed([x, y, box_w, h], PANEL, BORDER);
+    p.fill(x + 1, y + 1, box_w - 2, PICKER_TITLE_H - 1, NAVY);
+    let title = p.fit(&view.title, box_w - 2 * PAD_X - 20);
+    p.bold(x + PAD_X, y + (PICKER_TITLE_H - SMALL_H) / 2 + 1, &title, WHITE);
+    let close = [x + box_w - 18, y + 4, 12, 12];
+    p.centred(close, "x", WHITE, true);
+    p.hit(close, Hit::PickerClose, None);
+    let mut at = y + PICKER_TITLE_H + lay::PAD_Y;
+    if view.search {
+        let rect = [x + PAD_X, at, PICKER_W, lay::BUTTON_H];
+        let focused = w.focus == Some(Focus::Search);
+        p.framed(rect, STRIP, if focused { ACCENT } else { BORDER });
+        let (text, rgb) = match (picker.search.is_empty(), focused) {
+            (true, false) => ("Search".to_owned(), HINT),
+            (true, true) => ("|".to_owned(), HINT),
+            (false, _) => (format!("{}{}", picker.search, if focused { "|" } else { "" }), TEXT),
+        };
+        p.text(rect[0] + 6, at + (lay::BUTTON_H - SMALL_H) / 2 + 1, &text, rgb);
+        p.hit(rect, Hit::PickerSearch, None);
+        at += search_h;
+    }
+    list_body(p, w, [x + PAD_X, at, PICKER_W], Scroll::Picker, PICKER_LINES, PICKER_LINE, &view.lines, &view.placeholder, w.session.connected());
+    at += list_h + lay::SPACING;
+    button(p, [x + box_w - PAD_X - 60, at, 60, lay::BUTTON_H], "Done", Some(Hit::PickerClose));
 }
 
 /// The game's clock, as the session reads it.
