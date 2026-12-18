@@ -22,6 +22,18 @@ use std::time::{Duration, Instant};
 
 use rustnarok_client::net::MapTicket;
 
+// ponytail: the Database core isn't wired to a window yet; the allow goes with the window.
+#[allow(dead_code)]
+pub mod db_client;
+#[allow(dead_code)]
+pub mod db_layout;
+#[allow(dead_code)]
+pub mod db_model;
+#[allow(dead_code)]
+pub mod db_page_view;
+#[allow(dead_code)]
+pub mod text_wrap;
+
 const HELLO: u16 = 0x0F10;
 const REQ: u16 = 0x0F11;
 const REPLY: u16 = 0x0F12;
@@ -133,8 +145,8 @@ impl ReplyReader {
 }
 
 /// Lines that carry no state of their own: rows, echoes and the offline farm's lines, whose `mapok` is another map's
-/// (Caravan's `is_not_state_line`, plus the `list` rows it routes elsewhere).
-const NOT_STATE: [&str; 8] = ["bag ", "ok ", "lv ", "sold ", "offline", "profile ", "warp ", "list "];
+/// (Caravan's `is_not_state_line`, plus the `list` rows it routes elsewhere, and the Database's lines and warps).
+const NOT_STATE: [&str; 10] = ["bag ", "ok ", "lv ", "sold ", "offline", "profile ", "warp ", "list ", "db ", "warpnpc "];
 
 /// The `key=int` words of `[vgauto] ...` state lines; other words are skipped, the last duplicate wins. A key is
 /// letters, digits, `_` and `.` (`skillslot.3`).
