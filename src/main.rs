@@ -3350,7 +3350,7 @@ impl Assets {
             navi_window: navi_window::Assets::load(gpu, grf),
             level_up: level_up::Assets::load(gpu, grf),
             vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
-            vigrid_db: vigrid_db::Assets::load(gpu),
+            vigrid_db: vigrid_db::Assets::load(gpu, grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),
             battle_queue: battle_queue::Assets::load(gpu, grf, &lua::entry_queue(grf).unwrap_or_default()),
             mercenary: mercenary::Assets::load(gpu, grf),

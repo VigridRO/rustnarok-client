@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::text::Font;
 
@@ -26,7 +27,7 @@ use crate::vigrid::db_model::{self, field};
 use crate::vigrid::db_page_view::{self, RowKind, STATS_CELL, STATS_GAP, ViewRow};
 use crate::vigrid::text_wrap::{fit_px, wrap_px};
 use crate::window::{Chrome, Frame, TITLE_HEIGHT, TitleHit};
-use crate::{Layer, inventory};
+use crate::{Layer, UI, inventory};
 
 pub const WIDTH: f32 = 760.0;
 pub const HEIGHT: f32 = 480.0;
@@ -984,11 +985,29 @@ impl Window {
         if !self.frame.open {
             return;
         }
-        self.frame.draw_title(layer, chrome, TITLE, pointer);
+        // The Vigrid title bar: blue, the Database badge, the title in white bold; the game's minimize and close
+        // buttons on it.
+        // ponytail: Caravan's own rounded frame and close cross aren't drawn; the game's buttons stand in.
+        let [x0, y0] = self.frame.position;
+        if let Some(bar) = assets.colors.get(&SECTION_TITLE) {
+            layer.sprites.push((bar, [x0, y0], [WIDTH, TITLE_HEIGHT]));
+        }
+        let mut title_x = 6.0;
+        if let Some(badge) = &assets.badge {
+            let side = TITLE_HEIGHT - 3.0;
+            layer.sprites.push((badge, [x0 + 4.0, y0 + 1.5], [side, side]));
+            title_x += side + 2.0;
+        }
+        layer.bold.push(layer.texts.len());
+        layer.texts.push((TITLE.to_owned(), [x0 + title_x, y0 + 3.0], [255, 255, 255]));
+        for (button, place) in [(1, self.frame.minimize_button()), (2, self.frame.close_button())] {
+            let at = self.frame.at(place);
+            let image = chrome.button(button, crate::contains(at, crate::window::BUTTON_SIZE, pointer));
+            layer.sprites.push((image, at, image.size));
+        }
         if self.frame.minimized {
             return;
         }
-        let [x0, y0] = self.frame.position;
         let local = [pointer[0] - x0, pointer[1] - y0];
         for part in self.parts(font, now_ms(), local) {
             let [x, y, w, h] = part.rect.map(|value| value as f32);
@@ -1025,12 +1044,15 @@ impl Window {
 pub struct Assets {
     /// One texture per colour of the palette.
     colors: HashMap<u32, Texture>,
+    /// The title bar's Database badge (`db_badge.png`), if the GRF has it.
+    badge: Option<Texture>,
 }
 
 impl Assets {
-    pub fn load(gpu: &Gpu) -> Self {
+    pub fn load(gpu: &Gpu, grf: &Grf) -> Self {
         let colors = PALETTE.iter().map(|&rgb| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]))).collect();
-        Self { colors }
+        let badge = gpu.try_load_texture(grf, &format!("{UI}vigrid\\db_badge.png"), true).ok();
+        Self { colors, badge }
     }
 }
 
