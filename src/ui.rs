@@ -83,6 +83,7 @@ pub(crate) mod stylist;
 pub(crate) mod taming;
 pub(crate) mod trade;
 pub(crate) mod vend;
+pub(crate) mod vigrid_db;
 pub(crate) mod vigrid_quick;
 pub(crate) mod whisper;
 pub(crate) mod window;

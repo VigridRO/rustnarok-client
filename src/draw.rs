@@ -1755,7 +1755,8 @@ impl App {
             .map(|item| (item.id, item.identified))
             .chain(game.hotkeys.keys.iter().flatten().filter(|key| !key.skill).map(|key| (key.id, true)))
             .chain(game.viewing.iter().flat_map(|viewed| viewed.items.iter()).map(|item| (item.id, item.identified)))
-            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter()).map(|&(item, _)| (item, true)));
+            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter()).map(|&(item, _)| (item, true)))
+            .chain(game.vigrid_db.shown_items(font).into_iter().map(|id| (id, true)));
         for (id, identified) in shown_items {
             if let Some(info) = items.get(&id) {
                 let path = inventory::icon_path(info, identified);
@@ -2163,7 +2164,7 @@ impl App {
         if game.top_at(pointer.0, assets.message.size) == Some(Top::VigridQuick)
             && let Some(button) = game.vigrid_quick.hit(pointer.0)
         {
-            let (text, corner) = game.vigrid_quick.tip(button, game.vigrid.as_ref());
+            let (text, corner) = game.vigrid_quick.tip(button, game.vigrid.as_ref(), game.vigrid_db.frame.open);
             window::tooltip(&mut tooltip, &assets.chrome, font, text, corner, [255; 3]);
         }
         // ponytail: the new-quest icon covers the base level button when both are up.
@@ -2900,6 +2901,14 @@ impl App {
         if let Some(choice) = &game.cart_choice {
             let sprites = (&game.cart_sprites, &cart_frames);
             choice.draw(shop_layer.window_of(Top::CartChoice), &assets.chrome, &assets.cart_choice, sprites, messages, pointer.0);
+        }
+        if game.vigrid_db.frame.open {
+            game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.chrome, &assets.vigrid_db, icons, items, font, pointer.0);
+            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridDb))
+                && let Some(text) = game.vigrid_db.tip_at(pointer.0, font)
+            {
+                window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+            }
         }
         // The battleground queue, and its question: applying, leaving, or entering with the time left.
         if game.queue_window.frame.open {

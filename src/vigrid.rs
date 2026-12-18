@@ -22,16 +22,10 @@ use std::time::{Duration, Instant};
 
 use rustnarok_client::net::MapTicket;
 
-// ponytail: the Database core isn't wired to a window yet; the allow goes with the window.
-#[allow(dead_code)]
 pub mod db_client;
-#[allow(dead_code)]
 pub mod db_layout;
-#[allow(dead_code)]
 pub mod db_model;
-#[allow(dead_code)]
 pub mod db_page_view;
-#[allow(dead_code)]
 pub mod text_wrap;
 
 const HELLO: u16 = 0x0F10;

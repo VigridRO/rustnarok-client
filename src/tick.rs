@@ -13,12 +13,29 @@ impl App {
         // A window that opened goes to the front of the Esc order the frame it shows, as the game puts it there when made.
         game.sync_esc();
         // Vigrid's replies and pushes, to the windows that asked or that a push opens.
-        game.vigrid_quick.sync(game.vigrid.as_ref());
+        // The Database's pushes first (a new session forgets it, `db open` opens it), then its own replies.
+        let db = &mut game.vigrid_db;
         if let Some(bridge) = &game.vigrid {
             for reply in bridge.take_replies() {
+                let push = (reply.req_id == 0).then(|| reply.lines.first().map(String::as_str)).flatten().unwrap_or_default();
+                if push.starts_with("[vgauto] hello ok") {
+                    db.client.new_session(vigrid_db::now_ms());
+                    db.close();
+                } else if push == "[vgauto] db open" {
+                    db.open();
+                } else if db.client.owns(reply.req_id) {
+                    db.client.on_reply(reply.req_id, &reply.lines, vigrid_db::now_ms());
+                    continue;
+                }
                 game.vigrid_quick.heard(&reply);
             }
         }
+        let ready = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
+        let mut io = vigrid_db::BridgeIo(game.vigrid.as_ref());
+        db.client.on_bridge_state(ready, &mut io);
+        db.client.tick(db.frame.open, &mut io);
+        db.refresh(&self.font, &self.items);
+        game.vigrid_quick.sync(game.vigrid.as_ref(), db.client.support() != vigrid::db_client::Support::No);
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.
         if let Some(id) = game.unit_names.pump(now) {
             let _ = game.session.ask_name(id);

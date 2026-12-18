@@ -3,7 +3,9 @@
 //! Shown only while the bridge is Ready, so a server without Vigrid never sees it. A press that moves 4 px drags it
 //! (and doesn't click); its place is kept with the other windows' (`vigrid_quick` in the windows file).
 //!
-//! ponytail: Config opens nothing: the Auto window isn't ported. No Database button.
+//! A third button, Database, shows while the server hasn't said it has no Database (`crate::vigrid_db`).
+//!
+//! ponytail: Config opens nothing: the Auto window isn't ported.
 
 use std::time::Instant;
 
@@ -18,6 +20,8 @@ const BUTTON: f32 = 44.0;
 const GAP: f32 = 4.0;
 /// Start/Stop and Config.
 pub const WIDTH: f32 = BUTTON * 2.0 + GAP;
+/// With the Database button.
+pub const WIDTH_DB: f32 = BUTTON * 3.0 + GAP * 2.0;
 pub const HEIGHT: f32 = BUTTON;
 /// The DLL's first spot: right of the menu grid under Basic Information.
 const PLACE: [f32; 2] = [232.0, 196.0];
@@ -30,15 +34,17 @@ const DRAG_START: f32 = 4.0;
 pub enum Button {
     StartStop,
     Config,
+    Database,
 }
 
 impl Button {
-    const ALL: [Self; 2] = [Self::StartStop, Self::Config];
+    const ALL: [Self; 3] = [Self::StartStop, Self::Config, Self::Database];
 
     fn offset(self) -> f32 {
         match self {
             Self::StartStop => 0.0,
             Self::Config => BUTTON + GAP,
+            Self::Database => 2.0 * (BUTTON + GAP),
         }
     }
 }
@@ -81,18 +87,27 @@ pub struct QuickBar {
     /// Where the left button went down on it, until the press drags the bar or is let go.
     press: Option<[f32; 2]>,
     gate: Gate,
+    /// The Database button shows (the bar is 140 wide, else 92).
+    with_db: bool,
 }
 
 impl Default for QuickBar {
     fn default() -> Self {
-        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default() }
+        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default(), with_db: false }
     }
 }
 
 impl QuickBar {
-    /// Every tick: shown while the bridge is Ready.
-    pub fn sync(&mut self, bridge: Option<&Bridge>) {
+    /// Every tick: shown while the bridge is Ready; the Database button unless the server said it has none. The bar
+    /// grows or shrinks with it, and stays on screen.
+    pub fn sync(&mut self, bridge: Option<&Bridge>, database: bool) {
         self.frame.open = bridge.is_some_and(|bridge| bridge.state() == State::Ready);
+        if database != self.with_db {
+            self.with_db = database;
+            let width = if database { WIDTH_DB } else { WIDTH };
+            self.frame.set_width(width);
+            self.frame.position[0] = self.frame.position[0].min(crate::screen()[0] - width).max(0.0);
+        }
     }
 
     fn corner(&self, button: Button) -> [f32; 2] {
@@ -101,7 +116,7 @@ impl QuickBar {
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Button> {
         self.frame.open.then_some(())?;
-        Button::ALL.into_iter().find(|&button| contains(self.corner(button), [BUTTON; 2], cursor))
+        Button::ALL.into_iter().filter(|&button| button != Button::Database || self.with_db).find(|&button| contains(self.corner(button), [BUTTON; 2], cursor))
     }
 
     /// The left button went down on the bar.
@@ -139,25 +154,28 @@ impl QuickBar {
     }
 
     /// The hover text over `button`, with its corner.
-    pub fn tip(&self, button: Button, bridge: Option<&Bridge>) -> (&'static str, [f32; 2]) {
+    pub fn tip(&self, button: Button, bridge: Option<&Bridge>, database_open: bool) -> (&'static str, [f32; 2]) {
         let value = |key| bridge.and_then(|bridge| bridge.value(key));
         let text = match button {
             Button::StartStop if value("running").is_some_and(|running| running != 0) => "Stop Auto (drag to move)",
             Button::StartStop if value("mapok") == Some(0) => "Auto cannot run on this map (drag to move)",
             Button::StartStop => "Start Auto (drag to move)",
             Button::Config => "Auto settings (drag to move)",
+            Button::Database if database_open => "Close Vigrid Database (drag to move)",
+            Button::Database => "Vigrid Database (drag to move)",
         };
         let [x, y] = self.corner(button);
         (text, [x, y - 20.0])
     }
 
-    /// The buttons on screen (for the test driver): `vigrid_start_stop`, `vigrid_config`.
+    /// The buttons on screen (for the test driver): `vigrid_start_stop`, `vigrid_config`, `vigrid_database`.
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
         if !self.frame.open {
             return Vec::new();
         }
-        [(Button::StartStop, "vigrid_start_stop"), (Button::Config, "vigrid_config")]
+        [(Button::StartStop, "vigrid_start_stop"), (Button::Config, "vigrid_config"), (Button::Database, "vigrid_database")]
             .into_iter()
+            .filter(|&(button, _)| button != Button::Database || self.with_db)
             .map(|(button, name)| {
                 let [x, y] = self.corner(button);
                 (name, [x, y, BUTTON, BUTTON])
@@ -170,6 +188,9 @@ impl QuickBar {
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
         layer.sprites.push((start_stop, self.corner(Button::StartStop), [BUTTON; 2]));
         layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
+        if self.with_db {
+            layer.sprites.push((&assets.database, self.corner(Button::Database), [BUTTON; 2]));
+        }
     }
 }
 
@@ -177,13 +198,14 @@ pub struct Assets {
     /// Green, red, grey.
     start_stop: [Texture; 3],
     config: Texture,
+    database: Texture,
 }
 
 impl Assets {
     /// From Vigrid's own GRF (vigrid_ui.grf); a data folder without it gets empty squares.
     pub fn load(gpu: &Gpu, grf: &Grf) -> Self {
         let image = |name: &str| gpu.try_load_texture(grf, &format!("{UI}vigrid\\{name}.png"), true).unwrap_or_else(|_| gpu.solid([40, 40, 40, 200]));
-        Self { start_stop: [image("quick_green"), image("quick_red"), image("quick_grey")], config: image("quick_config") }
+        Self { start_stop: [image("quick_green"), image("quick_red"), image("quick_grey")], config: image("quick_config"), database: image("quick_db") }
     }
 }
 
@@ -216,6 +238,25 @@ mod tests {
         // The whole way from the press, as `Game::frames` moves it.
         assert!(bar.frame.drag_to([340.0, 300.0], HEIGHT));
         assert_eq!(bar.frame.position, [332.0, 296.0]);
+    }
+
+    #[test]
+    fn the_database_button_shows_while_the_server_may_have_one() {
+        let mut bar = QuickBar::default();
+        bar.frame.open = true;
+        // 232 + 96 = 328 to 372.
+        assert_eq!(bar.hit([330.0, 200.0]), None);
+        assert_eq!(bar.button_boxes().len(), 2);
+        bar.with_db = true;
+        assert_eq!(bar.hit([330.0, 200.0]), Some(Button::Database));
+        assert_eq!(bar.hit([371.0, 200.0]), Some(Button::Database));
+        assert_eq!(bar.hit([372.0, 200.0]), None);
+        // The gap.
+        assert_eq!(bar.hit([326.0, 200.0]), None);
+        assert_eq!(bar.button_boxes().len(), 3);
+        assert_eq!(bar.tip(Button::Database, None, false).0, "Vigrid Database (drag to move)");
+        assert_eq!(bar.tip(Button::Database, None, true).0, "Close Vigrid Database (drag to move)");
+        assert_eq!(WIDTH_DB, 140.0);
     }
 
     /// Fails until `Gate::allow` holds Caravan's rule.
