@@ -1,9 +1,9 @@
 //! Vigrid's Quick bar: a strip of two 44 px buttons, Start/Stop Auto and Config, talking to the server over the Vigrid
 //! bridge (`crate::vigrid`). Caravan's `UIVigridQuickWnd` and `core/quick_logic` (the DLL's `ui_quick.cpp`).
-//! Shown only while the bridge is Ready, so a server without Vigrid never sees it.
+//! Shown only while the bridge is Ready, so a server without Vigrid never sees it. A press that moves 4 px drags it
+//! (and doesn't click); its place is kept with the other windows' (`vigrid_quick` in the windows file).
 //!
-//! ponytail: a fixed place (the DLL's first spot); Caravan drags it and saves where it was left. No tooltips, and Config
-//! opens nothing: the Auto window isn't ported. No Database button.
+//! ponytail: Config opens nothing: the Auto window isn't ported. No Database button.
 
 use std::time::Instant;
 
@@ -11,14 +11,20 @@ use rustnarok_client::grf::Grf;
 
 use crate::render::{Gpu, Texture};
 use crate::vigrid::{Bridge, State};
+use crate::window::Frame;
 use crate::{Layer, UI, contains};
 
 const BUTTON: f32 = 44.0;
 const GAP: f32 = 4.0;
+/// Start/Stop and Config.
+pub const WIDTH: f32 = BUTTON * 2.0 + GAP;
+pub const HEIGHT: f32 = BUTTON;
 /// The DLL's first spot: right of the menu grid under Basic Information.
 const PLACE: [f32; 2] = [232.0, 196.0];
 /// The client's double click time.
 const DOUBLE_CLICK_MS: u128 = 500;
+/// How far a press must move before it drags the bar.
+const DRAG_START: f32 = 4.0;
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Button {
@@ -27,10 +33,12 @@ pub enum Button {
 }
 
 impl Button {
-    fn corner(self) -> [f32; 2] {
+    const ALL: [Self; 2] = [Self::StartStop, Self::Config];
+
+    fn offset(self) -> f32 {
         match self {
-            Self::StartStop => PLACE,
-            Self::Config => [PLACE[0] + BUTTON + GAP, PLACE[1]],
+            Self::StartStop => 0.0,
+            Self::Config => BUTTON + GAP,
         }
     }
 }
@@ -67,19 +75,48 @@ impl Gate {
     }
 }
 
-#[derive(Default)]
 pub struct QuickBar {
+    /// Its place; open while the bridge is Ready (`sync`).
+    pub frame: Frame,
+    /// Where the left button went down on it, until the press drags the bar or is let go.
+    press: Option<[f32; 2]>,
     gate: Gate,
 }
 
+impl Default for QuickBar {
+    fn default() -> Self {
+        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default() }
+    }
+}
+
 impl QuickBar {
-    fn shown(bridge: Option<&Bridge>) -> bool {
-        bridge.is_some_and(|bridge| bridge.state() == State::Ready)
+    /// Every tick: shown while the bridge is Ready.
+    pub fn sync(&mut self, bridge: Option<&Bridge>) {
+        self.frame.open = bridge.is_some_and(|bridge| bridge.state() == State::Ready);
     }
 
-    pub fn hit(&self, bridge: Option<&Bridge>, cursor: [f32; 2]) -> Option<Button> {
-        Self::shown(bridge).then_some(())?;
-        [Button::StartStop, Button::Config].into_iter().find(|button| contains(button.corner(), [BUTTON; 2], cursor))
+    fn corner(&self, button: Button) -> [f32; 2] {
+        [self.frame.position[0] + button.offset(), self.frame.position[1]]
+    }
+
+    pub fn hit(&self, cursor: [f32; 2]) -> Option<Button> {
+        self.frame.open.then_some(())?;
+        Button::ALL.into_iter().find(|&button| contains(self.corner(button), [BUTTON; 2], cursor))
+    }
+
+    /// The left button went down on the bar.
+    pub fn press(&mut self, cursor: [f32; 2]) {
+        self.press = Some(cursor);
+    }
+
+    /// The pointer moved: a press that went 4 px becomes a drag (`Game::frames` moves it and lets it go), which never
+    /// clicks.
+    pub fn moved(&mut self, cursor: [f32; 2]) {
+        let Some(from) = self.press else { return };
+        if (cursor[0] - from[0]).abs() >= DRAG_START || (cursor[1] - from[1]).abs() >= DRAG_START {
+            self.press = None;
+            self.frame.start_drag(cursor);
+        }
     }
 
     /// A reply or push from the bridge. The bar reads its state from the bridge's values; nothing else to do yet.
@@ -88,6 +125,7 @@ impl QuickBar {
 
     /// A click on `button`: Start/Stop asks the server, then reads the state back.
     pub fn click(&mut self, button: Button, bridge: Option<&Bridge>) {
+        self.press = None;
         let (Button::StartStop, Some(bridge)) = (button, bridge) else { return };
         // Not before the first `get` came back: we wouldn't know which way to switch.
         let Some(running) = bridge.value("running").map(|running| running != 0) else { return };
@@ -99,25 +137,38 @@ impl QuickBar {
         }
     }
 
+    /// The hover text over `button`, with its corner.
+    pub fn tip(&self, button: Button, bridge: Option<&Bridge>) -> (&'static str, [f32; 2]) {
+        let value = |key| bridge.and_then(|bridge| bridge.value(key));
+        let text = match button {
+            Button::StartStop if value("running").is_some_and(|running| running != 0) => "Stop Auto (drag to move)",
+            Button::StartStop if value("mapok") == Some(0) => "Auto cannot run on this map (drag to move)",
+            Button::StartStop => "Start Auto (drag to move)",
+            Button::Config => "Auto settings (drag to move)",
+        };
+        let [x, y] = self.corner(button);
+        (text, [x, y - 20.0])
+    }
+
     /// The buttons on screen (for the test driver): `vigrid_start_stop`, `vigrid_config`.
-    pub fn button_boxes(&self, bridge: Option<&Bridge>) -> Vec<(&'static str, [f32; 4])> {
-        if !Self::shown(bridge) {
+    pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
+        if !self.frame.open {
             return Vec::new();
         }
         [(Button::StartStop, "vigrid_start_stop"), (Button::Config, "vigrid_config")]
             .into_iter()
             .map(|(button, name)| {
-                let [x, y] = button.corner();
+                let [x, y] = self.corner(button);
                 (name, [x, y, BUTTON, BUTTON])
             })
             .collect()
     }
 
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, bridge: Option<&Bridge>) {
-        let Some(bridge) = bridge.filter(|bridge| Self::shown(Some(bridge))) else { return };
+        let Some(bridge) = bridge.filter(|_| self.frame.open) else { return };
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
-        layer.sprites.push((start_stop, Button::StartStop.corner(), [BUTTON; 2]));
-        layer.sprites.push((&assets.config, Button::Config.corner(), [BUTTON; 2]));
+        layer.sprites.push((start_stop, self.corner(Button::StartStop), [BUTTON; 2]));
+        layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
     }
 }
 
@@ -147,6 +198,20 @@ mod tests {
         assert_eq!(icon(Some(0), None), 0);
         assert_eq!(icon(Some(0), Some(0)), 2);
         assert_eq!(icon(Some(1), Some(0)), 1);
+    }
+
+    #[test]
+    fn a_press_drags_only_past_4_px() {
+        let mut bar = QuickBar::default();
+        bar.frame.open = true;
+        assert_eq!(bar.hit([240.0, 200.0]), Some(Button::StartStop));
+        assert_eq!(bar.hit([300.0, 200.0]), Some(Button::Config));
+        assert_eq!(bar.hit([278.0, 200.0]), None);
+        bar.press([240.0, 200.0]);
+        bar.moved([243.0, 202.0]);
+        assert!(!bar.frame.dragging());
+        bar.moved([244.0, 200.0]);
+        assert!(bar.frame.dragging());
     }
 
     /// Fails until `Gate::allow` holds Caravan's rule.

@@ -13,6 +13,7 @@ impl App {
         // A window that opened goes to the front of the Esc order the frame it shows, as the game puts it there when made.
         game.sync_esc();
         // Vigrid's replies and pushes, to the windows that asked or that a push opens.
+        game.vigrid_quick.sync(game.vigrid.as_ref());
         if let Some(bridge) = &game.vigrid {
             for reply in bridge.take_replies() {
                 game.vigrid_quick.heard(&reply);

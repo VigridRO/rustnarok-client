@@ -967,7 +967,7 @@ impl Game {
             (self.chat.on_list(cursor) || self.chat.blocks(cursor)).then_some(Top::Chat),
             (self.quest_icon && quest_notice::on_icon(cursor)).then_some(Top::QuestIcon),
             self.level_ups.hit(cursor).is_some().then_some(Top::LevelUp),
-            self.vigrid_quick.hit(self.vigrid.as_ref(), cursor).is_some().then_some(Top::VigridQuick),
+            self.vigrid_quick.hit(cursor).is_some().then_some(Top::VigridQuick),
         ];
         self.front.pick(hits.into_iter().flatten().filter(|&top| !self.close_tabs.hides(top)))
     }
@@ -1048,7 +1048,7 @@ impl Game {
     }
 
     /// Every window's frame, by name, for saving where each was left. `minimap` is the game's MINIMAPWNDINFO.
-    pub(crate) fn panel_frames(&mut self) -> [(&'static str, &mut window::Frame); 29] {
+    pub(crate) fn panel_frames(&mut self) -> [(&'static str, &mut window::Frame); 30] {
         let [used, cash, armors, weapons, costumes, ammo, card, etc] = &mut self.storage.categories;
         [
             ("hotkeys", &mut self.hotkeys.frame),
@@ -1080,6 +1080,7 @@ impl Game {
             ("minimap", &mut self.minimap_window.frame),
             ("npc_say", &mut self.say.frame),
             ("npc_menu", &mut self.npc_menu),
+            ("vigrid_quick", &mut self.vigrid_quick.frame),
         ]
     }
 
@@ -4181,6 +4182,7 @@ impl Game {
             own(&mut self.memorial.frame, memorial),
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
+            own(&mut self.vigrid_quick.frame, vigrid_quick::HEIGHT),
         ];
         // Another player's equipment, a member too, ahead of the other windows that come and go (`chained` keeps
         // places in this list from a press on the basic info window).
@@ -5806,6 +5808,7 @@ mod tests {
         ("stylist", 1, 0),
         ("trade", 1, 0),
         ("vend", 4, 0),
+        ("vigrid_quick", 1, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.
         ("whisper", 1, 1),
     ];

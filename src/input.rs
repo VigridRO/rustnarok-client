@@ -898,7 +898,7 @@ impl App {
                 game.sync_esc();
             }
             Scene::Game(game) if on(Top::VigridQuick) => {
-                if let Some(button) = game.vigrid_quick.hit(game.vigrid.as_ref(), cursor) {
+                if let Some(button) = game.vigrid_quick.hit(cursor) {
                     game.vigrid_quick.click(button, game.vigrid.as_ref());
                 }
             }
@@ -2021,6 +2021,7 @@ impl App {
             }
             // With /window on, every window dragged now docks to the others shown (cleared at the end).
             window::set_docking(if game.window_docking { game.dock_rects() } else { Vec::new() });
+            game.vigrid_quick.moved(cursor);
             game.drag_frames(cursor);
             // The windows that keep their own place or more than a frame, the corner grips and the scroll thumbs.
             game.chat.drag_to(self.cursor);
@@ -3302,6 +3303,12 @@ impl App {
             (Scene::Game(game), Some(assets)) => game.top_at(cursor, assets.message.size),
             _ => None,
         };
+        // Vigrid's Quick bar: a press that moves drags it (`pointer_moved`), else its release clicks.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Top::VigridQuick)
+        {
+            game.vigrid_quick.press(cursor);
+        }
         // A window grabbed by its title bar and nothing else (`Grab::Title` in `Game::frames`): the one on top.
         if let Scene::Game(game) = &mut self.scene {
             for framed in game.frames() {

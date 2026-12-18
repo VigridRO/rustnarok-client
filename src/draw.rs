@@ -2160,6 +2160,12 @@ impl App {
         game.announcements.draw(&mut announce_layer);
         game.level_ups.draw(&mut announce_layer, &assets.level_up, pointer);
         game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, game.vigrid.as_ref());
+        if game.top_at(pointer.0, assets.message.size) == Some(Top::VigridQuick)
+            && let Some(button) = game.vigrid_quick.hit(pointer.0)
+        {
+            let (text, corner) = game.vigrid_quick.tip(button, game.vigrid.as_ref());
+            window::tooltip(&mut tooltip, &assets.chrome, font, text, corner, [255; 3]);
+        }
         // ponytail: the new-quest icon covers the base level button when both are up.
         if game.quest_icon {
             quest_notice::draw_icon(&mut announce_layer, &assets.quest_notice, pointer);

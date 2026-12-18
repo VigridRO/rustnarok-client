@@ -1734,7 +1734,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         })
         .chain(game.hotkeys.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.level_ups.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
-        .chain(game.vigrid_quick.button_boxes(game.vigrid.as_ref()).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
+        .chain(game.vigrid_quick.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
             game.skill_description
                 .iter()
