@@ -22,6 +22,13 @@ use std::time::{Duration, Instant};
 
 use rustnarok_client::net::MapTicket;
 
+// ponytail: the Auto core isn't wired to a window yet; the allows go with the window.
+#[allow(dead_code)]
+pub mod auto_layout;
+#[allow(dead_code)]
+pub mod auto_model;
+#[allow(dead_code)]
+pub mod auto_session;
 pub mod db_client;
 pub mod db_layout;
 pub mod db_model;
