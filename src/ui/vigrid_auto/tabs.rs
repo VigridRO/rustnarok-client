@@ -26,6 +26,7 @@ const PICKER_W: i32 = 380;
 const PICKER_LINE: i32 = 30;
 const PICKER_LINES: usize = 8;
 const PICKER_TITLE_H: i32 = 20;
+const TYPE_TAB_H: i32 = 22;
 /// The skill tags' colours ("[GROUND]", "[TARGET]").
 const GROUND: u32 = 0xAA6600;
 const TARGET_TAG: u32 = 0x777777;
@@ -428,6 +429,7 @@ pub(super) fn rows<'a>(w: &'a Window, font: &'a Font) -> Vec<Row<'a>> {
         3 => recovery(&kit),
         4 => items(&kit),
         5 => loot(&kit),
+        6 => sell(&kit),
         _ => vec![kit.hint(COMING)],
     }
 }
@@ -748,7 +750,9 @@ fn skill<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     let w = k.w;
     let profile = w.session.get("has_profile", 0, 0) != 0;
     let pages: Vec<usize> = (0..SKILL_PAGES.len()).filter(|&i| profile || !SKILL_PAGES[i].needs_profile).collect();
-    let chosen = if pages.contains(&w.skill_page) { w.skill_page } else { 0 };
+    // A page kept from another character falls back to the first.
+    let values: Vec<i32> = pages.iter().map(|&page| page as i32).collect();
+    let chosen = crate::vigrid::auto_session::segment_value(&values, w.skill_page as i32) as usize;
     let mut rows = vec![page_buttons(pages, chosen)];
     let page = &SKILL_PAGES[chosen];
     let num = |field, lo, hi| Num { field, index: 0, lo, hi };
@@ -1122,6 +1126,124 @@ fn number_box(p: &mut Parts<Hit>, w: &Window, rect: [i32; 4], num: Num, value: i
     }
 }
 
+// ---- Sell & Store ----
+
+const WEIGHTS: [&str; 4] = ["50%", "70%", "80%", "90%"];
+
+/// Auto Sell / Auto Store / Auto Zeny Note, the weight trigger, Sell Now, and the Sell and Store Lists (ON/OFF, Remove,
+/// Clear All, Add Items). A click only `set`s; a line whose re-read isn't in shows "..." and is locked.
+fn sell<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::{itemlist_rows, itemlist_slots, weight_button, weight_for_button};
+    use crate::vigrid::auto_session::lock_key;
+    let w = k.w;
+    let s = &w.session;
+    let weight = Control::Choice {
+        labels: WEIGHTS.map(str::to_owned).to_vec(),
+        selected: weight_button(s.get("sell_pct", 0, 0)),
+        hits: (0..4).map(|button| Hit::Set("sell_pct", weight_for_button(button), 0)).collect(),
+    };
+    let sell_now = Ask {
+        text: "Sell every ON item on your Sell List now, whatever your weight? Refined, carded or enchanted copies are kept, as always.",
+        yes: "Sell Now",
+        no: "Cancel",
+        then: Then::SellNow,
+    };
+    let on = k.on;
+    let mut rows = vec![
+        k.band("Modules"),
+        k.switch(Icon::Item(671), "Auto Sell", "sell", "Sells the ON items of the Sell List when the trigger is reached."),
+        k.switch(Icon::Item(603), "Auto Store", "store", "Store runs first, so an item on both lists is stored, not sold. Nothing needs an NPC or a trip."),
+        k.switch(
+            Icon::Item(7519),
+            "Auto Zeny Note",
+            "zenynote",
+            "At 2,100,000,000 zeny, every whole 100M becomes a Zeny Note in your bag (less than 100M stays). Online and Offline Farm, with or \
+             without Auto Sell.",
+        ),
+        k.band("Trigger"),
+        k.setting(
+            Icon::None,
+            "Weight trigger",
+            "Sell and store when carried weight reaches this percentage. A full bag (100/100) triggers both regardless.",
+            weight,
+        ),
+        // "Sell Now", then what it's doing, what was sold, or what it does.
+        Row::new(lay::BUTTON_H, lay::SPACING, move |p, [x, y, row_w, h]| {
+            let waiting = w.sell_now.waiting();
+            button(p, [x, y, 120, h], "Sell Now", (on && !waiting).then_some(Hit::Ask(sell_now)));
+            let sold = w.sell_now.text(now_ms());
+            let (text, rgb) = if waiting {
+                ("Selling...", HINT)
+            } else if sold.is_empty() {
+                ("Sells every ON Sell List item right now, whatever your weight.", HINT)
+            } else {
+                (sold, ACCENT)
+            };
+            let text = p.fit(text, row_w - 120 - lay::SPACING);
+            p.text(x + 120 + lay::SPACING, y + (h - SMALL_H) / 2 + 1, &text, rgb);
+        }),
+        k.band("Lists"),
+    ];
+    let store = w.store_list;
+    rows.push(Row::new(lay::SEGMENT_H, lay::SPACING, move |p, [x, y, _, h]| {
+        let mut at = x;
+        for (name, list) in [("Sell List", false), ("Store List", true)] {
+            let rect = [at, y, p.bold_width(name) + 28, h];
+            if list == store {
+                p.fill(rect[0], rect[1], rect[2], rect[3], ACCENT);
+                p.centred(rect, name, WHITE, true);
+            } else {
+                p.framed(rect, if p.hovered(rect) { BUTTON_HOVER } else { STRIP }, BORDER);
+                p.centred(rect, name, TEXT, true);
+                p.hit(rect, Hit::ItemList(list), None);
+            }
+            at += rect[2] + lay::SEGMENT_GAP;
+        }
+    }));
+    let listed = itemlist_rows(&s.model, store);
+    let on_count = listed.iter().filter(|row| row.on).count();
+    rows.push(k.buttons(
+        format!("{}/{} items, {on_count} ON", listed.len(), itemlist_slots(&s.model, store)),
+        vec![("+ Add Items", Some(Hit::OpenPick(Pick::AddItems { store }))), ("Clear All", (!listed.is_empty()).then_some(Hit::AskClear(store)))],
+        false,
+    ));
+    let now = now_ms();
+    let lines = listed
+        .into_iter()
+        .map(|row| {
+            let busy = row.pending || w.locks.locked(if store { lock_key::STORE } else { lock_key::SELL } + row.slot, |id| s.get_waiting(id), now);
+            let toggle = if row.on { "disable" } else { "enable" };
+            Line {
+                icon: (!busy && !row.invalid).then_some(Icon::Item(row.id as u32)),
+                text: row.name,
+                grey: busy || !row.on || row.invalid,
+                enabled: !busy,
+                buttons: vec![
+                    (
+                        if busy {
+                            "..."
+                        } else if row.on {
+                            "ON"
+                        } else {
+                            "OFF"
+                        },
+                        Hit::ListSet(store, row.slot, toggle, row.id),
+                    ),
+                    ("Remove", Hit::ListSet(store, row.slot, "remove", row.id)),
+                ],
+                ..Line::default()
+            }
+        })
+        .collect();
+    let empty = format!(
+        "No items configured yet. {}",
+        if store { "Add items that Auto Store should move to storage." } else { "Add items that Auto Sell should sell." }
+    );
+    let kind = crate::vigrid::auto_model::itemlist_kind(store).list_kind;
+    rows.push(k.list(Scroll::List(kind), 8, lines, empty));
+    rows
+}
+
 // ---- Pickers ----
 
 /// What a picker shows: its title, whether it searches, its lines and what it says with none.
@@ -1130,6 +1252,19 @@ struct PickerView {
     search: bool,
     lines: Vec<Line>,
     placeholder: String,
+    /// Type tabs over the list, and the one chosen.
+    types: &'static [&'static str],
+    type_index: usize,
+    /// Under the list: the text, and whether it warns.
+    footer: Option<(String, bool)>,
+}
+
+const ADD_TYPES: [&str; 5] = ["All", "Etc / Loot", "Usable", "Equipment", "Card"];
+
+impl PickerView {
+    fn plain() -> Self {
+        Self { title: String::new(), search: false, lines: Vec::new(), placeholder: String::new(), types: &[], type_index: 0, footer: None }
+    }
 }
 
 fn picker_view(w: &Window, picker: &Picker) -> PickerView {
@@ -1172,7 +1307,7 @@ fn picker_view(w: &Window, picker: &Picker) -> PickerView {
                     }
                 })
                 .collect();
-            PickerView { title: format!("Slot {slot} - choose a skill"), search: true, lines, placeholder }
+            PickerView { title: format!("Slot {slot} - choose a skill"), search: true, lines, placeholder, ..PickerView::plain() }
         }
         Pick::Level { page, slot } => {
             let view = slot_view(model, &SKILL_PAGES[page], slot);
@@ -1181,7 +1316,7 @@ fn picker_view(w: &Window, picker: &Picker) -> PickerView {
                 .into_iter()
                 .map(|(level, text)| Line { text, selected: level == view.level, click: Some(Hit::Pick(level)), enabled: true, ..Line::default() })
                 .collect();
-            PickerView { title: format!("Slot {slot} - skill level"), search: false, lines, placeholder: String::new() }
+            PickerView { title: format!("Slot {slot} - skill level"), lines, ..PickerView::plain() }
         }
         Pick::Bag { field, index, list, row, bag } => {
             let current = crate::vigrid::auto_model::item_view(model, field, index, list, row).id;
@@ -1205,7 +1340,7 @@ fn picker_view(w: &Window, picker: &Picker) -> PickerView {
             } else {
                 "No match.".into()
             };
-            PickerView { title: "Choose an item from your inventory".into(), search: true, lines, placeholder }
+            PickerView { title: "Choose an item from your inventory".into(), search: true, lines, placeholder, ..PickerView::plain() }
         }
         Pick::Heal { field, list } => {
             let current = crate::vigrid::auto_model::heal_view(model, field, list).id;
@@ -1222,7 +1357,46 @@ fn picker_view(w: &Window, picker: &Picker) -> PickerView {
                 enabled: true,
                 ..Line::default()
             }));
-            PickerView { title: "Only skills you have learned are listed".into(), search: false, lines, placeholder: String::new() }
+            PickerView { title: "Only skills you have learned are listed".into(), lines, ..PickerView::plain() }
+        }
+        Pick::AddItems { store } => {
+            use crate::vigrid::auto_model::{itemlist_kind, itemlist_rows, itemlist_slots};
+            let kind = itemlist_kind(store).inv_kind;
+            let used = itemlist_rows(model, store).len() as i32;
+            let slots = itemlist_slots(model, store);
+            let lines = crate::vigrid::auto_session::add_pick_rows(model.list(kind), &picker.search, used, slots)
+                .into_iter()
+                .map(|row| Line {
+                    icon: Some(Icon::Item(row.id as u32)),
+                    text: row.name,
+                    right: if row.listed { "(listed)".into() } else { String::new() },
+                    grey: !row.enabled,
+                    enabled: row.enabled,
+                    click: Some(Hit::Pick(row.id)),
+                    ..Line::default()
+                })
+                .collect();
+            let placeholder = if !model.lists.contains_key(&kind) {
+                model.list_wait_text("Loading...")
+            } else if model.list(kind).is_empty() {
+                if store { "No storable items in your bag match." } else { "No sellable items in your bag match." }.into()
+            } else {
+                "No match.".into()
+            };
+            let footer = if used >= slots {
+                (format!("The list is full ({used}/{slots})."), true)
+            } else {
+                ("Click an item to add it. Items already listed are greyed out.".into(), false)
+            };
+            PickerView {
+                title: format!("Add items from your bag to the {} List", if store { "Store" } else { "Sell" }),
+                search: true,
+                lines,
+                placeholder,
+                types: &ADD_TYPES,
+                type_index: w.add_type[usize::from(store)],
+                footer: Some(footer),
+            }
         }
     }
 }
@@ -1235,7 +1409,8 @@ pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
     let box_w = PICKER_W + 2 * PAD_X;
     let list_h = PICKER_LINES as i32 * PICKER_LINE + 4;
     let search_h = if view.search { lay::BUTTON_H + lay::SPACING } else { 0 };
-    let h = PICKER_TITLE_H + lay::PAD_Y + search_h + list_h + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
+    let types_h = if view.types.is_empty() { 0 } else { TYPE_TAB_H + lay::SPACING };
+    let h = PICKER_TITLE_H + lay::PAD_Y + search_h + types_h + list_h + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
     let (x, y) = ((lay::W - box_w) / 2, (HEIGHT as i32 - h) / 2);
     p.framed([x, y, box_w, h], PANEL, BORDER);
     p.fill(x + 1, y + 1, box_w - 2, PICKER_TITLE_H - 1, NAVY);
@@ -1258,8 +1433,27 @@ pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
         p.hit(rect, Hit::PickerSearch, None);
         at += search_h;
     }
+    // Text tabs: the chosen one bold in the accent, underlined.
+    let mut tab_x = x + PAD_X;
+    for (index, name) in view.types.iter().enumerate() {
+        let tw = p.bold_width(name) + 16;
+        let rect = [tab_x, at, tw, TYPE_TAB_H];
+        if index == view.type_index {
+            p.centred(rect, name, ACCENT, true);
+            p.fill(tab_x + 4, at + TYPE_TAB_H - 2, tw - 8, 2, ACCENT);
+        } else {
+            p.centred(rect, name, if p.hovered(rect) { TEXT } else { HINT }, true);
+            p.hit(rect, Hit::PickerType(index), None);
+        }
+        tab_x += tw + 4;
+    }
+    at += types_h;
     list_body(p, w, [x + PAD_X, at, PICKER_W], Scroll::Picker, PICKER_LINES, PICKER_LINE, &view.lines, &view.placeholder, w.session.connected());
     at += list_h + lay::SPACING;
+    if let Some((text, warns)) = &view.footer {
+        let text = p.fit(text, PICKER_W - 60 - lay::SPACING);
+        p.text(x + PAD_X, at + (lay::BUTTON_H - SMALL_H) / 2 + 1, &text, if *warns { DANGER } else { HINT });
+    }
     button(p, [x + box_w - PAD_X - 60, at, 60, lay::BUTTON_H], "Done", Some(Hit::PickerClose));
 }
 

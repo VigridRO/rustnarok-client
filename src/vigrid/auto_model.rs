@@ -18,6 +18,7 @@ pub struct Row {
     pub res: String,
 }
 
+#[cfg(test)]
 impl Row {
     pub fn new(id: i32, name: &str, flag: i32) -> Self {
         Self { id, name: name.into(), flag, res: String::new() }
@@ -661,6 +662,7 @@ impl RatePacer {
         true
     }
 
+    #[cfg(test)]
     pub fn reset(&mut self) {
         self.tokens = self.burst;
         self.started = false;
@@ -938,6 +940,7 @@ impl RequestTracker {
         self.ids.clear();
     }
 
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.ids.len()
     }

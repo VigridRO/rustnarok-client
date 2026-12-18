@@ -106,6 +106,8 @@ pub enum Pick {
     Skill { page: usize, slot: i32 },
     /// That slot's level: Auto or 1 up to the learned level.
     Level { page: usize, slot: i32 },
+    /// Items from the bag for the Sell (false) or Store (true) List; stays open.
+    AddItems { store: bool },
     /// An item from the inventory for `field` (`index`), named by row `row` of slot list `list`; `bag` is what the
     /// server lists.
     Bag { field: &'static str, index: i32, list: i32, row: usize, bag: i32 },
@@ -145,6 +147,23 @@ pub enum Scroll {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Then {
     Set(&'static str, i32, i32),
+    /// `set sell_now 1`, and Sell Now waits for what was sold.
+    SellNow,
+}
+
+/// The question asked: Ask's, or one whose text is made when it's asked ("Remove all 12 items...").
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub text: String,
+    pub yes: &'static str,
+    pub no: &'static str,
+    pub then: Then,
+}
+
+impl From<Ask> for Question {
+    fn from(ask: Ask) -> Self {
+        Self { text: ask.text.to_owned(), yes: ask.yes, no: ask.no, then: ask.then }
+    }
 }
 
 /// A question over the window (Caravan's `VigridConfirm`): the text, its two buttons, what yes does.
@@ -195,6 +214,14 @@ pub enum Hit {
     SkillPage(usize),
     /// A Skill slot's "-" / "+": (page, slot, step).
     SkillLevel(usize, i32, i32),
+    /// The Sell (false) or the Store (true) List is shown.
+    ItemList(bool),
+    /// A Sell / Store line's button: `set <list>_<op> <item>`, then the line waits (store, slot, op, item).
+    ListSet(bool, i32, &'static str, i32),
+    /// Asks before clearing the Sell / Store List.
+    AskClear(bool),
+    /// The picker's type tab.
+    PickerType(usize),
     /// Loot's Rarity: Off, All Items, Percentage.
     Rarity(usize),
     /// A Loot Type's switch, by its place in `LOOT_TYPES`.
@@ -218,6 +245,7 @@ impl Hit {
             Self::Toggle(kind, id) => format!("vigrid_auto_toggle_{kind}_{id}"),
             Self::Remove(field, slot, _) => format!("vigrid_auto_remove_{field}_{slot}"),
             Self::Ask(Ask { then: Then::Set(field, value, index), .. }) => return Self::Set(field, value, index).name(),
+            Self::Ask(Ask { then: Then::SellNow, .. }) => "vigrid_auto_sell_now".into(),
             Self::Answer(yes) => format!("vigrid_auto_confirm_{}", if yes { "yes" } else { "no" }),
             Self::OpenPick(Pick::Skill { page, slot }) => format!("vigrid_auto_pick_skill_{page}_{slot}"),
             Self::OpenPick(Pick::Level { page, slot }) => format!("vigrid_auto_pick_level_{page}_{slot}"),
@@ -227,6 +255,11 @@ impl Hit {
             Self::PickerSearch => "vigrid_auto_picker_search".into(),
             Self::PickerClose => "vigrid_auto_picker_close".into(),
             Self::SkillPage(page) => format!("vigrid_auto_skill_page_{page}"),
+            Self::ItemList(store) => format!("vigrid_auto_list_{}", if store { "store" } else { "sell" }),
+            Self::ListSet(store, slot, op, _) => format!("vigrid_auto_{}_{op}_{slot}", if store { "store" } else { "sell" }),
+            Self::AskClear(store) => format!("vigrid_auto_{}_clear", if store { "store" } else { "sell" }),
+            Self::PickerType(index) => format!("vigrid_auto_picker_type_{index}"),
+            Self::OpenPick(Pick::AddItems { store }) => format!("vigrid_auto_add_{}", if store { "store" } else { "sell" }),
             Self::Rarity(choice) => format!("vigrid_auto_rarity_{choice}"),
             Self::LootType(index) => format!("vigrid_auto_loot_type_{index}"),
             Self::SkillLevel(page, slot, delta) => format!("vigrid_auto_skill_{}_{page}_{slot}", if delta < 0 { "minus" } else { "plus" }),
@@ -311,7 +344,11 @@ pub struct Window {
     /// Each box's first line shown.
     tops: HashMap<Scroll, usize>,
     /// The question asked, if any: it takes every click in the window until answered.
-    pub confirm: Option<Ask>,
+    pub confirm: Option<Question>,
+    /// The Sell & Store tab shows the Store List.
+    pub store_list: bool,
+    /// The Add Items picker's type tab, per list.
+    add_type: [usize; 2],
     pub picker: Option<Picker>,
     /// The Skill tab's page (`SKILL_PAGES`).
     pub skill_page: usize,
@@ -335,6 +372,8 @@ impl Default for Window {
             first: [0; 9],
             tops: HashMap::new(),
             confirm: None,
+            store_list: false,
+            add_type: [0; 2],
             picker: None,
             skill_page: 0,
             focus: None,
@@ -419,6 +458,10 @@ impl Window {
                 Pick::Level { .. } => {}
                 Pick::Bag { bag, .. } => self.session.want_bag(bag, io),
                 Pick::Heal { list, .. } => self.session.want_list(list, 0, io),
+                Pick::AddItems { store } => {
+                    let kind = crate::vigrid::auto_model::itemlist_kind(store).inv_kind;
+                    self.session.want_list(kind, self.add_type[usize::from(store)] as i32, io);
+                }
             }
         }
         if self.tab == 2 {
@@ -432,6 +475,9 @@ impl Window {
                     self.session.query(&format!("lv {}", view.skill_id), io);
                 }
             }
+        }
+        if self.tab == 6 {
+            self.session.want_list(crate::vigrid::auto_model::itemlist_kind(self.store_list).list_kind, 0, io);
         }
         if self.tab == 4 {
             self.session.want_list(list::ITEMSLOT, 0, io);
@@ -554,6 +600,11 @@ impl Window {
                     self.set(field, id, 0, io);
                 }
             }
+            // Stays open: items are added one a click.
+            Pick::AddItems { store } => {
+                self.set(&crate::vigrid::auto_model::itemlist_field(store, "add"), id, 0, io);
+                return;
+            }
         }
         // ponytail: Caravan keeps a picked picker dead for a double click's time so the second press can't land on
         // the window under it; the game's clicks come one a release, so it just closes.
@@ -664,7 +715,7 @@ impl Window {
             p.pointer = if self.confirm.is_none() { pointer } else { [-1.0; 2] };
             tabs::picker(&mut p, self, picker);
         }
-        if let Some(ask) = self.confirm {
+        if let Some(ask) = &self.confirm {
             p.pointer = pointer;
             Self::ask(&mut p, ask);
         }
@@ -672,10 +723,10 @@ impl Window {
     }
 
     /// The question over the middle of the window; nothing under it takes clicks.
-    fn ask(p: &mut Parts<Hit>, ask: Ask) {
+    fn ask(p: &mut Parts<Hit>, ask: &Question) {
         p.above();
         p.hit([0, TITLE_HEIGHT as i32, lay::W, HEIGHT as i32], Hit::Window, None);
-        let lines = crate::vigrid::text_wrap::wrap_px(ask.text, ASK_WRAP, &|piece| p.width(piece));
+        let lines = crate::vigrid::text_wrap::wrap_px(&ask.text, ASK_WRAP, &|piece| p.width(piece));
         let h = ASK_TITLE_H + lay::PAD_Y + lines.len() as i32 * lay::FONT + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
         let (x, y) = ((lay::W - ASK_W) / 2, (HEIGHT as i32 - h) / 2);
         p.framed([x, y, ASK_W, h], PANEL, BORDER);
@@ -769,12 +820,42 @@ impl Window {
                 self.set(field, 0, slot, io);
                 self.locks.lock(lock, self.session.last_get_id(), io.now());
             }
-            Hit::Ask(ask) => self.confirm = Some(ask),
+            Hit::Ask(ask) => self.confirm = Some(ask.into()),
+            Hit::AskClear(store) => {
+                let count = crate::vigrid::auto_model::itemlist_rows(&self.session.model, store).len();
+                let word = if store { "Store" } else { "Sell" };
+                self.confirm = Some(Question {
+                    text: format!("Remove all {count} items from your {word} List? Auto {word} will do nothing until you add items again."),
+                    yes: "Yes, clear all",
+                    no: "No, keep them",
+                    then: Then::Set(if store { "store_clear" } else { "sell_clear" }, 0, 0),
+                });
+            }
             Hit::Answer(yes) => {
-                if let (true, Some(Ask { then: Then::Set(field, value, index), .. })) = (yes, self.confirm) {
-                    self.set(field, value, index, io);
+                match (yes, self.confirm.as_ref().map(|ask| ask.then)) {
+                    (true, Some(Then::Set(field, value, index))) => self.set(field, value, index, io),
+                    (true, Some(Then::SellNow)) => {
+                        if !self.sell_now.waiting() {
+                            self.sell_now.start(self.session.model.sold_seq, io.now());
+                            self.set("sell_now", 1, 0, io);
+                        }
+                    }
+                    _ => {}
                 }
                 self.confirm = None;
+            }
+            Hit::ItemList(store) => self.store_list = store,
+            Hit::ListSet(store, slot, op, item) => {
+                use crate::vigrid::auto_session::lock_key;
+                self.set(&crate::vigrid::auto_model::itemlist_field(store, op), item, 0, io);
+                let key = if store { lock_key::STORE } else { lock_key::SELL } + slot;
+                self.locks.lock(key, self.session.last_get_id(), io.now());
+            }
+            Hit::PickerType(index) => {
+                if let Some(Picker { pick: Pick::AddItems { store }, .. }) = self.picker {
+                    self.add_type[usize::from(store)] = index;
+                    self.tops.remove(&Scroll::Picker);
+                }
             }
             Hit::OpenPick(pick) => {
                 self.picker = Some(Picker { pick, search: String::new() });
@@ -794,7 +875,7 @@ impl Window {
                 let view = slot_view(&self.session.model, page, slot);
                 let learned = if view.filled { self.session.model.learned_level(view.skill_id) } else { -1 };
                 if view.filled && !view.pending && learned >= 0 {
-                    let level = (view.level + delta).clamp(0, learned);
+                    let level = crate::vigrid::auto_model::clamp_level(view.level + delta, learned);
                     if level != view.level {
                         self.set(page.lv_field, level, slot, io);
                     }
@@ -959,7 +1040,8 @@ pub fn state(window: &Window) -> serde_json::Value {
         "connected": session.connected(),
         "banner": session.banner(),
         "status": session.model.status_line(),
-        "confirm": window.confirm.map(|ask| ask.text),
+        "confirm": window.confirm.as_ref().map(|ask| ask.text.clone()),
+        "store_list": window.store_list,
         "picker": window.picker.as_ref().map(|picker| format!("{:?} {}", picker.pick, picker.search)),
         "skill_page": window.skill_page,
         "typing": window.focus.map(|focus| format!("{focus:?}")),

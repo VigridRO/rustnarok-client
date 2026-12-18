@@ -85,8 +85,6 @@ pub(crate) mod trade;
 pub(crate) mod vend;
 pub(crate) mod vigrid_auto;
 pub(crate) mod vigrid_db;
-// ponytail: the Auto window uses the rest of the kit; the allow goes with it.
-#[allow(dead_code)]
 pub(crate) mod vigrid_paint;
 pub(crate) mod vigrid_quick;
 pub(crate) mod whisper;

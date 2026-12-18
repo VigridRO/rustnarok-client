@@ -42,10 +42,6 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn ready(&self) -> bool {
-        self.ready
-    }
-
     /// Ready and this session's first `get` is in: only then may anything be set.
     pub fn connected(&self) -> bool {
         self.ready && self.model.loaded()
@@ -63,6 +59,7 @@ impl Session {
         self.model.get(field, def, index)
     }
 
+    #[cfg(test)]
     pub fn list(&self, kind: i32) -> &[Row] {
         self.model.list(kind)
     }
@@ -226,6 +223,9 @@ impl Session {
     }
 
     /// A verb (`start`, `stop`, `panel`), then a `get`.
+    /// ponytail: Caravan's Auto window has no Start / Stop (the Quick bar's sends straight through the bridge), so
+    /// only the tests use this.
+    #[cfg(test)]
     pub fn command(&mut self, text: &str, io: &mut dyn Io) {
         if !self.connected() {
             return;

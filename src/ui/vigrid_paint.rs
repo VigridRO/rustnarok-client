@@ -181,10 +181,6 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
     }
 
-    pub fn tip(&mut self, rect: [i32; 4], tip: String) {
-        self.parts.push(Part { rect, look: None, hit: None, tip: Some(tip) });
-    }
-
     /// An underlined link in the accent colour, cut to `width`; its width. A cut one tells its whole text on hover.
     pub fn link(&mut self, x: i32, y: i32, text: &str, width: i32, hit: H) -> i32 {
         let shown = self.fit(text, width);
