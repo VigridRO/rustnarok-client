@@ -3472,6 +3472,7 @@ impl Game {
             || self.homunculus_window.typing
             || self.quest_window.typing
             || self.vigrid_db.typing
+            || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
             || self.talks.typing()
             || self.away_prompt.is_some()

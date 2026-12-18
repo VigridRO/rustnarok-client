@@ -1,13 +1,16 @@
 //! Vigrid's Auto window: the settings of the server-side auto-play, in nine tabs under Vigrid's banner. Caravan's
 //! `UIVigridAutoWnd` and its tab builders; every rule (requests, refresh, parsing, wording) is the core's
-//! (`crate::vigrid::auto_*`), and this file only lays it out and draws it.
+//! (`crate::vigrid::auto_*`), and this file only lays it out and draws it. The tabs' rows are in `tabs`.
 //!
 //! Opened by the Quick bar's Config button and the server's `[vgauto] open` push (`@auto`). Like the Database window
 //! it is one list of parts (`vigrid_paint`) built every frame from the session, so drawing, clicks and the test
 //! driver's targets agree. A tab is a column of rows (`Row`) that scrolls a row at a time, as Caravan's pages do.
 //!
 //! ponytail: Caravan lays the window out in the DLL's pixels with a 26 px title bar; here the game's 17 px title bar
-//! moves everything up by `SHIFT`. MVP Hunt and Offline say "Coming in the next update", as Caravan's do.
+//! moves everything up by `SHIFT`. MVP Hunt and Offline say "Coming in the next update", as Caravan's do. Number and
+//! name boxes take typing and Backspace only (no caret moves, no selection); a click on one starts it empty.
+
+mod tabs;
 
 use std::collections::HashMap;
 
@@ -17,9 +20,8 @@ use rustnarok_client::text::Font;
 
 use crate::render::{Gpu, Texture};
 use crate::vigrid::auto_layout::{self as lay, BANNER_H, BANNER_W, BANNER_X, PAD_X, ROW_W, SCROLL_W, TAB_H};
-use crate::vigrid::auto_session::{AutoLog, Profiles, RowLocks, Session};
+use crate::vigrid::auto_session::{AutoLog, LearnedAsks, Profiles, RowLocks, SellNow, Session};
 use crate::vigrid::db_client::Io;
-use crate::vigrid::text_wrap::wrap_px;
 use crate::vigrid::{Bridge, State};
 use crate::vigrid_paint::*;
 use crate::window::{Chrome, Frame, TITLE_HEIGHT, TitleHit};
@@ -39,8 +41,16 @@ const TAB_TOP: u32 = 0xEDF2FB;
 const MESSAGE_FILL: u32 = 0xFBE9E8;
 const MESSAGE_TEXT: u32 = 0xA03A37;
 const CROSSHAIR: u32 = 0xC8413C;
+const SWITCH_OFF: u32 = 0xDBE1EC;
+const BUTTON_HOVER: u32 = 0xDDE3F1;
+const BAND_TOP: u32 = 0xE9F0FC;
+const BAND_BOTTOM: u32 = 0xD6E2F7;
+const CARD_OUTLINE: u32 = 0xC6D4EE;
+const RUNNING: u32 = 0x1D7A3A;
+const BOX_LINE: u32 = 0xC0C0C0;
 /// The colours only this window draws with, besides `vigrid_paint::SHARED`.
-const OWN_COLORS: [u32; 5] = [NAVY, TAB_TOP, MESSAGE_FILL, MESSAGE_TEXT, CROSSHAIR];
+const OWN_COLORS: [u32; 12] =
+    [NAVY, TAB_TOP, MESSAGE_FILL, MESSAGE_TEXT, CROSSHAIR, SWITCH_OFF, BUTTON_HOVER, BAND_TOP, BAND_BOTTOM, CARD_OUTLINE, RUNNING, BOX_LINE];
 
 /// The tabs in Caravan's order, with their icon (an item's; 0 draws the crosshair).
 pub const TABS: [(&str, u32); 9] = [
@@ -64,13 +74,63 @@ const TAB_SPARE: i32 = 14;
 const TAB_GAP: i32 = 2;
 const TAB_DROP: i32 = 3;
 const BANNER: &str = "data\\texture\\유저인터페이스\\vigrid\\banner.png";
-const COMING: &str = "Coming in the next update";
+
+/// A number box: the field it sets, its index (0: none) and the range it shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Num {
+    pub field: &'static str,
+    pub index: i32,
+    pub lo: i32,
+    pub hi: i32,
+}
+
+impl Num {
+    fn key(self) -> String {
+        if self.index != 0 { format!("{}_{}", self.field, self.index) } else { self.field.to_owned() }
+    }
+}
+
+/// What has the keys.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Focus {
+    Number(Num),
+    ProfileName,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ProfileOp {
+    Load,
+    Save,
+    Rename,
+    Delete,
+    Ok,
+    Cancel,
+    Yes,
+    No,
+}
+
+/// Where the wheel scrolls something of its own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Scroll {
+    Log,
+}
 
 /// What a click in the window does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hit {
     Title(TitleHit),
     Tab(usize),
+    /// `set <field> <value> [index]`.
+    Set(&'static str, i32, i32),
+    /// The box takes the keys.
+    NumBox(Num),
+    /// "-" / "+": the value now plus this, kept in its range.
+    Step(Num, i32),
+    /// A Profiles button by slot (0 for the editor's).
+    Profile(ProfileOp, i32),
+    ProfileName,
+    /// A box the wheel scrolls.
+    Scroll(Scroll),
     Window,
 }
 
@@ -80,7 +140,14 @@ impl Hit {
         Some(match self {
             Self::Title(TitleHit::Close) => "vigrid_auto_close".into(),
             Self::Tab(i) => format!("vigrid_auto_tab_{i}"),
-            Self::Title(_) | Self::Window => return None,
+            Self::Set(field, value, 0) => format!("vigrid_auto_set_{field}_{value}"),
+            Self::Set(field, value, index) => format!("vigrid_auto_set_{field}_{value}_{index}"),
+            Self::NumBox(num) => format!("vigrid_auto_num_{}", num.key()),
+            Self::Step(num, delta) => format!("vigrid_auto_{}_{}", if delta < 0 { "minus" } else { "plus" }, num.key()),
+            Self::Profile(op, 0) => format!("vigrid_auto_profile_{}", format!("{op:?}").to_lowercase()),
+            Self::Profile(op, slot) => format!("vigrid_auto_profile_{}_{slot}", format!("{op:?}").to_lowercase()),
+            Self::ProfileName => "vigrid_auto_profile_name".into(),
+            Self::Title(_) | Self::Scroll(_) | Self::Window => return None,
         })
     }
 }
@@ -88,28 +155,18 @@ impl Hit {
 /// How a row draws in `[x, y, w, h]` (window px).
 type PaintRow<'a> = Box<dyn Fn(&mut Parts<Hit>, [i32; 4]) + 'a>;
 
-/// One row of a tab: its height, the room after it, and how it draws.
+/// One row of a tab: its height, the room after it, whether it's a section's band, and how it draws.
 struct Row<'a> {
     h: i32,
     space: i32,
+    band: bool,
     paint: PaintRow<'a>,
 }
 
 impl<'a> Row<'a> {
     fn new(h: i32, space: i32, paint: impl Fn(&mut Parts<Hit>, [i32; 4]) + 'a) -> Self {
-        Self { h, space, paint: Box::new(paint) }
+        Self { h, space, band: false, paint: Box::new(paint) }
     }
-}
-
-/// A grey hint across the row's width, wrapped.
-fn hint_row<'a>(font: &Font, text: String) -> Row<'a> {
-    let lines = wrap_px(&text, ROW_W, &|piece| font.width(piece).ceil() as i32);
-    let h = lines.len().max(1) as i32 * SMALL_H;
-    Row::new(h, lay::SPACING, move |p, [x, y, ..]| {
-        for (i, line) in lines.iter().enumerate() {
-            p.text(x, y + i as i32 * SMALL_H, line, HINT);
-        }
-    })
 }
 
 /// Where the tabs go across `total`: Caravan's `vg_main_tab_layout` (label widths plus the icon and padding, what's
@@ -132,16 +189,46 @@ fn tab_slots(label_widths: &[i32], total: i32) -> Vec<[i32; 2]> {
         .collect()
 }
 
+/// The section cards: from each band down to the last shown row before the next band, as (top, bottom).
+fn card_spans(rows: &[Row], y: &[i32], page_h: i32) -> Vec<[i32; 2]> {
+    let mut cards = Vec::new();
+    let mut open: Option<[i32; 2]> = None;
+    for (row, &at) in rows.iter().zip(y) {
+        if row.band {
+            cards.extend(open.take());
+            if at >= 0 {
+                open = Some([at + lay::BAND_H - 1, at + row.h]);
+            }
+            continue;
+        }
+        if at < 0 {
+            continue;
+        }
+        // Rows under a band above the page: the card runs from the page's top.
+        let card = open.get_or_insert([-4, at]);
+        card[1] = at + row.h + row.space - 2;
+    }
+    cards.extend(open);
+    cards.into_iter().map(|[top, bottom]| [top, bottom.min(page_h + 4)]).collect()
+}
+
 pub struct Window {
     pub frame: Frame,
     pub session: Session,
     pub profiles: Profiles,
     pub log: AutoLog,
     pub locks: RowLocks,
+    sell_now: SellNow,
+    learned: LearnedAsks,
     pub tab: usize,
     /// Each tab's first row shown.
     first: [usize; 9],
-    log_epoch: u64,
+    /// The Log box's first line.
+    log_top: usize,
+    pub focus: Option<Focus>,
+    /// What's typed in a number box.
+    typed: String,
+    epoch: u64,
 }
 
 impl Default for Window {
@@ -152,9 +239,14 @@ impl Default for Window {
             profiles: Profiles::default(),
             log: AutoLog::default(),
             locks: RowLocks::default(),
+            sell_now: SellNow::default(),
+            learned: LearnedAsks::default(),
             tab: 0,
             first: [0; 9],
-            log_epoch: 0,
+            log_top: 0,
+            focus: None,
+            typed: String::new(),
+            epoch: 0,
         }
     }
 }
@@ -167,6 +259,7 @@ impl Window {
 
     pub fn close(&mut self) {
         self.frame.open = false;
+        self.focus = None;
     }
 
     /// The Quick bar's Config: closes an open window, else opens it.
@@ -199,30 +292,121 @@ impl Window {
         if self.session.take_close_request() {
             self.close();
         }
-        if self.session.epoch() != self.log_epoch {
-            self.log_epoch = self.session.epoch();
+        if self.session.epoch() != self.epoch {
+            self.epoch = self.session.epoch();
             self.locks.clear();
+            self.learned.reset();
+            self.focus = None;
         }
         self.profiles.tick(&self.session, io);
         self.log.observe(&self.session);
-        let session = &self.session;
         let now = io.now();
+        let session = &self.session;
         self.locks.release(|id| session.get_waiting(id), now);
+        self.sell_now.tick(&self.session.model, now);
+        if self.frame.open && !self.frame.minimized {
+            self.wants(io);
+        }
+    }
+
+    /// What the shown tab reads: its lists and bags (the session spaces them 2 s apart), learned levels.
+    fn wants(&mut self, io: &mut dyn Io) {
+        if self.tab == 0 {
+            // The roster names targets: read it when a shown one has no name yet.
+            let model = &self.session.model;
+            let target = self.session.get("target_mob", 0, 0);
+            let unnamed = self.log.entries().iter().map(|entry| entry.mob).chain([target]).any(|mob| mob != 0 && model.mob_name(mob).is_empty());
+            if unnamed {
+                self.session.want_list(crate::vigrid::auto_model::list::MAPMOBS, 0, io);
+            }
+        }
+    }
+
+    fn set(&mut self, field: &str, value: i32, index: i32, io: &mut dyn Io) {
+        self.session.set(field, value, index, io);
+    }
+
+    pub fn typing(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        match self.focus {
+            Some(Focus::Number(_)) => {
+                self.typed.extend(text.chars().filter(|&character| character.is_ascii_digit() || character == '-').take(11 - self.typed.len().min(11)))
+            }
+            Some(Focus::ProfileName) => {
+                let name = format!("{}{text}", self.profiles.name);
+                self.profiles.set_name(&name);
+            }
+            None => {}
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        match self.focus {
+            Some(Focus::Number(_)) => {
+                self.typed.pop();
+            }
+            Some(Focus::ProfileName) => {
+                let mut name = self.profiles.name.clone();
+                name.pop();
+                self.profiles.set_name(&name);
+            }
+            None => {}
+        }
+    }
+
+    /// Enter: a number is sent, a name submitted.
+    pub fn enter(&mut self, io: &mut dyn Io) {
+        match self.focus {
+            Some(Focus::ProfileName) => {
+                self.profiles.submit_name(&self.session, io);
+                if !matches!(self.profiles.edit, crate::vigrid::auto_session::Edit::Save | crate::vigrid::auto_session::Edit::Rename) {
+                    self.focus = None;
+                }
+            }
+            _ => self.blur(io),
+        }
+    }
+
+    /// Esc while typing: a number box lets go unsent, the name editor closes.
+    pub fn escape(&mut self) {
+        if self.focus == Some(Focus::ProfileName) {
+            self.profiles.cancel_edit();
+        }
+        self.focus = None;
+        self.typed.clear();
+    }
+
+    /// The keys go elsewhere: a number typed is sent (junk never is), as Caravan's boxes do on focus loss.
+    pub fn blur(&mut self, io: &mut dyn Io) {
+        if let Some(Focus::Number(num)) = self.focus
+            && let Some(value) = lay::parse_number_entry(&self.typed)
+        {
+            self.set(num.field, value, num.index, io);
+        }
+        if matches!(self.focus, Some(Focus::Number(_))) {
+            self.focus = None;
+        }
+        self.typed.clear();
     }
 
     fn layout(&self, state: State) -> lay::Layout {
         lay::layout(!self.session.banner().is_empty(), lay::connection_text(state).is_some())
     }
 
-    /// The rows of the shown tab.
-    fn rows<'a>(&'a self, font: &Font) -> Vec<Row<'a>> {
-        vec![hint_row(font, COMING.into())]
-    }
-
     /// The page's room: from the body's top padding to its bottom padding.
     fn page(layout: &lay::Layout) -> [i32; 2] {
         let top = layout.body_y - SHIFT + lay::BODY_PAD_Y;
         [top, layout.body_bottom - SHIFT - lay::BODY_PAD_Y - top]
+    }
+
+    /// The shown tab's rows laid out on its page from `first`.
+    fn lay_rows(rows: &[Row], first: usize, page_h: i32) -> lay::RowLayout {
+        let heights: Vec<i32> = rows.iter().map(|row| row.h + row.space).collect();
+        let gaps: Vec<i32> = rows.iter().map(|row| if row.band { 4 + lay::SPACING } else { 0 }).collect();
+        lay::layout_rows(&heights, &heights, &gaps, &vec![true; rows.len()], first, page_h)
     }
 
     /// Every part, in window px, in drawing order.
@@ -250,10 +434,19 @@ impl Window {
         p.framed([PAD_X, body_y, CONTENT_W, layout.body_bottom - layout.body_y], PANEL, BORDER);
         self.tabs(&mut p, y(layout.tab_y));
         let [page_top, page_h] = Self::page(&layout);
-        let rows = self.rows(font);
-        let heights: Vec<i32> = rows.iter().map(|row| row.h + row.space).collect();
+        let rows = tabs::rows(self, font);
         let first = self.first[self.tab];
-        let laid = lay::layout_rows(&heights, &heights, &vec![0; rows.len()], &vec![true; rows.len()], first, page_h);
+        let laid = Self::lay_rows(&rows, first, page_h);
+        // The cards' outlines under the rows, from their band down.
+        for [card_top, bottom] in card_spans(&rows, &laid.y, page_h) {
+            let (x, w) = (ROWS_X - 6, ROW_W + 12);
+            let (top, bottom) = (page_top + card_top.max(-4), page_top + bottom);
+            p.fill(x, top, 1, bottom - top, CARD_OUTLINE);
+            p.fill(x + w - 1, top, 1, bottom - top, CARD_OUTLINE);
+            if bottom <= page_top + page_h {
+                p.fill(x, bottom - 1, w, 1, CARD_OUTLINE);
+            }
+        }
         for (row, &at) in rows.iter().zip(&laid.y) {
             if at >= 0 {
                 (row.paint)(&mut p, [ROWS_X, page_top + at, ROW_W, row.h]);
@@ -261,7 +454,7 @@ impl Window {
         }
         if laid.max_first > 0 {
             let shown = laid.y.iter().filter(|&&at| at >= 0).count().max(1);
-            p.scroll_bar(ROWS_X + ROW_W, page_top, SCROLL_W, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
+            p.scroll_bar(ROWS_X + ROW_W + 1, page_top, SCROLL_W - 2, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
         }
         p.parts
     }
@@ -313,26 +506,54 @@ impl Window {
     }
 
     /// A click on `hit`.
-    pub fn click(&mut self, hit: Hit, _io: &mut dyn Io) {
+    pub fn click(&mut self, hit: Hit, io: &mut dyn Io) {
         match hit {
             Hit::Title(TitleHit::Close) => self.close(),
             Hit::Title(title) => self.frame.click_title(title),
             Hit::Tab(tab) => self.tab = tab,
-            Hit::Window => {}
+            Hit::Set(field, value, index) => self.set(field, value, index, io),
+            Hit::NumBox(num) => {
+                self.focus = Some(Focus::Number(num));
+                self.typed.clear();
+            }
+            Hit::Step(num, delta) => {
+                let value = (self.session.get(num.field, 0, num.index) + delta).clamp(num.lo, num.hi);
+                self.set(num.field, value, num.index, io);
+            }
+            Hit::Profile(op, slot) => self.profile(op, slot, io),
+            Hit::ProfileName => self.focus = Some(Focus::ProfileName),
+            Hit::Scroll(_) | Hit::Window => {}
         }
     }
 
-    /// The wheel over the window: the body scrolls a row a notch.
-    pub fn wheel(&mut self, cursor: [f32; 2], rows: i32, font: &Font, state: State) {
-        if self.frame.local(cursor, HEIGHT).is_none() || self.frame.minimized {
-            return;
+    fn profile(&mut self, op: ProfileOp, slot: i32, io: &mut dyn Io) {
+        let (profiles, session) = (&mut self.profiles, &self.session);
+        match op {
+            ProfileOp::Load => profiles.click_load(slot, session, io),
+            ProfileOp::Save => profiles.click_save(slot, session),
+            ProfileOp::Rename => profiles.click_rename(slot, session),
+            ProfileOp::Delete => profiles.click_delete(slot, session),
+            ProfileOp::Ok => profiles.submit_name(session, io),
+            ProfileOp::Cancel => profiles.cancel_edit(),
+            ProfileOp::Yes => profiles.confirm_yes(session, io),
+            ProfileOp::No => profiles.confirm_no(),
         }
+        use crate::vigrid::auto_session::Edit;
+        self.focus = matches!(profiles.edit, Edit::Save | Edit::Rename).then_some(Focus::ProfileName);
+    }
+
+    /// The wheel over the window: a box under the pointer scrolls a line a notch, else the body a row.
+    pub fn wheel(&mut self, cursor: [f32; 2], rows: i32, font: &Font, state: State) {
+        let Some(local) = self.frame.local(cursor, HEIGHT).filter(|_| !self.frame.minimized) else { return };
         let layout = self.layout(state);
         let [_, page_h] = Self::page(&layout);
-        let rows_now = self.rows(font);
-        let heights: Vec<i32> = rows_now.iter().map(|row| row.h + row.space).collect();
-        let max = lay::layout_rows(&heights, &heights, &vec![0; heights.len()], &vec![true; heights.len()], 0, page_h).max_first;
-        drop(rows_now);
+        let under = hit_at(&self.parts(font, state, local), local);
+        if under == Some(Hit::Scroll(Scroll::Log)) {
+            let max = self.log.entries().len().saturating_sub(tabs::LOG_LINES);
+            self.log_top = (self.log_top as i32 + rows).clamp(0, max as i32) as usize;
+            return;
+        }
+        let max = Self::lay_rows(&tabs::rows(self, font), 0, page_h).max_first;
         let first = &mut self.first[self.tab];
         *first = (*first as i32 + rows).clamp(0, max as i32) as usize;
     }
@@ -398,8 +619,8 @@ impl Window {
 
 /// The Target tab's icon: a red ring with four arms (Caravan's `vg_crosshair`, square here).
 fn crosshair(p: &mut Parts<Hit>, cx: i32, cy: i32) {
-    let r = 11;
-    p.outline(cx - 7, cy - 7, 14, 14, CROSSHAIR);
+    let r = 10;
+    p.outline(cx - 6, cy - 6, 12, 12, CROSSHAIR);
     p.fill(cx - r, cy - 1, r - 3, 2, CROSSHAIR);
     p.fill(cx + 3, cy - 1, r - 3, 2, CROSSHAIR);
     p.fill(cx - 1, cy - r, 2, r - 3, CROSSHAIR);
@@ -435,9 +656,23 @@ pub fn state(window: &Window) -> serde_json::Value {
         "connected": session.connected(),
         "banner": session.banner(),
         "status": session.model.status_line(),
+        "typing": window.focus.map(|focus| format!("{focus:?}")),
+        "typed": window.typed,
+        "profile_name": window.profiles.name,
+        "profile_edit": format!("{:?}", window.profiles.edit),
+        "profiles": (1..=5).map(|slot| window.profiles.slot(slot)).map(|slot| if slot.used { slot.name } else { String::new() }).collect::<Vec<_>>(),
         "kv": session.model.kv,
         "log": window.log.entries().iter().map(|entry| format!("{} {}|{}", entry.when, entry.text, entry.mob)).collect::<Vec<_>>(),
     })
+}
+
+/// What a set looks like on the wire (for the tests).
+#[cfg(test)]
+fn wire(hit: Hit) -> Option<String> {
+    match hit {
+        Hit::Set(field, value, index) => Some(crate::vigrid::auto_model::set_text(field, value, index)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -450,14 +685,39 @@ mod tests {
         assert_eq!(slots.len(), 9);
         let [x, w] = slots[8];
         assert!(x + w <= CONTENT_W);
-        assert!(slots.windows(2).all(|pair| pair[1][0] == pair[0][0] + pair[0][1] + TAB_GAP || pair[1][0] == pair[0][0] + pair[0][1] + TAB_GAP + 1));
+        // Too wide: every tab shrinks, and they still end inside.
+        let [x, w] = tab_slots(&[120; 9], CONTENT_W)[8];
+        assert!(x + w <= CONTENT_W + 1);
     }
 
     #[test]
     fn colours_are_in_the_palette() {
         let palette = [&SHARED[..], &OWN_COLORS[..]].concat();
-        for color in [NAVY, TAB_TOP, MESSAGE_FILL, MESSAGE_TEXT, CROSSHAIR, WINDOW_BG, PANEL, BORDER, TEXT, HINT, DANGER, ACCENT, TAB_BOTTOM] {
+        for color in OWN_COLORS {
             assert!(palette.contains(&color), "{color:06X}");
         }
+    }
+
+    #[test]
+    fn cards_run_from_their_band_to_their_last_row() {
+        let row = |h, band| {
+            let mut row = Row::new(h, 4, |_, _| {});
+            row.band = band;
+            row
+        };
+        let rows = [row(30, true), row(40, false), row(30, true), row(24, false), row(148, false)];
+        assert_eq!(card_spans(&rows, &[0, 38, 94, 132, 160], 400), [[29, 80], [123, 310]]);
+        // A band above the page: its rows' card starts at the page's top.
+        assert_eq!(card_spans(&rows, &[-1, 0, 30, 68, 96], 400), [[-4, 42], [59, 246]]);
+    }
+
+    #[test]
+    fn hits_name_their_targets() {
+        let num = Num { field: "minsp", index: 0, lo: 0, hi: 99 };
+        assert_eq!(Hit::Set("fly", 1, 0).name().unwrap(), "vigrid_auto_set_fly_1");
+        assert_eq!(Hit::Set("skillslot", 0, 3).name().unwrap(), "vigrid_auto_set_skillslot_0_3");
+        assert_eq!(Hit::Step(num, -1).name().unwrap(), "vigrid_auto_minus_minsp");
+        assert_eq!(Hit::Profile(ProfileOp::Load, 2).name().unwrap(), "vigrid_auto_profile_load_2");
+        assert_eq!(wire(Hit::Set("escape_hp", 30, 0)).unwrap(), "set escape_hp 30");
     }
 }

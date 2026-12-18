@@ -25,6 +25,8 @@ impl App {
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
             game.vigrid_db.typing = false;
+            // A number typed in the Auto window is sent when the keys go elsewhere.
+            game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
             if let Some(trade) = &mut game.trade {
                 trade.typing = false;
             }
@@ -4784,6 +4786,13 @@ impl App {
                 _ => game.quest_window.type_text(event.text.as_deref().unwrap_or_default()),
             },
             // Vigrid's Database search box: it searches as you type; Enter and Esc leave it.
+            // The Auto window's number and name boxes: Enter sends, Esc lets go.
+            Scene::Game(game) if game.vigrid_auto.typing() => match key {
+                Key::Named(NamedKey::Enter) => game.vigrid_auto.enter(&mut vigrid_db::BridgeIo(game.vigrid.as_ref())),
+                Key::Named(NamedKey::Escape) => game.vigrid_auto.escape(),
+                Key::Named(NamedKey::Backspace) => game.vigrid_auto.backspace(),
+                _ => game.vigrid_auto.type_text(event.text.as_deref().unwrap_or_default()),
+            },
             Scene::Game(game) if game.vigrid_db.typing => match key {
                 Key::Named(NamedKey::Enter | NamedKey::Escape) => game.vigrid_db.typing = false,
                 Key::Named(NamedKey::Backspace) => game.vigrid_db.backspace(),
