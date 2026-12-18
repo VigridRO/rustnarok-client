@@ -15,18 +15,13 @@
 #[cfg(test)]
 mod fixtures;
 mod fx;
-// ponytail: the Rewards panel's numbers wait for its stage.
-#[allow(dead_code)]
 mod layout;
 mod look;
-#[allow(dead_code)]
 mod model;
 mod paint;
 mod popup;
 mod replay;
-#[allow(dead_code)] // ponytail: the Rewards panel comes in its own stage.
 mod rewards;
-#[allow(dead_code)]
 mod state;
 #[cfg(test)]
 mod tests;
@@ -42,8 +37,9 @@ use crate::render::{Gpu, Texture};
 use crate::vigrid::{self, Bridge, Reply};
 use crate::window::Frame;
 use crate::{Layer, screen};
+pub use layout::REWARDS_H;
 pub use look::Art as Assets;
-use look::{Hot, Painter, Pointer, Sources};
+use look::{Hot, Painter, Pointer, RHot, RPointer, Sources};
 use state::{Phase, Req, State, request_kind};
 
 /// Seconds on the animation clock (`control::now`, which the test driver can hold still).
@@ -65,6 +61,11 @@ pub struct Gacha {
     state: State,
     /// The machine's place: its top left (the popup's rows above an MVP machine are outside it).
     pub frame: Frame,
+    /// The Gacha Rewards panel (Rewards & Odds), over the machine.
+    pub rewards_frame: Frame,
+    /// Its scroll bar is held: the rows follow the pointer.
+    bar_held: bool,
+    rewards_texture: Option<Texture>,
     /// The newest request of each kind: only its reply is the state's.
     newest: [Option<u16>; 3],
     replay: Option<replay::Replay>,
@@ -99,6 +100,9 @@ impl Default for Gacha {
         Self {
             state: State::default(),
             frame: Frame::new([0.0, 0.0], layout::ZENY.w),
+            rewards_frame: Frame::new([0.0, 0.0], layout::REWARDS_W),
+            bar_held: false,
+            rewards_texture: None,
             newest: [None; 3],
             replay: replay::Replay::from_env(),
             ready: false,
@@ -215,6 +219,132 @@ impl Gacha {
             }
         }
         self.frame.open = self.state.visible();
+        // A new info reply with fewer tiers or prizes moves the tab and the row back.
+        let tab = rewards::clamp_tab(self.state.rewards_tab(), rewards::tabs(&self.state));
+        let max = rewards::max_scroll(rewards::list(&self.state, tab).len() as i32);
+        self.state.set_rewards_tab(tab);
+        self.state.set_rewards_scroll(rewards::clamp_scroll(self.state.rewards_scroll(), max));
+        self.rewards_frame.open = self.rewards_shown();
+    }
+
+    fn rewards_shown(&self) -> bool {
+        self.state.visible() && self.state.rewards_open()
+    }
+
+    pub fn rewards_visible(&self) -> bool {
+        self.rewards_frame.open
+    }
+
+    /// Esc on the Rewards panel.
+    pub fn close_rewards(&mut self) {
+        self.state.set_rewards_open(false);
+        self.rewards_frame.open = false;
+        self.rewards_frame.drop_drag();
+        self.bar_held = false;
+    }
+
+    pub fn rewards_covers(&self, cursor: [f32; 2]) -> bool {
+        self.rewards_shown() && self.rewards_frame.local(cursor, layout::REWARDS_H).is_some()
+    }
+
+    fn rewards_local(&self, cursor: [f32; 2]) -> [f32; 2] {
+        [cursor[0] - self.rewards_frame.position[0], cursor[1] - self.rewards_frame.position[1]]
+    }
+
+    /// The rows the shown tab can scroll by.
+    fn max_scroll(&self) -> i32 {
+        rewards::max_scroll(rewards::list(&self.state, self.state.rewards_tab()).len() as i32)
+    }
+
+    /// The panel's control at panel point `at`: Close, a tab, the bar (only when the tab has more than four rows).
+    fn rhot_at(&self, at: [f32; 2]) -> Option<RHot> {
+        if layout::RCLOSE.contains(at) {
+            return Some(RHot::Close);
+        }
+        if let Some(tab) = rewards::tab_at(rewards::tabs(&self.state), at) {
+            return Some(RHot::Tab(tab));
+        }
+        (self.max_scroll() > 0 && rewards::bar_hit().contains(at)).then_some(RHot::Bar)
+    }
+
+    /// The prize slot under panel point `at` (one that holds a prize) and its prize.
+    fn slot_at(&self, at: [f32; 2]) -> Option<(i32, state::Prize)> {
+        let slot = rewards::slot_at(&rewards::grid(), at)?;
+        let list = rewards::list(&self.state, self.state.rewards_tab());
+        list.get((self.state.rewards_scroll() * rewards::COLS + slot) as usize).map(|prize| (slot, prize.clone()))
+    }
+
+    /// A press on the panel: the bar takes hold of the rows; off the controls it grabs the panel.
+    pub fn rewards_press(&mut self, cursor: [f32; 2]) {
+        match self.rhot_at(self.rewards_local(cursor)) {
+            Some(RHot::Bar) => {
+                self.bar_held = true;
+                self.bar_to(cursor);
+            }
+            Some(_) => {}
+            None => self.rewards_frame.start_drag(cursor),
+        }
+    }
+
+    /// The bar held: the thumb's middle follows the pointer.
+    pub fn bar_to(&mut self, cursor: [f32; 2]) {
+        if self.bar_held {
+            let row = rewards::bar_row(self.rewards_local(cursor)[1], self.max_scroll());
+            self.state.set_rewards_scroll(row);
+        }
+    }
+
+    /// The left button let go.
+    pub fn release(&mut self) {
+        self.bar_held = false;
+    }
+
+    pub fn rewards_click(&mut self, cursor: [f32; 2]) {
+        match self.rhot_at(self.rewards_local(cursor)) {
+            Some(RHot::Close) => self.close_rewards(),
+            // Another tier: from its first row.
+            Some(RHot::Tab(tab)) if tab != self.state.rewards_tab() => {
+                self.state.set_rewards_tab(tab);
+                self.state.set_rewards_scroll(0);
+            }
+            _ => {}
+        }
+    }
+
+    /// The wheel over the panel: a row a notch (rustnarok's `rows` > 0 is down).
+    pub fn wheel(&mut self, rows: i32) {
+        let row = rewards::wheel(self.state.rewards_scroll(), -rows, self.max_scroll());
+        self.state.set_rewards_scroll(row);
+    }
+
+    /// The item a right press at `cursor` describes: a popup card's or a Rewards slot's, on the window on top there
+    /// (`top`). Quest Points and mystery tiles have none.
+    pub fn info_item_at(&self, cursor: [f32; 2], top: Option<crate::Top>) -> Option<u32> {
+        use crate::escape::WindowId as W;
+        let prize = match top? {
+            crate::Top::Esc(W::VigridGachaRewards) => self.slot_at(self.rewards_local(cursor))?.1,
+            crate::Top::Esc(W::VigridGacha) => {
+                let now = secs(crate::control::now());
+                let s = &self.state;
+                if !s.show_results(now) {
+                    return None;
+                }
+                let g = popup::grid(s.rolled().len() as i32, popup::origin(self.layout()));
+                let t = now - s.phase_t0() - f64::from(state::POP_S);
+                let i = popup::card_at(&g, s.phase(), s.rolled().len() as i32, t, self.local(cursor))?;
+                s.rolled()[i as usize].clone()
+            }
+            _ => return None,
+        };
+        rewards::info_item(&prize)
+    }
+
+    pub fn rewards_tip(&self, cursor: [f32; 2]) -> Option<String> {
+        let at = self.rewards_local(cursor);
+        if self.rhot_at(at) == Some(RHot::Close) {
+            return Some("Close".into());
+        }
+        self.slot_at(at).map(|(_, prize)| rewards::tip(&self.state, &prize))
     }
 
     /// The window's rect on screen now, [x, y, w, h].
@@ -274,7 +404,14 @@ impl Gacha {
                     self.state.summon(n, now);
                 }
             }
-            Some(Hot::Odds) => self.state.set_rewards_open(!self.state.rewards_open()),
+            Some(Hot::Odds) => {
+                self.state.set_rewards_open(!self.state.rewards_open());
+                if self.state.rewards_open() {
+                    let [w, h] = screen();
+                    self.rewards_frame.position = [((w - layout::REWARDS_W) * 0.5).floor(), ((h - layout::REWARDS_H) * 0.5).floor()];
+                }
+                self.rewards_frame.open = self.state.rewards_open();
+            }
             Some(Hot::Ok) if self.state.phase() == Phase::Done => self.state.ok(),
             _ => {}
         }
@@ -324,13 +461,29 @@ impl Gacha {
     /// Paints the window again if its look changed (or it animates) and uploads it. `hover` is the control under the
     /// pointer when the window is on top there.
     #[allow(clippy::too_many_arguments)]
-    pub fn prepare(&mut self, gpu: &Gpu, grf: &Grf, items: &HashMap<u32, crate::ItemInfo>, font: &Font, art: &Assets, cursor: Option<[f32; 2]>, held: bool) {
+    pub fn prepare(
+        &mut self,
+        gpu: &Gpu,
+        (grf, items, font, art): (&Grf, &HashMap<u32, crate::ItemInfo>, &Font, &Assets),
+        cursor: Option<[f32; 2]>,
+        rewards_cursor: Option<[f32; 2]>,
+        held: bool,
+    ) {
         if !self.state.visible() {
             self.texture = None;
+            self.rewards_texture = None;
             self.painted = None;
             return;
         }
         let now = secs(crate::control::now());
+        // The Rewards panel: its shown tab breathes, so it is painted every frame it is up.
+        self.rewards_texture = self.rewards_shown().then(|| {
+            let at = rewards_cursor.map(|cursor| self.rewards_local(cursor));
+            let hover = at.and_then(|at| self.rhot_at(at));
+            let held = if self.bar_held { Some(RHot::Bar) } else { hover.filter(|_| held) };
+            let pointer = RPointer { hover, held, slot: at.and_then(|at| self.slot_at(at)).map(|(slot, _)| slot) };
+            gpu.texture(&self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art }), false)
+        });
         let hover = cursor.and_then(|cursor| self.hot_at(self.local(cursor), now));
         let pointer = Pointer { hover, held: held && hover.is_some() };
         let s = &self.state;
@@ -362,6 +515,13 @@ impl Gacha {
         layer.sprites.push((texture, [self.frame.position[0], self.frame.position[1] - pad], texture.size));
     }
 
+    /// The Rewards panel, where it is.
+    pub fn draw_rewards<'a>(&'a self, layer: &mut Layer<'a>) {
+        if let Some(texture) = &self.rewards_texture {
+            layer.sprites.push((texture, self.rewards_frame.position, texture.size));
+        }
+    }
+
     /// The test driver's view: the machine, the phase and the numbers.
     pub fn state_json(&self) -> serde_json::Value {
         let s = &self.state;
@@ -375,11 +535,17 @@ impl Gacha {
             "pity_at": s.pity_at(),
             "price": s.price(),
             "enabled": s.enabled(),
+            "pending": s.pending(),
+            "pull_n": s.pull_n(),
+            "granted": s.granted().len(),
             "tiers": s.tiers().len(),
             "rolled": s.rolled().iter().map(|prize| format!("{}:{}x{}", prize.tier, prize.amount, prize.name)).collect::<Vec<_>>(),
             "results": s.show_results(now),
             "message": s.message(),
             "rewards_open": s.rewards_open(),
+            "rewards_tab": s.rewards_tab(),
+            "rewards_scroll": s.rewards_scroll(),
+            "rewards_rows": self.max_scroll(),
             "replay": self.replay.is_some(),
         })
     }
@@ -398,6 +564,12 @@ impl Gacha {
             boxes.push(("gacha_ok".into(), at(layout::POK.moved(popup::origin(l)))));
         } else {
             boxes.extend([("gacha_summon1", l.summon1), ("gacha_summon10", l.summon10), ("gacha_odds", l.rodds)].map(|(name, r)| (name.to_owned(), at(r))));
+        }
+        if self.rewards_shown() {
+            let p = self.rewards_frame.position;
+            let at = |r: layout::Rect| [p[0] + r.x0, p[1] + r.y0, r.width(), r.height()];
+            boxes.push(("gacha_rewards_close".into(), at(layout::RCLOSE)));
+            boxes.extend((0..rewards::tabs(&self.state)).map(|tab| (format!("gacha_tab:{tab}"), at(rewards::tab_rect(tab)))));
         }
         boxes.push(("gacha_reels".into(), at(layout::Rect { x0: l.reel[0].x0, y0: l.reel[0].y0, x1: l.reel[2].x1, y1: l.reel[2].y1 })));
         boxes

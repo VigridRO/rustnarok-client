@@ -810,6 +810,7 @@ impl App {
                 }
             }
             Scene::Game(game) if on(Esc(W::VigridGacha)) => game.vigrid_gacha.click(cursor),
+            Scene::Game(game) if on(Esc(W::VigridGachaRewards)) => game.vigrid_gacha.rewards_click(cursor),
             // The memorial window: drag is a press; a click closes, or asks before Destroy.
             Scene::Game(game) if on(Esc(W::Memorial)) => match game.memorial.hit(cursor) {
                 Some(memorial::Hit::Title(title)) => {
@@ -2029,6 +2030,7 @@ impl App {
             game.cart.resize_to(self.cursor);
             game.storage.resize_to(self.cursor);
             game.storage.drag_thumbs(self.cursor[1]);
+            game.vigrid_gacha.bar_to(self.cursor);
             game.party_window.resize_to(self.cursor);
             for category in &mut game.storage.categories {
                 category.resize_to(self.cursor);
@@ -2151,6 +2153,13 @@ impl App {
             if dropped || closed {
                 return;
             }
+        }
+        // A right press on a Gacha prize (a "Your Pull" card or a Rewards slot) describes the item.
+        if let (Scene::Game(game), Some(assets), ElementState::Pressed) = (&mut self.scene, &self.assets, state)
+            && let Some(id) = game.vigrid_gacha.info_item_at(self.cursor, game.top_at(self.cursor, assets.message.size))
+        {
+            game.toggle_item(iteminfo::Shown::of_link(id, 0, [0; 4], false, &self.items));
+            return;
         }
         // A right press on an item's picture in the NPC window describes the item.
         if let (Scene::Game(game), ElementState::Pressed) = (&mut self.scene, state)
@@ -2700,6 +2709,10 @@ impl App {
                 .is_some_and(|menu| menu.frame(&game.npc_menu).local(self.cursor, menu.size()[1]).is_some());
             let on_settings =
                 self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::GameSettings)));
+            let on_gacha_rewards = self
+                .assets
+                .as_ref()
+                .is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::VigridGachaRewards)));
             match game.window_at(self.cursor) {
                 // Aiming, the wheel picks the level (up raises it), wherever the pointer is.
                 _ if game.targeting.is_some() => {
@@ -2708,6 +2721,7 @@ impl App {
                     let learned = game.skills.iter().find(|skill| skill.id == id).map_or(level, |skill| skill.level);
                     game.targeting = Some((id, aim_level(level, learned, rows, skills::level_pickable(learned, separate))));
                 }
+                _ if on_gacha_rewards => game.vigrid_gacha.wheel(rows),
                 _ if game.chat.settings.as_ref().is_some_and(|settings| settings.hit(self.cursor).is_some()) => {
                     game.chat.settings.as_mut().unwrap().scroll(rows)
                 }
@@ -2805,6 +2819,7 @@ impl App {
             && state == ElementState::Released
         {
             game.walk_held = false;
+            game.vigrid_gacha.release();
             // An attack held down stops when let go, once it went out.
             if let Some(attack) = &mut game.attack
                 && attack.release() == Release::Cancel
@@ -3316,6 +3331,12 @@ impl App {
             && top == Some(Esc(W::VigridGacha))
         {
             game.vigrid_gacha.press(cursor);
+            return;
+        }
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::VigridGachaRewards))
+        {
+            game.vigrid_gacha.rewards_press(cursor);
             return;
         }
         // A 1:1 window's title bar grabs it and its corner grip sizes it; a double click on the title copies the

@@ -508,3 +508,130 @@ pub fn twinkle(canvas: &mut Canvas, area: Rect, seed: i32, t: f64, period: f32, 
     let c = [area.x0 + area.width() * hash01(seed, cycle), area.y0 + area.height() * hash01(seed + 101, cycle)];
     sparkle(canvas, c, size * (0.5 + 0.5 * lit), lit * lit);
 }
+
+/// The Rewards panel's controls: Close, a tier's tab, the scroll bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RHot {
+    Close,
+    Tab(i32),
+    Bar,
+}
+
+/// What the pointer does on the Rewards panel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RPointer {
+    pub hover: Option<RHot>,
+    pub held: Option<RHot>,
+    /// The slot under it (0..43).
+    pub slot: Option<i32>,
+}
+
+impl Painter {
+    /// The Gacha Rewards panel (the DLL's draw_rewards_window): the art, its X, the price line, a tab per tier with its
+    /// odds, the shown tier's prizes in 11 x 4 slots and the scroll bar.
+    pub fn paint_rewards(&mut self, state: &State, now: f64, pointer: RPointer, sources: &Sources) -> image::RgbaImage {
+        use super::layout::{GRID, PNG_REWARDS, PNG_TABGOLD, PNG_XBTN, RCLOSE, REWARDS_H, REWARDS_W, RNOTE, RSCROLL};
+        use super::rewards;
+        let (w, h) = (REWARDS_W as usize, REWARDS_H as usize);
+        let mut canvas = Canvas::new(w, h);
+        let font = sources.font;
+        let whole = Rect { x0: 0.0, y0: 0.0, x1: REWARDS_W, y1: REWARDS_H };
+        if let Some(art) = sources.art.get(PNG_REWARDS) {
+            if art.w == w && art.h == h { canvas.blit(art, [0.0, 0.0], 1.0) } else { canvas.draw(art, whole, 1.0) }
+        }
+        if let Some(x) = sources.art.get(PNG_XBTN) {
+            canvas.draw(x, RCLOSE, 1.0);
+        }
+        if pointer.hover == Some(RHot::Close) {
+            canvas.round_fill(RCLOSE, RCLOSE.width() * 0.5, [255, 255, 255, if pointer.held == Some(RHot::Close) { 70 } else { 40 }]);
+        }
+        let line = model::price_line(state.machine(), state.price());
+        let tw = self.text_width(font, &line, 14.0, false);
+        let at = [((RNOTE.x0 + RNOTE.x1 - tw) * 0.5).floor(), ((RNOTE.y0 + RNOTE.y1 - 14.0) * 0.5).floor() - 1.0];
+        self.put_text(&mut canvas, font, &line, at, [110, 45, 15, 255], 14.0, false);
+
+        let ntab = rewards::tabs(state);
+        let tab = rewards::clamp_tab(state.rewards_tab(), ntab);
+        let gold = sources.art.get(PNG_TABGOLD);
+        for i in 0..ntab {
+            let sel = tab == i;
+            let alpha = if sel {
+                255.0
+            } else if pointer.held == Some(RHot::Tab(i)) {
+                200.0
+            } else if pointer.hover == Some(RHot::Tab(i)) {
+                110.0
+            } else {
+                0.0
+            };
+            if let Some(gold) = gold
+                && alpha > 0.0
+            {
+                canvas.draw(gold, rewards::gold_rect(i), alpha / 255.0);
+            }
+            if !sel {
+                self.tab_labels(&mut canvas, state, font, i, false);
+            }
+        }
+        if ntab > 0 {
+            // The shown tab: a second gold face breathing on the clock, a sparkle, then its labels.
+            let pulse = 0.5 + 0.5 * (now * 3.0).sin() as f32;
+            if let Some(gold) = gold {
+                canvas.draw(gold, rewards::gold_rect(tab), (70.0 * pulse).floor() / 255.0);
+                twinkle(&mut canvas, rewards::tab_rect(tab), 300 + tab, now, 1.4, 5.0);
+            }
+            self.tab_labels(&mut canvas, state, font, tab, true);
+        }
+
+        let list = rewards::list(state, tab);
+        let max = rewards::max_scroll(list.len() as i32);
+        let row = rewards::clamp_scroll(state.rewards_scroll(), max);
+        let g = rewards::grid();
+        let is = (g.slot * 0.6).floor();
+        for i in 0..rewards::COLS * rewards::ROWS {
+            let Some(prize) = list.get((row * rewards::COLS + i) as usize) else { break };
+            let r = rewards::slot(&g, i);
+            if pointer.slot == Some(i) {
+                let tc = popup::tier_colour(model::tier_class(state.tier_name(prize.tier)));
+                canvas.round_fill(Rect { x0: r.x0 + 3.0, y0: r.y0 + 3.0, x1: r.x1 - 3.0, y1: r.y1 - 3.0 }, 4.0, rgb(tc, 70));
+            }
+            self.symbol(&mut canvas, prize, [(r.x0 + (g.slot - is) * 0.5).floor(), (r.y0 + (g.slot - is) * 0.5).floor()], is, sources);
+            let n = rewards::amount(prize);
+            if !n.is_empty() {
+                let tw = self.text_width(font, &n, 12.0, true);
+                self.put_text(&mut canvas, font, &n, [(r.x1 - tw - 6.0).floor(), (r.y1 - 12.0 - 4.0).floor() - 2.0], [40, 40, 60, 255], 12.0, true);
+            }
+        }
+        if max > 0 {
+            let (th, ty) = rewards::thumb(row, max);
+            let hot = pointer.hover == Some(RHot::Bar) || pointer.held == Some(RHot::Bar);
+            let radius = RSCROLL.width() * 0.5;
+            canvas.round_fill(RSCROLL, radius, [30, 50, 120, 90]);
+            let thumb = Rect { x0: RSCROLL.x0 + 1.0, y0: ty, x1: RSCROLL.x1 - 1.0, y1: ty + th };
+            canvas.round_gradient(thumb, 0.0, [255, 236, 160, 255], [214, 150, 40, 255]);
+            canvas.round_stroke(thumb, radius, 1.0, if hot { [255; 4] } else { [150, 90, 10, 255] });
+        }
+        let _ = GRID;
+        canvas.image()
+    }
+
+    /// A tab's tier name over its odds, centred: brown on the gold face, blue on the others; a long name shrinks.
+    fn tab_labels(&mut self, canvas: &mut Canvas, state: &State, font: &Font, i: i32, sel: bool) {
+        let Some(tier) = state.tiers().get(i as usize) else { return };
+        let r = super::rewards::tab_rect(i);
+        let colour = if sel { [110, 50, 0, 255] } else { [25, 45, 120, 255] };
+        let (cx, mid) = (r.centre()[0], r.centre()[1]);
+        let (mut nfs, mut pfs) = (13.0f32, 12.0f32);
+        let mut nw = self.text_width(font, &tier.name, nfs, true);
+        let mut pw = self.text_width(font, &tier.pct, pfs, true);
+        let fit = super::rewards::tab_fit(nw, pw);
+        if fit < 1.0 {
+            (nfs, pfs) = ((13.0 * fit).floor(), (12.0 * fit).floor());
+            nw = self.text_width(font, &tier.name, nfs, true);
+            pw = self.text_width(font, &tier.pct, pfs, true);
+        }
+        // ponytail: lifted 2 px: the rasterized lines carry their ascent above the glyphs, ImGui's don't.
+        self.put_text(canvas, font, &tier.name, [(cx - nw * 0.5).floor(), (mid - nfs).floor() - 1.0], colour, nfs, true);
+        self.put_text(canvas, font, &tier.pct, [(cx - pw * 0.5).floor(), mid.floor() - 2.0], colour, pfs, true);
+    }
+}

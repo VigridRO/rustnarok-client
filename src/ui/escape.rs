@@ -150,6 +150,8 @@ pub enum WindowId {
     PackageAsked,
     /// Vigrid's Gacha machine.
     VigridGacha,
+    /// Its Rewards & Odds panel.
+    VigridGachaRewards,
     /// The game menu Esc opens when nothing is left to close: an entry like any other once it is up.
     GameMenu,
     /// The new-quest notice.
@@ -267,6 +269,7 @@ impl WindowId {
         Self::PackagePick,
         Self::PackageAsked,
         Self::VigridGacha,
+        Self::VigridGachaRewards,
         Self::AdoptAsked,
         Self::QueueAsked,
         Self::GameMenu,
@@ -373,6 +376,7 @@ impl WindowId {
             Self::PackagePick => "PackagePick",
             Self::PackageAsked => "PackageAsked",
             Self::VigridGacha => "VigridGacha",
+            Self::VigridGachaRewards => "VigridGachaRewards",
             Self::GameMenu => "GameMenu",
             Self::QuestNotice => "QuestNotice",
             Self::ChatSettings => "ChatSettings",

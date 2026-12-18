@@ -924,6 +924,7 @@ impl Game {
             esc(LaphineSynthesis, self.synthesis.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Materials, self.materials.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Stylist, self.stylist.as_ref().is_some_and(|window| window.covers(cursor))),
+            esc(VigridGachaRewards, self.vigrid_gacha.rewards_covers(cursor)),
             esc(VigridGacha, self.vigrid_gacha.covers(cursor)),
             esc(Attendance, self.attendance.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Enchant, self.enchant.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -4187,6 +4188,7 @@ impl Game {
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
             own(&mut self.vigrid_gacha.frame, gacha),
+            own(&mut self.vigrid_gacha.rewards_frame, vigrid_gacha::REWARDS_H),
         ];
         // Another player's equipment, a member too, ahead of the other windows that come and go (`chained` keeps
         // places in this list from a press on the basic info window).
@@ -4472,6 +4474,7 @@ impl Game {
             Stylist => self.stylist.is_some(),
             Attendance => self.attendance.is_some(),
             VigridGacha => self.vigrid_gacha.visible(),
+            VigridGachaRewards => self.vigrid_gacha.rewards_visible(),
             Materials => self.materials.is_some(),
             PartySetup => docked == Some(party::DialogKind::Setup),
             PartyCreate => docked == Some(party::DialogKind::Create),
@@ -4778,6 +4781,7 @@ impl Game {
             }
             Attendance => self.attendance = None,
             VigridGacha => self.vigrid_gacha.close(),
+            VigridGachaRewards => self.vigrid_gacha.close_rewards(),
             Materials => self.materials = None,
             PartySetup | PartyCreate | PartyInviteName => self.party_dialog = None,
             DressRoom => {
@@ -5814,7 +5818,7 @@ mod tests {
         ("stylist", 1, 0),
         ("trade", 1, 0),
         ("vend", 4, 0),
-        ("vigrid_gacha", 1, 0),
+        ("vigrid_gacha", 2, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.
         ("whisper", 1, 1),
     ];

@@ -2871,10 +2871,14 @@ impl App {
             }
         }
         // Vigrid's Gacha machine: painted on the CPU when its look changes, drawn as one picture.
-        let gacha_top = game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridGacha));
-        game.vigrid_gacha.prepare(gpu, grf, items, font, &assets.vigrid_gacha, gacha_top.then_some(pointer.0), pointer.1);
+        let gacha_top = game.top_at(pointer.0, assets.message.size);
+        let (on_gacha, on_rewards) = (gacha_top == Some(Top::Esc(W::VigridGacha)), gacha_top == Some(Top::Esc(W::VigridGachaRewards)));
+        let sources = (grf, items, font, &assets.vigrid_gacha);
+        game.vigrid_gacha.prepare(gpu, sources, on_gacha.then_some(pointer.0), on_rewards.then_some(pointer.0), pointer.1);
         game.vigrid_gacha.draw(shop_layer.esc(W::VigridGacha));
-        if gacha_top && let Some(tip) = game.vigrid_gacha.tip(pointer.0) {
+        game.vigrid_gacha.draw_rewards(shop_layer.esc(W::VigridGachaRewards));
+        let gacha_tip = if on_gacha { game.vigrid_gacha.tip(pointer.0) } else { on_rewards.then(|| game.vigrid_gacha.rewards_tip(pointer.0)).flatten() };
+        if let Some(tip) = gacha_tip {
             window::tooltip(&mut tooltip, &assets.chrome, font, &tip, offset(pointer.0, [16.0, 8.0]), [255; 3]);
         }
         if let (Some(window), Some(images)) = (&game.attendance, &assets.attendance) {
