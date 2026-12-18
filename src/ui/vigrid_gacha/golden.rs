@@ -101,8 +101,21 @@ impl<'a> Run<'a> {
     }
 
     fn add(&mut self, what: String, ms: f64, image: &image::RgbaImage, cold: Option<image::RgbaImage>, now: f64) {
-        if let Some(cold) = cold {
-            assert!(cold == *image, "{}: {what} at {now}: the kept painter's frame differs from a fresh one's", self.name);
+        if let Some(cold) = cold
+            && cold != *image
+        {
+            // Where: (x, y, fresh, kept).
+            let diff: Vec<_> =
+                cold.enumerate_pixels().filter(|(x, y, p)| image.get_pixel(*x, *y) != *p).map(|(x, y, p)| (x, y, p.0, image.get_pixel(x, y).0)).collect();
+            panic!(
+                "{}: {what} at {now}: the kept painter's frame differs from a fresh one's in {} px: {:?}",
+                self.name,
+                diff.len(),
+                &diff[..diff.len().min(5)]
+            );
+        }
+        if !self.check && std::env::var_os("RUSTNAROK_CLIENT_VIGRID_GACHA_SLOW").is_some() && ms > 8.0 {
+            println!("slow: {} {what} at {now:.3}: {ms:.1} ms", self.name);
         }
         fnv(&mut self.hash, &image_hash(image).to_le_bytes());
         self.frames += 1;
@@ -344,9 +357,8 @@ fn rewards_runs(run: &mut Run) {
 /// Each run's name, hash and frames; each kind of paint's times in ms.
 type Results = (Vec<(&'static str, u64, usize)>, HashMap<String, Vec<f64>>);
 
-fn runs(check: bool) -> Results {
-    let env = Env::load();
-    let mut run = Run::new(&env, check);
+fn runs(env: &Env, check: bool) -> Results {
+    let mut run = Run::new(env, check);
     machine_runs(&mut run);
     rewards_runs(&mut run);
     (run.hashes, run.times)
@@ -355,7 +367,7 @@ fn runs(check: bool) -> Results {
 #[test]
 #[ignore = "needs Vigrid's game data"]
 fn paints_the_same_pixels() {
-    let (hashes, _) = runs(true);
+    let (hashes, _) = runs(&Env::load(), true);
     for (name, hash, frames) in &hashes {
         println!("        (\"{name}\", {hash:#018x}), // {frames} frames");
     }
@@ -366,7 +378,16 @@ fn paints_the_same_pixels() {
 #[test]
 #[ignore = "needs Vigrid's game data; a benchmark"]
 fn paint_timing() {
-    let (_, times) = runs(false);
+    // Each frame's fastest of three: what the paint costs, less what else the machine was doing.
+    let env = Env::load();
+    let mut times = runs(&env, false).1;
+    for _ in 0..2 {
+        for (what, again) in runs(&env, false).1 {
+            for (ms, again) in times.get_mut(&what).unwrap().iter_mut().zip(again) {
+                *ms = ms.min(again);
+            }
+        }
+    }
     let mut rows: Vec<_> = times.into_iter().collect();
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     for (what, mut ms) in rows {

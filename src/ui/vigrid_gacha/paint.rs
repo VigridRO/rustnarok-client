@@ -12,7 +12,8 @@
 //! come out exactly as from a whole paint, and a frame whose list didn't change isn't painted at all.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::RgbaImage;
 
@@ -31,17 +32,19 @@ fn premul([r, g, b, a]: Rgba) -> [f32; 4] {
 }
 
 /// An image decoded once into premultiplied pixels, for painting.
-#[derive(Debug)]
 pub struct Image {
     pub w: usize,
     pub h: usize,
     px: Vec<[f32; 4]>,
+    /// The alphas alone, for light (which reads only them): a quarter of the memory to go through.
+    alpha: Vec<f32>,
 }
 
 impl Image {
     pub fn new(image: &RgbaImage) -> Self {
-        let px = image.pixels().map(|pixel| premul(pixel.0)).collect();
-        Self { w: image.width() as usize, h: image.height() as usize, px }
+        let px: Vec<[f32; 4]> = image.pixels().map(|pixel| premul(pixel.0)).collect();
+        let alpha = px.iter().map(|p| p[3]).collect();
+        Self { w: image.width() as usize, h: image.height() as usize, px, alpha }
     }
 
     fn at(&self, x: usize, y: usize) -> [f32; 4] {
@@ -51,7 +54,7 @@ impl Image {
     /// Bilinear, clamped to the edge; (u, v) in source px, pixel centres at .5.
     fn sample(&self, u: f32, v: f32) -> [f32; 4] {
         let (u, v) = (u - 0.5, v - 0.5);
-        let (x0, y0) = (u.floor(), v.floor());
+        let (x0, y0) = (floor(u), floor(v));
         let (fx, fy) = (u - x0, v - y0);
         let clamp = |value: f32, size: usize| (value.max(0.0) as usize).min(size - 1);
         let (xa, xb) = (clamp(x0, self.w), clamp(x0 + 1.0, self.w));
@@ -63,23 +66,30 @@ impl Image {
     /// `sample`'s alpha alone, worked out the same way (what light reads).
     fn sample_alpha(&self, u: f32, v: f32) -> f32 {
         let (u, v) = (u - 0.5, v - 0.5);
-        let (x0, y0) = (u.floor(), v.floor());
+        let (x0, y0) = (floor(u), floor(v));
         let (fx, fy) = (u - x0, v - y0);
         let clamp = |value: f32, size: usize| (value.max(0.0) as usize).min(size - 1);
         let (xa, xb) = (clamp(x0, self.w), clamp(x0 + 1.0, self.w));
         let (ya, yb) = (clamp(y0, self.h), clamp(y0 + 1.0, self.h));
-        let (p, q, r, s) = (self.at(xa, ya)[3], self.at(xb, ya)[3], self.at(xa, yb)[3], self.at(xb, yb)[3]);
+        let at = |x: usize, y: usize| self.alpha[y * self.w + x];
+        let (p, q, r, s) = (at(xa, ya), at(xb, ya), at(xa, yb), at(xb, yb));
         (p * (1.0 - fx) + q * fx) * (1.0 - fy) + (r * (1.0 - fx) + s * fx) * fy
     }
 }
 
 /// A shared decoded image: the same one when it is the same allocation (a `List` keeps the ones it names alive).
-#[derive(Debug, Clone)]
-pub struct Src(pub Rc<Image>);
+#[derive(Clone)]
+pub struct Src(pub Arc<Image>);
+
+impl std::fmt::Debug for Src {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Src({}x{})", self.w, self.h)
+    }
+}
 
 impl PartialEq for Src {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -92,7 +102,18 @@ impl std::ops::Deref for Src {
 
 impl Src {
     pub fn new(image: Image) -> Self {
-        Self(Rc::new(image))
+        Self(Arc::new(image))
+    }
+}
+
+/// `v.floor()`, without the library call it is on a plain x86-64 build (no SSE4.1): the same value, its sign too.
+#[inline]
+fn floor(v: f32) -> f32 {
+    if v.abs() < 8_388_608.0 && v != 0.0 {
+        let t = v as i32 as f32;
+        if t > v { t - 1.0 } else { t }
+    } else {
+        v.floor()
     }
 }
 
@@ -104,7 +125,10 @@ fn overlap(p: f32, a: f32, b: f32) -> f32 {
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
+    /// The pixels kept: a band's (`band`) from `org`, `stride` a row, or the whole canvas's.
     px: Vec<[f32; 4]>,
+    org: [usize; 2],
+    stride: usize,
     clip: Rect,
     /// The pixels the clip covers whole (x0, y0, x1, y1): there its coverage is exactly 1.
     inner: [usize; 4],
@@ -116,9 +140,23 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(w: usize, h: usize) -> Self {
-        let mut canvas = Self { w, h, px: vec![[0.0; 4]; w * h], clip: Self::full(w, h), inner: [0; 4], off: [0.0; 2], limit: [0, 0, w, h] };
+        let mut canvas =
+            Self { w, h, px: vec![[0.0; 4]; w * h], org: [0; 2], stride: w, clip: Self::full(w, h), inner: [0; 4], off: [0.0; 2], limit: [0, 0, w, h] };
         canvas.set_clip(Self::full(w, h));
         canvas
+    }
+
+    /// Becomes the pixels `rect` (x0, y0, x1, y1) of a `w` x `h` canvas, and paints only those.
+    fn band(&mut self, w: usize, h: usize, rect: [usize; 4]) {
+        let [x0, y0, x1, y1] = rect;
+        (self.w, self.h, self.org, self.stride) = (w, h, [x0, y0], x1 - x0);
+        self.px.resize((x1 - x0) * (y1 - y0), [0.0; 4]);
+        self.limit = rect;
+    }
+
+    /// Where pixel (x, y) is kept.
+    fn idx(&self, x: usize, y: usize) -> usize {
+        (y - self.org[1]) * self.stride + x - self.org[0]
     }
 
     fn set_clip(&mut self, clip: Rect) {
@@ -174,7 +212,8 @@ impl Canvas {
         if cover <= 0.0 || s[3] <= 0.0 {
             return;
         }
-        let d = &mut self.px[y * self.w + x];
+        let i = self.idx(x, y);
+        let d = &mut self.px[i];
         let k = 1.0 - s[3] * cover;
         for c in 0..4 {
             d[c] = s[c] * cover + d[c] * k;
@@ -188,7 +227,8 @@ impl Canvas {
         if a <= 0.0 {
             return;
         }
-        let d = &mut self.px[y * self.w + x];
+        let i = self.idx(x, y);
+        let d = &mut self.px[i];
         let n = [d[0] + rgb[0] * a, d[1] + rgb[1] * a, d[2] + rgb[2] * a];
         let peak = n[0].max(n[1]).max(n[2]);
         let oa = d[3].max(peak.min(1.0));
@@ -363,10 +403,10 @@ impl Canvas {
         }
     }
 
-    /// `draw`'s sampled colours and coverages for `rect` (moved) over the whole canvas, clip aside.
-    fn resample(&self, image: &Image, rect: Rect, alpha: f32) -> Resampled {
+    /// `draw`'s sampled colours and coverages for `rect` (moved) over a whole `w` x `h` canvas, clip aside.
+    fn resample(w: usize, h: usize, image: &Image, rect: Rect, alpha: f32) -> Resampled {
         let (sx, sy) = (image.w as f32 / rect.width(), image.h as f32 / rect.height());
-        let [x0, y0, x1, y1] = span(Self::full(self.w, self.h), self.w, self.h, rect);
+        let [x0, y0, x1, y1] = span(Self::full(w, h), w, h, rect);
         let w = x1.saturating_sub(x0);
         let mut px = Vec::with_capacity(w * y1.saturating_sub(y0));
         for y in y0..y1 {
@@ -381,32 +421,33 @@ impl Canvas {
         Resampled { rect, x0, y0, w, px }
     }
 
-    /// Paints only inside `limit` (x0, y0, x1, y1) until the next call.
-    fn limit(&mut self, limit: [usize; 4]) {
-        self.limit = limit;
-    }
-
-    /// Pixels `r` (x0, y0, x1, y1) from `base` (the same size), or clear.
+    /// Pixels `r` (x0, y0, x1, y1) from `base` (a whole canvas the same size), or clear.
     fn reset(&mut self, base: Option<&Canvas>, [x0, y0, x1, y1]: [usize; 4]) {
         for y in y0..y1 {
-            let row = &mut self.px[y * self.w + x0..y * self.w + x1];
+            let i = self.idx(x0, y);
+            let row = &mut self.px[i..i + x1 - x0];
             match base {
-                Some(base) => row.copy_from_slice(&base.px[y * self.w + x0..y * self.w + x1]),
+                Some(base) => row.copy_from_slice(&base.px[base.idx(x0, y)..base.idx(x1, y)]),
                 None => row.fill([0.0; 4]),
             }
         }
     }
 
-    /// Pixels `r` (x0, y0, x1, y1) into `out` (straight alpha).
-    fn write(&self, out: &mut RgbaImage, [x0, y0, x1, y1]: [usize; 4]) {
-        let w = self.w;
-        let raw: &mut [u8] = out;
+    /// Pixels `r` (x0, y0, x1, y1), row by row (straight alpha).
+    fn bytes(&self, [x0, y0, x1, y1]: [usize; 4]) -> Vec<u8> {
+        let mut out = vec![0; (x1 - x0) * (y1 - y0) * 4];
+        let mut pixels = out.chunks_exact_mut(4);
         for y in y0..y1 {
-            let pixels = raw[(y * w + x0) * 4..(y * w + x1) * 4].chunks_exact_mut(4);
-            for (pixel, p) in pixels.zip(&self.px[y * w + x0..y * w + x1]) {
+            let i = self.idx(x0, y);
+            // The row's pixels first: zip asks it first, so no byte slot is taken past the row's end.
+            for (p, pixel) in self.px[i..i + x1 - x0].iter().zip(pixels.by_ref()) {
                 let a = p[3];
                 let bytes = if a <= 0.0 {
                     [0; 4]
+                } else if a == 1.0 {
+                    // v / 1 is v.
+                    let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+                    [c(p[0]), c(p[1]), c(p[2]), 255]
                 } else {
                     let c = |v: f32| ((v / a).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
                     [c(p[0]), c(p[1]), c(p[2]), (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
@@ -414,14 +455,13 @@ impl Canvas {
                 pixel.copy_from_slice(&bytes);
             }
         }
+        out
     }
 
     /// The pixels as an image (straight alpha).
     #[cfg(test)]
     pub fn image(&self) -> RgbaImage {
-        let mut out = RgbaImage::new(self.w as u32, self.h as u32);
-        self.write(&mut out, [0, 0, self.w, self.h]);
-        out
+        RgbaImage::from_raw(self.w as u32, self.h as u32, self.bytes([0, 0, self.w, self.h])).unwrap()
     }
 
     /// One operation of a list, under its clip and offset, inside the limit. `table`: its `Resampled` when it is a
@@ -685,18 +725,19 @@ pub struct Start<'a> {
     pub key: u64,
 }
 
-/// A window's canvas and image kept between paints, with the list they show.
+/// A window's image kept between paints, with the list it shows.
 #[derive(Default)]
 pub struct Layer {
-    canvas: Option<Canvas>,
-    /// The start the canvas was painted from.
-    key: u64,
+    /// The canvas size and the start it was painted from (None: not yet painted).
+    painted: Option<(usize, usize, u64)>,
     entries: Vec<Entry>,
     out: RgbaImage,
     /// The draws in the last list (image, rect, alpha, offset, clip aside), and the sampled pixels of those that
     /// were in the list before it too.
     draws: HashSet<DrawKey>,
     tables: HashMap<DrawKey, Resampled>,
+    /// The band painted in when it isn't worth threads.
+    scratch: Option<Canvas>,
 }
 
 /// A draw, clip aside: its image, rect, alpha and offset, by their bits.
@@ -705,11 +746,41 @@ type DrawKey = (usize, [u32; 4], u32, [u32; 2]);
 fn draw_key(entry: &Entry) -> Option<DrawKey> {
     let Op::Draw { image, rect, alpha } = &entry.op else { return None };
     let bits = |r: Rect| [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()];
-    Some((Rc::as_ptr(&image.0) as usize, bits(*rect), alpha.to_bits(), entry.off.map(f32::to_bits)))
+    Some((Arc::as_ptr(&image.0) as usize, bits(*rect), alpha.to_bits(), entry.off.map(f32::to_bits)))
 }
 
-/// The tile size the changed pixels are gathered in.
+/// The tile size the changed pixels are gathered in, and the rows a band (one thread's piece of work) has.
 const TILE: usize = 16;
+/// Changed pixels from which a paint is shared among threads.
+const THREADED: usize = 40_000;
+
+/// What each band of a paint reads.
+struct Job<'a> {
+    entries: &'a [Entry],
+    tables: &'a HashMap<DrawKey, Resampled>,
+    base: Option<&'a Canvas>,
+    w: usize,
+    h: usize,
+}
+
+impl Job<'_> {
+    /// Band `rect` painted in `canvas`: from the start, every operation that touches it, in order; as bytes.
+    fn paint(&self, canvas: &mut Canvas, rect: [usize; 4]) -> Vec<u8> {
+        canvas.band(self.w, self.h, rect);
+        canvas.reset(self.base, rect);
+        for entry in self.entries {
+            if meets(entry.span, rect) {
+                canvas.run(entry, draw_key(entry).and_then(|key| self.tables.get(&key)));
+            }
+        }
+        canvas.bytes(rect)
+    }
+}
+
+/// Two pixel boxes (x0, y0, x1, y1) share a pixel.
+fn meets(a: [usize; 4], b: [usize; 4]) -> bool {
+    a[0].max(b[0]) < a[2].min(b[2]) && a[1].max(b[1]) < a[3].min(b[3])
+}
 
 impl Layer {
     /// The last image painted.
@@ -718,44 +789,67 @@ impl Layer {
     }
 
     /// Paints `list` from `start`, only where it differs from the list painted last. False when nothing did (the
-    /// image is as it was).
+    /// image is as it was). A big change is painted by several threads, a band each: each pixel is still painted
+    /// by the same operations in the same order.
     pub fn paint(&mut self, list: List, start: Start) -> bool {
         let (w, h) = (list.w, list.h);
-        let whole = self.canvas.as_ref().is_none_or(|canvas| canvas.w != w || canvas.h != h) || self.key != start.key;
+        let whole = self.painted != Some((w, h, start.key));
         let rects = if whole { vec![[0, 0, w, h]] } else { changed(&self.entries, &list.entries, w, h) };
         if whole {
-            self.canvas = Some(Canvas::new(w, h));
             self.out = RgbaImage::new(w as u32, h as u32);
-            self.key = start.key;
+            self.painted = Some((w, h, start.key));
         }
+        // A draw also in the last list keeps its sampled pixels.
         let draws: HashSet<DrawKey> = list.entries.iter().filter_map(draw_key).collect();
         self.tables.retain(|key, _| draws.contains(key));
-        let canvas = self.canvas.as_mut().unwrap();
-        for &rect in &rects {
-            canvas.limit(rect);
-            canvas.reset(start.base, rect);
-            for entry in &list.entries {
-                let [x0, y0, x1, y1] = entry.span;
-                if x0.max(rect[0]) >= x1.min(rect[2]) || y0.max(rect[1]) >= y1.min(rect[3]) {
-                    continue;
-                }
-                // A draw also in the last list: its sampled pixels kept.
-                let key = draw_key(entry).filter(|key| self.draws.contains(key));
-                if let Some(key) = key
-                    && !self.tables.contains_key(&key)
-                    && let Op::Draw { image, rect, alpha } = &entry.op
-                    && image.w != 0
-                    && rect.width() > 0.0
-                    && rect.height() > 0.0
-                {
-                    let table = canvas.resample(image, rect.moved(entry.off), *alpha);
-                    self.tables.insert(key, table);
-                }
-                canvas.run(entry, key.and_then(|key| self.tables.get(&key)));
+        for entry in &list.entries {
+            if let Some(key) = draw_key(entry)
+                && self.draws.contains(&key)
+                && !self.tables.contains_key(&key)
+                && rects.iter().any(|&rect| meets(entry.span, rect))
+                && let Op::Draw { image, rect, alpha } = &entry.op
+                && image.w != 0
+                && rect.width() > 0.0
+                && rect.height() > 0.0
+            {
+                self.tables.insert(key, Canvas::resample(w, h, image, rect.moved(entry.off), *alpha));
             }
-            canvas.write(&mut self.out, rect);
         }
-        canvas.limit([0, 0, w, h]);
+        let bands: Vec<[usize; 4]> = rects.iter().flat_map(|&[x0, y0, x1, y1]| (y0..y1).step_by(TILE).map(move |y| [x0, y, x1, (y + TILE).min(y1)])).collect();
+        let area: usize = rects.iter().map(|[x0, y0, x1, y1]| (x1 - x0) * (y1 - y0)).sum();
+        let job = Job { entries: &list.entries, tables: &self.tables, base: start.base, w, h };
+        let threads = if area >= THREADED { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
+        let painted: Vec<(usize, Vec<u8>)> = if threads > 1 {
+            let next = AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..threads)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            let mut canvas = Canvas::new(0, 0);
+                            let mut done = Vec::new();
+                            loop {
+                                let i = next.fetch_add(1, Ordering::Relaxed);
+                                let Some(&band) = bands.get(i) else { break };
+                                done.push((i, job.paint(&mut canvas, band)));
+                            }
+                            done
+                        })
+                    })
+                    .collect();
+                workers.into_iter().flat_map(|worker| worker.join().unwrap()).collect()
+            })
+        } else {
+            let canvas = self.scratch.get_or_insert_with(|| Canvas::new(0, 0));
+            bands.iter().enumerate().map(|(i, &band)| (i, job.paint(canvas, band))).collect()
+        };
+        let raw: &mut [u8] = &mut self.out;
+        for (i, bytes) in painted {
+            let [x0, y0, x1, y1] = bands[i];
+            let row = (x1 - x0) * 4;
+            for (y, from) in (y0..y1).zip(bytes.chunks_exact(row)) {
+                raw[(y * w + x0) * 4..(y * w + x1) * 4].copy_from_slice(from);
+            }
+        }
         self.draws = draws;
         self.entries = list.entries;
         !rects.is_empty()
@@ -874,5 +968,17 @@ mod tests {
         assert_eq!(px(&c, 3, 3), [0, 255, 0, 255]);
         assert_eq!(px(&c, 6, 3)[3], 128, "half the pixel covered");
         assert_eq!(px(&c, 7, 3)[3], 0);
+    }
+
+    #[test]
+    fn floor_is_the_library_floor() {
+        let mut values =
+            vec![0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 2.5, -2.5, 8_388_607.5, -8_388_607.5, 8_388_608.0, 1e20, -1e20, f32::INFINITY, f32::NEG_INFINITY];
+        values.extend((0..20000).map(|k| (k as f32 - 10000.0) * 0.0371));
+        values.extend([f32::MIN_POSITIVE, -f32::MIN_POSITIVE, 1e-40, -1e-40, 0.99999994, -0.99999994]);
+        for v in values {
+            assert_eq!(floor(v).to_bits(), v.floor().to_bits(), "{v}");
+        }
+        assert!(floor(f32::NAN).is_nan());
     }
 }
