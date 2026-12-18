@@ -97,9 +97,8 @@ pub struct Pointer {
 pub struct Painter {
     machine: Layer,
     rewards: Layer,
-    /// The machine's art at canvas size, for the art it was made of, and a number that changes with it.
-    base: Option<(&'static str, Canvas)>,
-    base_key: u64,
+    /// Each machine's art at canvas size, by the art it was made of, with a number of its own.
+    bases: Vec<(&'static str, u64, Canvas)>,
     texts: HashMap<(String, [u8; 3], u32, bool), Src>,
     icons: HashMap<i32, Option<Src>>,
 }
@@ -154,7 +153,7 @@ impl Painter {
         let pad = popup_pad(l);
         let (w, h) = (l.w as usize, (l.h + 2.0 * pad) as usize);
         let mut canvas = List::new(w, h);
-        if self.base.as_ref().is_none_or(|(art, base)| *art != l.art || base.w != w || base.h != h) {
+        if !self.bases.iter().any(|(art, _, base)| *art == l.art && base.w == w && base.h == h) {
             let mut base = Canvas::new(w, h);
             base.offset([0.0, pad]);
             match sources.art.get(l.art) {
@@ -162,10 +161,23 @@ impl Painter {
                 Some(art) => base.draw(art, Rect { x0: 0.0, y0: 0.0, x1: l.w, y1: l.h }, 1.0),
                 None => base.round_fill(Rect { x0: 0.0, y0: 0.0, x1: l.w, y1: l.h }, 12.0, [30, 40, 90, 230]),
             }
-            self.base = Some((l.art, base));
-            self.base_key += 1;
+            self.bases.retain(|(art, _, _)| *art != l.art);
+            let key = self.bases.iter().map(|(_, key, _)| key + 1).max().unwrap_or(1);
+            self.bases.push((l.art, key, base));
         }
         canvas.offset([0.0, pad]);
+        // A pull on its way to the popup: its art is resampled and its prizes' icons loaded ahead (one a frame),
+        // while the reels still spin.
+        if !state.rolled().is_empty() {
+            let p = popup::origin(l);
+            if let Some(art) = sources.art.get(layout::PNG_POPUP) {
+                self.machine.keep(art, Rect { x0: p[0], y0: p[1], x1: p[0] + POPUP_W, y1: p[1] + POPUP_H }, 1.0, [0.0, pad], (w, h));
+            }
+            let item = |id: i32| if id == 0 { popup::QP_COIN_ITEM } else { id };
+            if let Some(prize) = state.rolled().iter().find(|prize| prize.id >= 0 && !self.icons.contains_key(&item(prize.id))) {
+                self.icon(prize.id, sources);
+            }
+        }
 
         let fx_on = fx_on(state, now);
         let fx = fx::Fx { l, art: sources.art, level: state.fx_level(), rgb: state.fx_rgb() };
@@ -202,8 +214,8 @@ impl Painter {
             self.popup(&mut canvas, state, l, now, pointer, sources);
         }
         self.message(&mut canvas, state, l, sources.font);
-        let base = self.base.as_ref().map(|(_, base)| base);
-        self.machine.paint(canvas, Start { base, key: self.base_key })
+        let (_, key, base) = self.bases.iter().find(|(art, _, _)| *art == l.art).unwrap();
+        self.machine.paint(canvas, Start { base: Some(base), key: *key })
     }
 
     /// The machine's last painted image.

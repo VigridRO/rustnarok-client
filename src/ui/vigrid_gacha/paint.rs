@@ -404,7 +404,7 @@ impl Canvas {
     }
 
     /// `draw`'s sampled colours and coverages for `rect` (moved) over a whole `w` x `h` canvas, clip aside.
-    fn resample(w: usize, h: usize, image: &Image, rect: Rect, alpha: f32) -> Resampled {
+    fn resample(w: usize, h: usize, image: &Src, rect: Rect, alpha: f32) -> Resampled {
         let (sx, sy) = (image.w as f32 / rect.width(), image.h as f32 / rect.height());
         let [x0, y0, x1, y1] = span(Self::full(w, h), w, h, rect);
         let w = x1.saturating_sub(x0);
@@ -418,7 +418,7 @@ impl Canvas {
                 px.push((s.map(|c| c * alpha), cover));
             }
         }
-        Resampled { rect, x0, y0, w, px }
+        Resampled { _image: image.clone(), rect, x0, y0, w, px }
     }
 
     /// Pixels `r` (x0, y0, x1, y1) from `base` (a whole canvas the same size), or clear.
@@ -499,6 +499,8 @@ fn span(c: Rect, w: usize, h: usize, rect: Rect) -> [usize; 4] {
 
 /// A draw's sampled pixels, kept while the same draw is in every paint: `draw_resampled`.
 struct Resampled {
+    /// Kept alive: its address, in the table's key, is never another image's while the table is.
+    _image: Src,
     /// The rect, moved.
     rect: Rect,
     x0: usize,
@@ -736,6 +738,8 @@ pub struct Layer {
     /// were in the list before it too.
     draws: HashSet<DrawKey>,
     tables: HashMap<DrawKey, Resampled>,
+    /// Draws whose sampled pixels are kept for the next paint though it may not have them (`keep`).
+    kept: HashSet<DrawKey>,
     /// The band painted in when it isn't worth threads.
     scratch: Option<Canvas>,
 }
@@ -745,8 +749,12 @@ type DrawKey = (usize, [u32; 4], u32, [u32; 2]);
 
 fn draw_key(entry: &Entry) -> Option<DrawKey> {
     let Op::Draw { image, rect, alpha } = &entry.op else { return None };
-    let bits = |r: Rect| [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()];
-    Some((Arc::as_ptr(&image.0) as usize, bits(*rect), alpha.to_bits(), entry.off.map(f32::to_bits)))
+    Some(key_of(image, *rect, *alpha, entry.off))
+}
+
+fn key_of(image: &Src, r: Rect, alpha: f32, off: [f32; 2]) -> DrawKey {
+    let rect = [r.x0.to_bits(), r.y0.to_bits(), r.x1.to_bits(), r.y1.to_bits()];
+    (Arc::as_ptr(&image.0) as usize, rect, alpha.to_bits(), off.map(f32::to_bits))
 }
 
 /// The tile size the changed pixels are gathered in, and the rows a band (one thread's piece of work) has.
@@ -788,6 +796,17 @@ impl Layer {
         &self.out
     }
 
+    /// The next paint keeps (or makes) the sampled pixels of this draw, as `List::draw` with offset `off` would on a
+    /// `size` canvas: for one about to come.
+    pub fn keep(&mut self, image: &Src, rect: Rect, alpha: f32, off: [f32; 2], (w, h): (usize, usize)) {
+        if image.w == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return;
+        }
+        let key = key_of(image, rect, alpha, off);
+        self.tables.entry(key).or_insert_with(|| Canvas::resample(w, h, image, rect.moved(off), alpha));
+        self.kept.insert(key);
+    }
+
     /// Paints `list` from `start`, only where it differs from the list painted last. False when nothing did (the
     /// image is as it was). A big change is painted by several threads, a band each: each pixel is still painted
     /// by the same operations in the same order.
@@ -801,7 +820,8 @@ impl Layer {
         }
         // A draw also in the last list keeps its sampled pixels.
         let draws: HashSet<DrawKey> = list.entries.iter().filter_map(draw_key).collect();
-        self.tables.retain(|key, _| draws.contains(key));
+        let kept = std::mem::take(&mut self.kept);
+        self.tables.retain(|key, _| draws.contains(key) || kept.contains(key));
         for entry in &list.entries {
             if let Some(key) = draw_key(entry)
                 && self.draws.contains(&key)
