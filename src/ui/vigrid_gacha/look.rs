@@ -2,11 +2,13 @@
 //! `DrawStats`, `DrawControls`, `DrawPopup` and `DrawMessage`, in the DLL's order: the art and reels, the drum's front,
 //! the stats, the controls, the "Your Pull" popup, the message.
 //!
-//! ponytail: Caravan keeps the still parts (art with still reels, the stats, the controls) as cached overlays; here the
-//! art is copied in and the rest painted again each time the look changes, and every frame while something moves
-//! (`RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`, release build on a WSL box: about 4 ms a still paint, 7 ms spinning, 12 ms
-//! a frame under the popup waiting for its OK, 26 ms under the jackpot's rays and rain, plus a new texture each time).
-//! Caching the still parts as Caravan does is the next step if that matters.
+//! Caravan keeps the still parts (art with still reels, the stats, the controls) as overlays blended in, a rounding
+//! step off where they overlap. Here each paint is written down as a `paint::List` and the window's `paint::Layer`
+//! paints again only the pixels where it changed since the last frame, the same pixels a whole paint makes (the
+//! golden test holds it to that); the art is a canvas of its own, the popup's art is resampled once. What still
+//! costs is the jackpot's rays, which turn over the whole window every frame: painted in bands on several threads
+//! (`RUSTNAROK_CLIENT_VIGRID_GACHA_TIMING`, release build on a WSL box: under 1 ms a frame under the waiting popup,
+//! about 4 ms under the rays and rain).
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -17,13 +19,13 @@ use rustnarok_client::text::Font;
 use super::fx;
 use super::layout::{self, FRAME_IN, Layout, PCARDS, PINNER, POK, POPUP_H, POPUP_W, PTEXT, Rect};
 use super::model::{self, hash01};
-use super::paint::{Canvas, Image, Rgba, rgb};
+use super::paint::{Canvas, Image, Layer, List, Rgba, Shape, Src, Start, rgb};
 use super::popup;
 use super::state::{POP_S, Phase, Prize, REEL_GAP_S, SYM_COUNT, State};
 
 /// The Gacha's art, decoded once (a name missing from the GRF is drawn as the DLL's fallback, or nothing).
 pub struct Art {
-    images: HashMap<&'static str, Image>,
+    images: HashMap<&'static str, Src>,
 }
 
 impl Art {
@@ -40,7 +42,7 @@ impl Art {
         for name in names {
             match crate::render::load_image(grf, &format!("{}{}{name}", crate::UI, layout::DIR)) {
                 Ok(image) => {
-                    images.insert(name, Image::new(&image));
+                    images.insert(name, Src::new(Image::new(&image)));
                 }
                 Err(error) => eprintln!("vigrid gacha: {error}"),
             }
@@ -48,7 +50,7 @@ impl Art {
         Self { images }
     }
 
-    pub fn get(&self, name: &str) -> Option<&Image> {
+    pub fn get(&self, name: &str) -> Option<&Src> {
         self.images.get(name)
     }
 }
@@ -91,14 +93,16 @@ pub struct Pointer {
     pub held: bool,
 }
 
-/// The CPU canvas and what it keeps between paints.
+/// The CPU canvases and what they keep between paints: each window's last paint (painted again only where it changes),
+/// the machine's art, the texts and icons.
 #[derive(Default)]
 pub struct Painter {
-    canvas: Option<Canvas>,
-    /// The machine's art at canvas size, for the art it was made of.
-    base: Option<(&'static str, Canvas)>,
-    texts: HashMap<(String, [u8; 3], u32, bool), Image>,
-    icons: HashMap<i32, Option<Image>>,
+    machine: Layer,
+    rewards: Layer,
+    /// Each machine's art at canvas size, by the art it was made of, with a number of its own.
+    bases: Vec<(&'static str, u64, Canvas)>,
+    texts: HashMap<(String, [u8; 3], u32, bool), Src>,
+    icons: HashMap<i32, Option<Src>>,
 }
 
 /// What the painter reads besides the state: the font, the item icons' source and the art.
@@ -111,13 +115,13 @@ pub struct Sources<'a> {
 
 impl Painter {
     /// A line of text at `size` px (bold or not), rendered once.
-    fn text(&mut self, font: &Font, text: &str, colour: [u8; 3], size: f32, bold: bool) -> &Image {
+    fn text(&mut self, font: &Font, text: &str, colour: [u8; 3], size: f32, bold: bool) -> &Src {
         if self.texts.len() > 96 {
             self.texts.clear();
         }
         self.texts
             .entry((text.to_owned(), colour, size.to_bits(), bold))
-            .or_insert_with(|| Image::new(&if bold { font.render_bold(text, colour, size) } else { font.render_sized(text, colour, size) }))
+            .or_insert_with(|| Src::new(Image::new(&if bold { font.render_bold(text, colour, size) } else { font.render_sized(text, colour, size) })))
     }
 
     fn text_width(&mut self, font: &Font, text: &str, size: f32, bold: bool) -> f32 {
@@ -125,7 +129,7 @@ impl Painter {
     }
 
     /// `text` with its top left at whole px `at`, at `alpha`.
-    fn put_text(&mut self, canvas: &mut Canvas, font: &Font, text: &str, at: [f32; 2], colour: Rgba, size: f32, bold: bool) {
+    fn put_text(&mut self, canvas: &mut List, font: &Font, text: &str, at: [f32; 2], colour: Rgba, size: f32, bold: bool) {
         if text.is_empty() {
             return;
         }
@@ -134,24 +138,24 @@ impl Painter {
     }
 
     /// An item's icon (`id` 0: the Quest Points coin).
-    fn icon(&mut self, id: i32, sources: &Sources) -> Option<&Image> {
+    fn icon(&mut self, id: i32, sources: &Sources) -> Option<&Src> {
         let item = if id == 0 { popup::QP_COIN_ITEM } else { id };
         self.icons
             .entry(item)
             .or_insert_with(|| {
                 let info = sources.items.get(&u32::try_from(item).ok()?)?;
-                crate::render::load_image(sources.grf, &crate::inventory::icon_path(info, true)).ok().map(|image| Image::new(&image))
+                crate::render::load_image(sources.grf, &crate::inventory::icon_path(info, true)).ok().map(|image| Src::new(Image::new(&image)))
             })
             .as_ref()
     }
 
-    /// The window painted for `now`, as an image to upload: the machine `popup_pad` rows down.
-    pub fn paint(&mut self, state: &State, now: f64, pointer: Pointer, sources: &Sources) -> image::RgbaImage {
+    /// The window painted for `now` (`image`): the machine `popup_pad` rows down. False when it is as it was.
+    pub fn paint(&mut self, state: &State, now: f64, pointer: Pointer, sources: &Sources) -> bool {
         let l = layout::layout(state.machine().art);
         let pad = popup_pad(l);
         let (w, h) = (l.w as usize, (l.h + 2.0 * pad) as usize);
-        let mut canvas = self.canvas.take().filter(|canvas| canvas.w == w && canvas.h == h).unwrap_or_else(|| Canvas::new(w, h));
-        if self.base.as_ref().is_none_or(|(art, base)| *art != l.art || base.w != w || base.h != h) {
+        let mut canvas = List::new(w, h);
+        if !self.bases.iter().any(|(art, _, base)| *art == l.art && base.w == w && base.h == h) {
             let mut base = Canvas::new(w, h);
             base.offset([0.0, pad]);
             match sources.art.get(l.art) {
@@ -159,10 +163,23 @@ impl Painter {
                 Some(art) => base.draw(art, Rect { x0: 0.0, y0: 0.0, x1: l.w, y1: l.h }, 1.0),
                 None => base.round_fill(Rect { x0: 0.0, y0: 0.0, x1: l.w, y1: l.h }, 12.0, [30, 40, 90, 230]),
             }
-            self.base = Some((l.art, base));
+            self.bases.retain(|(art, _, _)| *art != l.art);
+            let key = self.bases.iter().map(|(_, key, _)| key + 1).max().unwrap_or(1);
+            self.bases.push((l.art, key, base));
         }
-        canvas.copy_from(&self.base.as_ref().unwrap().1);
         canvas.offset([0.0, pad]);
+        // A pull on its way to the popup: its art is resampled and its prizes' icons loaded ahead (one a frame),
+        // while the reels still spin.
+        if !state.rolled().is_empty() {
+            let p = popup::origin(l);
+            if let Some(art) = sources.art.get(layout::PNG_POPUP) {
+                self.machine.keep(art, Rect { x0: p[0], y0: p[1], x1: p[0] + POPUP_W, y1: p[1] + POPUP_H }, 1.0, [0.0, pad], (w, h));
+            }
+            let item = |id: i32| if id == 0 { popup::QP_COIN_ITEM } else { id };
+            if let Some(prize) = state.rolled().iter().find(|prize| prize.id >= 0 && !self.icons.contains_key(&item(prize.id))) {
+                self.icon(prize.id, sources);
+            }
+        }
 
         let fx_on = fx_on(state, now);
         let fx = fx::Fx { l, art: sources.art, level: state.fx_level(), rgb: state.fx_rgb() };
@@ -199,14 +216,23 @@ impl Painter {
             self.popup(&mut canvas, state, l, now, pointer, sources);
         }
         self.message(&mut canvas, state, l, sources.font);
-        let image = canvas.image();
-        self.canvas = Some(canvas);
-        image
+        let (_, key, base) = self.bases.iter().find(|(art, _, _)| *art == l.art).unwrap();
+        self.machine.paint(canvas, Start { base: Some(base), key: *key })
+    }
+
+    /// The machine's last painted image.
+    pub fn image(&self) -> &image::RgbaImage {
+        self.machine.image()
+    }
+
+    /// The Rewards panel's last painted image.
+    pub fn rewards_image(&self) -> &image::RgbaImage {
+        self.rewards.image()
     }
 
     /// The three reels: spinning from the Summon click until each one's stop time, reel 1 at stop_base and each next
     /// REEL_GAP_S later; with the effects on, the shine sweeps each stopped reel.
-    fn reels(&mut self, canvas: &mut Canvas, state: &State, l: &Layout, now: f64, art: &Art, fx: Option<&fx::Fx>) {
+    fn reels(&mut self, canvas: &mut List, state: &State, l: &Layout, now: f64, art: &Art, fx: Option<&fx::Fx>) {
         let phase = state.phase();
         let rolling = matches!(phase, Phase::Pulling | Phase::Spinning);
         for reel in 0..3 {
@@ -224,7 +250,7 @@ impl Painter {
     }
 
     /// The currency and Gacha Points on the art's stats plate, centred, with the art's soft shadow; and the points bar.
-    fn stats(&mut self, canvas: &mut Canvas, state: &State, l: &Layout, font: &Font) {
+    fn stats(&mut self, canvas: &mut List, state: &State, l: &Layout, font: &Font) {
         let label = format!("{}:  ", state.machine().currency);
         let notes = [(label.as_str(), [245, 245, 250, 255]), (&state.notes().to_string(), [255, 222, 120, 255])];
         self.centred(canvas, font, l, l.notes, &notes, true, l.notes_px);
@@ -240,7 +266,7 @@ impl Painter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn centred(&mut self, canvas: &mut Canvas, font: &Font, l: &Layout, r: Rect, parts: &[(&str, Rgba)], bold: bool, size: f32) {
+    fn centred(&mut self, canvas: &mut List, font: &Font, l: &Layout, r: Rect, parts: &[(&str, Rgba)], bold: bool, size: f32) {
         // The DLL's float sizes (14.5) in whole px.
         let mut px = size.round();
         let width = |me: &mut Self, px: f32| parts.iter().map(|(text, _)| me.text_width(font, text, px, bold)).sum::<f32>();
@@ -259,7 +285,7 @@ impl Painter {
     }
 
     /// The line over the reels' top edge: 14 px wrapped at 400 px on a dark plate, red when bad, else green.
-    fn message(&mut self, canvas: &mut Canvas, state: &State, l: &Layout, font: &Font) {
+    fn message(&mut self, canvas: &mut List, state: &State, l: &Layout, font: &Font) {
         let msg = state.message();
         if msg.is_empty() {
             return;
@@ -288,7 +314,7 @@ impl Painter {
 
     /// The "Your Pull" popup over the machine: its night-blue middle and twinkles, the art, the cards popping in one by
     /// one in their gold frames, the line under them and OK.
-    fn popup(&mut self, canvas: &mut Canvas, state: &State, l: &Layout, now: f64, pointer: Pointer, sources: &Sources) {
+    fn popup(&mut self, canvas: &mut List, state: &State, l: &Layout, now: f64, pointer: Pointer, sources: &Sources) {
         let p = popup::origin(l);
         let inner = PINNER.moved(p);
         canvas.round_gradient(inner, 0.0, [22, 34, 96, 245], [10, 16, 56, 245]);
@@ -341,11 +367,7 @@ impl Painter {
             if sweep > -0.3 && sweep < 1.3 {
                 let (gx, gw, hh) = (hole.x0 + hole.width() * sweep, hole.width() * 0.18, hole.height());
                 canvas.clip(Some(hole));
-                canvas.paint_fn(hole, |x, y| {
-                    let left = gx - hh * 0.5 * ((y - hole.y0) / hh);
-                    let cover = (x + 0.5).min(left + gw) - (x - 0.5).max(left);
-                    (cover > 0.0).then_some(([255, 255, 255, 70], cover.min(1.0)))
-                });
+                canvas.paint(hole, Shape::Glint { hole, gx, gw, hh });
                 canvas.clip(Some(inner));
             }
             if let Some(frame) = frame {
@@ -392,7 +414,7 @@ impl Painter {
 
     /// A prize's picture in an `s` px square at `at`: its icon (a grey plate without), the Quest Points coin (or a drawn
     /// one), or the mystery costume's "?" box.
-    fn symbol(&mut self, canvas: &mut Canvas, prize: &Prize, at: [f32; 2], s: f32, sources: &Sources) {
+    fn symbol(&mut self, canvas: &mut List, prize: &Prize, at: [f32; 2], s: f32, sources: &Sources) {
         let square = Rect { x0: at[0], y0: at[1], x1: at[0] + s, y1: at[1] + s };
         if prize.id >= 0 {
             if let Some(icon) = self.icon(prize.id, sources) {
@@ -417,7 +439,7 @@ impl Painter {
 }
 
 /// hot_button's look: a soft glow on hover (brighter while held), darkened when disabled.
-fn hot_button(canvas: &mut Canvas, r: Rect, enabled: bool, round: f32, id: Hot, pointer: Pointer) {
+fn hot_button(canvas: &mut List, r: Rect, enabled: bool, round: f32, id: Hot, pointer: Pointer) {
     if !enabled {
         canvas.round_fill(r, round, [0, 0, 0, 120]);
     } else if pointer.hover == Some(id) {
@@ -426,7 +448,7 @@ fn hot_button(canvas: &mut Canvas, r: Rect, enabled: bool, round: f32, id: Hot, 
 }
 
 /// Reel symbol `sym` (any int: it wraps around the nine) as an `s` px square centred on `c`.
-fn draw_sym(canvas: &mut Canvas, art: &Art, sym: i32, c: [f32; 2], s: f32) {
+fn draw_sym(canvas: &mut List, art: &Art, sym: i32, c: [f32; 2], s: f32) {
     let sym = sym.rem_euclid(SYM_COUNT) as usize;
     if let Some(image) = art.get(layout::PNG_SYM[sym]) {
         canvas.draw(image, Rect { x0: c[0] - s * 0.5, y0: c[1] - s * 0.5, x1: c[0] + s * 0.5, y1: c[1] + s * 0.5 }, 1.0);
@@ -436,7 +458,7 @@ fn draw_sym(canvas: &mut Canvas, art: &Art, sym: i32, c: [f32; 2], s: f32) {
 /// One reel window. Spinning, the symbols roll down at 13 cells a second (each reel a little out of step); stopped,
 /// its final symbol in the middle with the strip's neighbours above and below, after a short bounce.
 #[allow(clippy::too_many_arguments)]
-fn draw_reel(canvas: &mut Canvas, art: &Art, l: &Layout, reel: usize, final_sym: i32, spinning: bool, since_stop: f64, since_spin: f64) {
+fn draw_reel(canvas: &mut List, art: &Art, l: &Layout, reel: usize, final_sym: i32, spinning: bool, since_stop: f64, since_spin: f64) {
     let r = l.reel[reel];
     let (w, h) = (r.width(), r.height());
     let cell = h / l.cell_div;
@@ -464,28 +486,20 @@ fn draw_reel(canvas: &mut Canvas, art: &Art, l: &Layout, reel: usize, final_sym:
 }
 
 /// A filled circle.
-pub fn disc(canvas: &mut Canvas, c: [f32; 2], r: f32, colour: Rgba) {
+pub fn disc(canvas: &mut List, c: [f32; 2], r: f32, colour: Rgba) {
     let bound = Rect { x0: c[0] - r - 1.0, y0: c[1] - r - 1.0, x1: c[0] + r + 1.0, y1: c[1] + r + 1.0 };
-    canvas.paint_fn(bound, |x, y| {
-        let d = ((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt();
-        let cover = (r - d + 0.5).clamp(0.0, 1.0);
-        (cover > 0.0).then_some((colour, cover))
-    });
+    canvas.paint(bound, Shape::Disc { c, r, colour });
 }
 
 /// A circle's outline `width` px wide, centred on radius `r`.
-pub fn ring(canvas: &mut Canvas, c: [f32; 2], r: f32, width: f32, colour: Rgba) {
+pub fn ring(canvas: &mut List, c: [f32; 2], r: f32, width: f32, colour: Rgba) {
     let o = r + width * 0.5 + 1.0;
     let bound = Rect { x0: c[0] - o, y0: c[1] - o, x1: c[0] + o, y1: c[1] + o };
-    canvas.paint_fn(bound, |x, y| {
-        let d = (((x - c[0]).powi(2) + (y - c[1]).powi(2)).sqrt() - r).abs();
-        let cover = (width * 0.5 - d + 0.5).clamp(0.0, 1.0);
-        (cover > 0.0).then_some((colour, cover))
-    });
+    canvas.paint(bound, Shape::Ring { c, r, width, colour });
 }
 
 /// gacha_draw_sparkle: a soft dot and a four-pointed star, white.
-fn sparkle(canvas: &mut Canvas, c: [f32; 2], r: f32, a: f32) {
+fn sparkle(canvas: &mut List, c: [f32; 2], r: f32, a: f32) {
     if a <= 0.0 || r <= 0.0 {
         return;
     }
@@ -493,17 +507,11 @@ fn sparkle(canvas: &mut Canvas, c: [f32; 2], r: f32, a: f32) {
     let w = r * 0.22;
     let star = [255, 255, 255, (255.0 * a).min(255.0) as u8];
     let bound = Rect { x0: c[0] - r - 1.0, y0: c[1] - r - 1.0, x1: c[0] + r + 1.0, y1: c[1] + r + 1.0 };
-    canvas.paint_fn(bound, |x, y| {
-        let (dx, dy) = ((x - c[0]).abs(), (y - c[1]).abs());
-        // Two diamonds, r long and w wide; inside one when |dx|/r + |dy|/w <= 1, softened by a pixel.
-        let edge = |along: f32, across: f32| (1.0 - along / r - across / w) * w;
-        let cover = (edge(dx, dy).max(edge(dy, dx)) + 0.5).clamp(0.0, 1.0);
-        (cover > 0.0).then_some((star, cover))
-    });
+    canvas.paint(bound, Shape::Star { c, r, w, colour: star });
 }
 
 /// gacha_draw_twinkle: a sparkle that lights and fades every `period` s, at a new spot in `area` each time.
-pub fn twinkle(canvas: &mut Canvas, area: Rect, seed: i32, t: f64, period: f32, size: f32) {
+pub fn twinkle(canvas: &mut List, area: Rect, seed: i32, t: f64, period: f32, size: f32) {
     let u = t / f64::from(period) + f64::from(hash01(seed, 7));
     let cycle = u.floor();
     let f = (u - cycle) as f32;
@@ -533,11 +541,12 @@ pub struct RPointer {
 impl Painter {
     /// The Gacha Rewards panel (the DLL's draw_rewards_window): the art, its X, the price line, a tab per tier with its
     /// odds, the shown tier's prizes in 11 x 4 slots and the scroll bar.
-    pub fn paint_rewards(&mut self, state: &State, now: f64, pointer: RPointer, sources: &Sources) -> image::RgbaImage {
+    /// False when it is as it was (`rewards_image`).
+    pub fn paint_rewards(&mut self, state: &State, now: f64, pointer: RPointer, sources: &Sources) -> bool {
         use super::layout::{GRID, PNG_REWARDS, PNG_TABGOLD, PNG_XBTN, RCLOSE, REWARDS_H, REWARDS_W, RNOTE, RSCROLL};
         use super::rewards;
         let (w, h) = (REWARDS_W as usize, REWARDS_H as usize);
-        let mut canvas = Canvas::new(w, h);
+        let mut canvas = List::new(w, h);
         let font = sources.font;
         let whole = Rect { x0: 0.0, y0: 0.0, x1: REWARDS_W, y1: REWARDS_H };
         if let Some(art) = sources.art.get(PNG_REWARDS) {
@@ -616,11 +625,11 @@ impl Painter {
             canvas.round_stroke(thumb, radius, 1.0, if hot { [255; 4] } else { [150, 90, 10, 255] });
         }
         let _ = GRID;
-        canvas.image()
+        self.rewards.paint(canvas, Start { base: None, key: 0 })
     }
 
     /// A tab's tier name over its odds, centred: brown on the gold face, blue on the others; a long name shrinks.
-    fn tab_labels(&mut self, canvas: &mut Canvas, state: &State, font: &Font, i: i32, sel: bool) {
+    fn tab_labels(&mut self, canvas: &mut List, state: &State, font: &Font, i: i32, sel: bool) {
         let Some(tier) = state.tiers().get(i as usize) else { return };
         let r = super::rewards::tab_rect(i);
         let colour = if sel { [110, 50, 0, 255] } else { [25, 45, 120, 255] };

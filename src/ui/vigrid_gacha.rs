@@ -16,6 +16,8 @@
 #[cfg(test)]
 mod fixtures;
 mod fx;
+#[cfg(test)]
+mod golden;
 mod layout;
 mod look;
 mod model;
@@ -469,7 +471,7 @@ impl Gacha {
         l.stats.contains(at).then(|| model::pity_tip(state.machine(), state.pity_at()).replace('\n', " "))
     }
 
-    /// Paints the window again if its look changed (or it animates) and uploads it. `hover` is the control under the
+    /// Paints the window again if its look changed (or it animates), where it changed, and uploads it. `hover` is the control under the
     /// pointer when the window is on top there.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
@@ -487,7 +489,7 @@ impl Gacha {
             return;
         }
         let now = secs(crate::control::now());
-        // The Rewards panel: its shown tab breathes, so it is painted every frame it is up.
+        // The Rewards panel: its shown tab breathes, so it is listed every frame it is up (and painted where it changed).
         let old_rewards = self.rewards_texture.take();
         self.rewards_texture = self.rewards_shown().then(|| {
             let at = rewards_cursor.map(|cursor| self.rewards_local(cursor));
@@ -495,9 +497,13 @@ impl Gacha {
             let held = if self.bar_held { Some(RHot::Bar) } else { hover.filter(|_| held) };
             let pointer = RPointer { hover, held, slot: at.and_then(|at| self.slot_at(at)).map(|(slot, _)| slot) };
             let start = Instant::now();
-            let image = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
+            let changed = self.painter.paint_rewards(&self.state, now, pointer, &Sources { font, grf, items, art });
             let painted = start.elapsed();
-            let texture = gpu.canvas(old_rewards, &image);
+            // Only the parts that change are painted again, and nothing is uploaded when none did.
+            let texture = match old_rewards {
+                Some(texture) if !changed => texture,
+                old => gpu.canvas(old, self.painter.rewards_image()),
+            };
             timing("rewards", painted, start.elapsed());
             texture
         });
@@ -520,9 +526,11 @@ impl Gacha {
             return;
         }
         let start = Instant::now();
-        let image = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
+        let changed = self.painter.paint(&self.state, now, pointer, &Sources { font, grf, items, art });
         let painted = start.elapsed();
-        self.texture = Some(gpu.canvas(self.texture.take(), &image));
+        if changed || self.texture.is_none() {
+            self.texture = Some(gpu.canvas(self.texture.take(), self.painter.image()));
+        }
         timing(&format!("machine {:?}{}", s.phase(), if look::fx_on(s, now) { " fx" } else { "" }), painted, start.elapsed());
         self.painted = if moving { None } else { Some(look) };
     }
