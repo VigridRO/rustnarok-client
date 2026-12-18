@@ -16,6 +16,8 @@
 #[cfg(test)]
 mod fixtures;
 mod fx;
+#[cfg(test)]
+mod golden;
 mod layout;
 mod look;
 mod model;
