@@ -4,7 +4,8 @@
 //! a pixel. The art is Vigrid's, so the test reads the game's data: `DATA_INI` (or `RUSTNAROK_CLIENT_VIGRID_GACHA_INI`).
 //!
 //! `cargo test --release --bin rustnarok-client vigrid_gacha::golden -- --ignored --nocapture --test-threads 1`
-//! (`paint_timing` prints each phase's paint time, median and max, over the same runs).
+//! (`paint_timing` prints each phase's paint time, median and max, over the same runs; with
+//! `RUSTNAROK_CLIENT_VIGRID_GACHA_SLOW` set, also each paint over 8 ms).
 
 use std::collections::HashMap;
 use std::time::Instant;
