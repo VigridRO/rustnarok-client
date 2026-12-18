@@ -389,9 +389,13 @@ impl Window {
         self.frame.minimized = false;
     }
 
+    /// Closes the window with its picker and question, as Caravan's popups close with it: a question left open
+    /// would fire on the next click after reopening.
     pub fn close(&mut self) {
         self.frame.open = false;
         self.focus = None;
+        self.picker = None;
+        self.confirm = None;
     }
 
     /// The Quick bar's Config: closes an open window, else opens it.
@@ -623,7 +627,8 @@ impl Window {
         self.typed.clear();
     }
 
-    /// The keys go elsewhere: a number typed is sent (junk never is), as Caravan's boxes do on focus loss.
+    /// Every click first: a number typed is sent (junk never is), as Caravan's boxes do on focus loss, and every box
+    /// lets the keys go; a click on one takes them back.
     pub fn blur(&mut self, io: &mut dyn Io) {
         if let Some(Focus::Number(num)) = self.focus
             && let Some(value) = lay::parse_number_entry(&self.typed)
@@ -638,9 +643,7 @@ impl Window {
                 _ => self.set(num.field, value, num.index, io),
             }
         }
-        if matches!(self.focus, Some(Focus::Number(_))) {
-            self.focus = None;
-        }
+        self.focus = None;
         self.typed.clear();
     }
 
@@ -855,6 +858,7 @@ impl Window {
                 if let Some(Picker { pick: Pick::AddItems { store }, .. }) = self.picker {
                     self.add_type[usize::from(store)] = index;
                     self.tops.remove(&Scroll::Picker);
+                    self.focus = Some(Focus::Search);
                 }
             }
             Hit::OpenPick(pick) => {
@@ -862,7 +866,13 @@ impl Window {
                 self.tops.remove(&Scroll::Picker);
                 self.focus = Some(Focus::Search);
             }
-            Hit::Pick(id) => self.pick(id, io),
+            Hit::Pick(id) => {
+                self.pick(id, io);
+                // The Add Items picker stays open, still searching.
+                if self.picker.is_some() {
+                    self.focus = Some(Focus::Search);
+                }
+            }
             Hit::PickerSearch => self.focus = Some(Focus::Search),
             Hit::PickerClose => self.close_picker(),
             Hit::SkillPage(page) => {
@@ -1097,6 +1107,17 @@ mod tests {
         assert_eq!(card_spans(&rows, &[0, 38, 94, 132, 160], 400), [[29, 80], [123, 310]]);
         // A band above the page: its rows' card starts at the page's top.
         assert_eq!(card_spans(&rows, &[-1, 0, 30, 68, 96], 400), [[-4, 42], [59, 246]]);
+    }
+
+    #[test]
+    fn closing_drops_the_picker_and_the_question() {
+        let mut window = Window::default();
+        window.open();
+        window.confirm = Some(Question { text: "Sell?".into(), yes: "Sell Now", no: "Cancel", then: Then::SellNow });
+        window.picker = Some(Picker { pick: Pick::AddItems { store: false }, search: String::new() });
+        window.focus = Some(Focus::Search);
+        window.close();
+        assert!(window.confirm.is_none() && window.picker.is_none() && !window.typing());
     }
 
     #[test]
