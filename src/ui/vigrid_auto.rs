@@ -110,10 +110,32 @@ pub enum ProfileOp {
 }
 
 /// Where the wheel scrolls something of its own.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scroll {
     Log,
+    /// A list box, by the list it shows.
+    List(i32),
 }
+
+/// What a question's first button does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Then {
+    Set(&'static str, i32, i32),
+}
+
+/// A question over the window (Caravan's `VigridConfirm`): the text, its two buttons, what yes does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ask {
+    pub text: &'static str,
+    pub yes: &'static str,
+    pub no: &'static str,
+    pub then: Then,
+}
+
+/// The question's box: the text wrapped at 340 px in 12 x 10 padding, under a title strip.
+const ASK_WRAP: i32 = 340;
+const ASK_W: i32 = ASK_WRAP + 2 * PAD_X;
+const ASK_TITLE_H: i32 = 20;
 
 /// What a click in the window does.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,8 +151,16 @@ pub enum Hit {
     /// A Profiles button by slot (0 for the editor's).
     Profile(ProfileOp, i32),
     ProfileName,
-    /// A box the wheel scrolls.
-    Scroll(Scroll),
+    /// A list line's check box: the roster's tick (`target_toggle`).
+    Toggle(i32, i32),
+    /// A line's Remove: `set <field> 0 <slot>`, then the line waits for its re-read under the lock key.
+    Remove(&'static str, i32, i32),
+    /// Asks first.
+    Ask(Ask),
+    /// The question's yes or no.
+    Answer(bool),
+    /// A box the wheel scrolls, and its last first line.
+    Scroll(Scroll, u16),
     Window,
 }
 
@@ -147,7 +177,11 @@ impl Hit {
             Self::Profile(op, 0) => format!("vigrid_auto_profile_{}", format!("{op:?}").to_lowercase()),
             Self::Profile(op, slot) => format!("vigrid_auto_profile_{}_{slot}", format!("{op:?}").to_lowercase()),
             Self::ProfileName => "vigrid_auto_profile_name".into(),
-            Self::Title(_) | Self::Scroll(_) | Self::Window => return None,
+            Self::Toggle(kind, id) => format!("vigrid_auto_toggle_{kind}_{id}"),
+            Self::Remove(field, slot, _) => format!("vigrid_auto_remove_{field}_{slot}"),
+            Self::Ask(Ask { then: Then::Set(field, value, index), .. }) => return Self::Set(field, value, index).name(),
+            Self::Answer(yes) => format!("vigrid_auto_confirm_{}", if yes { "yes" } else { "no" }),
+            Self::Title(_) | Self::Scroll(..) | Self::Window => return None,
         })
     }
 }
@@ -158,6 +192,8 @@ type PaintRow<'a> = Box<dyn Fn(&mut Parts<Hit>, [i32; 4]) + 'a>;
 /// One row of a tab: its height, the room after it, whether it's a section's band, and how it draws.
 struct Row<'a> {
     h: i32,
+    /// The least it may shrink to at the page's foot (a list box: three lines).
+    min: i32,
     space: i32,
     band: bool,
     paint: PaintRow<'a>,
@@ -165,7 +201,7 @@ struct Row<'a> {
 
 impl<'a> Row<'a> {
     fn new(h: i32, space: i32, paint: impl Fn(&mut Parts<Hit>, [i32; 4]) + 'a) -> Self {
-        Self { h, space, band: false, paint: Box::new(paint) }
+        Self { h, min: h, space, band: false, paint: Box::new(paint) }
     }
 }
 
@@ -223,8 +259,10 @@ pub struct Window {
     pub tab: usize,
     /// Each tab's first row shown.
     first: [usize; 9],
-    /// The Log box's first line.
-    log_top: usize,
+    /// Each box's first line shown.
+    tops: HashMap<Scroll, usize>,
+    /// The question asked, if any: it takes every click in the window until answered.
+    pub confirm: Option<Ask>,
     pub focus: Option<Focus>,
     /// What's typed in a number box.
     typed: String,
@@ -243,7 +281,8 @@ impl Default for Window {
             learned: LearnedAsks::default(),
             tab: 0,
             first: [0; 9],
-            log_top: 0,
+            tops: HashMap::new(),
+            confirm: None,
             focus: None,
             typed: String::new(),
             epoch: 0,
@@ -297,6 +336,7 @@ impl Window {
             self.locks.clear();
             self.learned.reset();
             self.focus = None;
+            self.confirm = None;
         }
         self.profiles.tick(&self.session, io);
         self.log.observe(&self.session);
@@ -311,13 +351,19 @@ impl Window {
 
     /// What the shown tab reads: its lists and bags (the session spaces them 2 s apart), learned levels.
     fn wants(&mut self, io: &mut dyn Io) {
+        use crate::vigrid::auto_model::list;
+        if self.tab == 1 {
+            for kind in [list::MAPMOBS, list::TARGETMONSTERS, list::EXCLUDED] {
+                self.session.want_list(kind, 0, io);
+            }
+        }
         if self.tab == 0 {
             // The roster names targets: read it when a shown one has no name yet.
             let model = &self.session.model;
             let target = self.session.get("target_mob", 0, 0);
             let unnamed = self.log.entries().iter().map(|entry| entry.mob).chain([target]).any(|mob| mob != 0 && model.mob_name(mob).is_empty());
             if unnamed {
-                self.session.want_list(crate::vigrid::auto_model::list::MAPMOBS, 0, io);
+                self.session.want_list(list::MAPMOBS, 0, io);
             }
         }
     }
@@ -405,8 +451,9 @@ impl Window {
     /// The shown tab's rows laid out on its page from `first`.
     fn lay_rows(rows: &[Row], first: usize, page_h: i32) -> lay::RowLayout {
         let heights: Vec<i32> = rows.iter().map(|row| row.h + row.space).collect();
+        let mins: Vec<i32> = rows.iter().map(|row| row.min + row.space).collect();
         let gaps: Vec<i32> = rows.iter().map(|row| if row.band { 4 + lay::SPACING } else { 0 }).collect();
-        lay::layout_rows(&heights, &heights, &gaps, &vec![true; rows.len()], first, page_h)
+        lay::layout_rows(&heights, &mins, &gaps, &vec![true; rows.len()], first, page_h)
     }
 
     /// Every part, in window px, in drawing order.
@@ -447,16 +494,45 @@ impl Window {
                 p.fill(x, bottom - 1, w, 1, CARD_OUTLINE);
             }
         }
-        for (row, &at) in rows.iter().zip(&laid.y) {
+        for ((row, &at), &h) in rows.iter().zip(&laid.y).zip(&laid.h) {
             if at >= 0 {
-                (row.paint)(&mut p, [ROWS_X, page_top + at, ROW_W, row.h]);
+                (row.paint)(&mut p, [ROWS_X, page_top + at, ROW_W, row.h.min(h - row.space)]);
             }
         }
         if laid.max_first > 0 {
             let shown = laid.y.iter().filter(|&&at| at >= 0).count().max(1);
             p.scroll_bar(ROWS_X + ROW_W + 1, page_top, SCROLL_W - 2, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
         }
+        if let Some(ask) = self.confirm {
+            Self::ask(&mut p, ask);
+        }
         p.parts
+    }
+
+    /// The question over the middle of the window; nothing under it takes clicks.
+    fn ask(p: &mut Parts<Hit>, ask: Ask) {
+        p.above();
+        p.hit([0, TITLE_HEIGHT as i32, lay::W, HEIGHT as i32], Hit::Window, None);
+        let lines = crate::vigrid::text_wrap::wrap_px(ask.text, ASK_WRAP, &|piece| p.width(piece));
+        let h = ASK_TITLE_H + lay::PAD_Y + lines.len() as i32 * lay::FONT + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
+        let (x, y) = ((lay::W - ASK_W) / 2, (HEIGHT as i32 - h) / 2);
+        p.framed([x, y, ASK_W, h], PANEL, BORDER);
+        p.fill(x + 1, y + 1, ASK_W - 2, ASK_TITLE_H - 1, NAVY);
+        p.bold(x + PAD_X, y + (ASK_TITLE_H - SMALL_H) / 2 + 1, TITLE, WHITE);
+        let text_y = y + ASK_TITLE_H + lay::PAD_Y;
+        for (i, line) in lines.iter().enumerate() {
+            p.text(x + PAD_X, text_y + i as i32 * lay::FONT, line, TEXT);
+        }
+        let button_y = text_y + lines.len() as i32 * lay::FONT + lay::SPACING;
+        let yes_w = p.width(ask.yes) + 24;
+        p.framed(
+            [x + PAD_X, button_y, yes_w, lay::BUTTON_H],
+            if p.hovered([x + PAD_X, button_y, yes_w, lay::BUTTON_H]) { ACCENT_HIGH } else { ACCENT },
+            ACCENT,
+        );
+        p.centred([x + PAD_X, button_y, yes_w, lay::BUTTON_H], ask.yes, WHITE, true);
+        p.hit([x + PAD_X, button_y, yes_w, lay::BUTTON_H], Hit::Answer(true), None);
+        tabs::button(p, [x + PAD_X + yes_w + lay::SPACING, button_y, p.width(ask.no) + 24, lay::BUTTON_H], ask.no, Some(Hit::Answer(false)));
     }
 
     fn tabs(&self, p: &mut Parts<Hit>, tab_y: i32) {
@@ -522,7 +598,23 @@ impl Window {
             }
             Hit::Profile(op, slot) => self.profile(op, slot, io),
             Hit::ProfileName => self.focus = Some(Focus::ProfileName),
-            Hit::Scroll(_) | Hit::Window => {}
+            Hit::Toggle(kind, id) => {
+                // The tick shows at once; the re-read confirms it.
+                self.session.toggle_list_flag(kind, id);
+                self.set("target_toggle", id, 0, io);
+            }
+            Hit::Remove(field, slot, lock) => {
+                self.set(field, 0, slot, io);
+                self.locks.lock(lock, self.session.last_get_id(), io.now());
+            }
+            Hit::Ask(ask) => self.confirm = Some(ask),
+            Hit::Answer(yes) => {
+                if let (true, Some(Ask { then: Then::Set(field, value, index), .. })) = (yes, self.confirm) {
+                    self.set(field, value, index, io);
+                }
+                self.confirm = None;
+            }
+            Hit::Scroll(..) | Hit::Window => {}
         }
     }
 
@@ -547,10 +639,18 @@ impl Window {
         let Some(local) = self.frame.local(cursor, HEIGHT).filter(|_| !self.frame.minimized) else { return };
         let layout = self.layout(state);
         let [_, page_h] = Self::page(&layout);
-        let under = hit_at(&self.parts(font, state, local), local);
-        if under == Some(Hit::Scroll(Scroll::Log)) {
-            let max = self.log.entries().len().saturating_sub(tabs::LOG_LINES);
-            self.log_top = (self.log_top as i32 + rows).clamp(0, max as i32) as usize;
+        let parts = self.parts(font, state, local);
+        if self.confirm.is_some() {
+            return;
+        }
+        // A box under the pointer scrolls before the page does.
+        let boxed = parts.iter().rev().find_map(|part| match part.hit {
+            Some(Hit::Scroll(scroll, max)) if inside(part.rect, local) => Some((scroll, max)),
+            _ => None,
+        });
+        if let Some((scroll, max)) = boxed {
+            let top = self.tops.entry(scroll).or_default();
+            *top = (*top as i32 + rows).clamp(0, i32::from(max)) as usize;
             return;
         }
         let max = Self::lay_rows(&tabs::rows(self, font), 0, page_h).max_first;
@@ -656,6 +756,7 @@ pub fn state(window: &Window) -> serde_json::Value {
         "connected": session.connected(),
         "banner": session.banner(),
         "status": session.model.status_line(),
+        "confirm": window.confirm.map(|ask| ask.text),
         "typing": window.focus.map(|focus| format!("{focus:?}")),
         "typed": window.typed,
         "profile_name": window.profiles.name,

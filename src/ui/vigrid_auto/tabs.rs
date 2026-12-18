@@ -13,8 +13,11 @@ use crate::vigrid::auto_session::{Edit, PROFILE_SLOTS};
 use crate::vigrid::text_wrap::wrap_px;
 
 /// The Log box's lines.
-pub(super) const LOG_LINES: usize = 9;
+const LOG_LINES: usize = 9;
 const LOG_LINE: i32 = 16;
+/// A list line: room for a 24 px icon.
+const LIST_LINE: i32 = 26;
+const CHECK: i32 = 18;
 /// Caravan's 16 px label line and 14 px hint lines.
 const LABEL_H: i32 = lay::FONT;
 const HINT_LINE: i32 = 14;
@@ -33,7 +36,6 @@ const ESCAPE: [&str; 5] = ["10%", "20%", "30%", "40%", "50%"];
 pub(super) enum Icon {
     Item(u32),
     /// A skill's, by its resource name (`al_heal`).
-    #[allow(dead_code)] // ponytail: the Target, Skill and Recovery tabs use it.
     Skill(&'static str),
 }
 
@@ -151,6 +153,60 @@ impl<'a> Kit<'a> {
         self.setting(icon, label, hint, Control::Switch { on, hit: Hit::Set(field, i32::from(!on), 0) })
     }
 
+    /// A switch that asks before it turns on (Caravan's `NewSwitchRowConfirm`).
+    fn switch_ask(&self, icon: Icon, label: &'static str, field: &'static str, hint: &str, ask: &'static str) -> Row<'a> {
+        let on = self.w.session.get(field, 0, 0) != 0;
+        let hit = if on { Hit::Set(field, 0, 0) } else { Hit::Ask(Ask { text: ask, yes: "Enable it", no: "Leave it off", then: Then::Set(field, 1, 0) }) };
+        self.setting(icon, label, hint, Control::Switch { on, hit })
+    }
+
+    /// A label and buttons in a row, the label first or (grey) last (Caravan's `ButtonRow`); a button without a hit
+    /// is greyed.
+    fn buttons(&self, label: String, buttons: Vec<(&'static str, Option<Hit>)>, label_last: bool) -> Row<'a> {
+        let on = self.on;
+        Row::new(lay::BUTTON_H, lay::SPACING, move |p, [x, y, _, h]| {
+            let text_y = y + (h - SMALL_H) / 2 + 1;
+            let mut at = x;
+            if !label_last && !label.is_empty() {
+                at += p.text(at, text_y, &label, TEXT) + lay::SPACING;
+            }
+            for (text, hit) in &buttons {
+                let bw = p.width(text) + 24;
+                button(p, [at, y, bw, lay::BUTTON_H], text, hit.filter(|_| on));
+                at += bw + lay::SPACING;
+            }
+            if label_last {
+                p.text(at, text_y, &label, HINT);
+            }
+        })
+    }
+
+    /// A list box of `visible` lines that scrolls under the wheel; `placeholder` when it has none.
+    fn list(&self, scroll: Scroll, visible: usize, lines: Vec<Line>, placeholder: String) -> Row<'a> {
+        let (w, on) = (self.w, self.on);
+        let mut row = Row::new(visible as i32 * LIST_LINE + 4, lay::SPACING, move |p, [x, y, row_w, h]| {
+            // Shrunk at the page's foot: fewer lines.
+            let visible = (((h - 4) / LIST_LINE).max(1) as usize).min(visible);
+            let h = visible as i32 * LIST_LINE + 4;
+            p.framed([x, y, row_w, h], PANEL, BORDER);
+            let max = lines.len().saturating_sub(visible);
+            let top = w.tops.get(&scroll).copied().unwrap_or(0).min(max);
+            p.hit([x, y, row_w, h], Hit::Scroll(scroll, max as u16), None);
+            if lines.is_empty() {
+                p.text(x + 8, y + 2 + (LIST_LINE - SMALL_H) / 2 + 1, &placeholder, HINT);
+            }
+            let line_w = row_w - lay::SCROLL_W - 4;
+            for (i, line) in lines.iter().skip(top).take(visible).enumerate() {
+                list_line(p, line, [x + 1, y + 2 + i as i32 * LIST_LINE, line_w, LIST_LINE], on);
+            }
+            if max > 0 {
+                p.scroll_bar(x + row_w - lay::SCROLL_W - 1, y + 1, lay::SCROLL_W - 2, h - 2, top, visible, lines.len());
+            }
+        });
+        row.min = visible.min(3) as i32 * LIST_LINE + 4;
+        row
+    }
+
     /// A choice that writes `field`: `values[i]` for `names[i]`.
     fn choice(&self, icon: Icon, label: &'static str, field: &'static str, names: &[&str], values: &[i32], hint: &str) -> Row<'a> {
         let now = self.w.session.get(field, -1, 0);
@@ -259,11 +315,69 @@ fn control_paint(p: &mut Parts<Hit>, w: &Window, control: &Control, [x, y]: [i32
     }
 }
 
+/// One line of a list box (Caravan's `VigridLine`).
+#[derive(Default)]
+pub(super) struct Line {
+    pub text: String,
+    /// Grey, after the text.
+    pub tag: String,
+    /// A check box before the text: ticked, and what a click does.
+    pub check: Option<(bool, Hit)>,
+    pub grey: bool,
+    pub enabled: bool,
+    /// Right-aligned.
+    pub buttons: Vec<(&'static str, Hit)>,
+}
+
+fn list_line(p: &mut Parts<Hit>, line: &Line, [x, y, w, h]: [i32; 4], connected: bool) {
+    let live = connected && line.enabled;
+    let mut at = x + 4;
+    if let Some((ticked, hit)) = line.check {
+        let rect = [at, y + (h - CHECK) / 2, CHECK, CHECK];
+        if ticked {
+            p.fill(rect[0], rect[1], CHECK, CHECK, if live { ACCENT } else { DISABLED });
+            tick(p, rect[0] + 4, rect[1] + 5);
+        } else {
+            p.framed(rect, if live && p.hovered(rect) { BUTTON_HOVER } else { PANEL }, BORDER);
+        }
+        if live {
+            p.hit([x, y, w, h], hit, None);
+        }
+        at += CHECK + 6;
+    }
+    let mut right = x + w - 4;
+    for &(label, hit) in line.buttons.iter().rev() {
+        let bw = p.width(label) + 16;
+        right -= bw;
+        button(p, [right, y + (h - SMALL_BUTTON_H) / 2, bw, SMALL_BUTTON_H], label, live.then_some(hit));
+        right -= 4;
+    }
+    let text = if line.tag.is_empty() { line.text.clone() } else { format!("{}  {}", line.text, line.tag) };
+    let text = p.fit(&text, (right - at).max(8));
+    let text_y = y + (h - SMALL_H) / 2 + 1;
+    let main = text.get(..line.text.len().min(text.len())).unwrap_or(&text).to_owned();
+    let main_w = p.text(at, text_y, &main, if line.grey || !live { HINT } else { TEXT });
+    if text.len() > main.len() {
+        p.text(at + main_w, text_y, &text[main.len()..], HINT);
+    }
+}
+
+/// A white tick in a check box, from short bars.
+fn tick(p: &mut Parts<Hit>, x: i32, y: i32) {
+    for i in 0..3 {
+        p.fill(x + i, y + 3 + i, 2, 2, WHITE);
+    }
+    for i in 0..6 {
+        p.fill(x + 3 + i, y + 5 - i, 2, 2, WHITE);
+    }
+}
+
 /// The shown tab's rows.
 pub(super) fn rows<'a>(w: &'a Window, font: &'a Font) -> Vec<Row<'a>> {
     let kit = Kit { w, font, on: w.session.connected() };
     match w.tab {
         0 => basic(&kit),
+        1 => target(&kit),
         _ => vec![kit.hint(COMING)],
     }
 }
@@ -419,7 +533,9 @@ fn log<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     rows.push(Row::new(LOG_LINES as i32 * LOG_LINE + 4, 4, move |p, [x, y, row_w, h]| {
         p.outline(x, y, row_w, h, BOX_LINE);
         let entries = w.log.entries();
-        let top = w.log_top.min(entries.len().saturating_sub(LOG_LINES));
+        let max = entries.len().saturating_sub(LOG_LINES);
+        let top = w.tops.get(&Scroll::Log).copied().unwrap_or(0).min(max);
+        p.hit([x, y, row_w, h], Hit::Scroll(Scroll::Log, max as u16), None);
         for (i, entry) in entries.iter().skip(top).take(LOG_LINES).enumerate() {
             let line_y = y + 2 + i as i32 * LOG_LINE + (LOG_LINE - SMALL_H) / 2;
             p.text(x + 8, line_y, &entry.when, TEXT);
@@ -432,9 +548,144 @@ fn log<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
             let text = p.fit(&text, row_w - 88);
             p.text(x + 80, line_y, &text, TEXT);
         }
-        p.scroll_bar(x + row_w - 10, y + 1, 9, h - 2, top, LOG_LINES, entries.len());
-        p.hit([x, y, row_w, h], Hit::Scroll(Scroll::Log), None);
+        if max > 0 {
+            p.scroll_bar(x + row_w - 10, y + 1, 9, h - 2, top, LOG_LINES, entries.len());
+        }
     }));
+    rows
+}
+
+// ---- Target ----
+
+const SELECT: [&str; 4] = ["Nearest", "Attacking Me", "Lowest HP", "Random"];
+
+/// Who to fight (selection, tiers, this map's species) and who never to fight. Neither list is edited here: Remove
+/// and Clear only `set`, and a removed line shows "..." until the re-read agrees.
+fn target<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
+    use crate::vigrid::auto_model::list;
+    use crate::vigrid::auto_session::lock_key;
+    let w = k.w;
+    let s = &w.session;
+    let model = &s.model;
+    let now = now_ms();
+    let locked = |key: i32| w.locks.locked(key, |id| s.get_waiting(id), now);
+    let mut rows = vec![
+        k.band("Target selection"),
+        k.choice(Icon::Item(1750), "Target Selection", "select", &SELECT, &[0, 1, 2, 3], "Which monster to fight next."),
+        k.switch(
+            Icon::Skill("wz_stormgust"),
+            "Aim at Groups",
+            "aim",
+            "With 3+ monsters in reach, fights the one in the middle of the biggest group so your AoE hits the most. Needs an Attack-slot AoE \
+             that lands on the target (not around you). Avoids splashing excluded MVPs/Mini-Bosses.",
+        ),
+        k.band("Monster filter"),
+        k.switch(Icon::Item(909), "Normal Monsters", "filter_normal", ""),
+        k.switch_ask(Icon::Item(7005), "Mini-Bosses", "filter_mini", "", "Mini-boss monsters will become valid automation targets. Enable this?"),
+        k.switch_ask(Icon::Item(2256), "MVP / Bosses", "filter_mvp", "", "MVP monsters will become valid automation targets. Enable this?"),
+        k.band("Target monsters"),
+        k.choice(
+            Icon::Item(7444),
+            "Target Monsters",
+            "target_mode",
+            &["All", "Selected"],
+            &[0, 1],
+            "All fights every species the filter allows. Selected fights only the species you tick.",
+        ),
+    ];
+
+    // This map's species, ticked when whitelisted.
+    rows.push(k.band("Monsters on this map"));
+    if s.get("target_mode", 0, 0) == 0 {
+        rows.push(k.hint("Tick species here, then set Target Monsters to Selected."));
+    }
+    let roster = model
+        .list(list::MAPMOBS)
+        .iter()
+        .map(|row| Line { text: row.name.clone(), check: Some((row.flag != 0, Hit::Toggle(list::MAPMOBS, row.id))), enabled: true, ..Line::default() })
+        .collect();
+    // An absent list is "not read yet", an empty one "no monsters".
+    let waiting = if model.lists.contains_key(&list::MAPMOBS) {
+        "No monsters spawn on this map.".to_owned()
+    } else {
+        model.list_wait_text("Reading this map's monsters...")
+    };
+    rows.push(k.list(Scroll::List(list::MAPMOBS), 6, roster, waiting));
+
+    // The whole whitelist, so a species ticked on another map can be removed here.
+    rows.push(k.band("Selected species (all maps)"));
+    let count = s.get("target_count", 0, 0);
+    let targets_pending = model.targets_pending();
+    let clear = Ask {
+        text: "Remove every selected species, on every map? With Target Monsters set to Selected, Auto then has nothing to fight.",
+        yes: "Clear all",
+        no: "Cancel",
+        then: Then::Set("target_clear", 0, 0),
+    };
+    rows.push(k.buttons(format!("Selected species: {count}"), vec![("Clear all", (count != 0 && !targets_pending).then_some(Hit::Ask(clear)))], false));
+    // Why Auto stands still with Selected: nothing it may fight spawns here.
+    if s.get("target_mode", 0, 0) == 1 && count > 0 && model.selected_on_map() == Some(0) && !targets_pending {
+        rows.push(
+            k.hint("None of your selected species spawn on this map, so Auto finds nothing to fight here. Tick species above, or set Target Monsters to All."),
+        );
+    }
+    let selected = model
+        .selected_species()
+        .into_iter()
+        .map(|row| {
+            let held = targets_pending || locked(lock_key::SPECIES + row.slot);
+            Line {
+                text: if held { format!("{} ...", row.name) } else { row.name },
+                tag: if !held && !row.on_map { "(not on this map)".into() } else { String::new() },
+                grey: held,
+                enabled: !held,
+                buttons: vec![("Remove", Hit::Remove("target_clear", row.slot, lock_key::SPECIES + row.slot))],
+                ..Line::default()
+            }
+        })
+        .collect();
+    let waiting = if !model.lists.contains_key(&list::TARGETMONSTERS) {
+        model.list_wait_text("Loading...")
+    } else if targets_pending {
+        "...".to_owned()
+    } else {
+        "No species selected.".to_owned()
+    };
+    rows.push(k.list(Scroll::List(list::TARGETMONSTERS), 5, selected, waiting));
+
+    rows.push(k.band("Excluded monsters"));
+    let excluded_count = s.get("excluded_count", 0, 0);
+    let excluded_pending = model.excluded_pending();
+    let clear = Ask {
+        text: "Remove every monster from the excluded list? They become valid targets again.",
+        yes: "Clear the list",
+        no: "Cancel",
+        then: Then::Set("exclude_clear", 0, 0),
+    };
+    rows.push(k.buttons(
+        format!("Excluded: {excluded_count}"),
+        vec![
+            ("Exclude my current target", (s.get("target_mob", 0, 0) != 0).then_some(Hit::Set("exclude_target", 1, 0))),
+            ("Clear the list", (excluded_count != 0 && !excluded_pending).then_some(Hit::Ask(clear))),
+        ],
+        true,
+    ));
+    let excluded = model
+        .list(list::EXCLUDED)
+        .iter()
+        .map(|row| {
+            let held = excluded_pending || locked(lock_key::EXCLUDED + row.id);
+            Line {
+                text: if held { format!("{} ...", row.name) } else { row.name.clone() },
+                grey: held,
+                enabled: !held,
+                buttons: vec![("Remove", Hit::Remove("exclude_clear", row.id, lock_key::EXCLUDED + row.id))],
+                ..Line::default()
+            }
+        })
+        .collect();
+    let waiting = if excluded_pending { "...".to_owned() } else { "Nothing excluded. Excluded monsters are never targeted.".to_owned() };
+    rows.push(k.list(Scroll::List(list::EXCLUDED), 5, excluded, waiting));
     rows
 }
 
