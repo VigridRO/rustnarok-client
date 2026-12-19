@@ -24,10 +24,13 @@ const BUTTON: f32 = 44.0;
 const GAP: f32 = 4.0;
 /// The state panel left of the buttons.
 const STATUS_WIDTH: f32 = 112.0;
-/// Its two lines: the state, and how long or why.
-const STATUS_LINES: [[f32; 2]; 2] = [[10.0, 8.0], [10.0, 24.0]];
-/// The dot before "Auto on", in the first line's middle.
-const DOT: [f32; 4] = [STATUS_WIDTH - 14.0, 12.0, 5.0, 5.0];
+/// Its two lines: the state, and how long or why, under the band.
+const STATUS_LINES: [[f32; 2]; 2] = [[10.0, 11.0], [10.0, 26.0]];
+/// The band along its top while Auto runs (else a 1 px hairline): what reads from across the room.
+const BAND: f32 = 6.0;
+/// The mark right of "Auto on": a filled square while Auto runs, a hollow one while it's off, so the state isn't
+/// told by colour alone.
+const MARK: [f32; 3] = [STATUS_WIDTH - 20.0, 13.0, 10.0];
 /// The panel, Start/Stop and Config.
 pub const WIDTH: f32 = STATUS_WIDTH + GAP + BUTTON * 2.0 + GAP;
 /// With the Database button.
@@ -256,6 +259,13 @@ impl QuickBar {
         let Some(bridge) = bridge.filter(|_| self.frame.open) else { return };
         let status = Status::of(bridge.value("running"), bridge.value("mapok"), self.since, Instant::now());
         self.draw_status(layer, assets, status);
+        // Each button on the panel's tile, so the bar reads as one strip.
+        let buttons: &[Button] = if self.with_db { &[Button::StartStop, Button::Config, Button::Database] } else { &[Button::StartStop, Button::Config] };
+        for &button in buttons {
+            let [bx, by] = self.corner(button);
+            layer.sprites.push((&assets.ink, [bx, by], [BUTTON; 2]));
+            layer.sprites.push((&assets.panel, [bx + 1.0, by + 1.0], [BUTTON - 2.0; 2]));
+        }
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
         layer.sprites.push((start_stop, self.corner(Button::StartStop), [BUTTON; 2]));
         layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
@@ -266,7 +276,8 @@ impl QuickBar {
 }
 
 impl QuickBar {
-    /// The panel: navy in an ink frame, its hairline gold (off), ice (on) or dim (not here), and its two lines.
+    /// The panel: navy in an ink frame; while Auto runs an ice band and a filled ice mark, else a hairline (gold when
+    /// off, dim when it can't run) and a hollow mark; then its two lines.
     fn draw_status<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, status: Status) {
         let [x, y] = self.frame.position;
         let (hairline, state_colour) = match status {
@@ -276,9 +287,15 @@ impl QuickBar {
         };
         layer.sprites.push((&assets.ink, [x, y], [STATUS_WIDTH, BUTTON]));
         layer.sprites.push((&assets.panel, [x + 1.0, y + 1.0], [STATUS_WIDTH - 2.0, BUTTON - 2.0]));
-        layer.sprites.push((hairline, [x, y], [STATUS_WIDTH, 1.0]));
+        let [mx, my, side] = [x + MARK[0], y + MARK[1], MARK[2]];
         if matches!(status, Status::On(_)) {
-            layer.sprites.push((&assets.ice, [x + DOT[0], y + DOT[1]], [DOT[2], DOT[3]]));
+            layer.sprites.push((hairline, [x, y], [STATUS_WIDTH, BAND]));
+            layer.sprites.push((&assets.ice, [mx, my], [side, side]));
+        } else {
+            layer.sprites.push((hairline, [x, y], [STATUS_WIDTH, 1.0]));
+            for (at, size) in [([mx, my], [side, 1.0]), ([mx, my + side - 1.0], [side, 1.0]), ([mx, my], [1.0, side]), ([mx + side - 1.0, my], [1.0, side])] {
+                layer.sprites.push((&assets.dim, at, size));
+            }
         }
         let (state, detail) = status.lines();
         let line = |at: [f32; 2]| [x + at[0], y + at[1]];
