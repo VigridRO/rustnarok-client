@@ -75,16 +75,16 @@ const ACT_H: i32 = 20;
 const ACT_PAD_X: i32 = 8;
 const SEARCH_MAX: usize = 64;
 
-// The DLL's palette (Caravan's vg_style.hpp).
-const GOLD: u32 = 0xB07A10;
-const LIST_SELECTED: u32 = 0xDDE6F6;
-const DESC_BOX: u32 = 0xFFFDF3;
-const DESC_BORDER: u32 = 0xF1E4B8;
-const BLUE: u32 = 0x6D8FD6;
+// Caravan's palette (vg_style.hpp) in Vigrid's colours.
+const GOLD: u32 = 0x8A6222;
+const LIST_SELECTED: u32 = 0xF7E9C6;
+const DESC_BOX: u32 = 0xFBF7EC;
+const DESC_BORDER: u32 = 0xE9D6A6;
+const BLUE: u32 = 0x2B5797;
 const ORANGE: u32 = 0xD9822B;
 const HELL: u32 = 0x7A1F1F;
 /// The Database's own colours, besides `vigrid_paint::SHARED`.
-const OWN_COLORS: [u32; 10] = [GOLD, LIST_SELECTED, DESC_BOX, DESC_BORDER, BLUE, ORANGE, HELL, 0x9AA3B5, 0xA9BFEA, 0x000000];
+const OWN_COLORS: [u32; 10] = [GOLD, LIST_SELECTED, DESC_BOX, DESC_BORDER, BLUE, ORANGE, HELL, 0x9AA3B5, 0xB4C5E0, 0x000000];
 
 const EMPTY_HINT: &str = "Pick an entry on the left. Every underlined name is a link: click it to open that entry.";
 const MORE_MARK: &str = "... ›";
@@ -551,7 +551,7 @@ impl Window {
             _ => badges.push(("Map".into(), BLUE)),
         }
         // The picture: the item's icon at 48 px, or the name's first letter.
-        p.fill(RIGHT_X, STATE_Y, PICTURE, PICTURE / 2, 0xA9BFEA);
+        p.fill(RIGHT_X, STATE_Y, PICTURE, PICTURE / 2, 0xB4C5E0);
         p.fill(RIGHT_X, STATE_Y + PICTURE / 2, PICTURE, PICTURE / 2, BLUE);
         if item > 0 {
             p.icon(RIGHT_X + 8, STATE_Y + 8, 48, item);

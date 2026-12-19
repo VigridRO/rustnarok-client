@@ -36,17 +36,17 @@ const CONTENT_W: i32 = lay::W - 2 * PAD_X;
 /// The body's rows start here (the body's border and padding).
 const ROWS_X: i32 = PAD_X + lay::BODY_PAD_X;
 
-const NAVY: u32 = 0x1F3A7A;
-const TAB_TOP: u32 = 0xEDF2FB;
+const NAVY: u32 = 0x0D1A2F;
+const TAB_TOP: u32 = 0xF3F5FA;
 const MESSAGE_FILL: u32 = 0xFBE9E8;
 const MESSAGE_TEXT: u32 = 0xA03A37;
 const CROSSHAIR: u32 = 0xC8413C;
-const SWITCH_OFF: u32 = 0xDBE1EC;
-const BUTTON_HOVER: u32 = 0xDDE3F1;
-const BAND_TOP: u32 = 0xE9F0FC;
-const BAND_BOTTOM: u32 = 0xD6E2F7;
-const CARD_OUTLINE: u32 = 0xC6D4EE;
-const RUNNING: u32 = 0x1D7A3A;
+const SWITCH_OFF: u32 = 0xDDE3EC;
+const BUTTON_HOVER: u32 = 0xFBF3E0;
+const BAND_TOP: u32 = 0xEEF1F6;
+const BAND_BOTTOM: u32 = 0xE1E6EE;
+const CARD_OUTLINE: u32 = 0xC6CFDD;
+const RUNNING: u32 = 0x0E7C8C;
 const BOX_LINE: u32 = 0xC0C0C0;
 /// The colours only this window draws with, besides `vigrid_paint::SHARED`.
 const OWN_COLORS: [u32; 12] =

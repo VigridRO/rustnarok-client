@@ -1,4 +1,5 @@
-//! What Vigrid's windows share (Database, Auto): Caravan's look in flat colours, and a window as one list of parts.
+//! What Vigrid's windows share (Database, Auto): Caravan's layout in the Vigrid homepage's palette (navy, gold, cool
+//! slate; `PRODUCT.md`), in flat colours, and a window as one list of parts.
 //! Each part is a fill, a text or an icon, maybe a click target with its hover text, so drawing, clicks and the test
 //! driver's targets come from the same list (`Parts`), built fresh every frame.
 //!
@@ -18,25 +19,28 @@ use crate::{Layer, inventory};
 /// The height a line of text takes.
 pub const SMALL_H: i32 = 14;
 
-pub const WINDOW_BG: u32 = 0xE8EFF9;
+pub const WINDOW_BG: u32 = 0xE4E9F1;
 pub const PANEL: u32 = 0xFFFFFF;
-pub const STRIP: u32 = 0xEEF2F9;
-pub const BORDER: u32 = 0xBFCBE3;
-pub const TEXT: u32 = 0x2E3546;
-pub const HINT: u32 = 0x7D8699;
-pub const DANGER: u32 = 0xC0504D;
+pub const STRIP: u32 = 0xEEF1F6;
+pub const BORDER: u32 = 0xC6CFDD;
+pub const TEXT: u32 = 0x0D1A2F;
+pub const HINT: u32 = 0x5F6C84;
+pub const DANGER: u32 = 0xC4514F;
 pub const OK: u32 = 0x2E9D57;
-pub const ACCENT: u32 = 0x3F6DCC;
-pub const ACCENT_HIGH: u32 = 0x5A86DE;
-pub const DISABLED: u32 = 0xA9BBE3;
-pub const TAB_BOTTOM: u32 = 0xDDE6F6;
-pub const LIST_HOVER: u32 = 0xF3F6FB;
-pub const ROW_SEPARATOR: u32 = 0xD9E2F2;
-pub const SECTION_TITLE: u32 = 0x3B67C4;
-pub const NO_ICON: u32 = 0xCFD8EA;
+pub const ACCENT: u32 = 0x0D1A2F;
+pub const ACCENT_HIGH: u32 = 0x24395F;
+pub const DISABLED: u32 = 0xA7B2C5;
+pub const TAB_BOTTOM: u32 = 0xE4E9F1;
+pub const LIST_HOVER: u32 = 0xFBF3E0;
+pub const ROW_SEPARATOR: u32 = 0xDDE3EC;
+pub const SECTION_TITLE: u32 = 0x0D1A2F;
+pub const NO_ICON: u32 = 0xD5DCE7;
 pub const WHITE: u32 = 0xFFFFFF;
+/// The gold hairline along a Vigrid title bar's top, as the skin's title bars (`examples/vigrid_skin.rs`).
+pub const HAIRLINE: u32 = 0xD7A957;
 /// The colours every Vigrid window draws with (`Parts`' own); each window adds its own to its palette.
-pub const SHARED: [u32; 17] = [
+pub const SHARED: [u32; 18] = [
+    HAIRLINE,
     WINDOW_BG,
     PANEL,
     STRIP,
@@ -258,6 +262,9 @@ pub fn title_bar<'a>(
     if let Some(bar) = colors.get(&SECTION_TITLE) {
         layer.sprites.push((bar, [x0, y0], [width, TITLE_HEIGHT]));
     }
+    if let Some(line) = colors.get(&HAIRLINE) {
+        layer.sprites.push((line, [x0, y0], [width, 1.0]));
+    }
     let mut title_x = 6.0;
     if let Some(badge) = badge {
         let side = TITLE_HEIGHT - 3.0;
@@ -265,7 +272,8 @@ pub fn title_bar<'a>(
         title_x += side + 2.0;
     }
     layer.bold.push(layer.texts.len());
-    layer.texts.push((title.to_owned(), [x0 + title_x, y0 + 3.0], [255, 255, 255]));
+    // Light gold over the navy bar, as the skin's titles (`window::Look::VIGRID`).
+    layer.texts.push((title.to_owned(), [x0 + title_x, y0 + 3.0], crate::window::Look::VIGRID.title));
     for (button, place) in [(1, frame.minimize_button()), (2, frame.close_button())] {
         let at = frame.at(place);
         let image = chrome.button(button, crate::contains(at, crate::window::BUTTON_SIZE, pointer));
