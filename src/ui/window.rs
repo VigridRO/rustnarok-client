@@ -13,6 +13,39 @@ pub const BUTTON_SIZE: [f32; 2] = [11.0, 11.0];
 const BASE_BUTTON: [f32; 2] = [3.0, 3.0];
 const TITLE_TEXT: [f32; 2] = [17.0, 1.0];
 const BORDER: [u8; 4] = [0xCC, 0xCC, 0xCC, 0xFF];
+/// The skin whose title bars are dark (`examples/vigrid_skin.rs`): its windows take `Look::VIGRID`.
+pub const VIGRID_SKIN: &str = "Vigrid";
+
+/// What a skin changes beyond its images: the title's colours (text over its shadow, a pixel down and right), a plain
+/// window's body and its 1 px frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub title: [u8; 3],
+    pub title_shadow: [u8; 3],
+    pub body: [u8; 4],
+    pub frame: [u8; 4],
+}
+
+impl Look {
+    /// The game's own: black titles over white on light blue bars, white bodies in a grey frame.
+    pub const BASIC: Self = Self { title: [0, 0, 0], title_shadow: [255, 255, 255], body: [255; 4], frame: BORDER };
+    /// Vigrid's, after its homepage: light gold titles over ink on navy bars, a cool white body in a navy frame.
+    pub const VIGRID: Self =
+        Self { title: [0xF7, 0xE3, 0xAE], title_shadow: [0x05, 0x0B, 0x18], body: [0xF3, 0xF5, 0xFA, 0xFF], frame: [0x0D, 0x1A, 0x2F, 0xFF] };
+
+    /// The look of the skin named `skin` (`Grf::skin`).
+    pub fn of(skin: &str) -> Self {
+        if skin.eq_ignore_ascii_case(VIGRID_SKIN) { Self::VIGRID } else { Self::BASIC }
+    }
+}
+
+// ponytail: one global, like `screen()`, for the windows that draw their own title without the chrome at hand.
+static VIGRID_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The look of the skin the chrome was last loaded with.
+pub fn look() -> Look {
+    if VIGRID_LOOK.load(std::sync::atomic::Ordering::Relaxed) { Look::VIGRID } else { Look::BASIC }
+}
 const TOOLTIP: [u8; 4] = [0, 0, 0, 0x88];
 
 /// Bitmaps every window uses, all from data.grf.
@@ -22,6 +55,9 @@ pub struct Chrome {
     buttons: [[Texture; 2]; 3],
     pub white: Texture,
     pub border: Texture,
+    /// A plain window's inside (`draw_body`): white, or the skin's (`Look`).
+    body: Texture,
+    pub look: Look,
     /// A text box's caret and its selection, as the chat line's.
     pub caret: Texture,
     pub selection: Texture,
@@ -54,7 +90,7 @@ impl Chrome {
     /// `draw_footer` goes over it. `corner` and `size` are the whole window's.
     pub fn draw_body<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2]) {
         layer.sprites.push((&self.border, offset(corner, [0.0, TITLE_HEIGHT]), [width, height - TITLE_HEIGHT]));
-        layer.sprites.push((&self.white, offset(corner, [1.0, TITLE_HEIGHT]), [width - 2.0, height - TITLE_HEIGHT - 1.0]));
+        layer.sprites.push((&self.body, offset(corner, [1.0, TITLE_HEIGHT]), [width - 2.0, height - TITLE_HEIGHT - 1.0]));
     }
 
     /// The footer strip along a window's bottom, ending on `bottom` (the window's bottom-left corner): the pieces
@@ -71,11 +107,15 @@ impl Chrome {
     pub fn load(gpu: &Gpu, grf: &Grf) -> Self {
         let basic = format!("{UI}basic_interface\\");
         let image = |path: String| gpu.load_texture(grf, &path, false);
+        let look = Look::of(grf.skin());
+        VIGRID_LOOK.store(look == Look::VIGRID, std::sync::atomic::Ordering::Relaxed);
         Self {
             title: ["left", "mid", "right"].map(|part| image(format!("{basic}titlebar_{part}.bmp"))),
             buttons: ["base", "mini", "close"].map(|name| ["off", "on"].map(|state| image(format!("{basic}sys_{name}_{state}.bmp")))),
             white: gpu.solid([255; 4]),
-            border: gpu.solid(BORDER),
+            border: gpu.solid(look.frame),
+            body: gpu.solid(look.body),
+            look,
             caret: gpu.solid([0x40, 0x40, 0x40, 0xFF]),
             selection: gpu.solid([0xA8, 0xC8, 0xF0, 0xFF]),
             footers: ["", "2"].map(|set| ["left", "mid", "right"].map(|part| image(format!("{basic}btnbar_{part}{set}.bmp")))),
@@ -471,8 +511,8 @@ impl Frame {
     pub fn draw_title<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, title: &str, cursor: [f32; 2]) {
         self.draw_bar(layer, chrome);
         self.draw_buttons(layer, chrome, cursor);
-        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), [255, 255, 255]));
-        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), [0, 0, 0]));
+        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), chrome.look.title_shadow));
+        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), chrome.look.title));
     }
 
     /// The title bar from one piece (`titlebar_fix.bmp`), the three buttons, and the title black at (16, 3) over white
@@ -480,8 +520,8 @@ impl Frame {
     pub fn draw_fixed_title<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, bar: &'a Texture, title: &str, cursor: [f32; 2]) {
         layer.sprites.push((bar, self.at([0.0, 0.0]), bar.size));
         self.draw_buttons(layer, chrome, cursor);
-        layer.texts.push((title.to_owned(), self.at([17.0, 4.0]), [255, 255, 255]));
-        layer.texts.push((title.to_owned(), self.at([16.0, 3.0]), [0, 0, 0]));
+        layer.texts.push((title.to_owned(), self.at([17.0, 4.0]), chrome.look.title_shadow));
+        layer.texts.push((title.to_owned(), self.at([16.0, 3.0]), chrome.look.title));
     }
 
     /// The base, minimize and close buttons, lit when pointed at.
@@ -513,17 +553,18 @@ impl Frame {
     /// The bar and the title, with no buttons.
     pub fn draw_title_only<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, title: &str) {
         self.draw_bar(layer, chrome);
-        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), [255, 255, 255]));
-        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), [0, 0, 0]));
+        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), chrome.look.title_shadow));
+        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), chrome.look.title));
     }
 
-    /// The title over a background that brings its own bar: the close button and the title only.
+    /// The title over a background that brings its own bar (which a skin recolours with the rest): the close button and
+    /// the title only.
     pub fn draw_bare_title<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, title: &str, cursor: [f32; 2]) {
         let place = self.close_button();
         let image = chrome.button(2, contains(self.at(place), BUTTON_SIZE, cursor));
         layer.sprites.push((image, self.at(place), image.size));
-        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), [255, 255, 255]));
-        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), [0, 0, 0]));
+        layer.texts.push((title.to_owned(), self.at(offset(TITLE_TEXT, [1.0, 1.0])), chrome.look.title_shadow));
+        layer.texts.push((title.to_owned(), self.at(TITLE_TEXT), chrome.look.title));
     }
 }
 
@@ -936,6 +977,16 @@ impl<T> Amount<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vigrid_skin_lights_the_titles_and_tints_the_body() {
+        assert_eq!(Look::of(""), Look::BASIC);
+        assert_eq!(Look::of("Blue"), Look::BASIC);
+        assert_eq!(Look::of("vigrid"), Look::VIGRID);
+        // Its titles are light on the navy bar, and the body stays light under the game's dark text.
+        assert!(Look::VIGRID.title.iter().all(|&channel| channel > 0xA0));
+        assert!(Look::VIGRID.body.iter().all(|&channel| channel > 0xE0));
+    }
 
     /// A 100 px bar at (50, 20) for a list showing 4 of 10 rows: a 74 px track, a 29 px thumb.
     fn bar(first: usize) -> ScrollBar {

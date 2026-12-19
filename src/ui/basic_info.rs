@@ -787,8 +787,9 @@ impl BasicInfo {
             return;
         }
         let title = messages.get(BASIC_INFO_MESSAGE).cloned().unwrap_or_default();
-        text(layer, title.clone(), [TITLE[0] + 1.0, TITLE[1] + 1.0], [255; 3]);
-        text(layer, title, TITLE, BLACK);
+        let look = crate::window::look();
+        text(layer, title.clone(), [TITLE[0] + 1.0, TITLE[1] + 1.0], look.title_shadow);
+        text(layer, title, TITLE, look.title);
         text(layer, info.name.to_owned(), layout.name, BLACK);
         text(layer, info.job.to_owned(), layout.job, BLACK);
         // HP and SP, and AP for 4th jobs: the AP bar has the same pieces, filled by its own rule.
