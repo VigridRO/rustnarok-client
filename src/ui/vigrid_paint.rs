@@ -244,7 +244,7 @@ pub fn colors(gpu: &Gpu, palette: &[u32]) -> HashMap<u32, Texture> {
     palette.iter().map(|&rgb| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]))).collect()
 }
 
-/// The Vigrid title bar: blue, the window's badge, the title in white bold; the game's minimize and close buttons on it.
+/// The Vigrid title bar: navy under a gold hairline, the window's badge, the title in light gold bold; the game's minimize and close buttons on it.
 ///
 /// ponytail: Caravan's own rounded frame and close cross aren't drawn; the game's buttons stand in.
 #[allow(clippy::too_many_arguments)]

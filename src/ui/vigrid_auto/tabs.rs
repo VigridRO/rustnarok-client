@@ -570,7 +570,7 @@ fn profile_edit<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
     })
 }
 
-/// The Log section: the status line (green while running), then the hint while empty, else the box.
+/// The Log section: the status line (deep ice while Auto runs), then the hint while empty, else the box.
 fn log<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     let w = k.w;
     let s = &w.session;

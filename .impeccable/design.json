@@ -1,0 +1,491 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-19T00:00:00Z",
+  "title": "Design System: Vigrid RO client",
+  "extensions": {
+    "colorMeta": {
+      "ink": {
+        "role": "primary",
+        "displayName": "Ink",
+        "canonical": "#050B18",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "navy": {
+        "role": "primary",
+        "displayName": "Vigrid Navy",
+        "canonical": "#0D1A2F",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#1C2E4F",
+          "#24395F",
+          "#3D5784",
+          "#B4C5E0",
+          "#CFDBEE",
+          "#EEF3FB"
+        ]
+      },
+      "navy-lit": {
+        "role": "primary",
+        "displayName": "Lit Navy",
+        "canonical": "#1C2E4F",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#1C2E4F",
+          "#24395F",
+          "#3D5784",
+          "#B4C5E0",
+          "#CFDBEE",
+          "#EEF3FB"
+        ]
+      },
+      "navy-hover": {
+        "role": "primary",
+        "displayName": "Hover Navy",
+        "canonical": "#24395F",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#1C2E4F",
+          "#24395F",
+          "#3D5784",
+          "#B4C5E0",
+          "#CFDBEE",
+          "#EEF3FB"
+        ]
+      },
+      "gold": {
+        "role": "secondary",
+        "displayName": "Vigrid Gold",
+        "canonical": "#D7A957",
+        "tonalRamp": [
+          "#4A3410",
+          "#8A6222",
+          "#B0863A",
+          "#D7A957",
+          "#E9C886",
+          "#F7E3AE",
+          "#FBF3E0",
+          "#FDF9EF"
+        ]
+      },
+      "gold-bright": {
+        "role": "secondary",
+        "displayName": "Light Gold",
+        "canonical": "#F7E3AE",
+        "tonalRamp": [
+          "#4A3410",
+          "#8A6222",
+          "#B0863A",
+          "#D7A957",
+          "#E9C886",
+          "#F7E3AE",
+          "#FBF3E0",
+          "#FDF9EF"
+        ]
+      },
+      "gold-deep": {
+        "role": "secondary",
+        "displayName": "Deep Gold",
+        "canonical": "#8A6222",
+        "tonalRamp": [
+          "#4A3410",
+          "#8A6222",
+          "#B0863A",
+          "#D7A957",
+          "#E9C886",
+          "#F7E3AE",
+          "#FBF3E0",
+          "#FDF9EF"
+        ]
+      },
+      "gold-tint": {
+        "role": "secondary",
+        "displayName": "Gold Tint",
+        "canonical": "#FBF3E0",
+        "tonalRamp": [
+          "#4A3410",
+          "#8A6222",
+          "#B0863A",
+          "#D7A957",
+          "#E9C886",
+          "#F7E3AE",
+          "#FBF3E0",
+          "#FDF9EF"
+        ]
+      },
+      "ice": {
+        "role": "tertiary",
+        "displayName": "Ice (Auto running only)",
+        "canonical": "#A3F4FF",
+        "tonalRamp": [
+          "#06343B",
+          "#0E7C8C",
+          "#2BA9B8",
+          "#5CD2E0",
+          "#A3F4FF",
+          "#C6F8FF",
+          "#E0FBFF",
+          "#F2FDFF"
+        ]
+      },
+      "ice-deep": {
+        "role": "tertiary",
+        "displayName": "Deep Ice (Auto running on light grounds)",
+        "canonical": "#0E7C8C",
+        "tonalRamp": [
+          "#06343B",
+          "#0E7C8C",
+          "#2BA9B8",
+          "#5CD2E0",
+          "#A3F4FF",
+          "#C6F8FF",
+          "#E0FBFF",
+          "#F2FDFF"
+        ]
+      },
+      "danger": {
+        "role": "tertiary",
+        "displayName": "Danger",
+        "canonical": "#C4514F",
+        "tonalRamp": [
+          "#3A1212",
+          "#7A1F1F",
+          "#A03A37",
+          "#C4514F",
+          "#D77A78",
+          "#E8A9A7",
+          "#F4D3D2",
+          "#FBE9E8"
+        ]
+      },
+      "success": {
+        "role": "tertiary",
+        "displayName": "Success",
+        "canonical": "#2E9D57",
+        "tonalRamp": [
+          "#0E2F1A",
+          "#1B5E34",
+          "#2E9D57",
+          "#4FB574",
+          "#7CCB97",
+          "#A9DDBA",
+          "#D3EEDC",
+          "#EEF8F1"
+        ]
+      },
+      "text-on-dark": {
+        "role": "neutral",
+        "displayName": "Text on dark",
+        "canonical": "#F3F5FA",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#A7B2C5",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Dim",
+        "canonical": "#7F8DA6",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "body": {
+        "role": "neutral",
+        "displayName": "Body",
+        "canonical": "#F3F5FA",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "body-step": {
+        "role": "neutral",
+        "displayName": "Body step",
+        "canonical": "#E4E9F1",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "track": {
+        "role": "neutral",
+        "displayName": "Track",
+        "canonical": "#E1E6EE",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "disabled-fill": {
+        "role": "neutral",
+        "displayName": "Disabled fill",
+        "canonical": "#E6E9EF",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "canonical": "#FFFFFF",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "strip": {
+        "role": "neutral",
+        "displayName": "Strip",
+        "canonical": "#EEF1F6",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#C6CFDD",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "row-separator": {
+        "role": "neutral",
+        "displayName": "Row separator",
+        "canonical": "#DDE3EC",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      },
+      "text-on-light": {
+        "role": "neutral",
+        "displayName": "Text on light",
+        "canonical": "#0D1A2F",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#1C2E4F",
+          "#24395F",
+          "#3D5784",
+          "#B4C5E0",
+          "#CFDBEE",
+          "#EEF3FB"
+        ]
+      },
+      "hint": {
+        "role": "neutral",
+        "displayName": "Hint",
+        "canonical": "#5F6C84",
+        "tonalRamp": [
+          "#050B18",
+          "#0D1A2F",
+          "#3A4A66",
+          "#7F8DA6",
+          "#C6CFDD",
+          "#E4E9F1",
+          "#ECEFF5",
+          "#F3F5FA"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "body": {
+        "displayName": "Body",
+        "purpose": "All text: the renderer's one 12 px font slot. Bold is the face drawn again 1 px right."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Window titles (bold, light gold, ink shadow, on navy) and section titles (bold navy)."
+      }
+    },
+    "shadows": [],
+    "motion": [],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Title Bar",
+      "kind": "custom",
+      "refersTo": "title-bar",
+      "description": "Every window title bar (CSS rendering of a Rust-painted 17 px bar): gold hairline, lit row, navy, ink bottom line, bold light-gold title.",
+      "html": "<div class=\"ds-titlebar\">Inventory <span class=\"ds-titlebar-btn\">&#215;</span></div>",
+      "css": ".ds-titlebar { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; font-weight: 700; width: 220px; height: 17px; box-sizing: border-box; padding: 2px 6px 0; background: #0D1A2F; border-top: 1px solid #D7A957; box-shadow: inset 0 1px 0 #1C2E4F, inset 0 -1px 0 #050B18; border-radius: 2px 2px 0 0; color: #F7E3AE; text-shadow: 1px 1px 0 #050B18; display: flex; justify-content: space-between; } .ds-titlebar-btn { color: #A7B2C5; width: 11px; text-align: center; font-weight: 400; } .ds-titlebar-btn:hover { color: #F7E3AE; background: #24395F; border-radius: 50%; }"
+    },
+    {
+      "name": "Text Button",
+      "kind": "button",
+      "refersTo": "button-text",
+      "description": "The skin's 20 px text button (CSS rendering of Rust-drawn bitmaps): white, navy outline, light gold on hover, gold pressed.",
+      "html": "<button class=\"ds-btn-text\">OK</button>",
+      "css": ".ds-btn-text { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; height: 20px; padding: 0 12px; background: #FFFFFF; color: #0D1A2F; border: 1px solid #0D1A2F; box-shadow: inset 0 -1px 0 #C6CFDD; border-radius: 2px; } .ds-btn-text:hover, .ds-btn-text:focus-visible { background: #F7E3AE; border-color: #8A6222; box-shadow: inset 0 -1px 0 #D7A957; outline: none; } .ds-btn-text:active { background: #D7A957; box-shadow: none; } .ds-btn-text:disabled { background: #E6E9EF; border-color: #7F8DA6; box-shadow: none; }"
+    },
+    {
+      "name": "Filled Button",
+      "kind": "button",
+      "refersTo": "button-filled",
+      "description": "Code-drawn button in the Vigrid windows (vigrid_paint::Parts::button): flat navy, white label, square corners.",
+      "html": "<button class=\"ds-btn-filled\">Save</button>",
+      "css": ".ds-btn-filled { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; height: 26px; padding: 0 12px; background: #0D1A2F; color: #FFFFFF; border: none; border-radius: 0; } .ds-btn-filled:hover, .ds-btn-filled:focus-visible { background: #24395F; outline: none; } .ds-btn-filled:disabled { background: #A7B2C5; }"
+    },
+    {
+      "name": "Auto Switch",
+      "kind": "custom",
+      "refersTo": "switch-on",
+      "description": "The Auto window's ON/OFF switch (CSS rendering): ON is navy with a right knob; OFF is pale with a navy outline, navy text, left knob.",
+      "html": "<span class=\"ds-switch ds-on\">ON<i></i></span> <span class=\"ds-switch\">OFF<i></i></span>",
+      "css": ".ds-switch { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; font-weight: 700; display: inline-flex; align-items: center; justify-content: flex-end; flex-direction: row-reverse; gap: 6px; width: 64px; height: 28px; box-sizing: border-box; padding: 0 3px; background: #DDE3EC; color: #0D1A2F; border: 1px solid #0D1A2F; } .ds-switch i { width: 22px; height: 22px; background: #FFFFFF; } .ds-switch.ds-on { flex-direction: row; justify-content: space-between; padding-left: 8px; background: #0D1A2F; color: #FFFFFF; border: none; } .ds-switch.ds-on:hover { background: #24395F; }"
+    },
+    {
+      "name": "List Row",
+      "kind": "card",
+      "refersTo": "list-row-hover",
+      "description": "A row on a light body: white surface, 1 px row separator, gold tint under the pointer (padding illustrative).",
+      "html": "<div class=\"ds-row\">Red Potion</div><div class=\"ds-row\">Orange Potion</div>",
+      "css": ".ds-row { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; padding: 4px 8px; background: #FFFFFF; color: #0D1A2F; border-bottom: 1px solid #DDE3EC; } .ds-row:hover { background: #FBF3E0; }"
+    },
+    {
+      "name": "Auto Status Panel (running)",
+      "kind": "custom",
+      "refersTo": "auto-status-panel",
+      "description": "The Quick bar's signature (CSS rendering of the 112 by 44 px Rust panel) while Auto runs: 6 px ice band, filled ice mark, ice state line.",
+      "html": "<div class=\"ds-status ds-running\"><b>Auto on</b><i></i><span>1h 05m</span></div>",
+      "css": ".ds-status { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; position: relative; width: 112px; height: 44px; box-sizing: border-box; padding: 10px 10px 0; background: #0D1A2F; border: 1px solid #050B18; border-top: 1px solid #D7A957; color: #F3F5FA; } .ds-status b { font-weight: 400; display: block; } .ds-status span { color: #A7B2C5; display: block; margin-top: 1px; } .ds-status i { position: absolute; left: 92px; top: 12px; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid #7F8DA6; } .ds-status.ds-running { border-top: 6px solid #A3F4FF; padding-top: 5px; } .ds-status.ds-running b { color: #A3F4FF; } .ds-status.ds-running i { background: #A3F4FF; border-color: #A3F4FF; top: 7px; }"
+    },
+    {
+      "name": "Auto Status Panel (off)",
+      "kind": "custom",
+      "refersTo": "auto-status-panel",
+      "description": "The same panel while Auto is off: gold hairline, hollow dim mark, \"Auto off\" / \"Ready\".",
+      "html": "<div class=\"ds-status\"><b>Auto off</b><i></i><span>Ready</span></div>",
+      "css": ".ds-status { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; position: relative; width: 112px; height: 44px; box-sizing: border-box; padding: 10px 10px 0; background: #0D1A2F; border: 1px solid #050B18; border-top: 1px solid #D7A957; color: #F3F5FA; } .ds-status b { font-weight: 400; display: block; } .ds-status span { color: #A7B2C5; display: block; margin-top: 1px; } .ds-status i { position: absolute; left: 92px; top: 12px; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid #7F8DA6; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Night Watch",
+    "overview": "The Vigrid skin puts the homepage's identity on a native wgpu game client: dark navy chrome, a thin gold line along every title bar, and light bodies inside it so the game's own dark text stays readable. Everything is a flat fill or a 1 px line, drawn in Rust (`examples/vigrid_skin.rs` for the skin bitmaps, `src/ui/vigrid_paint.rs` for the code-drawn Vigrid windows). The renderer has no gradients, tints, rotation or rounded shapes, so the system is built from rectangles.\n\nIt is calm on purpose. Players leave Auto running for hours, so only one colour, ice, means \"something is running\", and it only appears for that.",
+    "keyCharacteristics": [
+      "Navy frame, light body.",
+      "One gold hairline on top of every title bar; light-gold titles.",
+      "Ice is used only for Auto running.",
+      "Flat fills; depth only from 1 px lit and shade rows.",
+      "One 12 px font (Barlow); bold is the font thickened by 1 px."
+    ],
+    "rules": [
+      {
+        "name": "The Ice Means Running Rule",
+        "body": "Ice (and deep ice on light bodies) is used only for Auto running. No other state, link, focus or decoration uses it.",
+        "section": "colors"
+      },
+      {
+        "name": "The Light Stays Light Rule",
+        "body": "`recolour` maps the game's greys onto the slate ramp by lightness and its blues onto navy (dark) or a light slate blue (light). A light stock picture never turns dark, because the game's dark text is drawn over it.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do frame windows in navy around a light body, and give every title bar the 1 px gold hairline and a light-gold title.",
+      "Do tell every state in words or shape as well as colour (filled vs hollow mark, ON/OFF text, knob side).",
+      "Do keep ice for Auto running; use deep ice for the same meaning on light grounds.",
+      "Do produce the skin with `cargo run --release --example vigrid_skin -- Skin/Vigrid --from <DATA.INI>`. `Skin/` and `System/` are gitignored: no game data in git.",
+      "Do leave the Gacha window (its own hand-painted navy and gold machine, pixel-tested), the chat box and in-game art as they are."
+    ],
+    "donts": [
+      "Don't use ice or deep ice for anything but Auto running.",
+      "Don't add gradients or bevels in code-drawn pieces; use flat fills and 1 px rows. The Gacha's own painter (rounded gradients) is the exception and stays its own world.",
+      "Don't let a recolour turn a light ground dark under the game's dark text.",
+      "Don't draw new UI with system display faces in place of Cinzel; titles stay Barlow bold until the renderer has a second font slot."
+    ]
+  }
+}
