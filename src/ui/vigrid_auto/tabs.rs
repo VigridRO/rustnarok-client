@@ -270,13 +270,8 @@ fn control_paint(p: &mut Parts<Hit>, w: &Window, control: &Control, [x, y]: [i32
                 p.bold(x + 11, y + (lay::SWITCH_H - SMALL_H) / 2 + 1, "ON", WHITE);
                 p.fill(x + lay::SWITCH_W - knob - 3, y + 3, knob, knob, WHITE);
             } else {
-                // A navy outline and navy text, so OFF holds up on a pale body and a dim screen.
-                let [w, h] = [lay::SWITCH_W, lay::SWITCH_H];
-                for [ex, ey, ew, eh] in [[x, y, w, 1], [x, y + h - 1, w, 1], [x, y, 1, h], [x + w - 1, y, 1, h]] {
-                    p.fill(ex, ey, ew, eh, ACCENT);
-                }
                 p.fill(x + 3, y + 3, knob, knob, WHITE);
-                p.bold(x + w - 11 - p.bold_width("OFF"), y + (h - SMALL_H) / 2 + 1, "OFF", TEXT);
+                p.bold(x + lay::SWITCH_W - 11 - p.bold_width("OFF"), y + (lay::SWITCH_H - SMALL_H) / 2 + 1, "OFF", HINT);
             }
             if on {
                 p.hit(rect, *hit, None);
