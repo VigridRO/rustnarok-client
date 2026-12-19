@@ -42,6 +42,18 @@ impl Look {
 // ponytail: one global, like `screen()`, for the windows that draw their own title without the chrome at hand.
 static VIGRID_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+// The Glass skin: the HUD's own windows as dark see-through panels (`basic_info.rs`); every other window stays the
+// game's.
+static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The skin whose HUD windows are dark glass.
+pub const GLASS_SKIN: &str = "Glass";
+
+/// Whether the chrome was last loaded with the Glass skin.
+pub fn glass() -> bool {
+    GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The look of the skin the chrome was last loaded with.
 pub fn look() -> Look {
     if VIGRID_LOOK.load(std::sync::atomic::Ordering::Relaxed) { Look::VIGRID } else { Look::BASIC }
@@ -109,6 +121,7 @@ impl Chrome {
         let image = |path: String| gpu.load_texture(grf, &path, false);
         let look = Look::of(grf.skin());
         VIGRID_LOOK.store(look == Look::VIGRID, std::sync::atomic::Ordering::Relaxed);
+        GLASS.store(grf.skin().eq_ignore_ascii_case(GLASS_SKIN), std::sync::atomic::Ordering::Relaxed);
         Self {
             title: ["left", "mid", "right"].map(|part| image(format!("{basic}titlebar_{part}.bmp"))),
             buttons: ["base", "mini", "close"].map(|name| ["off", "on"].map(|state| image(format!("{basic}sys_{name}_{state}.bmp")))),

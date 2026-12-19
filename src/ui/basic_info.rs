@@ -1,5 +1,8 @@
 //! The basic information window (Alt+V): name, job, HP and SP, levels and experience, weight and zeny, and the menu
 //! of the other windows under it.
+//!
+//! Under the Glass skin (`window::glass`) the full window is a dark see-through panel instead: the name and job, the
+//! levels over thin exp bars, wide HP, SP (and AP) bars with their numbers inside, and the weight and zeny line.
 
 use std::collections::HashMap;
 
@@ -129,6 +132,59 @@ const FOURTH: Layout = Layout {
     ap: Some(([9.0, 80.0], [35.0, 83.0])),
     label_messages: Some([3068, 3069, 3628]),
 };
+/// The Glass panel: its margin, rows and the bars' size.
+const GLASS_PAD: f32 = 10.0;
+const GLASS_NAME_Y: f32 = 7.0;
+const GLASS_JOB_Y: f32 = 22.0;
+const GLASS_LEVELS_Y: f32 = 39.0;
+const GLASS_EXP: [f32; 2] = [55.0, 3.0];
+const GLASS_BARS_Y: f32 = 64.0;
+const GLASS_BAR: [f32; 2] = [16.0, 19.0];
+/// The bars start right of their labels.
+const GLASS_LABEL_W: f32 = 22.0;
+/// The weight and zeny line, under the last bar, and the space under it.
+const GLASS_EXTRA_GAP: f32 = 6.0;
+const GLASS_BOTTOM: f32 = 19.0;
+/// The panel's colours: the Vigrid homepage's navy, see-through, in a faint light edge; the bars' back and fills.
+const GLASS_FILL: [u8; 4] = [0x0D, 0x1A, 0x2F, 0xF0];
+const GLASS_EDGE: [u8; 4] = [0x97, 0xB5, 0xDA, 0x66];
+const GLASS_BACK: [u8; 4] = [0x0A, 0x11, 0x20, 0xE6];
+const GLASS_HP: [u8; 4] = [0x3D, 0xB8, 0x6B, 0xFF];
+const GLASS_LOW: [u8; 4] = [0xC4, 0x51, 0x4F, 0xFF];
+const GLASS_SP: [u8; 4] = [0x3B, 0x9C, 0xDB, 0xFF];
+const GLASS_AP: [u8; 4] = [0x8A, 0x63, 0xD2, 0xFF];
+const GLASS_GOLD: [u8; 4] = [0xD7, 0xA9, 0x57, 0xFF];
+const GLASS_TEXT: [u8; 3] = [0xF3, 0xF5, 0xFA];
+const GLASS_MUTED: [u8; 3] = [0xA7, 0xB2, 0xC5];
+const GLASS_SHADOW: [u8; 3] = [0x05, 0x0B, 0x18];
+const GLASS_HEAVY: [u8; 3] = [0xFF, 0x7A, 0x72];
+
+/// The Glass panel's height: its rows down to the weight and zeny line, for two bars or three (4th jobs' AP).
+pub fn glass_height(fourth: bool) -> f32 {
+    let bars = if fourth { 3.0 } else { 2.0 };
+    GLASS_BARS_Y + (bars - 1.0) * GLASS_BAR[1] + GLASS_BAR[0] + GLASS_EXTRA_GAP + GLASS_BOTTOM
+}
+
+/// A Glass bar's numbers, longest first, for the widest that fits: "1,692,019 / 1,852,019 (91%)", without the
+/// percent, then in k and M.
+pub fn glass_numbers(now: i64, most: i64) -> [String; 3] {
+    let units = |value: i64| match value {
+        1_000_000.. => format!("{:.1}M", value as f64 / 1e6),
+        10_000.. => format!("{}k", value / 1000),
+        _ => value.to_string(),
+    };
+    let grouped = format!("{} / {}", zeny_grouped(now), zeny_grouped(most));
+    let percent = percent_text(now, most).map_or(String::new(), |percent| format!(" ({percent})"));
+    [format!("{grouped}{percent}"), grouped, format!("{} / {}", units(now), units(most))]
+}
+
+/// The Glass panel's last line in two parts, the weight and then " | " and the zeny, as a 4th job's window words it.
+pub fn glass_extra(fourth: bool, messages: &[String], weight: i64, limit: i64, zeny: i64) -> [String; 2] {
+    let (weight_text, zeny, _) = extra_line(fourth, messages, weight, limit, zeny);
+    let zeny = if fourth { zeny } else { format!(" | {zeny}") };
+    [weight_text, zeny]
+}
+
 /// AP and its most (rathena's SP_AP, SP_MAXAP).
 const STATUS_AP: u16 = 232;
 const STATUS_MAX_AP: u16 = 233;
@@ -387,6 +443,19 @@ pub struct Assets {
     status_new: Option<Texture>,
     skill_new: Option<Texture>,
     toggle_new: Option<Bar>,
+    glass: Glass,
+}
+
+/// The Glass panel's colours as textures.
+struct Glass {
+    fill: Texture,
+    edge: Texture,
+    back: Texture,
+    hp: Texture,
+    low: Texture,
+    sp: Texture,
+    ap: Texture,
+    gold: Texture,
 }
 
 /// The menu's back cut into its left edge, middle and right edge, so it stretches with sharp edges. A picture too narrow
@@ -475,6 +544,16 @@ impl Assets {
             status_new: gpu.try_load_texture(grf, &format!("{menu}bt_status_new.bmp"), false).ok(),
             skill_new: gpu.try_load_texture(grf, &format!("{menu}bt_skill_new.bmp"), false).ok(),
             toggle_new: Bar::load(gpu, grf, &format!("{menu}bt_menu_new_normal.bmp")),
+            glass: Glass {
+                fill: gpu.solid(GLASS_FILL),
+                edge: gpu.solid(GLASS_EDGE),
+                back: gpu.solid(GLASS_BACK),
+                hp: gpu.solid(GLASS_HP),
+                low: gpu.solid(GLASS_LOW),
+                sp: gpu.solid(GLASS_SP),
+                ap: gpu.solid(GLASS_AP),
+                gold: gpu.solid(GLASS_GOLD),
+            },
         }
     }
 }
@@ -545,6 +624,9 @@ impl BasicInfo {
             let [_, short] =
                 mini_lines(value(net::STATUS_BASE_LEVEL), job, value(net::STATUS_JOB_LEVEL), value(net::STATUS_BASE_EXP), value(net::STATUS_NEXT_BASE_EXP));
             (MINI_MARGIN * 2.0 + line).max(font.width(&short) + MINI_MIN_MARGIN).ceil().max(WIDTH)
+        } else if crate::window::glass() {
+            let parts = glass_extra(self.fourth, messages, value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT), value(net::STATUS_ZENY));
+            (GLASS_PAD * 2.0 + parts.iter().map(|part| font.width(part)).sum::<f32>()).ceil().max(WIDTH)
         } else {
             window_width(&extra_line(self.fourth, messages, value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT), value(net::STATUS_ZENY)), font)
         };
@@ -615,7 +697,11 @@ impl BasicInfo {
     /// The window's own height: the minimised one's (55, or 71 for a 4th job) or the full one's.
     pub fn body(&self) -> f32 {
         let layout = layout(self.fourth);
-        if self.frame.minimized { layout.mini } else { layout.height }
+        match (self.frame.minimized, crate::window::glass()) {
+            (true, _) => layout.mini,
+            (false, true) => glass_height(self.fourth),
+            (false, false) => layout.height,
+        }
     }
 
     /// The window, plus the menu toggle and the open menu under it.
@@ -726,6 +812,13 @@ impl BasicInfo {
         let value = |id: u16| info.status.get(&id).copied().unwrap_or(0);
         let text = |layer: &mut Layer<'a>, text: String, place: [f32; 2], color: [u8; 3]| layer.texts.push((text, at(place), color));
 
+        if crate::window::glass() && !self.frame.minimized {
+            self.draw_glass(layer, tooltip, chrome, assets, font, messages, info, cursor);
+            if let Some((tip, corner)) = self.draw_menu(layer, chrome, assets, info, messages, cursor) {
+                crate::window::tooltip(tooltip, chrome, font, &tip, corner, [255; 3]);
+            }
+            return;
+        }
         if self.frame.minimized {
             // The standard title bar over a white box with a grey edge and cut corners.
             chrome.draw_title_bar(layer, at([0.0, 0.0]), self.width);
@@ -861,6 +954,110 @@ impl BasicInfo {
 
         if let Some((tip, corner)) = self.draw_menu(layer, chrome, assets, info, messages, cursor) {
             crate::window::tooltip(tooltip, chrome, font, &tip, corner, [255; 3]);
+        }
+    }
+
+    /// The full window under the Glass skin: a see-through panel with 2 px cut corners, then its rows.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        font: &Font,
+        messages: &[String],
+        info: &Info,
+        cursor: [f32; 2],
+    ) {
+        let glass = &assets.glass;
+        let [w, h] = [self.width, self.body()];
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let value = |id: u16| info.status.get(&id).copied().unwrap_or(0);
+        // The edge and the fill never overlap, so the see-through fill keeps one strength.
+        let edges = [[2.0, 0.0, w - 4.0, 1.0], [2.0, h - 1.0, w - 4.0, 1.0], [0.0, 2.0, 1.0, h - 4.0], [w - 1.0, 2.0, 1.0, h - 4.0]];
+        let corners = [[1.0, 1.0], [w - 2.0, 1.0], [1.0, h - 2.0], [w - 2.0, h - 2.0]].map(|[x, y]| [x, y, 1.0, 1.0]);
+        let fills = [[2.0, 1.0, w - 4.0, 1.0], [1.0, 2.0, w - 2.0, h - 4.0], [2.0, h - 2.0, w - 4.0, 1.0]];
+        for (texture, [x, y, rw, rh]) in edges.into_iter().chain(corners).map(|rect| (&glass.edge, rect)).chain(fills.map(|rect| (&glass.fill, rect))) {
+            layer.sprites.push((texture, at([x, y]), [rw, rh]));
+        }
+        let minimize = self.minimize_button();
+        let image = chrome.button(1, contains(at(minimize), BUTTON_SIZE, cursor));
+        layer.sprites.push((image, at(minimize), image.size));
+        // Text over a 1 px ink shadow, so it reads over a bright map.
+        let text = |layer: &mut Layer<'a>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool| {
+            for (shift, colour) in [(1.0, GLASS_SHADOW), (0.0, colour)] {
+                if bold {
+                    layer.bold.push(layer.texts.len());
+                }
+                layer.texts.push((text.clone(), at([place[0] + shift, place[1] + shift]), colour));
+            }
+        };
+        text(layer, info.name.to_owned(), [GLASS_PAD, GLASS_NAME_Y], GLASS_TEXT, true);
+        text(layer, info.job.to_owned(), [GLASS_PAD, GLASS_JOB_Y], [GLASS_GOLD[0], GLASS_GOLD[1], GLASS_GOLD[2]], false);
+
+        // Base and Job levels side by side, each over its thin gold exp bar.
+        let half = (w / 2.0).floor();
+        let levels = [
+            (net::STATUS_BASE_LEVEL, "Base Lv.", net::STATUS_BASE_EXP, net::STATUS_NEXT_BASE_EXP, GLASS_PAD),
+            (net::STATUS_JOB_LEVEL, "Job Lv.", net::STATUS_JOB_EXP, net::STATUS_NEXT_JOB_EXP, half + 4.0),
+        ];
+        let exp_width = half - GLASS_PAD - 4.0;
+        for (row, (level, label, exp, next, x)) in levels.into_iter().enumerate() {
+            let line = match self.fourth {
+                true => fill(&words(messages, LEVEL_MESSAGES[row], &format!("{label} %d")), &[&value(level)]),
+                false => format!("{label} {}", value(level)),
+            };
+            text(layer, line, [x, GLASS_LEVELS_Y], GLASS_MUTED, false);
+            let next = value(next);
+            if !top_level(next) {
+                let corner = [x, GLASS_EXP[0]];
+                layer.sprites.push((&glass.back, at(corner), [exp_width, GLASS_EXP[1]]));
+                let filled = (exp_width * value(exp).clamp(0, next) as f32 / next as f32).trunc();
+                layer.sprites.push((&glass.gold, at(corner), [filled, GLASS_EXP[1]]));
+                // The line and its bar show how far along it is.
+                if contains(at([x, GLASS_LEVELS_Y]), [exp_width, GLASS_EXP[0] + GLASS_EXP[1] - GLASS_LEVELS_Y], cursor)
+                    && let Some(tip) = exp_tip(value(exp), next, if info.exp_hundredths { 2 } else { 1 })
+                {
+                    crate::window::tooltip(tooltip, chrome, font, &tip, at([x, GLASS_LEVELS_Y - 16.0]), [255; 3]);
+                }
+            }
+        }
+
+        // HP and SP, and AP for 4th jobs: wide bars with their numbers inside; HP and SP turn red under a quarter.
+        let [hp, sp] = [(value(net::STATUS_HP), value(net::STATUS_MAX_HP)), (value(net::STATUS_SP), value(net::STATUS_MAX_SP))];
+        let mut rows = vec![(hp, &glass.hp), (sp, &glass.sp)];
+        if self.fourth {
+            rows.push(((value(STATUS_AP), value(STATUS_MAX_AP)), &glass.ap));
+        }
+        let layout = layout(self.fourth);
+        let bar_x = GLASS_PAD + GLASS_LABEL_W;
+        let bar_width = w - GLASS_PAD - bar_x;
+        let mut y = GLASS_BARS_Y;
+        for (bar, ((now, most), colour)) in rows.into_iter().enumerate() {
+            let name = layout.label_messages.and_then(|ids| messages.get(ids[bar]).filter(|text| !text.is_empty()).cloned());
+            text(layer, name.unwrap_or_else(|| ["HP", "SP", "AP"][bar].to_owned()), [GLASS_PAD, y + 1.0], GLASS_MUTED, false);
+            layer.sprites.push((&glass.back, at([bar_x, y]), [bar_width, GLASS_BAR[0]]));
+            if most > 0 && (0..=most).contains(&now) {
+                let low = bar < 2 && now * 4 < most;
+                let filled = (bar_width * now as f32 / most as f32).trunc();
+                layer.sprites.push((if low { &glass.low } else { colour }, at([bar_x, y]), [filled, GLASS_BAR[0]]));
+            }
+            let numbers = glass_numbers(now, most);
+            let numbers = numbers.iter().find(|text| font.width(text) <= bar_width - 12.0).unwrap_or(&numbers[2]).clone();
+            text(layer, numbers, [bar_x + 6.0, y + 1.0], GLASS_TEXT, false);
+            y += GLASS_BAR[1];
+        }
+
+        // "Weight … | Zeny …" in one line; the weight red at the server's overweight point.
+        let (weight, limit) = (value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT));
+        let [weight_text, zeny] = glass_extra(self.fourth, messages, weight, limit, value(net::STATUS_ZENY));
+        let extra_y = y - GLASS_BAR[1] + GLASS_BAR[0] + GLASS_EXTRA_GAP;
+        let heavy = heavy(weight, limit, info.overweight);
+        text(layer, zeny, [GLASS_PAD + font.width(&weight_text), extra_y], GLASS_MUTED, false);
+        text(layer, weight_text, [GLASS_PAD, extra_y], if heavy { GLASS_HEAVY } else { GLASS_MUTED }, false);
+        if limit > 0 && contains(at([0.0, extra_y]), [half, 14.0], cursor) {
+            crate::window::tooltip(tooltip, chrome, font, &format!("Weight {}%", weight * 100 / limit), at([0.0, extra_y - 19.0]), [255; 3]);
         }
     }
 
@@ -1130,6 +1327,16 @@ mod tests {
         for bad in ["0 0 200 134 1", "0 0 220 100 1", "900 0 220 134 1", "0 700 220 134 1", "-5 0 220 134 1", "junk"] {
             assert_eq!(BasicInfo::from_saved(bad, screen), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn the_glass_panel_fits_its_rows_and_words_its_bars() {
+        // Two bars end at 64 + 19 + 16 = 99; the weight line 6 under, 19 for it.
+        assert_eq!(glass_height(false), 124.0);
+        assert_eq!(glass_height(true), 143.0);
+        assert_eq!(glass_numbers(1_692_019, 1_852_019), ["1,692,019 / 1,852,019 (91%)".to_owned(), "1,692,019 / 1,852,019".into(), "1.7M / 1.9M".into()]);
+        assert_eq!(glass_numbers(65, 208)[0], "65 / 208 (31%)");
+        assert_eq!(glass_extra(false, &[], 22650, 420000, 992_744_866), ["Weight : 2265 / 42000".to_owned(), " | Zeny : 992,744,866".into()]);
     }
 
     #[test]
