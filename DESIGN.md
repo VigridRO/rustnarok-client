@@ -81,14 +81,6 @@ components:
   list-row-hover:
     backgroundColor: "{colors.gold-tint}"
     textColor: "{colors.text-on-light}"
-  quick-tile:
-    backgroundColor: "{colors.navy}"
-    size: "44px"
-  auto-status-panel:
-    backgroundColor: "{colors.navy}"
-    textColor: "{colors.text-on-dark}"
-    width: "112px"
-    height: "44px"
 ---
 
 # Design System: Vigrid RO client
@@ -119,9 +111,8 @@ Deep navy and ink for chrome, gold for the identity line and what the pointer is
 and ice kept back for one meaning.
 
 ### Primary
-- **Ink** (`ink`): the title bar's bottom line, the skin titles' text shadow, the Quick bar's tile and panel frames.
-- **Vigrid Navy** (`navy`): title bars, window frames, scroll arrows and thumbs, filled buttons, the Quick bar tiles
-  and panel. On light bodies the same value is the text colour (`text-on-light`).
+- **Ink** (`ink`): the title bar's bottom line, the skin titles' text shadow.
+- **Vigrid Navy** (`navy`): title bars, window frames, scroll arrows and thumbs, filled buttons. On light bodies the same value is the text colour (`text-on-light`).
 - **Lit Navy** (`navy-lit`): the title bar's second row, under the gold hairline.
 - **Hover Navy** (`navy-hover`): the title buttons' hover disc; filled buttons, switches and links under the pointer.
 
@@ -134,7 +125,7 @@ and ice kept back for one meaning.
 - **Gold Tint** (`gold-tint`): a list row or light button under the pointer.
 
 ### Tertiary
-- **Ice** (`ice`): Auto running, and nothing else. The Quick panel's 6 px band, filled mark and "Auto on" line.
+- **Ice** (`ice`): Auto running, and nothing else. Kept for that meaning; nothing draws it on dark grounds yet.
 - **Deep Ice** (`ice-deep`): the same meaning on light bodies, where ice would not read (the Auto window's Log status
   line while running).
 - **Danger** (`danger`) and **Success** (`success`): result notes in the Auto and Database windows. The words carry
@@ -179,8 +170,6 @@ drawn at the stock sizes: 17 px title bars, 11 by 11 title buttons, text buttons
 footers, 13 px scroll bars, the 10 by 26 hotkey-bar switch. Stretched pictures (the menu glass in `basic_info.rs`) are
 cut into 8 px ends and a middle, so they stretch with sharp edges.
 
-The Quick bar is a 112 by 44 px Auto status panel, then 44 px button tiles, 4 px apart.
-
 ## Elevation & Depth
 
 Flat. No box shadows and no gradients; the skin's titles keep a 1 px ink text shadow (the code-drawn bar has none). Depth comes only from 1 px rows: the lit row under a title bar's hairline, the ink
@@ -213,15 +202,10 @@ under the pointer they turn light gold on a hover-navy disc.
 ### Scroll bars
 Light track between rules, navy arrows with a light 2 px chevron, a navy thumb with a 3 px gold glint at each end.
 
-### Auto status panel (signature)
-Left of the Quick bar's buttons, so Auto's state reads from across the room. A navy panel in a 1 px ink frame, two
-lines (state, then time or reason in muted):
-- **On:** a 6 px ice band across the top, a filled 10 px ice square, "Auto on" in ice, then the run time ("42m").
-- **Off:** a 1 px gold hairline, a hollow dim square, "Auto off" in text-on-dark, "Ready".
-- **Can't run here / connecting:** a 1 px dim hairline, a hollow dim square, the lines in muted.
-
-The panel only drags. The buttons sit on navy tiles in ink frames so the bar reads as one strip; their pictures are
-Vigrid's own art from `vigrid_ui.grf`.
+### Quick bar
+Vigrid's own 44 px icons from `vigrid_ui.grf` (green Start, red Stop while Auto runs, Config, Database), 4 px apart,
+straight on the map with no panel or tiles. A status panel, button tiles and a gold recolour of the icons were tried on
+2026-12-19 and the owner reverted the whole bar to its own art: it reads better light on the map than boxed in.
 
 ## Do's and Don'ts
 
@@ -243,10 +227,4 @@ Vigrid's own art from `vigrid_ui.grf`.
 - **Don't** draw new UI with system display faces in place of Cinzel; titles stay Barlow bold until the renderer has a
   second font slot.
 
-The Quick bar's Stop and Config icons are gilded by the skin build (`gild_quick_icons` in `examples/vigrid_skin.rs`):
-Stop's red glow and swords and Config's bright-blue ring become the homepage gold at their own lightness, so nothing
-red or bright blue sits on screen through a healthy Auto session and ice stays the bar's only cool accent. Start stays
-green (ready, press to go). Approved by the owner on 2026-12-19 from the client's own screenshots.
-
-Open, not yet in the system: the status panel's fixed 112 px width (needs sizing from its strings when Malay text
-lands); Cinzel titles.
+Open, not yet in the system: Cinzel titles.

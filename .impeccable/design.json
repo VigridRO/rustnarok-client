@@ -434,22 +434,6 @@
       "description": "A row on a light body: white surface, 1 px row separator, gold tint under the pointer (padding illustrative).",
       "html": "<div class=\"ds-row\">Red Potion</div><div class=\"ds-row\">Orange Potion</div>",
       "css": ".ds-row { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; padding: 4px 8px; background: #FFFFFF; color: #0D1A2F; border-bottom: 1px solid #DDE3EC; } .ds-row:hover { background: #FBF3E0; }"
-    },
-    {
-      "name": "Auto Status Panel (running)",
-      "kind": "custom",
-      "refersTo": "auto-status-panel",
-      "description": "The Quick bar's signature (CSS rendering of the 112 by 44 px Rust panel) while Auto runs: 6 px ice band, filled ice mark, ice state line.",
-      "html": "<div class=\"ds-status ds-running\"><b>Auto on</b><i></i><span>1h 05m</span></div>",
-      "css": ".ds-status { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; position: relative; width: 112px; height: 44px; box-sizing: border-box; padding: 10px 10px 0; background: #0D1A2F; border: 1px solid #050B18; border-top: 1px solid #D7A957; color: #F3F5FA; } .ds-status b { font-weight: 400; display: block; } .ds-status span { color: #A7B2C5; display: block; margin-top: 1px; } .ds-status i { position: absolute; left: 92px; top: 12px; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid #7F8DA6; } .ds-status.ds-running { border-top: 6px solid #A3F4FF; padding-top: 5px; } .ds-status.ds-running b { color: #A3F4FF; } .ds-status.ds-running i { background: #A3F4FF; border-color: #A3F4FF; top: 7px; }"
-    },
-    {
-      "name": "Auto Status Panel (off)",
-      "kind": "custom",
-      "refersTo": "auto-status-panel",
-      "description": "The same panel while Auto is off: gold hairline, hollow dim mark, \"Auto off\" / \"Ready\".",
-      "html": "<div class=\"ds-status\"><b>Auto off</b><i></i><span>Ready</span></div>",
-      "css": ".ds-status { font-family: Barlow, Tahoma, sans-serif; font-size: 12px; line-height: 14px; position: relative; width: 112px; height: 44px; box-sizing: border-box; padding: 10px 10px 0; background: #0D1A2F; border: 1px solid #050B18; border-top: 1px solid #D7A957; color: #F3F5FA; } .ds-status b { font-weight: 400; display: block; } .ds-status span { color: #A7B2C5; display: block; margin-top: 1px; } .ds-status i { position: absolute; left: 92px; top: 12px; width: 10px; height: 10px; box-sizing: border-box; border: 1px solid #7F8DA6; }"
     }
   ],
   "narrative": {
