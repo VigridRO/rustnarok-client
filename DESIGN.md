@@ -243,6 +243,9 @@ Vigrid's own art from `vigrid_ui.grf`.
 - **Don't** draw new UI with system display faces in place of Cinzel; titles stay Barlow bold until the renderer has a
   second font slot.
 
-Open, not yet in the system: the red Stop icon while Auto runs and the bright-blue Config ring (raster art in
-`vigrid_ui.grf`, needs the owner's sign-off); the status panel's fixed 112 px width (needs sizing from its strings
-when Malay text lands); Cinzel titles.
+Kept on purpose: the Quick bar's own icons from `vigrid_ui.grf` (green Start, red Stop while Auto runs, the
+bright-blue Config ring), though red and blue sit against the ice rule. A recolour into gold was tried on 2026-12-19
+and the owner judged it a broken look; they change only for a hand-drawn set of equal quality.
+
+Open, not yet in the system: the status panel's fixed 112 px width (needs sizing from its strings when Malay text
+lands); Cinzel titles.
