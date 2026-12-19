@@ -2,9 +2,10 @@
 //! buttons, footers, scroll bars) in the Vigrid homepage's palette, at the stock pieces' sizes and in their roles.
 //! Those pieces read nothing from the game's data: every pixel is drawn here.
 //!
-//! With `--from <DATA.INI>`, the rest of `basic_interface` (each window's own backgrounds, tabs and boxes) is recoloured
-//! from the player's data into the same palette (`recolour`): greys onto a cool slate ramp, the game's blues onto navy or
-//! a light slate blue, a window's own title bar onto the navy bar. Light stays light, so the game's dark text still reads.
+//! With `--from <DATA.INI>`, the rest of `basic_interface` (each window's own backgrounds, tabs and boxes) and the HUD's
+//! `shortcut` and `minimap` pictures are recoloured from the player's data into the same palette (`recolour`): greys
+//! onto a cool slate ramp, the game's blues onto navy or a light slate blue, a window's own title bar onto the navy
+//! bar. Light stays light, so the game's dark text still reads.
 //!
 //! `cargo run --release --example vigrid_skin -- Skin/Vigrid [--from DATA.INI]` writes the skin folder (gitignored);
 //! pick "Vigrid" under Game Settings' skins. `src/ui/window.rs` reads the matching text colours when the skin is "Vigrid".
@@ -84,19 +85,29 @@ fn main() {
     save(thumb_cap(true), &out.join("scroll0bar_up.bmp"));
     save(fill(13, 4, KEY, |image| rect(image, 2, 0, 9, 4, PANEL)), &out.join("scroll0bar_mid.bmp"));
     save(thumb_cap(false), &out.join("scroll0bar_down.bmp"));
+    // The hotkey bar's switch, hotbar 1 and 2 (10 by 26, in the interface folder itself).
+    save(bar_switch(DIGIT_1), &out.join("shortcut_1_bts.bmp"));
+    save(bar_switch(DIGIT_2), &out.join("shortcut_2_bts.bmp"));
     if let Some(ini) = from {
-        let recoloured = recolour_interface(Path::new(ini), &basic);
-        println!("{recoloured} of the data's basic_interface pictures recoloured");
+        // The windows' own pictures, then the HUD's: the hotkey bar's frame and buttons, the minimap's buttons.
+        for folder in RECOLOURED {
+            let recoloured = recolour_interface(Path::new(ini), folder, &out.join(folder));
+            println!("{recoloured} of the data's {folder} pictures recoloured");
+        }
     }
     println!("Vigrid skin written to {}", out.display());
 }
 
-/// Recolours every `basic_interface` picture in the data at `ini` that the skin doesn't draw itself, into `folder`.
-fn recolour_interface(ini: &Path, folder: &Path) -> usize {
+/// The interface folders recoloured from the data with `--from`.
+const RECOLOURED: [&str; 3] = ["basic_interface", "shortcut", "minimap"];
+
+/// Recolours every picture in the data's interface folder `source` that the skin doesn't draw itself, into `folder`.
+fn recolour_interface(ini: &Path, source: &str, folder: &Path) -> usize {
     let mut grf = rustnarok_client::grf::Grf::open_data_ini(ini, None).unwrap_or_else(|error| panic!("{}: {error}", ini.display()));
     grf.add_overlay(ini.parent().expect("the data folder"));
-    let prefix = "data\\texture\\유저인터페이스\\basic_interface\\";
-    let paths: Vec<String> = grf.paths().filter(|path| path.starts_with(prefix) && path.ends_with(".bmp")).map(str::to_owned).collect();
+    std::fs::create_dir_all(folder).unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+    let prefix = format!("data\\texture\\유저인터페이스\\{source}\\");
+    let paths: Vec<String> = grf.paths().filter(|path| path.starts_with(&prefix) && path.ends_with(".bmp")).map(str::to_owned).collect();
     let mut done = 0;
     for path in paths {
         let name = &path[prefix.len()..];
@@ -230,6 +241,26 @@ fn fill(width: u32, height: u32, colour: [u8; 3], draw: impl FnOnce(&mut RgbImag
     let mut image = RgbImage::from_pixel(width, height, Rgb(colour));
     draw(&mut image);
     image
+}
+
+/// 4 by 7 digits, a row a string, `#` lit.
+const DIGIT_1: [&str; 7] = [".##.", "###.", ".##.", ".##.", ".##.", ".##.", "####"];
+const DIGIT_2: [&str; 7] = [".##.", "#..#", "...#", "..#.", ".#..", "#...", "####"];
+
+/// The bar switch: a navy tab under the title bars' gold hairline, its bar's number in light gold in the middle.
+fn bar_switch(digit: [&str; 7]) -> RgbImage {
+    fill(10, 26, PANEL, |image| {
+        rect(image, 0, 0, 10, 1, GOLD);
+        rect(image, 0, 1, 10, 1, PANEL_LIT);
+        rect(image, 0, 25, 10, 1, INK);
+        for (y, row) in digit.iter().enumerate() {
+            for (x, lit) in row.chars().enumerate() {
+                if lit == '#' {
+                    image.put_pixel(3 + x as u32, 10 + y as u32, Rgb(GOLD_BRIGHT));
+                }
+            }
+        }
+    })
 }
 
 fn rect(image: &mut RgbImage, x: u32, y: u32, width: u32, height: u32, colour: [u8; 3]) {

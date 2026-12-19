@@ -37,6 +37,8 @@ const HOVER_DROP: f32 = 1.0;
 /// The box filled under the slot pointed at.
 // ponytail: its colour (the skin's) is ours.
 const HOVER_COLOR: [u8; 4] = [0x82, 0xAA, 0xE6, 0xA0];
+/// Under the Vigrid skin: its light gold (`window::Look::VIGRID`'s title colour).
+const HOVER_VIGRID: [u8; 4] = [0xF7, 0xE3, 0xAE, 0xA0];
 const ROW_NUMBER: [f32; 2] = [6.0, 13.0];
 const ROW_NUMBER_COLOR: [u8; 3] = [74, 74, 47];
 /// The bar switch (hotbar 1 or 2), and the minus and plus buttons by the last row.
@@ -60,8 +62,9 @@ pub struct Assets {
     plus: Texture,
     /// Refine grade marks, D to A.
     grades: [Texture; 4],
-    /// The box under the slot the pointer is on.
+    /// The box under the slot the pointer is on, and the Vigrid skin's.
     hover: Texture,
+    hover_vigrid: Texture,
 }
 
 impl Assets {
@@ -71,6 +74,7 @@ impl Assets {
             frame: image(format!("{UI}shortcut\\shortcut_frame.bmp")),
             quick: image(format!("{UI}basic_interface\\quickslot.bmp")),
             hover: gpu.solid(HOVER_COLOR),
+            hover_vigrid: gpu.solid(HOVER_VIGRID),
             switch: ["shortcut_1_bts", "shortcut_2_bts"].map(|name| image(format!("{UI}{name}.bmp"))),
             minus: image(format!("{UI}shortcut\\btn_minus_normal.bmp")),
             plus: image(format!("{UI}shortcut\\btn_plus_normal.bmp")),
@@ -332,7 +336,8 @@ impl Hotkeys {
             // The slot under the pointer: a box under its icon, and its tooltip.
             let pointed = contains(hover, SLOT, cursor);
             if pointed {
-                layer.sprites.push((&assets.hover, hover, SLOT));
+                let image = if crate::window::look() == crate::window::Look::VIGRID { &assets.hover_vigrid } else { &assets.hover };
+                layer.sprites.push((image, hover, SLOT));
             }
             let mut tip = |skill: Option<(&str, u16, i32)>, item: Option<(&str, u32)>| {
                 if let Some(text) = slot_tip(messages, pressed.as_deref(), skill, item).filter(|_| pointed) {
