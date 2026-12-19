@@ -94,6 +94,9 @@ fn main() {
             let recoloured = recolour_interface(Path::new(ini), folder, &out.join(folder));
             println!("{recoloured} of the data's {folder} pictures recoloured");
         }
+        // The Quick bar's Stop and Config icons: their red and bright blue into gold (ice means Auto running).
+        let quick = gild_quick_icons(Path::new(ini), &out.join("vigrid"));
+        println!("{quick} of the Quick bar's icons gilded");
     }
     println!("Vigrid skin written to {}", out.display());
 }
@@ -124,6 +127,80 @@ fn recolour_interface(ini: &Path, source: &str, folder: &Path) -> usize {
         }
     }
     done
+}
+
+/// A hue range, in degrees.
+type Hues = (f32, f32);
+
+/// The Quick bar icons that turn gold, each with the hues that do and the least saturation that does. Stop's swords
+/// carry a faint red, so its bar is low: they turn a pale gold with the frame. Config keeps its steel-blue swords and
+/// loses only the ring's strong blue.
+const GILDED: [(&str, [Hues; 2], f32); 2] = [("quick_red", [(0.0, 25.0), (330.0, 360.0)], 0.06), ("quick_config", [(185.0, 235.0); 2], 0.55)];
+
+/// Writes the gilded Quick bar icons from the data (`vigrid_ui.grf`) into `folder`.
+fn gild_quick_icons(ini: &Path, folder: &Path) -> usize {
+    let mut grf = rustnarok_client::grf::Grf::open_data_ini(ini, None).unwrap_or_else(|error| panic!("{}: {error}", ini.display()));
+    grf.add_overlay(ini.parent().expect("the data folder"));
+    std::fs::create_dir_all(folder).unwrap_or_else(|error| panic!("{}: {error}", folder.display()));
+    let mut done = 0;
+    for (name, hues, least) in GILDED {
+        let path = format!("data\\texture\\유저인터페이스\\vigrid\\{name}.png");
+        let Ok(image) = grf.read(&path).map_err(|error| error.to_string()).and_then(|bytes| image::load_from_memory(&bytes).map_err(|error| error.to_string()))
+        else {
+            continue;
+        };
+        let mut image = image.to_rgba8();
+        for pixel in image.pixels_mut() {
+            let [r, g, b, a] = pixel.0;
+            pixel.0 = match gild([r, g, b], hues, least) {
+                Some([r, g, b]) => [r, g, b, a],
+                None => pixel.0,
+            };
+        }
+        if image.save(folder.join(format!("{name}.png"))).is_ok() {
+            done += 1;
+        }
+    }
+    done
+}
+
+/// A pixel in one of `hues` and at least `least` saturated, as the homepage's gold (hue 38) at its own lightness.
+fn gild(rgb: [u8; 3], hues: [Hues; 2], least: f32) -> Option<[u8; 3]> {
+    let [h, s, v] = hsv(rgb.map(|c| f32::from(c) / 255.0));
+    if s < least || !hues.iter().any(|&(low, high)| (low..=high).contains(&h)) {
+        return None;
+    }
+    Some(from_hsv([38.0, (s * 0.85).min(0.75), v.max(0.35)]).map(|c| (c * 255.0).round() as u8))
+}
+
+fn hsv([r, g, b]: [f32; 3]) -> [f32; 3] {
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    [h, if max == 0.0 { 0.0 } else { d / max }, max]
+}
+
+fn from_hsv([h, s, v]: [f32; 3]) -> [f32; 3] {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = v - c;
+    let [r, g, b] = match (h / 60.0) as u32 {
+        0 => [c, x, 0.0],
+        1 => [x, c, 0.0],
+        2 => [0.0, c, x],
+        3 => [0.0, x, c],
+        4 => [x, 0.0, c],
+        _ => [c, 0.0, x],
+    };
+    [r + m, g + m, b + m]
 }
 
 /// A stock picture in Vigrid's palette. The colour key stays; greys go onto the slate ramp by their lightness; the
