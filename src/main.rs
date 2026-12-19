@@ -5591,8 +5591,14 @@ impl ApplicationHandler<NetEvent> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                let old = screen();
                 gpu.resize();
                 self.window_place.touch();
+                // Vigrid's Quick bar sits by the minimap: it keeps its gap to the edge it was nearer, as the hotkey bars
+                // and the minimap (placed from the right edge every frame) do. The other windows stay put, as upstream.
+                if let Scene::Game(game) = &mut self.scene {
+                    game.vigrid_quick.frame.refit(old, screen());
+                }
             }
             WindowEvent::Moved(_) => {
                 gpu.moved();

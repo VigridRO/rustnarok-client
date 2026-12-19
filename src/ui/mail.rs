@@ -64,9 +64,13 @@ const TO_FIELD: [f32; 4] = [60.0, 21.0, 150.0, 16.0];
 const TITLE_FIELD: [f32; 4] = [60.0, 43.0, 226.0, 16.0];
 const VALIDATE: [f32; 2] = [216.0, 20.0];
 const LINE: f32 = 16.0;
+/// The new mail button: left of the cash shop button, at its height, as Vigrid's client (Caravan) has it.
+// ponytail: the 4 px gap is by eye; upstream had it under the minimap at (right - 59, 152).
 fn notice() -> [f32; 2] {
-    [screen()[0] - 16.0 - 43.0, 152.0]
+    let [x, y, _, _] = crate::cashshop::button_box(screen());
+    [x - NOTICE_GAP - NOTICE_SIZE[0], y]
 }
+const NOTICE_GAP: f32 = 4.0;
 const MAX_ITEMS: usize = 5;
 /// Messages: the windows' names, the tabs, the labels and the buttons.
 const LIST_TITLE: usize = 2727;

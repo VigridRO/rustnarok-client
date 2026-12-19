@@ -60,6 +60,14 @@ const MENU_BUTTON_SIZE: [f32; 2] = [32.0, 34.0];
 const NEW_TOGGLE_RISE: f32 = 4.0;
 const NEW_BUTTON_RISE: f32 = 6.0;
 const MENU_COLUMNS: usize = 5;
+/// The menu's back (220 by 225) is cut in three: its left and right `MENU_EDGE` columns (the right border line and the
+/// rounded corners) keep their size, and the middle stretches when the window is wider than 220 (a long zeny line).
+const MENU_EDGE: u32 = 8;
+/// The toggle bars (219 wide) are cut in five: their 2 px rounded ends, the arrow (and the N) in columns 100 to 130, kept
+/// at their size and centred, and a plain column of bar (x 50) stretched between them.
+const BAR_END: u32 = 2;
+const BAR_FILL: u32 = 50;
+const BAR_MIDDLE: [u32; 2] = [100, 130];
 const BASIC_INFO_MESSAGE: usize = 238;
 const EXP_BORDER: [u8; 4] = [0xAF, 0xAF, 0xAF, 0xFF];
 const EXP_FILL: [u8; 4] = [0x56, 0x7F, 0xCF, 0xFF];
@@ -365,8 +373,9 @@ pub struct Assets {
     exp_border: Texture,
     exp_fill: Texture,
     /// Menu toggle closed and open, the menu's back and its buttons.
-    toggles: [Texture; 2],
-    menu: Texture,
+    toggles: [Bar; 2],
+    /// The menu's back: left edge, middle, right edge (`MENU_EDGE`).
+    menu: [Texture; 3],
     icons: HashMap<&'static str, Option<Texture>>,
     /// The status button for Doram.
     status_doram: Option<Texture>,
@@ -377,7 +386,70 @@ pub struct Assets {
     /// The status and skill buttons after a level up, and the toggle while any mark waits in the closed menu.
     status_new: Option<Texture>,
     skill_new: Option<Texture>,
-    toggle_new: Option<Texture>,
+    toggle_new: Option<Bar>,
+}
+
+/// The menu's back cut into its left edge, middle and right edge, so it stretches with sharp edges. A picture too narrow
+/// to cut (or missing: a blank pixel, as `load_texture`'s) stands whole as the middle, between two 1 px clear edges.
+fn menu_back(gpu: &Gpu, grf: &Grf, path: &str) -> [Texture; 3] {
+    let blank = || gpu.texture(&image::RgbaImage::new(1, 1), false);
+    let Ok(picture) = crate::render::load_image(grf, path).inspect_err(|error| eprintln!("missing image: {error}")) else {
+        return [blank(), blank(), blank()];
+    };
+    let [width, height] = [picture.width(), picture.height()];
+    if width <= 2 * MENU_EDGE {
+        return [blank(), gpu.texture(&picture, false), blank()];
+    }
+    let cut = |x: u32, w: u32| gpu.texture(&image::imageops::crop_imm(&picture, x, 0, w, height).to_image(), false);
+    [cut(0, MENU_EDGE), cut(MENU_EDGE, width - 2 * MENU_EDGE), cut(width - MENU_EDGE, MENU_EDGE)]
+}
+
+/// A toggle bar cut in five (`BAR_END`, `BAR_FILL`, `BAR_MIDDLE`), to stretch to the window's width with its ends and
+/// its arrow sharp. One of another width stands whole as the middle, stretched (as before).
+struct Bar {
+    left: Texture,
+    fill: Texture,
+    middle: Texture,
+    right: Texture,
+    /// Whether it was cut; else `middle` is the whole picture.
+    cut: bool,
+}
+
+impl Bar {
+    fn load(gpu: &Gpu, grf: &Grf, path: &str) -> Option<Self> {
+        let picture = crate::render::load_image(grf, path).ok()?;
+        let [width, height] = [picture.width(), picture.height()];
+        let piece = |x: u32, w: u32| gpu.texture(&image::imageops::crop_imm(&picture, x, 0, w, height).to_image(), false);
+        if width < BAR_MIDDLE[1] + BAR_END {
+            let blank = || gpu.texture(&image::RgbaImage::new(1, 1), false);
+            return Some(Self { left: blank(), fill: blank(), middle: gpu.texture(&picture, false), right: blank(), cut: false });
+        }
+        let middle = piece(BAR_MIDDLE[0], BAR_MIDDLE[1] - BAR_MIDDLE[0]);
+        Some(Self { left: piece(0, BAR_END), fill: piece(BAR_FILL, 1), middle, right: piece(width - BAR_END, BAR_END), cut: true })
+    }
+
+    fn blank(gpu: &Gpu) -> Self {
+        let blank = || gpu.texture(&image::RgbaImage::new(1, 1), false);
+        Self { left: blank(), fill: blank(), middle: blank(), right: blank(), cut: false }
+    }
+
+    /// What to draw for a bar `width` wide: each piece, its x and its width.
+    fn pieces(&self, width: f32) -> Vec<(&Texture, f32, f32)> {
+        if !self.cut {
+            return vec![(&self.middle, 0.0, width)];
+        }
+        let [end, middle] = [self.left.size[0], self.middle.size[0]];
+        // Where the arrow was in the 219 px picture, moved by half of the extra width.
+        let at = (BAR_MIDDLE[0] as f32 + (width - WIDTH + 1.0) / 2.0).floor();
+        let right = width - self.right.size[0];
+        vec![
+            (&self.left, 0.0, end),
+            (&self.fill, end, (at - end).max(0.0)),
+            (&self.middle, at, middle),
+            (&self.fill, at + middle, (right - at - middle).max(0.0)),
+            (&self.right, right, self.right.size[0]),
+        ]
+    }
 }
 
 impl Assets {
@@ -392,8 +464,9 @@ impl Assets {
             bars: ["blue", "red"].map(|color| ["left", "mid", "right"].map(|part| image(format!("{basic}gze{color}_{part}.bmp")))),
             exp_border: gpu.solid(EXP_BORDER),
             exp_fill: gpu.solid(EXP_FILL),
-            toggles: [image(format!("{menu}bt_menu_normal.bmp")), image(format!("{menu}bt_menu_close_normal.bmp"))],
-            menu: image(format!("{menu}bg_menu.tga")),
+            toggles: ["bt_menu_normal", "bt_menu_close_normal"]
+                .map(|name| Bar::load(gpu, grf, &format!("{menu}{name}.bmp")).unwrap_or_else(|| Bar::blank(gpu))),
+            menu: menu_back(gpu, grf, &format!("{menu}bg_menu.tga")),
             icons: ORDER.iter().map(|name| (*name, gpu.try_load_texture(grf, &format!("{menu}bt_{}.bmp", name.to_lowercase()), false).ok())).collect(),
             status_doram: gpu.try_load_texture(grf, &format!("{menu}bt_status_doram.bmp"), false).ok(),
             mail_new: gpu.try_load_texture(grf, &format!("{menu}bt_mail_new.bmp"), false).ok(),
@@ -401,7 +474,7 @@ impl Assets {
             item_new: gpu.try_load_texture(grf, &format!("{menu}bt_item_new.bmp"), false).ok(),
             status_new: gpu.try_load_texture(grf, &format!("{menu}bt_status_new.bmp"), false).ok(),
             skill_new: gpu.try_load_texture(grf, &format!("{menu}bt_skill_new.bmp"), false).ok(),
-            toggle_new: gpu.try_load_texture(grf, &format!("{menu}bt_menu_new_normal.bmp"), false).ok(),
+            toggle_new: Bar::load(gpu, grf, &format!("{menu}bt_menu_new_normal.bmp")),
         }
     }
 }
@@ -560,10 +633,12 @@ impl BasicInfo {
         self.body() + MENU_AT
     }
 
-    /// The `place`th visible button's corner in the window.
+    /// The `place`th visible button's corner in the window. In a window wider than 220 (a long zeny line) the grid moves
+    /// right by half the extra width, centred on the stretched menu back.
     pub fn button_corner(&self, place: usize) -> [f32; 2] {
         let base = self.body();
-        [MENU_BUTTONS[0] + (place % MENU_COLUMNS) as f32 * MENU_STEP[0], base + MENU_BUTTONS[1] + (place / MENU_COLUMNS) as f32 * MENU_STEP[1]]
+        let shift = ((self.width - WIDTH) / 2.0).floor().max(0.0);
+        [shift + MENU_BUTTONS[0] + (place % MENU_COLUMNS) as f32 * MENU_STEP[0], base + MENU_BUTTONS[1] + (place / MENU_COLUMNS) as f32 * MENU_STEP[1]]
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
@@ -803,14 +878,20 @@ impl BasicInfo {
         let mut tip = None;
         // The menu toggle, and the menu when it's open.
         let marked = info.unread_mail || info.reward_waiting || info.new_items || info.new_level || info.new_job_level;
-        // The marked toggle (219 by 13) has its N above the bar: drawn 4 px higher, at its own size.
-        let (toggle, top, size) = match &assets.toggle_new {
-            Some(new) if !self.menu_open && marked => (new, self.toggle_top() - NEW_TOGGLE_RISE, new.size),
-            _ => (&assets.toggles[usize::from(self.menu_open)], self.toggle_top(), [self.width, TOGGLE_HEIGHT]),
+        // The marked toggle (219 by 13) has its N above the bar: drawn 4 px higher. Both stretch to the window's width.
+        let (toggle, top) = match &assets.toggle_new {
+            Some(new) if !self.menu_open && marked => (new, self.toggle_top() - NEW_TOGGLE_RISE),
+            _ => (&assets.toggles[usize::from(self.menu_open)], self.toggle_top()),
         };
-        layer.sprites.push((toggle, at([0.0, top]), size));
+        for (texture, x, width) in toggle.pieces(self.width) {
+            layer.sprites.push((texture, at([x, top]), [width, texture.size[1]]));
+        }
         if self.menu_open {
-            layer.sprites.push((&assets.menu, at([0.0, self.menu_top()]), assets.menu.size));
+            let [left, middle, right] = &assets.menu;
+            let top = self.menu_top();
+            layer.sprites.push((left, at([0.0, top]), left.size));
+            layer.sprites.push((middle, at([left.size[0], top]), [(self.width - left.size[0] - right.size[0]).max(0.0), middle.size[1]]));
+            layer.sprites.push((right, at([self.width - right.size[0], top]), right.size));
             for (place, name) in visible().into_iter().enumerate() {
                 let new = match name {
                     "mail" if info.unread_mail => assets.mail_new.as_ref(),
@@ -1002,6 +1083,10 @@ mod tests {
         // The last two in the fifth row at x 9 and 51, 172 below the first.
         assert_eq!(window.button_corner(20), [9.0, first[1] + 172.0]);
         assert_eq!(window.button_corner(21), [51.0, first[1] + 172.0]);
+        // A window 255 wide (a long zeny line) centres the grid: 17 px right.
+        window.width = 255.0;
+        assert_eq!(window.button_corner(0), [26.0, first[1]]);
+        window.width = WIDTH;
         window.frame.open = true;
         window.menu_open = true;
         let corner = window.button_corner(6);
