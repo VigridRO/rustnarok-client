@@ -1,5 +1,9 @@
-//! Vigrid's Quick bar: a strip of two 44 px buttons, Start/Stop Auto and Config, talking to the server over the Vigrid
-//! bridge (`crate::vigrid`). Caravan's `UIVigridQuickWnd` and `core/quick_logic` (the DLL's `ui_quick.cpp`).
+//! Vigrid's Quick bar: Auto's state, then 44 px buttons, Start/Stop Auto and Config, talking to the server over the
+//! Vigrid bridge (`crate::vigrid`). Caravan's `UIVigridQuickWnd` and `core/quick_logic` (the DLL's `ui_quick.cpp`).
+//!
+//! The state reads from across the room, for players who leave Auto on for hours: a navy panel saying "Auto on" with
+//! how long it has run, under a hairline that is the title bars' gold while Auto is off and ice blue while it runs
+//! (`Status`). The panel is the bar's handle: it only drags.
 //! Shown only while the bridge is Ready, so a server without Vigrid never sees it. A press that moves 4 px drags it
 //! (and doesn't click); its place is kept with the other windows' (`vigrid_quick` in the windows file).
 //!
@@ -18,10 +22,16 @@ use crate::{Layer, UI, contains};
 
 const BUTTON: f32 = 44.0;
 const GAP: f32 = 4.0;
-/// Start/Stop and Config.
-pub const WIDTH: f32 = BUTTON * 2.0 + GAP;
+/// The state panel left of the buttons.
+const STATUS_WIDTH: f32 = 112.0;
+/// Its two lines: the state, and how long or why.
+const STATUS_LINES: [[f32; 2]; 2] = [[10.0, 8.0], [10.0, 24.0]];
+/// The dot before "Auto on", in the first line's middle.
+const DOT: [f32; 4] = [STATUS_WIDTH - 14.0, 12.0, 5.0, 5.0];
+/// The panel, Start/Stop and Config.
+pub const WIDTH: f32 = STATUS_WIDTH + GAP + BUTTON * 2.0 + GAP;
 /// With the Database button.
-pub const WIDTH_DB: f32 = BUTTON * 3.0 + GAP * 2.0;
+pub const WIDTH_DB: f32 = STATUS_WIDTH + GAP + BUTTON * 3.0 + GAP * 2.0;
 pub const HEIGHT: f32 = BUTTON;
 /// The DLL's first spot: right of the menu grid under Basic Information.
 const PLACE: [f32; 2] = [232.0, 196.0];
@@ -41,11 +51,57 @@ impl Button {
     const ALL: [Self; 3] = [Self::StartStop, Self::Config, Self::Database];
 
     fn offset(self) -> f32 {
-        match self {
-            Self::StartStop => 0.0,
-            Self::Config => BUTTON + GAP,
-            Self::Database => 2.0 * (BUTTON + GAP),
+        STATUS_WIDTH
+            + GAP
+            + match self {
+                Self::StartStop => 0.0,
+                Self::Config => BUTTON + GAP,
+                Self::Database => 2.0 * (BUTTON + GAP),
+            }
+    }
+}
+
+/// What the panel says Auto is doing.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Status {
+    /// Running, for this long if the bar saw it start (not when it was on before this client came in).
+    On(Option<u64>),
+    Off,
+    /// The server won't run it on this map.
+    NotHere,
+    /// No answer yet.
+    Waiting,
+}
+
+impl Status {
+    fn of(running: Option<i32>, mapok: Option<i32>, since: Option<Instant>, now: Instant) -> Self {
+        match running {
+            None => Self::Waiting,
+            Some(running) if running != 0 => Self::On(since.map(|since| now.saturating_duration_since(since).as_secs())),
+            Some(_) if mapok == Some(0) => Self::NotHere,
+            Some(_) => Self::Off,
         }
+    }
+
+    /// The panel's two lines.
+    fn lines(self) -> (&'static str, String) {
+        match self {
+            Self::On(Some(seconds)) => ("Auto on", elapsed(seconds)),
+            Self::On(None) => ("Auto on", "Running".into()),
+            Self::Off => ("Auto off", "Ready".into()),
+            Self::NotHere => ("Auto off", "Not on this map".into()),
+            Self::Waiting => ("Auto", "Connecting".into()),
+        }
+    }
+}
+
+/// How long Auto has run, as it reads at a glance: "under 1m", "42m", "1h 05m".
+fn elapsed(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    match minutes {
+        0 => "under 1m".into(),
+        1..=59 => format!("{minutes}m"),
+        _ => format!("{}h {:02}m", minutes / 60, minutes % 60),
     }
 }
 
@@ -87,13 +143,16 @@ pub struct QuickBar {
     /// Where the left button went down on it, until the press drags the bar or is let go.
     press: Option<[f32; 2]>,
     gate: Gate,
-    /// The Database button shows (the bar is 140 wide, else 92).
+    /// The Database button shows (the bar is `WIDTH_DB` wide, else `WIDTH`).
     with_db: bool,
+    /// Auto as last heard, and since when it has run if the bar saw it start.
+    running: Option<bool>,
+    since: Option<Instant>,
 }
 
 impl Default for QuickBar {
     fn default() -> Self {
-        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default(), with_db: false }
+        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default(), with_db: false, running: None, since: None }
     }
 }
 
@@ -102,12 +161,23 @@ impl QuickBar {
     /// grows or shrinks with it, and stays on screen.
     pub fn sync(&mut self, bridge: Option<&Bridge>, database: bool) {
         self.frame.open = bridge.is_some_and(|bridge| bridge.state() == State::Ready);
+        self.heard_running(bridge.and_then(|bridge| bridge.value("running")).map(|running| running != 0), Instant::now());
         if database != self.with_db {
             self.with_db = database;
             let width = if database { WIDTH_DB } else { WIDTH };
             self.frame.set_width(width);
             self.frame.position[0] = self.frame.position[0].min(crate::screen()[0] - width).max(0.0);
         }
+    }
+
+    /// Auto's state as heard now: the clock starts when it turns on after the bar knew it off.
+    fn heard_running(&mut self, running: Option<bool>, now: Instant) {
+        match (self.running, running) {
+            (Some(false), Some(true)) => self.since = Some(now),
+            (_, Some(false) | None) => self.since = None,
+            _ => {}
+        }
+        self.running = running;
     }
 
     fn corner(&self, button: Button) -> [f32; 2] {
@@ -184,6 +254,8 @@ impl QuickBar {
 
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, bridge: Option<&Bridge>) {
         let Some(bridge) = bridge.filter(|_| self.frame.open) else { return };
+        let status = Status::of(bridge.value("running"), bridge.value("mapok"), self.since, Instant::now());
+        self.draw_status(layer, assets, status);
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
         layer.sprites.push((start_stop, self.corner(Button::StartStop), [BUTTON; 2]));
         layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
@@ -193,18 +265,61 @@ impl QuickBar {
     }
 }
 
+impl QuickBar {
+    /// The panel: navy in an ink frame, its hairline gold (off), ice (on) or dim (not here), and its two lines.
+    fn draw_status<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, status: Status) {
+        let [x, y] = self.frame.position;
+        let (hairline, state_colour) = match status {
+            Status::On(_) => (&assets.ice, ICE),
+            Status::Off => (&assets.gold, TEXT),
+            Status::NotHere | Status::Waiting => (&assets.dim, MUTED),
+        };
+        layer.sprites.push((&assets.ink, [x, y], [STATUS_WIDTH, BUTTON]));
+        layer.sprites.push((&assets.panel, [x + 1.0, y + 1.0], [STATUS_WIDTH - 2.0, BUTTON - 2.0]));
+        layer.sprites.push((hairline, [x, y], [STATUS_WIDTH, 1.0]));
+        if matches!(status, Status::On(_)) {
+            layer.sprites.push((&assets.ice, [x + DOT[0], y + DOT[1]], [DOT[2], DOT[3]]));
+        }
+        let (state, detail) = status.lines();
+        let line = |at: [f32; 2]| [x + at[0], y + at[1]];
+        layer.texts.push((state.to_owned(), line(STATUS_LINES[0]), state_colour));
+        layer.texts.push((detail, line(STATUS_LINES[1]), MUTED));
+    }
+}
+
+/// The Vigrid homepage's colours (`window::Look::VIGRID` and the skin's).
+const TEXT: [u8; 3] = [0xF3, 0xF5, 0xFA];
+const MUTED: [u8; 3] = [0xA7, 0xB2, 0xC5];
+const ICE: [u8; 3] = [0xA3, 0xF4, 0xFF];
+
 pub struct Assets {
     /// Green, red, grey.
     start_stop: [Texture; 3],
     config: Texture,
     database: Texture,
+    /// The state panel's colours.
+    ink: Texture,
+    panel: Texture,
+    gold: Texture,
+    ice: Texture,
+    dim: Texture,
 }
 
 impl Assets {
     /// From Vigrid's own GRF (vigrid_ui.grf); a data folder without it gets empty squares.
     pub fn load(gpu: &Gpu, grf: &Grf) -> Self {
         let image = |name: &str| gpu.try_load_texture(grf, &format!("{UI}vigrid\\{name}.png"), true).unwrap_or_else(|_| gpu.solid([40, 40, 40, 200]));
-        Self { start_stop: [image("quick_green"), image("quick_red"), image("quick_grey")], config: image("quick_config"), database: image("quick_db") }
+        let solid = |[r, g, b]: [u8; 3]| gpu.solid([r, g, b, 0xFF]);
+        Self {
+            start_stop: [image("quick_green"), image("quick_red"), image("quick_grey")],
+            config: image("quick_config"),
+            database: image("quick_db"),
+            ink: solid([0x05, 0x0B, 0x18]),
+            panel: solid([0x0D, 0x1A, 0x2F]),
+            gold: solid([0xD7, 0xA9, 0x57]),
+            ice: solid(ICE),
+            dim: solid([0x7F, 0x8D, 0xA6]),
+        }
     }
 }
 
@@ -213,6 +328,37 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    #[test]
+    fn the_panel_says_what_auto_is_doing() {
+        let now = Instant::now();
+        let ago = |seconds| now.checked_sub(std::time::Duration::from_secs(seconds));
+        assert_eq!(Status::of(None, None, None, now), Status::Waiting);
+        assert_eq!(Status::of(Some(0), Some(1), None, now), Status::Off);
+        assert_eq!(Status::of(Some(0), Some(0), None, now), Status::NotHere);
+        assert_eq!(Status::of(Some(1), Some(1), ago(3_900), now), Status::On(Some(3_900)));
+        assert_eq!(Status::On(Some(3_900)).lines(), ("Auto on", "1h 05m".into()));
+        assert_eq!(Status::On(Some(42 * 60 + 5)).lines().1, "42m");
+        assert_eq!(Status::On(Some(30)).lines().1, "under 1m");
+        assert_eq!(Status::On(None).lines().1, "Running");
+    }
+
+    #[test]
+    fn times_auto_only_from_a_start_it_saw() {
+        let mut bar = QuickBar::default();
+        let start = Instant::now();
+        // On already when the bar first heard: no clock.
+        bar.heard_running(Some(true), start);
+        assert_eq!(bar.since, None);
+        bar.heard_running(Some(false), start);
+        bar.heard_running(Some(true), start);
+        assert_eq!(bar.since, Some(start));
+        // Still on: the clock keeps its start.
+        bar.heard_running(Some(true), start + std::time::Duration::from_secs(60));
+        assert_eq!(bar.since, Some(start));
+        bar.heard_running(None, start);
+        assert_eq!(bar.since, None);
+    }
 
     #[test]
     fn picks_the_start_stop_picture() {
@@ -226,16 +372,18 @@ mod tests {
     fn a_press_drags_only_past_4_px() {
         let mut bar = QuickBar::default();
         bar.frame.open = true;
-        assert_eq!(bar.hit([240.0, 200.0]), Some(Button::StartStop));
-        assert_eq!(bar.hit([300.0, 200.0]), Some(Button::Config));
-        assert_eq!(bar.hit([278.0, 200.0]), None);
-        bar.press([240.0, 200.0]);
-        bar.moved([243.0, 202.0]);
+        // The panel (232 to 344) only drags; Start/Stop from 348, Config from 396.
+        assert_eq!(bar.hit([240.0, 200.0]), None);
+        assert_eq!(bar.hit([356.0, 200.0]), Some(Button::StartStop));
+        assert_eq!(bar.hit([416.0, 200.0]), Some(Button::Config));
+        assert_eq!(bar.hit([394.0, 200.0]), None);
+        bar.press([356.0, 200.0]);
+        bar.moved([359.0, 202.0]);
         assert!(!bar.frame.dragging());
-        bar.moved([244.0, 200.0]);
+        bar.moved([360.0, 200.0]);
         assert!(bar.frame.dragging());
         // The whole way from the press, as `Game::frames` moves it.
-        assert!(bar.frame.drag_to([340.0, 300.0], HEIGHT));
+        assert!(bar.frame.drag_to([456.0, 300.0], HEIGHT));
         assert_eq!(bar.frame.position, [332.0, 296.0]);
     }
 
@@ -243,19 +391,19 @@ mod tests {
     fn the_database_button_shows_while_the_server_may_have_one() {
         let mut bar = QuickBar::default();
         bar.frame.open = true;
-        // 232 + 96 = 328 to 372.
-        assert_eq!(bar.hit([330.0, 200.0]), None);
+        // 232 + 116 + 96 = 444 to 488.
+        assert_eq!(bar.hit([446.0, 200.0]), None);
         assert_eq!(bar.button_boxes().len(), 2);
         bar.with_db = true;
-        assert_eq!(bar.hit([330.0, 200.0]), Some(Button::Database));
-        assert_eq!(bar.hit([371.0, 200.0]), Some(Button::Database));
-        assert_eq!(bar.hit([372.0, 200.0]), None);
+        assert_eq!(bar.hit([446.0, 200.0]), Some(Button::Database));
+        assert_eq!(bar.hit([487.0, 200.0]), Some(Button::Database));
+        assert_eq!(bar.hit([488.0, 200.0]), None);
         // The gap.
-        assert_eq!(bar.hit([326.0, 200.0]), None);
+        assert_eq!(bar.hit([442.0, 200.0]), None);
         assert_eq!(bar.button_boxes().len(), 3);
         assert_eq!(bar.tip(Button::Database, None, false).0, "Vigrid Database (drag to move)");
         assert_eq!(bar.tip(Button::Database, None, true).0, "Close Vigrid Database (drag to move)");
-        assert_eq!(WIDTH_DB, 140.0);
+        assert_eq!(WIDTH_DB, 256.0);
     }
 
     /// Fails until `Gate::allow` holds Caravan's rule.
