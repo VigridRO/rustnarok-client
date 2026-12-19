@@ -27,17 +27,63 @@ pub const TEXT: u32 = 0x0D1A2F;
 pub const HINT: u32 = 0x5F6C84;
 pub const DANGER: u32 = 0xC4514F;
 pub const OK: u32 = 0x2E9D57;
-pub const ACCENT: u32 = 0x0D1A2F;
+pub const ACCENT: u32 = 0x0D1A30;
 pub const ACCENT_HIGH: u32 = 0x24395F;
 pub const DISABLED: u32 = 0xA7B2C5;
-pub const TAB_BOTTOM: u32 = 0xE4E9F1;
+pub const TAB_BOTTOM: u32 = 0xE4E9F2;
 pub const LIST_HOVER: u32 = 0xFBF3E0;
 pub const ROW_SEPARATOR: u32 = 0xDDE3EC;
-pub const SECTION_TITLE: u32 = 0x0D1A2F;
+pub const SECTION_TITLE: u32 = 0x0D1B2F;
 pub const NO_ICON: u32 = 0xD5DCE7;
 pub const WHITE: u32 = 0xFFFFFF;
 /// The gold hairline along a Vigrid title bar's top, as the skin's title bars (`examples/vigrid_skin.rs`).
 pub const HAIRLINE: u32 = 0xD7A957;
+/// Under any skin but Vigrid's, the Vigrid windows keep Caravan's colours: each Vigrid colour (every role its own
+/// value, one shade apart where two would match) and the Caravan colour it replaced, the Auto and Database windows'
+/// own included. The hairline turns the old title bar's blue, so it doesn't show.
+const CARAVAN: [(u32, u32); 29] = [
+    (WINDOW_BG, 0xE8EFF9),
+    (STRIP, 0xEEF2F9),
+    (BORDER, 0xBFCBE3),
+    (TEXT, 0x2E3546),
+    (HINT, 0x7D8699),
+    (DANGER, 0xC0504D),
+    (ACCENT, 0x3F6DCC),
+    (ACCENT_HIGH, 0x5A86DE),
+    (DISABLED, 0xA9BBE3),
+    (TAB_BOTTOM, 0xDDE6F6),
+    (LIST_HOVER, 0xF3F6FB),
+    (ROW_SEPARATOR, 0xD9E2F2),
+    (SECTION_TITLE, 0x3B67C4),
+    (NO_ICON, 0xCFD8EA),
+    (HAIRLINE, 0x3B67C4),
+    // The Auto window's: navy, tab top, switch off, button hover, band top and bottom, card outline, running.
+    (0x0E1A2F, 0x1F3A7A),
+    (0xF3F5FA, 0xEDF2FB),
+    (0xDDE3ED, 0xDBE1EC),
+    (0xFBF3E1, 0xDDE3F1),
+    (0xEEF1F7, 0xE9F0FC),
+    (0xE1E6EE, 0xD6E2F7),
+    (0xC6CFDE, 0xC6D4EE),
+    (0x0E7C8C, 0x1D7A3A),
+    // The Database's: gold, selected row, description box and border, blue, the state picture's box.
+    (0x8A6222, 0xB07A10),
+    (0xF7E9C6, 0xDDE6F6),
+    (0xFBF7EC, 0xFFFDF3),
+    (0xE9D6A6, 0xF1E4B8),
+    (0x2B5797, 0x6D8FD6),
+    (0xB4C5E0, 0xA9BFEA),
+];
+
+/// `value` as the current skin draws it: itself under Vigrid's skin, else the Caravan colour it replaced.
+pub fn shade(value: u32) -> u32 {
+    shade_for(value, crate::window::look() == crate::window::Look::VIGRID)
+}
+
+fn shade_for(value: u32, vigrid: bool) -> u32 {
+    if vigrid { value } else { CARAVAN.iter().find(|&&(new, _)| new == value).map_or(value, |&(_, old)| old) }
+}
+
 /// The colours every Vigrid window draws with (`Parts`' own); each window adds its own to its palette.
 pub const SHARED: [u32; 18] = [
     HAIRLINE,
@@ -241,7 +287,9 @@ pub fn tip_at<H>(parts: Vec<Part<H>>, local: [f32; 2]) -> Option<String> {
 
 /// One texture per colour.
 pub fn colors(gpu: &Gpu, palette: &[u32]) -> HashMap<u32, Texture> {
-    palette.iter().map(|&rgb| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]))).collect()
+    // Each colour and the Caravan one it stands for, so the windows follow a skin change without reloading.
+    let solid = |rgb: u32| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]));
+    palette.iter().flat_map(|&rgb| [solid(rgb), solid(shade_for(rgb, false))]).collect()
 }
 
 /// The Vigrid title bar: navy under a gold hairline, the window's badge, the title in light gold bold; the game's minimize and close buttons on it.
@@ -259,10 +307,10 @@ pub fn title_bar<'a>(
     pointer: [f32; 2],
 ) {
     let [x0, y0] = frame.position;
-    if let Some(bar) = colors.get(&SECTION_TITLE) {
+    if let Some(bar) = colors.get(&shade(SECTION_TITLE)) {
         layer.sprites.push((bar, [x0, y0], [width, TITLE_HEIGHT]));
     }
-    if let Some(line) = colors.get(&HAIRLINE) {
+    if let Some(line) = colors.get(&shade(HAIRLINE)) {
         layer.sprites.push((line, [x0, y0], [width, 1.0]));
     }
     let mut title_x = 6.0;
@@ -272,8 +320,9 @@ pub fn title_bar<'a>(
         title_x += side + 2.0;
     }
     layer.bold.push(layer.texts.len());
-    // Light gold over the navy bar, as the skin's titles (`window::Look::VIGRID`).
-    layer.texts.push((title.to_owned(), [x0 + title_x, y0 + 3.0], crate::window::Look::VIGRID.title));
+    // Light gold over the navy bar, as the skin's titles (`window::Look::VIGRID`); white on Caravan's blue.
+    let title_colour = if crate::window::look() == crate::window::Look::VIGRID { crate::window::Look::VIGRID.title } else { [255, 255, 255] };
+    layer.texts.push((title.to_owned(), [x0 + title_x, y0 + 3.0], title_colour));
     for (button, place) in [(1, frame.minimize_button()), (2, frame.close_button())] {
         let at = frame.at(place);
         let image = chrome.button(button, crate::contains(at, crate::window::BUTTON_SIZE, pointer));
@@ -292,14 +341,17 @@ pub fn paint<'a, H>(
     items: &HashMap<u32, ItemInfo>,
     mut above: impl FnMut(&mut Layer<'a>),
 ) {
-    let rgb = |value: u32| [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+    let rgb = |value: u32| {
+        let value = shade(value);
+        [(value >> 16) as u8, (value >> 8) as u8, value as u8]
+    };
     for part in parts {
         let [x, y, w, h] = part.rect.map(|value| value as f32);
         let at = [origin[0] + x, origin[1] + y];
         let texture = match part.look {
             Some(Look::Fill(color)) => {
                 debug_assert!(colors.contains_key(&color), "{color:06X} isn't in the palette");
-                colors.get(&color)
+                colors.get(&shade(color))
             }
             Some(Look::Text(text, color)) => {
                 layer.texts.push((text, at, rgb(color)));
@@ -315,8 +367,8 @@ pub fn paint<'a, H>(
                 .map(|info| inventory::icon_path(info, true))
                 .and_then(|path| icons.get(&path))
                 .and_then(Option::as_ref)
-                .or_else(|| colors.get(&NO_ICON)),
-            Some(Look::Image(path)) => icons.get(&path).and_then(Option::as_ref).or_else(|| colors.get(&NO_ICON)),
+                .or_else(|| colors.get(&shade(NO_ICON))),
+            Some(Look::Image(path)) => icons.get(&path).and_then(Option::as_ref).or_else(|| colors.get(&shade(NO_ICON))),
             Some(Look::Above) => {
                 above(layer);
                 None
@@ -325,6 +377,26 @@ pub fn paint<'a, H>(
         };
         if let Some(texture) = texture {
             layer.sprites.push((texture, at, [w, h]));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn off_the_vigrid_skin_the_windows_keep_caravans_colours() {
+        assert_eq!(shade_for(SECTION_TITLE, true), SECTION_TITLE);
+        assert_eq!(shade_for(SECTION_TITLE, false), 0x3B67C4);
+        assert_eq!(shade_for(TEXT, false), 0x2E3546);
+        assert_eq!(shade_for(ACCENT, false), 0x3F6DCC);
+        // Colours Vigrid didn't change stay.
+        assert_eq!(shade_for(PANEL, false), PANEL);
+        assert_eq!(shade_for(OK, false), OK);
+        // Every role has its own value, so each finds its own Caravan colour.
+        for (i, (new, _)) in CARAVAN.iter().enumerate() {
+            assert!(CARAVAN[i + 1..].iter().all(|(other, _)| other != new), "{new:06X} twice");
         }
     }
 }
