@@ -276,6 +276,8 @@ pub struct Room {
     pub size: [f32; 2],
     /// How many wrapped talk lines above the bottom the view is scrolled (0 = pinned to newest).
     pub scroll: usize,
+    /// Whether the Glass chat log scrollbar thumb is currently being dragged.
+    scroll_drag: bool,
     grip: window::Grip,
 }
 
@@ -418,6 +420,10 @@ pub enum RoomHit {
     Members(Option<usize>),
     /// The Glass `SEND` button.
     Send,
+    /// The Glass chat log scrollbar controls (`▲`, `▼`, and track/thumb).
+    ScrollUp,
+    ScrollDown,
+    ScrollTrack,
     Window,
 }
 
@@ -438,7 +444,7 @@ impl Room {
         let initial_w = if crate::window::glass() { size[0].max(GLASS_ROOM_MIN[0]) } else { size[0] };
         let mut frame = Frame::new(ROOM_POSITION, initial_w);
         frame.open = true;
-        Self { frame, sign, members, lines: Vec::new(), input: String::new(), picked: None, size, scroll: 0, grip: window::Grip::default() }
+        Self { frame, sign, members, lines: Vec::new(), input: String::new(), picked: None, size, scroll: 0, scroll_drag: false, grip: window::Grip::default() }
     }
 
     /// Rendered window size: at least `GLASS_ROOM_MIN` under Glass, or `self.size` in classic.
@@ -450,13 +456,83 @@ impl Room {
         self.visual_size()[1]
     }
 
-    /// Scrolls the talk log by `rows` (positive scrolls up into older messages, negative back toward newest).
-    pub fn scroll_by(&mut self, rows: i32) {
-        if rows > 0 {
-            self.scroll = self.scroll.saturating_add(rows as usize);
-        } else {
-            self.scroll = self.scroll.saturating_sub((-rows) as usize);
+    /// Wrapped talk lines (including Glass's display-only `[System]` welcome lines), visible row count, and max scroll.
+    fn glass_wrapped(&self, font: &Font) -> (Vec<(String, [u8; 3])>, usize, usize) {
+        let (log_rect, _, _, _) = self.glass_layout();
+        let text_w = (log_rect[2] - 32.0).max(80.0);
+        let text_h = (log_rect[3] - 24.0).max(20.0);
+        let visible_rows = (text_h / 18.0).floor().max(1.0) as usize;
+
+        let map_color = |color: [u8; 3]| -> [u8; 3] {
+            if color == OTHER_LINE {
+                [0xEC, 0xF2, 0xFC]
+            } else if color == OWN_LINE {
+                [0x88, 0xF0, 0xAE]
+            } else if color == JOIN_LINE {
+                [0x84, 0xD4, 0xF8]
+            } else if color == LEAVE_LINE {
+                [0xF5, 0x8E, 0x8E]
+            } else {
+                color
+            }
+        };
+
+        let sys_col = [0xB4, 0xC4, 0xDC];
+        let sys_lines = [
+            (format!("[System] Chat room \"{}\" has been created.", self.sign.title), sys_col),
+            (format!("[System] Welcome to the chat room. Max capacity: {}.", self.sign.limit), sys_col),
+        ];
+        let wrapped: Vec<(String, [u8; 3])> = sys_lines
+            .iter()
+            .map(|(l, c)| (l.as_str(), *c))
+            .chain(self.lines.iter().map(|(l, c)| (l.as_str(), map_color(*c))))
+            .flat_map(|(line, color)| window::wrap(font, line, text_w, usize::MAX).into_iter().map(move |piece| (piece, color)))
+            .collect();
+        let max_scroll = wrapped.len().saturating_sub(visible_rows);
+        (wrapped, visible_rows, max_scroll)
+    }
+
+    /// Scrolls the talk log by `rows` wheel notches (`rows < 0` scrolls UP into older messages, `rows > 0` scrolls DOWN
+    /// toward newest, matching `App::wheel`'s convention).
+    pub fn scroll_by(&mut self, rows: i32, font: &Font) {
+        let (_, _, max_scroll) = self.glass_wrapped(font);
+        if rows < 0 {
+            self.scroll = self.scroll.saturating_add((-rows) as usize).min(max_scroll);
+        } else if rows > 0 {
+            self.scroll = self.scroll.saturating_sub(rows as usize).min(max_scroll);
         }
+    }
+
+    /// Updates `self.scroll` from a screen-space cursor position along the Glass chat log scrollbar track.
+    fn scroll_to_cursor(&mut self, cursor: [f32; 2], font: &Font) {
+        let (log_rect, _, _, _) = self.glass_layout();
+        let (_, _, max_scroll) = self.glass_wrapped(font);
+        if max_scroll == 0 {
+            self.scroll = 0;
+            return;
+        }
+        let local_y = cursor[1] - self.frame.position[1];
+        let sb_y = log_rect[1] + 18.0;
+        let sb_h = (log_rect[3] - 36.0).max(20.0);
+        let frac = ((local_y - sb_y) / sb_h).clamp(0.0, 1.0);
+        self.scroll = ((1.0 - frac) * max_scroll as f32).round() as usize;
+    }
+
+    pub fn start_scroll(&mut self, cursor: [f32; 2], font: &Font) {
+        self.scroll_drag = true;
+        self.scroll_to_cursor(cursor, font);
+    }
+
+    pub fn drag_scroll(&mut self, cursor: [f32; 2], font: &Font) -> bool {
+        if !self.scroll_drag {
+            return false;
+        }
+        self.scroll_to_cursor(cursor, font);
+        true
+    }
+
+    pub fn stop_scroll(&mut self) -> bool {
+        std::mem::take(&mut self.scroll_drag)
     }
 
     /// Glass layout geometry `(log_rect, members_rect, input_rect, send_rect)` in window-local coordinates.
@@ -507,12 +583,23 @@ impl Room {
             if self.frame.minimized {
                 return Some(RoomHit::Window);
             }
-            let (_, mem_rect, _, send_rect) = self.glass_layout();
+            let (log_rect, mem_rect, _, send_rect) = self.glass_layout();
             if contains([send_rect[0], send_rect[1]], [send_rect[2], send_rect[3]], local) {
                 return Some(RoomHit::Send);
             }
             if window::on_grip(size, local) {
                 return Some(RoomHit::Resize);
+            }
+            // Generous 18 px scrollbar hit strip inside the right edge of the chat log card.
+            let sb_left = log_rect[0] + log_rect[2] - 18.0;
+            if contains([sb_left, log_rect[1]], [18.0, log_rect[3]], local) {
+                if local[1] < log_rect[1] + 18.0 {
+                    return Some(RoomHit::ScrollUp);
+                }
+                if local[1] > log_rect[1] + log_rect[3] - 18.0 {
+                    return Some(RoomHit::ScrollDown);
+                }
+                return Some(RoomHit::ScrollTrack);
             }
             if contains([mem_rect[0], mem_rect[1]], [mem_rect[2], mem_rect[3]], local) {
                 let y0 = mem_rect[1] + 34.0;
@@ -719,40 +806,10 @@ impl Room {
         tech.tab_gold.draw(layer, at([log_rect[0], log_rect[1]]), [log_rect[2], log_rect[3]]);
         let text_x = log_rect[0] + 12.0;
         let text_y = log_rect[1] + 12.0;
-        let text_w = (log_rect[2] - 32.0).max(80.0);
-        let text_h = (log_rect[3] - 24.0).max(20.0);
         let line_h = 18.0;
-        let visible_rows = (text_h / line_h).floor().max(1.0) as usize;
-
-        let map_color = |color: [u8; 3]| -> [u8; 3] {
-            if color == OTHER_LINE {
-                [0xEC, 0xF2, 0xFC]
-            } else if color == OWN_LINE {
-                [0x88, 0xF0, 0xAE]
-            } else if color == JOIN_LINE {
-                [0x84, 0xD4, 0xF8]
-            } else if color == LEAVE_LINE {
-                [0xF5, 0x8E, 0x8E]
-            } else {
-                color
-            }
-        };
-
-        // Prepend subtle `[System]` room welcome lines for display without mutating `self.lines` (keeps `save()` pure).
-        let sys_col = [0xB4, 0xC4, 0xDC];
-        let sys_lines = [
-            (format!("[System] Chat room \"{}\" has been created.", self.sign.title), sys_col),
-            (format!("[System] Welcome to the chat room. Max capacity: {}.", self.sign.limit), sys_col),
-        ];
-        let wrapped: Vec<(String, [u8; 3])> = sys_lines
-            .iter()
-            .map(|(l, c)| (l.as_str(), *c))
-            .chain(self.lines.iter().map(|(l, c)| (l.as_str(), map_color(*c))))
-            .flat_map(|(line, color)| window::wrap(font, line, text_w, usize::MAX).into_iter().map(move |piece| (piece, color)))
-            .collect();
+        let (wrapped, visible_rows, max_scroll) = self.glass_wrapped(font);
 
         let total = wrapped.len();
-        let max_scroll = total.saturating_sub(visible_rows);
         let scroll = self.scroll.min(max_scroll);
         let start = max_scroll - scroll;
         let [clip_x, clip_y] = at([log_rect[0] + 6.0, log_rect[1] + 6.0]);
@@ -772,7 +829,7 @@ impl Room {
             layer.sprites.push((&glass.arrow, at([sb_x + 1.0 - half, log_rect[1] + log_rect[3] - 11.0 - i]), [1.0 + half * 2.0, 1.0]));
         }
         layer.sprites.push((&glass.scroll_track, at([sb_x, sb_y]), [3.0, sb_h]));
-        let thumb_h = if total <= visible_rows { (sb_h * 0.72).round() } else { ((visible_rows as f32 / total as f32) * sb_h).clamp(20.0, sb_h) };
+        let thumb_h = if total <= visible_rows { sb_h } else { ((visible_rows as f32 / total as f32) * sb_h).clamp(20.0, sb_h) };
         let thumb_y = if max_scroll == 0 {
             sb_y
         } else {
@@ -1419,5 +1476,25 @@ mod tests {
         // The title bar's close is Cancel.
         let close = offset(Make::corner(), [MAKE_SIZE[0] - 14.0 + 5.0, 3.0 + 5.0]);
         assert_eq!(make.hit(close), Some(MakeHit::Cancel));
+    }
+
+    #[test]
+    fn scrolls_chat_log_with_wheel_and_clamps() {
+        let font = Font::load();
+        let mut room = Room::new(Sign { id: 1, limit: 20, users: 1, kind: 1, title: "TEST".into() }, Vec::new(), GLASS_ROOM_MIN);
+        for i in 0..15 {
+            room.lines.push((format!("Admin : line {i}"), OWN_LINE));
+        }
+        let (_, _, max_scroll) = room.glass_wrapped(&font);
+        assert!(max_scroll > 0);
+        // Wheel away from player (negative rows) scrolls up into older messages; wheel toward player (positive) scrolls back down.
+        room.scroll_by(-2, &font);
+        assert_eq!(room.scroll, 2);
+        room.scroll_by(-100, &font);
+        assert_eq!(room.scroll, max_scroll);
+        room.scroll_by(1, &font);
+        assert_eq!(room.scroll, max_scroll - 1);
+        room.scroll_by(100, &font);
+        assert_eq!(room.scroll, 0);
     }
 }
