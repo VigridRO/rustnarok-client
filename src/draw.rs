@@ -510,8 +510,9 @@ impl App {
             game.dress_figure = SpriteSet::player(grf, &room.look(&character_look(&game.me), &game.dress_lists), &self.look_tables);
             room.changed = false;
         }
+        let preview_ms = now.saturating_duration_since(game.entered).as_secs_f32() * 1000.0;
         let dress_placements = match (&game.dressroom, &mut game.dress_figure) {
-            (Some(room), Some(figure)) => figure.flat_frame(gpu, actor::IDLE, room.direction, 0, Timing::Loop(0.0)),
+            (Some(room), Some(figure)) => figure.flat_frame(gpu, actor::IDLE, room.direction, 0, Timing::Loop(preview_ms)),
             _ => Vec::new(),
         };
         // The equipment window shows the character standing, facing front.
@@ -536,11 +537,11 @@ impl App {
             dress_preview(&mut viewed.figure, look, grf, &self.look_tables);
         }
         let viewed_placements = match (viewed_feet, game.viewing.as_mut().and_then(|viewed| viewed.figure.as_mut()).and_then(|(_, sprites)| sprites.as_mut())) {
-            (Some(_), Some(sprites)) => sprites.flat_frame(gpu, actor::IDLE, 0, 0, Timing::Loop(0.0)),
+            (Some(_), Some(sprites)) => sprites.flat_frame(gpu, actor::IDLE, 0, 0, Timing::Loop(preview_ms)),
             _ => Vec::new(),
         };
         let preview_placements = match (preview_feet, game.preview_figure.as_mut().and_then(|(_, sprites)| sprites.as_mut())) {
-            (Some(_), Some(sprites)) => sprites.flat_frame(gpu, actor::IDLE, 0, 0, Timing::Loop(0.0)),
+            (Some(_), Some(sprites)) => sprites.flat_frame(gpu, actor::IDLE, 0, 0, Timing::Loop(preview_ms)),
             _ => Vec::new(),
         };
         let stylist_placements = game.stylist.as_mut().map(|window| window.pose(gpu)).unwrap_or_default();
