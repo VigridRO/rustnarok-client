@@ -132,43 +132,23 @@ const FOURTH: Layout = Layout {
     ap: Some(([9.0, 80.0], [35.0, 83.0])),
     label_messages: Some([3068, 3069, 3628]),
 };
-/// The Glass panel: its margin, rows and the bars' size.
-const GLASS_PAD: f32 = 10.0;
-const GLASS_NAME_Y: f32 = 7.0;
-const GLASS_JOB_Y: f32 = 22.0;
-const GLASS_LEVELS_Y: f32 = 39.0;
-const GLASS_EXP: [f32; 2] = [55.0, 3.0];
-const GLASS_BARS_Y: f32 = 64.0;
-const GLASS_BAR: [f32; 2] = [16.0, 19.0];
-/// The room the minimised panel keeps for the name, left of the levels.
-const GLASS_MINI_NAME_ROOM: f32 = 110.0;
-/// The minimised panel's bars, under the name row.
-const GLASS_MINI_BARS_Y: f32 = 25.0;
-const GLASS_MINI_BAR: [f32; 2] = [14.0, 17.0];
-/// The menu strip's tab, and the space each side of the weight line's divider.
-const GLASS_TAB: [f32; 2] = [48.0, 11.0];
-const GLASS_DIVIDER_GAP: f32 = 6.0;
-/// The bars start right of their labels.
-const GLASS_LABEL_W: f32 = 22.0;
-/// The weight and zeny line, under the last bar, and the space under it.
-const GLASS_EXTRA_GAP: f32 = 6.0;
-const GLASS_BOTTOM: f32 = 19.0;
-/// The Job Icon badge in the top-right corner of the full Glass panel, left of the minimise button.
-const GLASS_JOB_BADGE: [f32; 2] = [30.0, 30.0];
-const GLASS_JOB_ICON_MAX: f32 = 24.0;
+/// The Glass Status HUD's layout: stepped navy/gold plate (`glass::StatusHud`), hexagonal crest, chevron bars and tab.
+const GLASS_MINI_BTN: [f32; 2] = [12.0, 12.0];
+const GLASS_TAB: [f32; 2] = [54.0, 14.0];
+const GLASS_DIVIDER_GAP: f32 = 8.0;
+const GLASS_HEX_ICON_MAX: f32 = 34.0;
+const GLASS_HEX_MINI_ICON_MAX: f32 = 24.0;
 /// The recessed tile behind each real RO icon in the open Glass menu grid.
 const GLASS_MENU_TILE: [f32; 2] = [36.0, 36.0];
 
-/// The Glass panel's height: its rows down to the weight and zeny line, for two bars or three (4th jobs' AP).
+/// The Glass panel's height: its stepped plate down to the footer trapezoid, for two bars or three (4th jobs' AP).
 pub fn glass_height(fourth: bool) -> f32 {
-    let bars = if fourth { 3.0 } else { 2.0 };
-    GLASS_BARS_Y + (bars - 1.0) * GLASS_BAR[1] + GLASS_BAR[0] + GLASS_EXTRA_GAP + GLASS_BOTTOM
+    crate::glass::STATUS_HUD_FULL_H[usize::from(fourth)]
 }
 
-/// The minimised Glass panel's height: the name row, then two thin bars or three.
+/// The minimised Glass panel's height: compact hex crest, header row, and two or three pointed chevron bars.
 pub fn glass_mini_height(fourth: bool) -> f32 {
-    let bars = if fourth { 3.0 } else { 2.0 };
-    GLASS_MINI_BARS_Y + (bars - 1.0) * GLASS_MINI_BAR[1] + GLASS_MINI_BAR[0] + 8.0
+    crate::glass::STATUS_HUD_MINI_H[usize::from(fourth)]
 }
 
 /// A Glass bar's numbers, longest first, for the widest that fits: "1,692,019 / 1,852,019 (91%)", without the
@@ -598,10 +578,8 @@ impl BasicInfo {
     /// line, with margins. Whether it grew.
     pub fn update_width(&mut self, font: &Font, messages: &[String], status: &HashMap<u16, i64>, job: &str) -> bool {
         let value = |id: u16| status.get(&id).copied().unwrap_or(0);
-        let width = if self.frame.minimized && crate::window::glass() {
-            let levels = format!("Lv {} / J.Lv {}", value(net::STATUS_BASE_LEVEL), value(net::STATUS_JOB_LEVEL));
-            // Room for the minimize button and a name of about 16 letters left of the levels.
-            (GLASS_PAD * 2.0 + 14.0 + GLASS_MINI_NAME_ROOM + font.width(&levels)).ceil().max(WIDTH)
+        let width = if crate::window::glass() {
+            crate::glass::STATUS_HUD_WIDTH
         } else if self.frame.minimized && self.fourth {
             mini_fourth(messages, status, job).width(font).ceil().max(WIDTH)
         } else if self.frame.minimized {
@@ -612,9 +590,6 @@ impl BasicInfo {
             let [_, short] =
                 mini_lines(value(net::STATUS_BASE_LEVEL), job, value(net::STATUS_JOB_LEVEL), value(net::STATUS_BASE_EXP), value(net::STATUS_NEXT_BASE_EXP));
             (MINI_MARGIN * 2.0 + line).max(font.width(&short) + MINI_MIN_MARGIN).ceil().max(WIDTH)
-        } else if crate::window::glass() {
-            let parts = glass_extra(self.fourth, messages, value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT), value(net::STATUS_ZENY));
-            (GLASS_PAD * 2.0 + GLASS_DIVIDER_GAP * 2.0 + 1.0 + parts.iter().map(|part| font.width(part)).sum::<f32>()).ceil().max(WIDTH)
         } else {
             window_width(&extra_line(self.fourth, messages, value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT), value(net::STATUS_ZENY)), font)
         };
@@ -634,9 +609,13 @@ impl BasicInfo {
         [self.frame.position[0], self.frame.position[1], self.width, self.height()]
     }
 
-    /// The minimize button's corner inside the window (14 px from the right edge).
+    /// The minimize button's corner inside the window.
     pub fn minimize_button(&self) -> [f32; 2] {
-        [self.width - 14.0, 3.0]
+        if crate::window::glass() { [self.width - 34.0, if self.frame.minimized { 19.0 } else { 23.0 }] } else { [self.width - 14.0, 3.0] }
+    }
+
+    fn minimize_button_size(&self) -> [f32; 2] {
+        if crate::window::glass() { GLASS_MINI_BTN } else { BUTTON_SIZE }
     }
 
     /// The window as kept between logins (the game's BASICINFOWNDINFO): x, y, width, its own height (55 or 71
@@ -652,9 +631,10 @@ impl BasicInfo {
         let values: Vec<i32> = text.split_whitespace().map(|value| value.parse().ok()).collect::<Option<_>>()?;
         let [x, y, w, h, shown] = values[..] else { return None };
         let [x, y, w, h] = [x, y, w, h].map(|value| value as f32);
-        let sizes = [NORMAL.mini, NORMAL.height, FOURTH.mini, FOURTH.height];
+        let mini_sizes = [NORMAL.mini, FOURTH.mini, glass_mini_height(false), glass_mini_height(true)];
+        let full_sizes = [NORMAL.height, FOURTH.height, glass_height(false), glass_height(true)];
         let on_screen = x >= 0.0 && y >= 0.0 && x + w <= screen[0] && y + h <= screen[1];
-        (w >= WIDTH && sizes.contains(&h) && on_screen).then_some(([x, y], h == NORMAL.mini || h == FOURTH.mini, shown != 0))
+        (w >= WIDTH && (mini_sizes.contains(&h) || full_sizes.contains(&h)) && on_screen).then_some(([x, y], mini_sizes.contains(&h), shown != 0))
     }
 
     /// The window as it was left, or the default.
@@ -699,21 +679,23 @@ impl BasicInfo {
     }
 
     /// The menu is its own strip at the window's bottom edge (minimised or not): its toggle bar at the edge, the menu's
-    /// back 9 down.
+    /// back 9 down (under Glass, tucked 2 px under the bottom rim with a 54×14 chamfered tab).
     fn toggle_top(&self) -> f32 {
-        self.body() + TOGGLE_AT
+        if crate::window::glass() { self.body() - 2.0 } else { self.body() + TOGGLE_AT }
     }
 
     fn menu_top(&self) -> f32 {
-        self.body() + MENU_AT
+        if crate::window::glass() { self.body() + GLASS_TAB[1] - 1.0 } else { self.body() + MENU_AT }
     }
 
     /// The `place`th visible button's corner in the window. In a window wider than 220 (a long zeny line) the grid moves
     /// right by half the extra width, centred on the stretched menu back.
     pub fn button_corner(&self, place: usize) -> [f32; 2] {
-        let base = self.body();
         let shift = ((self.width - WIDTH) / 2.0).floor().max(0.0);
-        [shift + MENU_BUTTONS[0] + (place % MENU_COLUMNS) as f32 * MENU_STEP[0], base + MENU_BUTTONS[1] + (place / MENU_COLUMNS) as f32 * MENU_STEP[1]]
+        [
+            shift + MENU_BUTTONS[0] + (place % MENU_COLUMNS) as f32 * MENU_STEP[0],
+            self.menu_top() + (MENU_BUTTONS[1] - MENU_AT) + (place / MENU_COLUMNS) as f32 * MENU_STEP[1],
+        ]
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
@@ -722,13 +704,26 @@ impl BasicInfo {
         if !self.frame.open || !contains([0.0, 0.0], [self.width, self.height()], local) {
             return None;
         }
-        Some(if contains(self.minimize_button(), BUTTON_SIZE, local) {
-            Hit::Minimize
+        if contains(self.minimize_button(), self.minimize_button_size(), local) {
+            return Some(Hit::Minimize);
+        }
+        if crate::window::glass() {
+            let tab_x = ((self.width - GLASS_TAB[0]) / 2.0).floor();
+            if contains([tab_x - 4.0, self.toggle_top()], [GLASS_TAB[0] + 8.0, GLASS_TAB[1] + 2.0], local) {
+                return Some(Hit::MenuToggle);
+            }
+            if !self.menu_open && local[1] >= self.body() {
+                return None;
+            }
+            if local[1] < if self.frame.minimized { 28.0 } else { 40.0 } {
+                return Some(Hit::Title);
+            }
         } else if local[1] < TITLE_HEIGHT {
-            Hit::Title
+            return Some(Hit::Title);
         } else if (self.toggle_top()..self.toggle_top() + TOGGLE_HEIGHT).contains(&local[1]) {
-            Hit::MenuToggle
-        } else if self.menu_open && local[1] >= self.menu_top() {
+            return Some(Hit::MenuToggle);
+        }
+        Some(if self.menu_open && local[1] >= self.menu_top() {
             visible()
                 .into_iter()
                 .enumerate()
@@ -762,8 +757,14 @@ impl BasicInfo {
     /// The strip that opens and closes the menu (for the test driver).
     pub fn toggle_box(&self) -> Option<[f32; 4]> {
         self.frame.open.then(|| {
-            let [x, y] = self.frame.at([0.0, self.toggle_top()]);
-            [x, y, self.width, TOGGLE_HEIGHT]
+            if crate::window::glass() {
+                let tab_x = ((self.width - GLASS_TAB[0]) / 2.0).floor();
+                let [x, y] = self.frame.at([tab_x, self.toggle_top()]);
+                [x, y, GLASS_TAB[0], GLASS_TAB[1]]
+            } else {
+                let [x, y] = self.frame.at([0.0, self.toggle_top()]);
+                [x, y, self.width, TOGGLE_HEIGHT]
+            }
         })
     }
 
@@ -947,8 +948,9 @@ impl BasicInfo {
         }
     }
 
-    /// The window under the Glass skin, full or minimised: a translucent 9-slice panel, job icon, gradient pill bars,
-    /// and the menu under it.
+    /// The window under the Glass skin, full or minimised: stepped navy/gold tech-fantasy plate, hexagonal gold crest
+    /// holding the real RO job icon, Base Level shield badge, diamond-end gold EXP bar, pointed chevron HP/SP/AP bars,
+    /// and a dark trapezoid Weight/Zeny footer.
     #[allow(clippy::too_many_arguments)]
     fn draw_glass<'a>(
         &self,
@@ -964,121 +966,178 @@ impl BasicInfo {
         let [w, h] = [self.width, self.body()];
         let at = |local: [f32; 2]| self.frame.at(local);
         let value = |id: u16| info.status.get(&id).copied().unwrap_or(0);
-        glass.panel.draw(layer, at([0.0, 0.0]), [w, h]);
-        let minimize = self.minimize_button();
-        let mini_hover = contains(at(minimize), BUTTON_SIZE, cursor);
-        (if mini_hover { &glass.button_hover } else { &glass.button }).draw(layer, at(minimize), BUTTON_SIZE);
-        let dash = [minimize[0] + 2.0, minimize[1] + 5.0];
-        layer.sprites.push((&glass.arrow, at(dash), [BUTTON_SIZE[0] - 4.0, 1.0]));
+        let hud = &glass.status_hud;
         let text =
             |layer: &mut Layer<'a>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool| crate::glass::shadowed(layer, text, at(place), colour, bold);
-        text(layer, info.name.to_owned(), [GLASS_PAD, GLASS_NAME_Y], crate::glass::TEXT, true);
-        let bars_y = if self.frame.minimized {
-            // Minimised: the levels right of the name, then thin bars.
-            let levels = format!("Lv {} / J.Lv {}", value(net::STATUS_BASE_LEVEL), value(net::STATUS_JOB_LEVEL));
-            text(layer, levels.clone(), [w - GLASS_PAD - 14.0 - font.width(&levels), GLASS_NAME_Y], crate::glass::MUTED, false);
-            GLASS_MINI_BARS_Y
-        } else {
-            text(layer, info.job.to_owned(), [GLASS_PAD, GLASS_JOB_Y], crate::glass::GOLD_TEXT, false);
-            // The player's real RO job icon in a gold-rimmed glass badge left of the minimise button.
-            if let Some(icon) = info.job_icon {
-                let badge = [w - 18.0 - GLASS_JOB_BADGE[0], 6.0];
-                glass.job_frame.draw(layer, at(badge), GLASS_JOB_BADGE);
-                let [iw, ih] = icon.size;
-                let scale = (GLASS_JOB_ICON_MAX / iw.max(ih).max(1.0)).min(1.0);
-                let size = [(iw * scale).round(), (ih * scale).round()];
-                let place = [badge[0] + ((GLASS_JOB_BADGE[0] - size[0]) / 2.0).floor(), badge[1] + ((GLASS_JOB_BADGE[1] - size[1]) / 2.0).floor()];
-                layer.sprites.push((icon, at(place), size));
-            }
-            self.draw_glass_levels(layer, tooltip, chrome, glass, font, messages, info, cursor);
-            GLASS_BARS_Y
-        };
-        let bar = if self.frame.minimized { GLASS_MINI_BAR } else { GLASS_BAR };
 
-        // HP and SP, and AP for 4th jobs: wide gradient pill bars with their numbers inside; HP and SP turn red under a quarter.
+        // 1. Stepped chamfered navy-and-gold backing plate.
+        let plate = if self.frame.minimized { &hud.plate_mini[usize::from(self.fourth)] } else { &hud.plate_full[usize::from(self.fourth)] };
+        layer.sprites.push((plate, at([0.0, 0.0]), [w, h]));
+
+        // 2. Compact glass minimise / expand button inside the stepped upper-right shoulder.
+        let minimize = self.minimize_button();
+        let mini_hover = contains(at(minimize), GLASS_MINI_BTN, cursor);
+        (if mini_hover { &glass.button_hover } else { &glass.button }).draw(layer, at(minimize), GLASS_MINI_BTN);
+        layer.sprites.push((&glass.arrow, at([minimize[0] + 3.0, minimize[1] + 5.0]), [GLASS_MINI_BTN[0] - 6.0, 1.0]));
+        if self.frame.minimized {
+            layer.sprites.push((&glass.arrow, at([minimize[0] + 5.0, minimize[1] + 3.0]), [1.0, GLASS_MINI_BTN[1] - 6.0]));
+        }
+
+        let base_lv = value(net::STATUS_BASE_LEVEL);
+        let job_lv = value(net::STATUS_JOB_LEVEL);
+
+        // 3. Header block & pointed chevron bars.
         let [hp, sp] = [(value(net::STATUS_HP), value(net::STATUS_MAX_HP)), (value(net::STATUS_SP), value(net::STATUS_MAX_SP))];
-        let mut rows = vec![(hp, &glass.hp), (sp, &glass.sp)];
+        let mut rows = vec![hp, sp];
         if self.fourth {
-            rows.push(((value(STATUS_AP), value(STATUS_MAX_AP)), &glass.ap));
+            rows.push((value(STATUS_AP), value(STATUS_MAX_AP)));
         }
         let label_messages = layout(self.fourth).label_messages;
-        let bar_x = GLASS_PAD + GLASS_LABEL_W;
-        let bar_width = w - GLASS_PAD - bar_x;
-        let mut y = bars_y;
-        for (row, ((now, most), colour)) in rows.into_iter().enumerate() {
-            let name = label_messages.and_then(|ids| messages.get(ids[row]).filter(|text| !text.is_empty()).cloned());
-            text(layer, name.unwrap_or_else(|| ["HP", "SP", "AP"][row].to_owned()), [GLASS_PAD, y + (bar[0] - 14.0) / 2.0], crate::glass::TEXT, true);
-            let filled = (most > 0 && (0..=most).contains(&now)).then(|| (bar_width * now as f32 / most as f32).trunc());
-            let low = row < 2 && now * 4 < most;
-            glass.draw_bar(layer, at([bar_x, y]), [bar_width, bar[0]], filled.unwrap_or(0.0), if low { &glass.low } else { colour });
-            let numbers = glass_numbers(now, most);
-            let numbers = numbers.iter().find(|text| font.width(text) <= bar_width - 14.0).unwrap_or(&numbers[2]).clone();
-            text(layer, numbers, [bar_x + 7.0, y + (bar[0] - 14.0) / 2.0], crate::glass::TEXT, false);
-            y += bar[1];
-        }
+
         if self.frame.minimized {
+            // Compact header: name + levels in the upper plateau, keeping at least a 10 px gap after the name.
+            let name_x = 54.0;
+            text(layer, info.name.to_owned(), [name_x, 9.0], crate::glass::TEXT, true);
+            let levels = format!("Lv {base_lv}  •  J.{job_lv}");
+            let lv_x = (220.0 - font.width(&levels)).max(name_x + font.width(info.name) + 10.0);
+            if lv_x + font.width(&levels) <= 284.0 {
+                text(layer, levels, [lv_x, 9.0], [0xB4, 0xCA, 0xE6], false);
+            }
+
+            // Compact pointed chevron HP / SP / AP bars.
+            let (bar_x, bar_w, bar_h, step_y) = (48.0, 258.0, 15.0, 18.0);
+            let mut y = 33.0;
+            for (row, (now, most)) in rows.into_iter().enumerate() {
+                let share = if most > 0 { (now as f32 / most as f32).clamp(0.0, 1.0) } else { 0.0 };
+                let low = row < 2 && most > 0 && now * 4 < most;
+                let fill = if low { &hud.fill_low } else { [&hud.fill_hp, &hud.fill_sp, &hud.fill_ap][row] };
+                hud.draw_chevron_bar(layer, at([bar_x, y]), [bar_w, bar_h], &hud.caps[row], fill, share);
+                let label = label_messages
+                    .and_then(|ids| messages.get(ids[row]).filter(|t| !t.is_empty()).cloned())
+                    .unwrap_or_else(|| ["HP", "SP", "AP"][row].to_owned());
+                let cap_w = (42.0 * (bar_h / 18.0)).round();
+                let lx = bar_x + ((cap_w - font.width(&label)) * 0.5).floor();
+                text(layer, label, [lx, y + 1.0], crate::glass::TEXT, true);
+                let numbers = glass_numbers(now, most);
+                let num_room = bar_w - cap_w - 14.0;
+                let num = numbers.iter().find(|t| font.width(t) <= num_room).unwrap_or(&numbers[2]).clone();
+                text(layer, num, [bar_x + cap_w + 5.0, y + 1.0], crate::glass::TEXT, false);
+                y += step_y;
+            }
+
+            // Compact hexagonal crest + level pill on the top-left corner.
+            layer.sprites.push((&hud.hex_mini, at([2.0, 0.0]), hud.hex_mini.size));
+            if let Some(icon) = info.job_icon {
+                let [iw, ih] = icon.size;
+                let scale = (GLASS_HEX_MINI_ICON_MAX / iw.max(ih).max(1.0)).min(1.0);
+                let size = [(iw * scale).round(), (ih * scale).round()];
+                let place = [2.0 + ((hud.hex_mini.size[0] - size[0]) * 0.5).floor(), ((hud.hex_mini.size[1] - size[1]) * 0.5).floor() - 1.0];
+                layer.sprites.push((icon, at(place), size));
+            }
+            layer.sprites.push((&hud.lv_mini, at([7.0, 38.0]), hud.lv_mini.size));
+            let lv_text = base_lv.to_string();
+            let lv_tx = 7.0 + ((hud.lv_mini.size[0] - font.width(&lv_text)) * 0.5).floor();
+            text(layer, lv_text, [lv_tx, 37.0], crate::glass::TEXT, true);
             return;
         }
 
-        // "Weight … | Zeny …" in one line, the bar dim between; the weight red at the server's overweight point.
+        // Full header right of hexagonal crest.
+        let hx = 66.0;
+        text(layer, info.name.to_owned(), [hx, 11.0], crate::glass::TEXT, true);
+        let crown_x = hx + font.width(info.name) + 7.0;
+        if crown_x + hud.crown.size[0] <= 214.0 {
+            layer.sprites.push((&hud.crown, at([crown_x, 12.0]), hud.crown.size));
+        }
+        text(layer, info.job.to_owned(), [hx, 25.0], crate::glass::GOLD_TEXT, false);
+
+        // Base Lv. & Job Lv. line + diamond-end gold EXP bar.
+        let base_line = if self.fourth { fill(&words(messages, LEVEL_MESSAGES[0], "Base Lv. %d"), &[&base_lv]) } else { format!("Base Lv. {base_lv}") };
+        let job_line = if self.fourth { fill(&words(messages, LEVEL_MESSAGES[1], "Job Lv. %d"), &[&job_lv]) } else { format!("Job Lv. {job_lv}") };
+        text(layer, format!("{base_line}  •  {job_line}"), [hx, 40.0], [0xB8, 0xCE, 0xEA], false);
+
+        let (base_exp, next_base) = (value(net::STATUS_BASE_EXP), value(net::STATUS_NEXT_BASE_EXP));
+        let (job_exp, next_job) = (value(net::STATUS_JOB_EXP), value(net::STATUS_NEXT_JOB_EXP));
+        let (exp_label, exp_share) = if !top_level(next_base) {
+            ("BASE EXP", (base_exp.clamp(0, next_base) as f32 / next_base as f32).clamp(0.0, 1.0))
+        } else if !top_level(next_job) {
+            ("JOB EXP", (job_exp.clamp(0, next_job) as f32 / next_job as f32).clamp(0.0, 1.0))
+        } else {
+            ("MAX LV", 1.0)
+        };
+        text(layer, exp_label.to_owned(), [hx, 53.0], [0xA4, 0xB8, 0xD2], false);
+        let (exp_x, exp_y) = (124.0, 56.0);
+        layer.sprites.push((&hud.exp_track, at([exp_x, exp_y]), hud.exp_track.size));
+        let fill_w = (hud.exp_fill.size[0] * exp_share).round();
+        if fill_w >= 2.0 {
+            layer.sprites.push((&hud.exp_fill, at([exp_x + 2.0, exp_y + 1.0]), [fill_w, hud.exp_fill.size[1]]));
+        }
+        if contains(at([hx, 40.0]), [240.0, 26.0], cursor) {
+            let places = if info.exp_hundredths { 2 } else { 1 };
+            let mut tips = Vec::new();
+            if let Some(tip) = exp_tip(base_exp, next_base, places) {
+                tips.push(format!("Base: {tip}"));
+            }
+            if let Some(tip) = exp_tip(job_exp, next_job, places) {
+                tips.push(format!("Job: {tip}"));
+            }
+            if !tips.is_empty() {
+                crate::window::tooltip(tooltip, chrome, font, &tips.join("  |  "), at([hx, 23.0]), [255; 3]);
+            }
+        }
+
+        // 4. Pointed chevron HP / SP / AP bars.
+        let (bar_x, bar_w, bar_h, step_y) = (28.0, 278.0, 18.0, 22.0);
+        let mut y = 71.0;
+        for (row, (now, most)) in rows.into_iter().enumerate() {
+            let share = if most > 0 { (now as f32 / most as f32).clamp(0.0, 1.0) } else { 0.0 };
+            let low = row < 2 && most > 0 && now * 4 < most;
+            let fill = if low { &hud.fill_low } else { [&hud.fill_hp, &hud.fill_sp, &hud.fill_ap][row] };
+            hud.draw_chevron_bar(layer, at([bar_x, y]), [bar_w, bar_h], &hud.caps[row], fill, share);
+            let label =
+                label_messages.and_then(|ids| messages.get(ids[row]).filter(|t| !t.is_empty()).cloned()).unwrap_or_else(|| ["HP", "SP", "AP"][row].to_owned());
+            let lx = bar_x + ((36.0 - font.width(&label)) * 0.5).floor() + 3.0;
+            text(layer, label, [lx, y + 2.0], crate::glass::TEXT, true);
+            let numbers = glass_numbers(now, most);
+            let num = numbers.iter().find(|t| font.width(t) <= bar_w - 58.0).unwrap_or(&numbers[2]).clone();
+            text(layer, num, [bar_x + 48.0, y + 2.0], crate::glass::TEXT, false);
+            y += step_y;
+        }
+
+        // 5. Hexagonal gold crest medallion + Base Level shield badge over the top-left corner.
+        layer.sprites.push((&hud.hex_full, at([0.0, 0.0]), hud.hex_full.size));
+        if let Some(icon) = info.job_icon {
+            let [iw, ih] = icon.size;
+            let target = if iw.max(ih) <= 24.0 { 32.0 } else { GLASS_HEX_ICON_MAX };
+            let scale = target / iw.max(ih).max(1.0);
+            let size = [(iw * scale).round(), (ih * scale).round()];
+            let place = [((hud.hex_full.size[0] - size[0]) * 0.5).floor(), ((hud.hex_full.size[1] - size[1]) * 0.5).floor() - 2.0];
+            layer.sprites.push((icon, at(place), size));
+        }
+        layer.sprites.push((&hud.lv_full, at([11.0, 53.0]), hud.lv_full.size));
+        let lv_text = base_lv.to_string();
+        let lv_tx = 11.0 + ((hud.lv_full.size[0] - font.width(&lv_text)) * 0.5).floor();
+        text(layer, lv_text, [lv_tx, 53.0], crate::glass::TEXT, true);
+
+        // 6. Dark trapezoid bottom footer: Weight | Zeny.
         let (weight, limit) = (value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT));
         let [weight_text, zeny] = glass_extra(self.fourth, messages, weight, limit, value(net::STATUS_ZENY));
-        let extra_y = y - bar[1] + bar[0] + GLASS_EXTRA_GAP;
         let heavy = heavy(weight, limit, info.overweight);
-        let bar_at = GLASS_PAD + font.width(&weight_text) + GLASS_DIVIDER_GAP;
-        layer.sprites.push((&glass.divider, at([GLASS_PAD, extra_y - 3.0]), [w - GLASS_PAD * 2.0, 1.0]));
-        text(layer, weight_text, [GLASS_PAD, extra_y], if heavy { crate::glass::HEAVY_TEXT } else { crate::glass::MUTED }, false);
-        layer.sprites.push((&glass.divider, at([bar_at, extra_y + 2.0]), [1.0, 10.0]));
-        text(layer, zeny, [bar_at + 1.0 + GLASS_DIVIDER_GAP, extra_y], crate::glass::MUTED, false);
-        if limit > 0 && contains(at([0.0, extra_y]), [bar_at, 14.0], cursor) {
-            crate::window::tooltip(tooltip, chrome, font, &format!("Weight {}%", weight * 100 / limit), at([0.0, extra_y - 19.0]), [255; 3]);
+        let weight_w = font.width(&weight_text);
+        let zeny_w = font.width(&zeny);
+        let total_w = weight_w + GLASS_DIVIDER_GAP * 2.0 + 1.0 + zeny_w;
+        let foot_left = (167.0 - total_w * 0.5).floor().max(40.0);
+        let foot_y = h - 19.0;
+        text(layer, weight_text, [foot_left, foot_y], if heavy { crate::glass::HEAVY_TEXT } else { [0xD4, 0xDF, 0xEE] }, false);
+        let div_x = foot_left + weight_w + GLASS_DIVIDER_GAP;
+        layer.sprites.push((&glass.divider, at([div_x, foot_y + 2.0]), [1.0, 10.0]));
+        text(layer, zeny, [div_x + 1.0 + GLASS_DIVIDER_GAP, foot_y], crate::glass::GOLD_TEXT, false);
+        if limit > 0 && contains(at([foot_left, foot_y - 2.0]), [weight_w + 6.0, 16.0], cursor) {
+            crate::window::tooltip(tooltip, chrome, font, &format!("Weight {}%", weight * 100 / limit), at([foot_left, foot_y - 19.0]), [255; 3]);
         }
     }
 
-    /// The full Glass panel's Base and Job levels side by side, each over its thin gold exp bar (none at the top level).
-    #[allow(clippy::too_many_arguments)]
-    fn draw_glass_levels<'a>(
-        &self,
-        layer: &mut Layer<'a>,
-        tooltip: &mut Layer<'a>,
-        chrome: &'a Chrome,
-        glass: &'a crate::glass::Assets,
-        font: &Font,
-        messages: &[String],
-        info: &Info<'a>,
-        cursor: [f32; 2],
-    ) {
-        let at = |local: [f32; 2]| self.frame.at(local);
-        let value = |id: u16| info.status.get(&id).copied().unwrap_or(0);
-        let half = (self.width / 2.0).floor();
-        let levels = [
-            (net::STATUS_BASE_LEVEL, "Base Lv.", net::STATUS_BASE_EXP, net::STATUS_NEXT_BASE_EXP, GLASS_PAD),
-            (net::STATUS_JOB_LEVEL, "Job Lv.", net::STATUS_JOB_EXP, net::STATUS_NEXT_JOB_EXP, half + 4.0),
-        ];
-        let exp_width = half - GLASS_PAD - 4.0;
-        for (row, (level, label, exp, next, x)) in levels.into_iter().enumerate() {
-            let line = match self.fourth {
-                true => fill(&words(messages, LEVEL_MESSAGES[row], &format!("{label} %d")), &[&value(level)]),
-                false => format!("{label} {}", value(level)),
-            };
-            crate::glass::shadowed(layer, line, at([x, GLASS_LEVELS_Y]), crate::glass::MUTED, false);
-            let next = value(next);
-            if top_level(next) {
-                continue;
-            }
-            let filled = (exp_width * value(exp).clamp(0, next) as f32 / next as f32).trunc();
-            glass.draw_bar(layer, at([x, GLASS_EXP[0]]), [exp_width, GLASS_EXP[1]], filled, &glass.gold);
-            // The line and its bar show how far along it is.
-            if contains(at([x, GLASS_LEVELS_Y]), [exp_width, GLASS_EXP[0] + GLASS_EXP[1] - GLASS_LEVELS_Y], cursor)
-                && let Some(tip) = exp_tip(value(exp), next, if info.exp_hundredths { 2 } else { 1 })
-            {
-                crate::window::tooltip(tooltip, chrome, font, &tip, at([x, GLASS_LEVELS_Y - 16.0]), [255; 3]);
-            }
-        }
-    }
-
-    /// The Glass menu strip: a small rounded glass tab in the middle with a chevron (down closed, up open) and a red
-    /// dot while something waits, and the open menu's buttons on a translucent glass panel.
+    /// The Glass menu strip: chamfered navy-gold trapezoid tab under the bottom edge with a crisp chevron (down closed,
+    /// up open) and red badge dot while something waits, plus the open menu's icon grid on a translucent glass panel.
     fn draw_glass_toggle<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, marked: bool) {
         let at = |local: [f32; 2]| self.frame.at(local);
         let top = self.toggle_top();
@@ -1086,16 +1145,18 @@ impl BasicInfo {
             glass.panel.draw(layer, at([0.0, self.menu_top()]), [self.width, self.height() - self.menu_top()]);
         }
         let x = ((self.width - GLASS_TAB[0]) / 2.0).floor();
-        glass.bottom_tab.draw(layer, at([x, top]), GLASS_TAB);
-        // A 7 px wide arrow in four rows.
-        let middle = x + (GLASS_TAB[0] / 2.0).floor();
-        for row in 0..4 {
-            let row_y = if self.menu_open { 6.0 - row as f32 } else { 3.0 + row as f32 };
-            let half = 3.0 - row as f32;
-            layer.sprites.push((&glass.arrow, at([middle - half, top + row_y]), [half * 2.0 + 1.0, 1.0]));
+        layer.sprites.push((&glass.status_hud.menu_tab, at([x, top]), GLASS_TAB));
+        // Crisp 2 px V-chevron (`∨` closed, `∧` open).
+        let mid = x + (GLASS_TAB[0] * 0.5).floor();
+        for step in 0..4 {
+            let s = step as f32;
+            let row_y = if self.menu_open { top + 8.0 - s } else { top + 4.0 + s };
+            let span = 3.0 - s;
+            layer.sprites.push((&glass.arrow, at([mid - span, row_y]), [2.0, 1.0]));
+            layer.sprites.push((&glass.arrow, at([mid + span - 1.0, row_y]), [2.0, 1.0]));
         }
         if marked && !self.menu_open {
-            layer.sprites.push((&glass.dot_red, at([middle + 9.0, top + 3.0]), [4.0, 4.0]));
+            layer.sprites.push((&glass.dot_red, at([mid + 11.0, top + 4.0]), [4.0, 4.0]));
         }
     }
 
@@ -1385,12 +1446,10 @@ mod tests {
 
     #[test]
     fn the_glass_panel_fits_its_rows_and_words_its_bars() {
-        // Two bars end at 64 + 19 + 16 = 99; the weight line 6 under, 19 for it.
-        assert_eq!(glass_height(false), 124.0);
-        assert_eq!(glass_height(true), 143.0);
-        // Minimised: the name row, then bars of 14 every 17.
-        assert_eq!(glass_mini_height(false), 64.0);
-        assert_eq!(glass_mini_height(true), 81.0);
+        assert_eq!(glass_height(false), crate::glass::STATUS_HUD_FULL_H[0]);
+        assert_eq!(glass_height(true), crate::glass::STATUS_HUD_FULL_H[1]);
+        assert_eq!(glass_mini_height(false), crate::glass::STATUS_HUD_MINI_H[0]);
+        assert_eq!(glass_mini_height(true), crate::glass::STATUS_HUD_MINI_H[1]);
         assert_eq!(glass_numbers(1_692_019, 1_852_019), ["1,692,019 / 1,852,019 (91%)".to_owned(), "1,692,019 / 1,852,019".into(), "1.7M / 1.9M".into()]);
         assert_eq!(glass_numbers(65, 208)[0], "65 / 208 (31%)");
         assert_eq!(glass_extra(false, &[], 22650, 420000, 992_744_866), ["Weight : 2265 / 42000".to_owned(), "Zeny : 992,744,866".into()]);

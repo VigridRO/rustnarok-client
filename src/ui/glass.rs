@@ -175,77 +175,6 @@ impl NineSlice {
     }
 }
 
-/// A rounded pill bar baked horizontally as `[left_cap, gradient_middle, right_cap]` so ends stay circular at any width.
-pub struct PillBar {
-    parts: [Texture; 3],
-}
-
-impl PillBar {
-    fn bake(gpu: &Gpu, left_rgb: [u8; 3], right_rgb: [u8; 3], alpha: u8, gloss: bool, rim: Option<[u8; 4]>) -> Self {
-        let w = 128u32;
-        let h = 16u32;
-        let cap = h / 2;
-        let img = bake_pill(w, h, left_rgb, right_rgb, alpha, gloss, rim);
-        let parts = [
-            gpu.texture(&crop(&img, 0, 0, cap, h), false),
-            gpu.texture(&crop(&img, cap, 0, w - cap * 2, h), false),
-            gpu.texture(&crop(&img, w - cap, 0, cap, h), false),
-        ];
-        Self { parts }
-    }
-
-    /// Draws the pill bar at `corner` with size `[w, h]`.
-    pub fn draw<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [w, h]: [f32; 2]) {
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        let cap = (h * 0.5).min(w * 0.5);
-        let mid = (w - cap * 2.0).max(0.0);
-        layer.sprites.push((&self.parts[0], corner, [cap, h]));
-        if mid > 0.0 {
-            layer.sprites.push((&self.parts[1], offset(corner, [cap, 0.0]), [mid, h]));
-        }
-        layer.sprites.push((&self.parts[2], offset(corner, [w - cap, 0.0]), [cap, h]));
-    }
-}
-
-/// Bakes a horizontal pill image `(w, h)` with circular ends, horizontal colour gradient, optional top gloss and rim.
-fn bake_pill(w: u32, h: u32, left_rgb: [u8; 3], right_rgb: [u8; 3], alpha: u8, gloss: bool, rim: Option<[u8; 4]>) -> RgbaImage {
-    let wf = w as f32;
-    let hf = h as f32;
-    let r = hf * 0.5;
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
-        let d = rounded_box_sdf(px, py, wf, hf, [r; 4]);
-        let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
-        }
-
-        let tx = (px / wf).clamp(0.0, 1.0);
-        let ty = (py / hf).clamp(0.0, 1.0);
-        let mut col = [lerp_u8(left_rgb[0], right_rgb[0], tx), lerp_u8(left_rgb[1], right_rgb[1], tx), lerp_u8(left_rgb[2], right_rgb[2], tx), alpha];
-
-        if gloss && ty < 0.48 {
-            let s = 1.0 - (ty / 0.48);
-            let a = (82.0 * s).round().clamp(0.0, 255.0) as u8;
-            col = over(col, [255, 255, 255, a]);
-        }
-
-        if let Some(rim_col) = rim {
-            let rim_t = (d + 1.1).clamp(0.0, 1.0);
-            if rim_t > 0.0 {
-                let rcol = [rim_col[0], rim_col[1], rim_col[2], (f32::from(rim_col[3]) * rim_t).round() as u8];
-                col = over(col, rcol);
-            }
-        }
-
-        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
-    })
-}
-
 /// Shared GPU textures for every Glass HUD panel, slot, tab, and bar.
 pub struct Assets {
     /// Main translucent rounded glass panel (~65% alpha, luminous rim, soft top sheen).
@@ -257,14 +186,14 @@ pub struct Assets {
     /// Subtle tier-accented slot tiles for enchanted / graded gear on dark glass.
     pub slot_gold: NineSlice,
     pub slot_cyan: NineSlice,
-    /// Subtle gold-rimmed badge frame for the player's Job Icon on the status panel.
-    pub job_frame: NineSlice,
     /// Character spotlight pedestal for the Glass Equipment window (pre-baked radial glow + floor ring).
     pub pedestal: Texture,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
     /// Sleek 26 px top-rounded glass window header (matches `panel`'s 7 px top corners with a 1 px gold top hairline).
     pub header: NineSlice,
+    /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
+    pub status_hud: StatusHud,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
     pub button: NineSlice,
     pub button_hover: NineSlice,
@@ -273,15 +202,6 @@ pub struct Assets {
     /// Attached top-rounded tabs (chat window).
     pub tab_active: NineSlice,
     pub tab_inactive: NineSlice,
-    /// Small bottom-rounded toggle handle (menu drawer under Basic Info).
-    pub bottom_tab: NineSlice,
-    /// Pill bar track and gradient fills.
-    pub track: PillBar,
-    pub hp: PillBar,
-    pub low: PillBar,
-    pub sp: PillBar,
-    pub ap: PillBar,
-    pub gold: PillBar,
     /// Thin 1 px divider, scrollbar pieces, notification dots and chevron.
     pub divider: Texture,
     pub scroll_track: Texture,
@@ -371,20 +291,6 @@ impl Assets {
                     border_top: true,
                 },
             ),
-            job_frame: NineSlice::bake(
-                gpu,
-                7,
-                SurfaceSpec {
-                    top_fill: [0x08, 0x0F, 0x1C, 0x86],
-                    bot_fill: [0x0B, 0x14, 0x24, 0x94],
-                    rim: [0xD7, 0xA9, 0x57, 0x99],
-                    inner_top: [0xF7, 0xE3, 0xAE, 0x2C],
-                    sheen_alpha: 18,
-                    radii: [5.0; 4],
-                    border_bottom: true,
-                    border_top: true,
-                },
-            ),
             pedestal: gpu.texture(&bake_pedestal(122, 194), false),
             switch: [gpu.texture(&bake_switch(false), false), gpu.texture(&bake_switch(true), false)],
             header: NineSlice::bake(
@@ -401,6 +307,7 @@ impl Assets {
                     border_top: true,
                 },
             ),
+            status_hud: StatusHud::load(gpu),
             button: NineSlice::bake(
                 gpu,
                 6,
@@ -471,26 +378,6 @@ impl Assets {
                     border_top: true,
                 },
             ),
-            bottom_tab: NineSlice::bake(
-                gpu,
-                6,
-                SurfaceSpec {
-                    top_fill: [0x0C, 0x16, 0x28, 0xA8],
-                    bot_fill: [0x09, 0x11, 0x1F, 0xB6],
-                    rim,
-                    inner_top: [0; 4],
-                    sheen_alpha: 0,
-                    radii: [0.0, 0.0, 5.0, 5.0],
-                    border_bottom: true,
-                    border_top: false,
-                },
-            ),
-            track: PillBar::bake(gpu, [0x06, 0x0C, 0x18], [0x08, 0x0F, 0x1E], 0xBA, false, Some([0xBE, 0xD6, 0xF6, 0x4C])),
-            hp: PillBar::bake(gpu, [0x27, 0x9E, 0x60], [0x5F, 0xD9, 0x8C], 0xF2, true, None),
-            low: PillBar::bake(gpu, [0xB0, 0x3B, 0x3B], [0xE3, 0x63, 0x5E], 0xF2, true, None),
-            sp: PillBar::bake(gpu, [0x27, 0x7A, 0xC2], [0x58, 0xC7, 0xEF], 0xF2, true, None),
-            ap: PillBar::bake(gpu, [0x6B, 0x4C, 0xB5], [0xB4, 0x77, 0xE6], 0xF2, true, None),
-            gold: PillBar::bake(gpu, [0xC4, 0x93, 0x3A], [0xF8, 0xE4, 0xA8], 0xF2, false, None),
             divider: gpu.solid([0xBE, 0xD6, 0xF6, 0x44]),
             scroll_track: gpu.solid([0x06, 0x0C, 0x18, 0x7E]),
             scroll_thumb: gpu.solid([0xBE, 0xD6, 0xF6, 0x9C]),
@@ -499,14 +386,6 @@ impl Assets {
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
             selection: gpu.solid([0x58, 0x9E, 0xE0, 0x99]),
-        }
-    }
-
-    /// Draws a rounded pill bar: dark track of `width`, filled by `filled` px with `fill` (clipped to `width`).
-    pub fn draw_bar<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2], filled: f32, fill: &'a PillBar) {
-        self.track.draw(layer, corner, [width, height]);
-        if filled >= 1.0 {
-            fill.draw(layer, corner, [filled.min(width), height]);
         }
     }
 
@@ -545,6 +424,470 @@ impl Assets {
             let df = d as f32;
             layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
             layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
+        }
+    }
+}
+
+/// Pre-baked assets for the Hexagonal Crest + stepped navy/gold Status HUD (`basic_info.rs`).
+pub struct StatusHud {
+    /// Stepped chamfered navy/gold plates: `[2-bar, 3-bar]` for full and minimised states.
+    pub plate_full: [Texture; 2],
+    pub plate_mini: [Texture; 2],
+    /// Pointed-top beveled gold hexagonal crest frames: full (`62×68`) and minimised (`44×48`).
+    pub hex_full: Texture,
+    pub hex_mini: Texture,
+    /// Chamfered dark-navy gold-rimmed level shield badges: full (`40×17`) and minimised (`34×14`).
+    pub lv_full: Texture,
+    pub lv_mini: Texture,
+    /// Pointed chevron bar left label caps: HP (emerald), SP (sapphire), AP (amethyst).
+    pub caps: [Texture; 3],
+    /// Pointed-right gold-outlined bar track.
+    pub bar_track: Texture,
+    /// Pointed chevron bar fills `[left_slant, middle_gradient, right_tip]` for HP, low-HP, SP, AP.
+    pub fill_hp: [Texture; 3],
+    pub fill_low: [Texture; 3],
+    pub fill_sp: [Texture; 3],
+    pub fill_ap: [Texture; 3],
+    /// Pointed diamond-end gold EXP track and fill.
+    pub exp_track: Texture,
+    pub exp_fill: Texture,
+    /// Chamfered bottom menu toggle tab (`54×14`).
+    pub menu_tab: Texture,
+    /// Small gold crown accent (`11×9`).
+    pub crown: Texture,
+}
+
+pub const STATUS_HUD_WIDTH: f32 = 324.0;
+pub const STATUS_HUD_FULL_H: [f32; 2] = [142.0, 164.0];
+pub const STATUS_HUD_MINI_H: [f32; 2] = [76.0, 96.0];
+
+/// Exact signed distance to a closed 2D polygon (`<= 0` inside, `> 0` outside).
+fn poly_sdf(px: f32, py: f32, pts: &[[f32; 2]]) -> f32 {
+    let n = pts.len();
+    let mut min_d2 = f32::INFINITY;
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let [ax, ay] = pts[j];
+        let [bx, by] = pts[i];
+        let ex = bx - ax;
+        let ey = by - ay;
+        let wx = px - ax;
+        let wy = py - ay;
+        let denom = ex * ex + ey * ey;
+        let t = if denom > 1e-8 { ((wx * ex + wy * ey) / denom).clamp(0.0, 1.0) } else { 0.0 };
+        let dx = wx - ex * t;
+        let dy = wy - ey * t;
+        min_d2 = min_d2.min(dx * dx + dy * dy);
+        if (ay > py) != (by > py) {
+            let x_int = ax + (py - ay) * ex / (by - ay);
+            if px < x_int {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    let dist = min_d2.sqrt();
+    if inside { -dist } else { dist }
+}
+
+/// Bakes the stepped chamfered tech-fantasy navy/gold status plate (`w × h`, with or without dark footer).
+fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
+    let wf = w as f32;
+    let hf = h as f32;
+    let foot_y = if with_footer { hf - 23.0 } else { hf - 4.0 };
+    // Stepped top-right shoulder + chamfered corners + bottom trapezoid footer.
+    let outer: Vec<[f32; 2]> = if with_footer {
+        vec![
+            [32.0, 7.0],
+            [218.0, 7.0],
+            [231.0, 19.0],
+            [304.0, 19.0],
+            [wf - 4.0, 31.0],
+            [wf - 4.0, foot_y - 11.0],
+            [wf - 15.0, foot_y],
+            [wf - 22.0, foot_y],
+            [wf - 31.0, hf - 3.0],
+            [42.0, hf - 3.0],
+            [33.0, foot_y],
+            [26.0, foot_y],
+            [15.0, foot_y - 11.0],
+            [15.0, 22.0],
+        ]
+    } else {
+        vec![
+            [24.0, 5.0],
+            [218.0, 5.0],
+            [230.0, 16.0],
+            [306.0, 16.0],
+            [wf - 4.0, 27.0],
+            [wf - 4.0, hf - 14.0],
+            [wf - 15.0, hf - 3.0],
+            [28.0, hf - 3.0],
+            [16.0, hf - 15.0],
+            [16.0, 18.0],
+        ]
+    };
+    // Subtle layered upper-right wing accent behind the stepped shoulder.
+    let wing: [[f32; 2]; 4] =
+        if with_footer { [[222.0, 11.0], [274.0, 11.0], [284.0, 21.0], [230.0, 21.0]] } else { [[222.0, 9.0], [272.0, 9.0], [282.0, 18.0], [230.0, 18.0]] };
+
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &outer);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            let dw = poly_sdf(px, py, &wing);
+            let wcov = (0.5 - dw).clamp(0.0, 1.0);
+            if wcov <= 0.0 {
+                return Rgba([0, 0, 0, 0]);
+            }
+            let mut wc = [0x12, 0x26, 0x42, 0xD4];
+            let wrim = (dw + 1.3).clamp(0.0, 1.0);
+            if wrim > 0.0 {
+                wc = over(wc, [0x6B, 0xB8, 0xE8, (165.0 * wrim).round() as u8]);
+            }
+            wc[3] = (f32::from(wc[3]) * wcov).round() as u8;
+            return Rgba(wc);
+        }
+
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if with_footer && py >= foot_y {
+            lerp_rgba([0x07, 0x0E, 0x1C, 0xEC], [0x05, 0x0A, 0x15, 0xF0], ((py - foot_y) / 22.0).clamp(0.0, 1.0))
+        } else if py < 66.0 && with_footer {
+            lerp_rgba([0x16, 0x28, 0x45, 0xE2], [0x0D, 0x19, 0x2E, 0xE6], (py / 66.0).clamp(0.0, 1.0))
+        } else {
+            lerp_rgba([0x0E, 0x1B, 0x31, 0xE6], [0x09, 0x12, 0x22, 0xEC], ty)
+        };
+
+        // Soft top sheen across the upper header region.
+        if py < 28.0 && d < -2.0 {
+            let s = 1.0 - (py / 28.0);
+            col = over(col, [255, 255, 255, (30.0 * s * s).round() as u8]);
+        }
+
+        // Subtle separator line above the footer trapezoid.
+        if with_footer && (py - foot_y).abs() < 0.8 && d < -3.0 {
+            col = over(col, [0xBE, 0xD6, 0xF6, 0x50]);
+        }
+
+        // Crisp double metallic bevel: outer gold rim -> dark ink channel -> inner slate-cyan line.
+        if d > -1.8 {
+            let t = ((d + 1.8) / 1.8).clamp(0.0, 1.0);
+            let gold = if py < hf * 0.45 {
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xF7, 0xE3, 0xAE, 0xFF], 1.0 - (py / (hf * 0.45)).clamp(0.0, 1.0))
+            } else {
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0x92, 0x6B, 0x29, 0xFF], ((py - hf * 0.45) / (hf * 0.55)).clamp(0.0, 1.0))
+            };
+            col = over(col, [gold[0], gold[1], gold[2], (255.0 * t).round() as u8]);
+        } else if d > -3.4 {
+            col = over(col, [0x05, 0x0B, 0x18, 0xCC]);
+        } else if d > -4.6 {
+            let t = 1.0 - ((d + 4.0).abs() / 0.7).clamp(0.0, 1.0);
+            let inner = if py < 36.0 { [0x82, 0xC8, 0xF5, (115.0 * t).round() as u8] } else { [0x90, 0xB0, 0xDC, (70.0 * t).round() as u8] };
+            col = over(col, inner);
+        }
+
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a pointed-top beveled gold hexagonal crest medallion (`w × h`).
+fn bake_hex_crest(w: u32, h: u32) -> RgbaImage {
+    let wf = w as f32;
+    let hf = h as f32;
+    let cx = wf * 0.5;
+    let cy = hf * 0.5;
+    let rx = wf * 0.47;
+    let ry = hf * 0.48;
+    let hex = |scale: f32| -> [[f32; 2]; 6] {
+        std::array::from_fn(|i| {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::FRAC_PI_3;
+            [cx + a.cos() * rx * scale, cy + a.sin() * ry * scale]
+        })
+    };
+    let outer = hex(1.0);
+    let inner = hex(0.84);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d_out = poly_sdf(px, py, &outer);
+        let cov = (0.5 - d_out).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let d_in = poly_sdf(px, py, &inner);
+        let mut col = if d_in <= 0.0 {
+            // Deep navy radial glow inside the crest behind the job icon.
+            let dist = ((px - cx) / (rx * 0.84)).hypot((py - cy) / (ry * 0.84)).min(1.0);
+            let base = lerp_rgba([0x1E, 0x35, 0x5E, 0xFA], [0x09, 0x12, 0x24, 0xFC], dist);
+            let inner_rim = (d_in + 1.3).clamp(0.0, 1.0);
+            if inner_rim > 0.0 { over(base, [0xD7, 0xA9, 0x57, (175.0 * inner_rim).round() as u8]) } else { base }
+        } else {
+            // Faceted antique gold metallic bevel frame (bright top-left, warm mid, deep bottom-right).
+            let light = (((cx - px) / wf + (cy - py) / hf) * 0.7 + 0.5).clamp(0.0, 1.0);
+            let mut g = if light > 0.5 {
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xFF, 0xF0, 0xC2, 0xFF], (light - 0.5) * 2.0)
+            } else {
+                lerp_rgba([0x7E, 0x5B, 0x20, 0xFF], [0xD7, 0xA9, 0x57, 0xFF], light * 2.0)
+            };
+            // Dark recessed groove midway through the gold bezel.
+            if d_out < -2.2 && d_in > 1.2 {
+                g = over(g, [0x08, 0x12, 0x24, 0xD8]);
+            }
+            // Crisp dark outer edge line.
+            if d_out > -1.0 {
+                g = over(g, [0x26, 0x1A, 0x0A, 0xAA]);
+            }
+            g
+        };
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a chamfered dark-navy gold-rimmed badge (`w × h`), used for the Base Level pill under the hex crest.
+fn bake_chamfer_badge(w: u32, h: u32) -> RgbaImage {
+    let wf = w as f32;
+    let hf = h as f32;
+    let c = (hf * 0.36).min(6.0);
+    let pts = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, hf * 0.5], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf * 0.5]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let mut col = lerp_rgba([0x17, 0x28, 0x44, 0xF8], [0x0A, 0x13, 0x24, 0xFA], (py / hf).clamp(0.0, 1.0));
+        let rim = (d + 1.5).clamp(0.0, 1.0);
+        if rim > 0.0 {
+            col = over(col, [0xE3, 0xBA, 0x6B, (255.0 * rim).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes the pointed-left / slanted-right label cap for HP, SP, or AP (`42 × 18`).
+fn bake_chevron_cap(tint: [u8; 3], rim: [u8; 3]) -> RgbaImage {
+    let (w, h) = (42u32, 18u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[7.0, 1.0], [wf - 1.0, 1.0], [wf - 8.0, hf - 1.0], [7.0, hf - 1.0], [1.0, hf * 0.5]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let top = [tint[0].saturating_add(16), tint[1].saturating_add(16), tint[2].saturating_add(16), 0xE8];
+        let bot = [tint[0] / 2, tint[1] / 2, tint[2] / 2, 0xF0];
+        let mut col = lerp_rgba(top, bot, ty);
+        let r = (d + 1.4).clamp(0.0, 1.0);
+        if r > 0.0 {
+            col = over(col, [rim[0], rim[1], rim[2], (220.0 * r).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes the slanted-left, pointed-right gold-outlined bar track (`242 × 18`).
+fn bake_chevron_track() -> RgbaImage {
+    let (w, h) = (242u32, 18u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[8.0, 1.0], [wf - 8.0, 1.0], [wf - 1.0, hf * 0.5], [wf - 8.0, hf - 1.0], [1.0, hf - 1.0]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let mut col = lerp_rgba([0x06, 0x0D, 0x1A, 0xE8], [0x0A, 0x15, 0x26, 0xE8], (py / hf).clamp(0.0, 1.0));
+        let r = (d + 1.5).clamp(0.0, 1.0);
+        if r > 0.0 {
+            let gold = if py < hf * 0.5 { [0xEC, 0xC9, 0x7A, (235.0 * r).round() as u8] } else { [0xA8, 0x80, 0x38, (220.0 * r).round() as u8] };
+            col = over(col, gold);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a slanted-left, pointed-right luminous gradient fill split into `[left_slant, middle, right_tip]`.
+fn bake_chevron_fill(gpu: &Gpu, left_rgb: [u8; 3], right_rgb: [u8; 3]) -> [Texture; 3] {
+    let (w, h) = (236u32, 14u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[7.0, 0.5], [wf - 6.5, 0.5], [wf - 0.5, hf * 0.5], [wf - 6.5, hf - 0.5], [0.5, hf - 0.5]];
+    let full = RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let tx = (px / wf).clamp(0.0, 1.0);
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = [lerp_u8(left_rgb[0], right_rgb[0], tx), lerp_u8(left_rgb[1], right_rgb[1], tx), lerp_u8(left_rgb[2], right_rgb[2], tx), 0xF8];
+        // Crisp glossy upper glass highlight + subtle bright bottom rim.
+        if ty < 0.45 {
+            let s = 1.0 - (ty / 0.45);
+            col = over(col, [255, 255, 255, (92.0 * s).round() as u8]);
+        } else if ty > 0.82 {
+            col = over(col, [255, 255, 255, 36]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    });
+    let cap = 10u32;
+    [
+        gpu.texture(&crop(&full, 0, 0, cap, h), false),
+        gpu.texture(&crop(&full, cap, 0, w - cap * 2, h), false),
+        gpu.texture(&crop(&full, w - cap, 0, cap, h), false),
+    ]
+}
+
+/// Bakes a thin diamond-ended bar (`w × h`) for the gold EXP progress bar.
+fn bake_diamond_bar(w: u32, h: u32, left: [u8; 3], right: [u8; 3], rim: Option<[u8; 4]>, alpha: u8) -> RgbaImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let tip = (hf * 0.65).min(5.0);
+    let pts = [[tip, 0.5], [wf - tip, 0.5], [wf - 0.5, hf * 0.5], [wf - tip, hf - 0.5], [tip, hf - 0.5], [0.5, hf * 0.5]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let tx = (px / wf).clamp(0.0, 1.0);
+        let mut col = [lerp_u8(left[0], right[0], tx), lerp_u8(left[1], right[1], tx), lerp_u8(left[2], right[2], tx), alpha];
+        if let Some(rc) = rim {
+            let r = (d + 1.1).clamp(0.0, 1.0);
+            if r > 0.0 {
+                col = over(col, [rc[0], rc[1], rc[2], (f32::from(rc[3]) * r).round() as u8]);
+            }
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes the chamfered trapezoid bottom menu toggle tab (`54 × 14`).
+fn bake_menu_chevron_tab() -> RgbaImage {
+    let (w, h) = (54u32, 14u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[1.0, 0.0], [wf - 1.0, 0.0], [wf - 10.0, hf - 1.0], [10.0, hf - 1.0]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEC], [0x07, 0x0F, 0x1E, 0xF2], (py / hf).clamp(0.0, 1.0));
+        if py > 1.2 {
+            let r = (d + 1.4).clamp(0.0, 1.0);
+            if r > 0.0 {
+                col = over(col, [0xC6, 0x9C, 0x4E, (220.0 * r).round() as u8]);
+            }
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a tiny crisp gold crown (`11 × 9`) for the character nameplate.
+fn bake_crown() -> RgbaImage {
+    let pattern = [".....#.....", "....###....", "#...###...#", "##.##.##.##", "###########", ".#########.", ".#########.", ".#########.", "..#######.."];
+    RgbaImage::from_fn(11, 9, |x, y| {
+        let ch = pattern[y as usize].as_bytes()[x as usize];
+        if ch == b'#' {
+            let top = if y < 4 {
+                [0xFF, 0xEC, 0xB3, 0xFF]
+            } else if y < 7 {
+                [0xDF, 0xAF, 0x57, 0xFF]
+            } else {
+                [0xA8, 0x7A, 0x2C, 0xFF]
+            };
+            Rgba(top)
+        } else {
+            Rgba([0, 0, 0, 0])
+        }
+    })
+}
+
+impl StatusHud {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |img: RgbaImage| gpu.texture(&img, false);
+        Self {
+            plate_full: [
+                tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_FULL_H[0] as u32, true)),
+                tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_FULL_H[1] as u32, true)),
+            ],
+            plate_mini: [
+                tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_MINI_H[0] as u32, false)),
+                tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_MINI_H[1] as u32, false)),
+            ],
+            hex_full: tex(bake_hex_crest(62, 68)),
+            hex_mini: tex(bake_hex_crest(44, 48)),
+            lv_full: tex(bake_chamfer_badge(40, 16)),
+            lv_mini: tex(bake_chamfer_badge(34, 14)),
+            caps: [
+                tex(bake_chevron_cap([0x1F, 0x6E, 0x48], [0x58, 0xD9, 0x92])),
+                tex(bake_chevron_cap([0x1C, 0x55, 0x8A], [0x58, 0xC4, 0xF0])),
+                tex(bake_chevron_cap([0x4E, 0x2E, 0x85], [0xBC, 0x82, 0xF2])),
+            ],
+            bar_track: tex(bake_chevron_track()),
+            fill_hp: bake_chevron_fill(gpu, [0x1D, 0x8B, 0x50], [0x6E, 0xE6, 0x9A]),
+            fill_low: bake_chevron_fill(gpu, [0xA8, 0x2E, 0x2E], [0xED, 0x64, 0x5E]),
+            fill_sp: bake_chevron_fill(gpu, [0x1C, 0x6C, 0xB8], [0x67, 0xD8, 0xFA]),
+            fill_ap: bake_chevron_fill(gpu, [0x62, 0x3A, 0xAD], [0xCB, 0x87, 0xFA]),
+            exp_track: tex(bake_diamond_bar(180, 7, [0x08, 0x11, 0x20], [0x0C, 0x18, 0x2A], Some([0xC8, 0x9E, 0x52, 0xA8]), 0xE6)),
+            exp_fill: tex(bake_diamond_bar(176, 5, [0xC9, 0x97, 0x3D], [0xFF, 0xEE, 0xB8], None, 0xFA)),
+            menu_tab: tex(bake_menu_chevron_tab()),
+            crown: tex(bake_crown()),
+        }
+    }
+
+    /// Draws one pointed chevron bar (`cap` + `track` + proportional `fill`) at `corner` with total `[width, height]`.
+    pub fn draw_chevron_bar<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        corner: [f32; 2],
+        [width, height]: [f32; 2],
+        cap: &'a Texture,
+        fill: &'a [Texture; 3],
+        share: f32,
+    ) {
+        let cap_w = (42.0 * (height / 18.0)).round();
+        let track_x = cap_w - 6.0;
+        let track_w = (width - track_x).max(20.0);
+        layer.sprites.push((cap, corner, [cap_w, height]));
+        layer.sprites.push((&self.bar_track, offset(corner, [track_x, 0.0]), [track_w, height]));
+        let pad_y = 2.0;
+        let fill_h = (height - pad_y * 2.0).max(4.0);
+        let max_w = (track_w - 6.0).max(0.0);
+        let fill_w = (max_w * share.clamp(0.0, 1.0)).round();
+        if fill_w >= 2.0 {
+            let end = (10.0 * (fill_h / 14.0)).min(fill_w * 0.5);
+            let mid = (fill_w - end * 2.0).max(0.0);
+            let fx = track_x + 3.0;
+            layer.sprites.push((&fill[0], offset(corner, [fx, pad_y]), [end, fill_h]));
+            if mid > 0.0 {
+                layer.sprites.push((&fill[1], offset(corner, [fx + end, pad_y]), [mid, fill_h]));
+            }
+            layer.sprites.push((&fill[2], offset(corner, [fx + fill_w - end, pad_y]), [end, fill_h]));
         }
     }
 }
@@ -854,17 +1197,14 @@ mod tests {
     }
 
     #[test]
-    fn pill_gradient_brightens_left_to_right_and_rounds_ends() {
-        let img = bake_pill(128, 16, [0x27, 0x9E, 0x60], [0x5F, 0xD9, 0x8C], 0xF2, true, None);
-        assert_eq!(img.get_pixel(0, 0)[3], 0);
-        assert_eq!(img.get_pixel(127, 15)[3], 0);
-        let left = img.get_pixel(16, 10).0;
-        let right = img.get_pixel(112, 10).0;
-        assert!(right[1] > left[1], "expected horizontal green gradient: left={left:?} right={right:?}");
-        // Upper third is brighter than lower third due to top gloss sheen.
-        let upper = img.get_pixel(64, 2).0;
-        let lower = img.get_pixel(64, 12).0;
-        assert!(upper[0] > lower[0] && upper[2] > lower[2], "expected top sheen: upper={upper:?} lower={lower:?}");
+    fn chevron_cap_and_track_keep_pointed_tips_and_transparent_corners() {
+        let cap = bake_chevron_cap([0x1F, 0x6E, 0x48], [0x58, 0xD9, 0x92]);
+        assert_eq!(cap.get_pixel(0, 0)[3], 0);
+        assert!(cap.get_pixel(2, 9)[3] > 180);
+        let track = bake_chevron_track();
+        assert_eq!(track.get_pixel(0, 0)[3], 0);
+        assert_eq!(track.get_pixel(241, 0)[3], 0);
+        assert!(track.get_pixel(120, 9)[3] > 200);
     }
 
     #[test]
@@ -900,5 +1240,17 @@ mod tests {
         assert_eq!(left.get_pixel(6, 1).0, C_LIT);
         assert_eq!(left.get_pixel(6, 8).0, C_PANEL);
         assert_eq!(left.get_pixel(6, 16).0, C_INK);
+    }
+
+    #[test]
+    fn hex_crest_and_stepped_plate_keep_transparent_corners_and_gold_rim() {
+        let hex = bake_hex_crest(62, 68);
+        assert_eq!(hex.get_pixel(0, 0)[3], 0);
+        assert!(hex.get_pixel(31, 34)[3] > 220);
+        let plate = bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_FULL_H[1] as u32, true);
+        // Upper-right stepped cutout stays transparent outside the stepped shoulder.
+        assert_eq!(plate.get_pixel(310, 4)[3], 0);
+        // Interior navy stays rich and opaque enough over bright grass.
+        assert!(plate.get_pixel(150, 90)[3] > 210);
     }
 }
