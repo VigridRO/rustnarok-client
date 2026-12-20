@@ -71,6 +71,29 @@ const TITLE_MESSAGE: usize = 103;
 const CAP_MESSAGE: usize = 3231;
 const OFFLINE: [u8; 3] = [0xAA, 0xAA, 0xAA];
 
+/// Under the Glass skin: Vigrid TechWindow chamfered Party & Friends window (full 520×336 card layout + compact 286×240).
+const GLASS_FULL_SIZE: [f32; 2] = [520.0, 336.0];
+const GLASS_COMPACT_SIZE: [f32; 2] = [286.0, 240.0];
+const GLASS_MARGIN_X: f32 = 17.0;
+const GLASS_TAB_Y: f32 = 46.0;
+const GLASS_TAB_SIZE: [f32; 2] = [78.0, 26.0];
+const GLASS_TAB_GAP: f32 = 5.0;
+const GLASS_CAP_SIZE: [f32; 2] = [84.0, 26.0];
+const GLASS_BODY_TOP: f32 = 80.0;
+const GLASS_BODY_BOTTOM_PAD: f32 = 52.0;
+const GLASS_LEADER_CARD: [f32; 4] = [25.0, 88.0, 470.0, 56.0];
+const GLASS_GRID_TOP: f32 = 152.0;
+const GLASS_GRID_COL_W: f32 = 231.0;
+const GLASS_GRID_COL_GAP: f32 = 8.0;
+const GLASS_GRID_ROW_H: f32 = 22.0;
+const GLASS_GRID_ROW_STEP: f32 = 25.0;
+const GLASS_GRID_ROWS: usize = 5;
+const GLASS_BTN_SIZE: [f32; 2] = [30.0, 26.0];
+const GLASS_BTN_STEP: f32 = 36.0;
+const GLASS_FRIEND_ROWS: usize = 7;
+const GLASS_FRIEND_STEP: f32 = 26.0;
+const GLASS_COMPACT_ROW: f32 = 25.0;
+
 /// Someone in the party, as the window shows them.
 #[derive(Debug, Clone, Default)]
 pub struct Member {
@@ -1013,8 +1036,16 @@ fn row_places(width: f32, height: f32, [mx, my]: [f32; 2], top: f32) -> RowPlace
 }
 
 impl PartyWindow {
+    /// Keeps `frame.width` synchronized with the active skin (Glass TechWindow vs classic party window).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(self.size()[0]);
+    }
+
     /// The mode's width, and its height: the mode's own, or 58 + 23·k once its grip has been used.
     pub fn size(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            return if self.mode == 0 { GLASS_FULL_SIZE } else { GLASS_COMPACT_SIZE };
+        }
         let [width, height] = MODES[self.mode].0;
         [width, self.grip_rows[self.mode].map_or(height, |rows| LIST_UNDER + rows as f32 * GRIP_ROW)]
     }
@@ -1031,6 +1062,9 @@ impl PartyWindow {
 
     /// The corner grip on screen while the window is open (for the test driver).
     pub fn grip_box(&self) -> Option<[f32; 4]> {
+        if crate::window::glass() {
+            return None;
+        }
         let [width, height] = self.size();
         let [x, y] = self.frame.at([width - window::GRIP, height - window::GRIP]);
         (self.frame.open && !self.frame.minimized).then_some([x, y, window::GRIP, window::GRIP])
@@ -1038,6 +1072,9 @@ impl PartyWindow {
 
     /// Whether `cursor` is on the corner grip.
     pub fn on_grip(&self, cursor: [f32; 2]) -> bool {
+        if crate::window::glass() {
+            return false;
+        }
         let size = self.size();
         self.frame.open && !self.frame.minimized && self.frame.local(cursor, size[1]).is_some_and(|local| window::on_grip(size, local))
     }
@@ -1073,8 +1110,11 @@ impl PartyWindow {
         self.visible_rows()
     }
 
-    /// Rows that fit: (h − 58) / H.
+    /// Rows that fit: (h − 58) / H (or Glass full/compact capacities).
     fn visible_rows(&self) -> usize {
+        if crate::window::glass() {
+            return if self.mode == 0 { if self.friends { GLASS_FRIEND_ROWS * 2 } else { 1 + GLASS_GRID_ROWS * 2 } } else { 4 };
+        }
         ((self.size()[1] - LIST_UNDER) / self.row_height()) as usize
     }
 
@@ -1157,6 +1197,9 @@ impl PartyWindow {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        if crate::window::glass() {
+            return self.glass_button_boxes(party, friends);
+        }
         let place = |local: [f32; 2], size: [f32; 2]| {
             let [x, y] = self.frame.at(local);
             [x, y, size[0], size[1]]
@@ -1179,7 +1222,75 @@ impl PartyWindow {
         boxes
     }
 
+    fn glass_button_boxes(&self, party: Option<&Party>, friends: &[Friend]) -> Vec<(String, [f32; 4])> {
+        let [width, height] = self.size();
+        let place = |[x, y, w, h]: [f32; 4]| {
+            let [sx, sy] = self.frame.at([x, y]);
+            [sx, sy, w, h]
+        };
+        let mut boxes: Vec<(String, [f32; 4])> =
+            self.buttons(party).into_iter().enumerate().map(|(index, button)| (button.name().to_owned(), place(glass_action_rect(height, index)))).collect();
+        let members = party.filter(|_| !self.friends).map_or(&[][..], |party| &party.members);
+        for (slot, member) in self.shown(members) {
+            if let Some(rect) = self.glass_member_rect(slot) {
+                boxes.push((format!("member:{}", member.info.name), place(rect)));
+            }
+        }
+        let friends = if self.friends { friends } else { &[] };
+        for (slot, friend) in self.shown(friends) {
+            if let Some(rect) = self.glass_friend_rect(slot) {
+                boxes.push((format!("friend:{}", friend.name), place(rect)));
+            }
+        }
+        boxes.push(("friends_tab".to_owned(), place(glass_party_tab_rect(true))));
+        boxes.push(("party_tab".to_owned(), place(glass_party_tab_rect(false))));
+        let [min_btn, _] = crate::glass::tech_title_buttons(width);
+        boxes.push(("party_mode".to_owned(), place(min_btn)));
+        boxes
+    }
+
+    fn glass_member_rect(&self, slot: usize) -> Option<[f32; 4]> {
+        if self.mode == 0 {
+            if slot == 0 {
+                return Some(GLASS_LEADER_CARD);
+            }
+            let grid_idx = slot - 1;
+            let row = grid_idx / 2;
+            let col = grid_idx % 2;
+            (row < GLASS_GRID_ROWS).then(|| {
+                [
+                    GLASS_LEADER_CARD[0] + col as f32 * (GLASS_GRID_COL_W + GLASS_GRID_COL_GAP),
+                    GLASS_GRID_TOP + row as f32 * GLASS_GRID_ROW_STEP,
+                    GLASS_GRID_COL_W,
+                    GLASS_GRID_ROW_H,
+                ]
+            })
+        } else {
+            (slot < 4).then(|| [23.0, GLASS_BODY_TOP + 6.0 + slot as f32 * GLASS_COMPACT_ROW, GLASS_COMPACT_SIZE[0] - 46.0, 22.0])
+        }
+    }
+
+    fn glass_friend_rect(&self, slot: usize) -> Option<[f32; 4]> {
+        if self.mode == 0 {
+            let row = slot / 2;
+            let col = slot % 2;
+            (row < GLASS_FRIEND_ROWS).then(|| {
+                [
+                    GLASS_LEADER_CARD[0] + col as f32 * (GLASS_GRID_COL_W + GLASS_GRID_COL_GAP),
+                    GLASS_BODY_TOP + 8.0 + row as f32 * GLASS_FRIEND_STEP,
+                    GLASS_GRID_COL_W,
+                    22.0,
+                ]
+            })
+        } else {
+            (slot < 4).then(|| [23.0, GLASS_BODY_TOP + 6.0 + slot as f32 * GLASS_COMPACT_ROW, GLASS_COMPACT_SIZE[0] - 46.0, 22.0])
+        }
+    }
+
     pub fn hit(&self, cursor: [f32; 2], party: Option<&Party>, friends: &[Friend]) -> Option<Hit> {
+        if crate::window::glass() {
+            return self.glass_hit(cursor, party, friends);
+        }
         let [width, height] = self.size();
         let local = self.frame.local(cursor, height)?;
         if let Some(hit) = self.frame.title_hit(local) {
@@ -1213,6 +1324,57 @@ impl PartyWindow {
         Some(Hit::Window)
     }
 
+    fn glass_hit(&self, cursor: [f32; 2], party: Option<&Party>, friends: &[Friend]) -> Option<Hit> {
+        if !self.frame.open {
+            return None;
+        }
+        let [width, height] = self.size();
+        if !contains(self.frame.position, [width, height], cursor) {
+            return None;
+        }
+        let local = [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]];
+        let [min_btn, close_btn] = crate::glass::tech_title_buttons(width);
+        if contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
+            return Some(Hit::Title(TitleHit::Close));
+        }
+        if contains([min_btn[0], min_btn[1]], [min_btn[2], min_btn[3]], local) {
+            return Some(Hit::Title(TitleHit::Minimize));
+        }
+        if local[1] < crate::glass::TECH_HEADER_H {
+            return Some(Hit::Title(TitleHit::Title));
+        }
+        for friends_tab in [true, false] {
+            let [tx, ty, tw, th] = glass_party_tab_rect(friends_tab);
+            if contains([tx, ty], [tw, th], local) {
+                return Some(Hit::Tab(friends_tab));
+            }
+        }
+        for (place, button) in self.buttons(party).into_iter().enumerate() {
+            let [bx, by, bw, bh] = glass_action_rect(height, place);
+            if contains([bx, by], [bw, bh], local) {
+                return Some(Hit::Button(button));
+            }
+        }
+        if self.friends {
+            for (slot, _) in self.shown(friends) {
+                if let Some([fx, fy, fw, fh]) = self.glass_friend_rect(slot)
+                    && contains([fx, fy], [fw, fh], local)
+                {
+                    return Some(Hit::Friend(self.scroll + slot));
+                }
+            }
+        } else if let Some(party) = party {
+            for (slot, member) in self.shown(&party.members) {
+                if let Some([mx, my, mw, mh]) = self.glass_member_rect(slot)
+                    && contains([mx, my], [mw, mh], local)
+                {
+                    return Some(Hit::Member(member.info.account));
+                }
+            }
+        }
+        Some(Hit::Window)
+    }
+
     /// The window. `on_screen` tells whether a member's character is on screen; `our_hp` is the player's HP and max.
     #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
@@ -1221,18 +1383,23 @@ impl PartyWindow {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         font: &Font,
         messages: &[String],
         party: Option<&Party>,
         friends: &[Friend],
-        (me, our_hp, on_screen, map_names): Whose<'_>,
+        whose: Whose<'_>,
         small: &[u32],
         pointer: ([f32; 2], bool),
     ) {
         if !self.frame.open {
             return;
         }
+        if crate::window::glass() {
+            return self.draw_glass(layer, tooltip, chrome, assets, glass, icons, font, messages, party, friends, whose, small, pointer);
+        }
+        let (me, our_hp, on_screen, map_names) = whose;
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let at = |local: [f32; 2]| self.frame.at(local);
         let [width, height] = self.size();
@@ -1373,6 +1540,346 @@ impl PartyWindow {
         }
         layer.sprites.push((&assets.resize, at([width - window::GRIP, height - window::GRIP]), assets.resize.size));
     }
+
+    /// Draws the redesigned Vigrid TechWindow Party & Friends window under the Glass skin.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        font: &Font,
+        messages: &[String],
+        party: Option<&Party>,
+        friends: &[Friend],
+        (me, our_hp, on_screen, map_names): Whose<'_>,
+        small: &[u32],
+        pointer: ([f32; 2], bool),
+    ) {
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let [width, height] = self.size();
+        let tech = &glass.tech;
+        let hud = &glass.status_hud;
+        let cursor = pointer.0;
+        let hit = self.hit(cursor, party, friends);
+
+        let title_text = if self.friends {
+            format!("FRIEND ({}/{MOST_FRIENDS})", friends.len())
+        } else if let Some(name) = party.map(|p| p.name.as_str()).filter(|n| !n.is_empty()) {
+            format!("PARTY ({name})")
+        } else {
+            "PARTY".to_owned()
+        };
+        tech.draw_frame(layer, glass, at([0.0, 0.0]), [width, height], &title_text, font.width(&title_text), false, cursor);
+
+        // Top controls: `FRIEND` & `PARTY` chamfered tabs + `Cap n / 12` (or `n / 40`) pill.
+        for (friends_tab, fallback, msg_id) in [(true, "FRIEND", FRIENDS_MESSAGE), (false, "PARTY", TITLE_MESSAGE)] {
+            let [tx, ty, tw, th] = glass_party_tab_rect(friends_tab);
+            let open = friends_tab == self.friends;
+            let hovered = contains(at([tx, ty]), [tw, th], cursor);
+            let mid_y = ty + (th * 0.5).floor() - 1.0;
+            if open {
+                tech.btn_primary[usize::from(hovered)].draw(layer, at([tx, ty]), [tw, th]);
+                layer.sprites.push((&tech.line_cyan, at([tx + 5.0, mid_y]), [3.0, 3.0]));
+                layer.sprites.push((&tech.line_cyan, at([tx + tw - 8.0, mid_y]), [3.0, 3.0]));
+            } else {
+                (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([tx, ty]), [tw, th]);
+                layer.sprites.push((&tech.line_slate, at([tx + 5.0, mid_y]), [2.0, 2.0]));
+                layer.sprites.push((&tech.line_slate, at([tx + tw - 7.0, mid_y]), [2.0, 2.0]));
+            }
+            let raw = message(msg_id);
+            let label = if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() };
+            let label = window::fit(font, &label, tw - 18.0);
+            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let ly = ty + ((th - font.line_height()) * 0.5).floor();
+            let col = if open {
+                crate::glass::TEXT
+            } else if hovered {
+                crate::glass::GOLD_TEXT
+            } else {
+                [0xC4, 0xD2, 0xE6]
+            };
+            crate::glass::shadowed(layer, label, at([lx, ly]), col, open);
+        }
+
+        let members = party.map_or(&[][..], |party| &party.members);
+        if self.mode == 0 {
+            let cap_x = width - GLASS_MARGIN_X - GLASS_CAP_SIZE[0];
+            tech.tab_gold.draw(layer, at([cap_x, GLASS_TAB_Y]), GLASS_CAP_SIZE);
+            let cap_str = if self.friends { format!("{} / {MOST_FRIENDS}", friends.len()) } else { format!("Cap {} / {MOST_IN_PARTY}", members.len()) };
+            let cx = cap_x + ((GLASS_CAP_SIZE[0] - font.width(&cap_str)) * 0.5).floor();
+            let cy = GLASS_TAB_Y + ((GLASS_CAP_SIZE[1] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, cap_str, at([cx, cy]), crate::glass::TEXT, false);
+        }
+
+        // Body container panel.
+        let body_h = height - GLASS_BODY_TOP - GLASS_BODY_BOTTOM_PAD;
+        tech.row_bar.draw(layer, at([GLASS_MARGIN_X, GLASS_BODY_TOP]), [width - GLASS_MARGIN_X * 2.0, body_h]);
+
+        if self.friends {
+            let slots = if self.mode == 0 { GLASS_FRIEND_ROWS * 2 } else { 4 };
+            let shown_friends: Vec<&Friend> = friends.iter().skip(self.scroll).take(slots).collect();
+            for slot in 0..slots {
+                let Some([fx, fy, fw, fh]) = self.glass_friend_rect(slot) else { continue };
+                let Some(friend) = shown_friends.get(slot).copied() else {
+                    if self.mode == 0 {
+                        tech.row_bar.draw(layer, at([fx, fy]), [fw, fh]);
+                    }
+                    continue;
+                };
+                let idx = self.scroll + slot;
+                let picked = self.picked == Some(idx);
+                let hovered = hit == Some(Hit::Friend(idx));
+                if picked {
+                    tech.tab_gold.draw(layer, at([fx, fy]), [fw, fh]);
+                } else {
+                    tech.tab_dark.draw(layer, at([fx, fy]), [fw, fh]);
+                }
+                if hovered {
+                    glass.slot_hover.draw(layer, at([fx, fy]), [fw, fh]);
+                }
+                let dot = if friend.online { &tech.line_cyan } else { &tech.line_slate };
+                layer.sprites.push((dot, at([fx + 8.0, fy + 8.0]), [6.0, 6.0]));
+                let name = if friend.name.is_empty() { message(NAMELESS) } else { friend.name.as_str() };
+                let fit = window::fit(font, name, fw - 28.0);
+                let col = if friend.online { crate::glass::TEXT } else { crate::glass::MUTED };
+                crate::glass::shadowed(layer, fit, at([fx + 20.0, fy + ((fh - font.line_height()) * 0.5).floor()]), col, friend.online);
+            }
+        } else if self.mode == 0 {
+            let shown_members: Vec<&Member> = members.iter().skip(self.scroll).take(1 + GLASS_GRID_ROWS * 2).collect();
+            // Slot 0: Featured Leader / First Member Card (`470×56`, gold bevel + cyan side pips + hex crest + chevron HP bar + MC badge).
+            let [lx, ly, lw, lh] = GLASS_LEADER_CARD;
+            if let Some(member) = shown_members.first().copied() {
+                let info = &member.info;
+                let hovered = hit == Some(Hit::Member(info.account));
+                tech.tab_gold.draw(layer, at([lx, ly]), [lw, lh]);
+                if small.contains(&info.account) || hovered {
+                    glass.slot_hover.draw(layer, at([lx, ly]), [lw, lh]);
+                }
+                layer.sprites.push((&tech.line_cyan, at([lx - 1.0, ly + (lh * 0.5).floor() - 1.0]), [3.0, 3.0]));
+                layer.sprites.push((&tech.line_cyan, at([lx + lw - 2.0, ly + (lh * 0.5).floor() - 1.0]), [3.0, 3.0]));
+
+                // Hexagonal gold job crest + real RO job icon (+ gold crown if party leader).
+                let crest_at = [lx + 8.0, ly + 4.0];
+                let crest_size = [44.0, 48.0];
+                layer.sprites.push((&hud.hex_mini, at(crest_at), crest_size));
+                let icon_path = job_icon(info.job, member.dead);
+                let icon_key = if info.online { icon_path } else { format!("{icon_path}|grey") };
+                if let Some(Some(icon)) = icons.get(&icon_key) {
+                    layer.sprites.push((icon, at([crest_at[0] + 9.0, crest_at[1] + 11.0]), [26.0, 26.0]));
+                }
+                if info.leader {
+                    layer.sprites.push((&hud.crown, at([crest_at[0] + 16.0, crest_at[1] - 3.0]), hud.crown.size));
+                }
+
+                // Name + Lv.N • map.
+                let text_x = lx + 60.0;
+                let name_col = if info.online { crate::glass::TEXT } else { crate::glass::MUTED };
+                let name_str = window::fit(font, &info.name, 140.0);
+                crate::glass::shadowed(layer, name_str.clone(), at([text_x, ly + 7.0]), name_col, true);
+                let map = map_names(&info.map);
+                let meta = if info.online && !map.is_empty() { format!("Lv. {}  •  {map}", info.level) } else { format!("Lv. {}", info.level) };
+                let meta_x = text_x + font.width(&name_str) + 16.0;
+                let meta_fit = window::fit(font, &meta, (lx + lw - 68.0 - meta_x).max(40.0));
+                crate::glass::shadowed(layer, meta_fit, at([meta_x, ly + 8.0]), [0x9E, 0xB8, 0xD8], false);
+
+                // Slanted emerald chevron HP bar + comma-grouped readout.
+                let hp = if info.account == me { Some(our_hp) } else { member.hp };
+                let bar_y = ly + 29.0;
+                if shows_bar(info.account, me, info.online, on_screen(info.account))
+                    && let Some([now, max]) = hp
+                {
+                    let share = if max > 0 { (now as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+                    let low = max > 0 && now * 4 < max;
+                    let fill = if low { &hud.fill_low } else { &hud.fill_hp };
+                    let bar_w: f32 = 216.0;
+                    let bar_h: f32 = 17.0;
+                    hud.draw_chevron_bar(layer, at([text_x, bar_y]), [bar_w, bar_h], &hud.caps[0], fill, share);
+                    let cap_w = (42.0 * (bar_h / 18.0)).round();
+                    let hlx = text_x + ((cap_w - font.width("HP")) * 0.5).floor() + 2.0;
+                    crate::glass::shadowed(layer, "HP".to_owned(), at([hlx, bar_y + 2.0]), crate::glass::TEXT, true);
+                    let hp_text = format!("{} / {}", format_commas(now), format_commas(max));
+                    let hp_fit = window::fit(font, &hp_text, bar_w - cap_w - 14.0);
+                    crate::glass::shadowed(layer, hp_fit, at([text_x + cap_w + 8.0, bar_y + 2.0]), crate::glass::TEXT, false);
+                } else {
+                    let status_note = if info.online { "Another Map" } else { "Offline" };
+                    layer.texts.push((status_note.to_owned(), at([text_x, bar_y + 2.0]), crate::glass::MUTED));
+                }
+
+                // Right status badge (`MC` / `ON` / `OFF`).
+                let badge = [lx + lw - 54.0, ly + 17.0, 40.0, 22.0];
+                let (tag, tag_col, primary) = if info.account == me {
+                    ("MC", crate::glass::TEXT, true)
+                } else if info.online {
+                    ("ON", [0x82, 0xEC, 0xA8], false)
+                } else {
+                    ("OFF", crate::glass::MUTED, false)
+                };
+                if primary {
+                    tech.btn_primary[0].draw(layer, at([badge[0], badge[1]]), [badge[2], badge[3]]);
+                } else {
+                    tech.tab_dark.draw(layer, at([badge[0], badge[1]]), [badge[2], badge[3]]);
+                }
+                let bx = badge[0] + ((badge[2] - font.width(tag)) * 0.5).floor();
+                let by = badge[1] + ((badge[3] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, tag.to_owned(), at([bx, by]), tag_col, true);
+            } else {
+                tech.tab_dark.draw(layer, at([lx, ly]), [lw, lh]);
+                let empty_msg = "No Party  —  Click Create (+) or type /organize <name>";
+                let ex = lx + ((lw - font.width(empty_msg)) * 0.5).floor();
+                let ey = ly + ((lh - font.line_height()) * 0.5).floor();
+                layer.texts.push((empty_msg.to_owned(), at([ex, ey]), crate::glass::MUTED));
+            }
+
+            // Slots 1..10: 2 columns × 5 rows of compact member cards / `+ Empty Slot` rows.
+            for slot in 1..=(GLASS_GRID_ROWS * 2) {
+                let Some([sx, sy, sw, sh]) = self.glass_member_rect(slot) else { continue };
+                if let Some(member) = shown_members.get(slot).copied() {
+                    let info = &member.info;
+                    let hovered = hit == Some(Hit::Member(info.account));
+                    if small.contains(&info.account) {
+                        tech.tab_gold.draw(layer, at([sx, sy]), [sw, sh]);
+                    } else {
+                        tech.tab_dark.draw(layer, at([sx, sy]), [sw, sh]);
+                    }
+                    if hovered {
+                        glass.slot_hover.draw(layer, at([sx, sy]), [sw, sh]);
+                    }
+                    let icon_path = job_icon(info.job, member.dead);
+                    let icon_key = if info.online { icon_path } else { format!("{icon_path}|grey") };
+                    if let Some(Some(icon)) = icons.get(&icon_key) {
+                        layer.sprites.push((icon, at([sx + 4.0, sy + 3.0]), [16.0, 16.0]));
+                    }
+                    let text_y = sy + ((sh - font.line_height()) * 0.5).floor();
+                    let label = format!("Lv.{} {}", info.level, info.name);
+                    let fit = window::fit(font, &label, sw - 92.0);
+                    let col = if info.online { crate::glass::TEXT } else { crate::glass::MUTED };
+                    crate::glass::shadowed(layer, fit, at([sx + 24.0, text_y]), col, false);
+
+                    let hp = if info.account == me { Some(our_hp) } else { member.hp };
+                    if shows_bar(info.account, me, info.online, on_screen(info.account))
+                        && let Some([now, max]) = hp
+                    {
+                        let share = if max > 0 { (now as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+                        let bx = sx + sw - 62.0;
+                        let by = sy + 8.0;
+                        layer.sprites.push((&tech.rule_line, at([bx, by]), [44.0, 6.0]));
+                        let fill_tex = if max > 0 && now * 4 < max { &hud.fill_low[1] } else { &hud.fill_hp[1] };
+                        if share > 0.0 {
+                            layer.sprites.push((fill_tex, at([bx, by]), [(44.0 * share).max(2.0), 6.0]));
+                        }
+                    }
+                    let dot = if info.online { &tech.line_cyan } else { &tech.line_slate };
+                    layer.sprites.push((dot, at([sx + sw - 12.0, sy + 8.0]), [6.0, 6.0]));
+
+                    if hovered {
+                        let map = map_names(&info.map);
+                        let tip = if info.online && !map.is_empty() { format!("{} ({map})", info.name) } else { info.name.clone() };
+                        window::tooltip(tooltip, chrome, font, &tip, at([sx, sy - 18.0]), [255; 3]);
+                    }
+                } else {
+                    tech.row_bar.draw(layer, at([sx, sy]), [sw, sh]);
+                    let ty = sy + ((sh - font.line_height()) * 0.5).floor();
+                    layer.texts.push(("+  Empty Slot".to_owned(), at([sx + 10.0, ty]), [0x58, 0x6F, 0x8E]));
+                }
+            }
+        } else {
+            // Compact mode (`mode == 1`): sleek 4-row single-column party list.
+            let shown_members: Vec<&Member> = members.iter().skip(self.scroll).take(4).collect();
+            for slot in 0..4 {
+                let Some([sx, sy, sw, sh]) = self.glass_member_rect(slot) else { continue };
+                if let Some(member) = shown_members.get(slot).copied() {
+                    let info = &member.info;
+                    let hovered = hit == Some(Hit::Member(info.account));
+                    (if small.contains(&info.account) { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([sx, sy]), [sw, sh]);
+                    if hovered {
+                        glass.slot_hover.draw(layer, at([sx, sy]), [sw, sh]);
+                    }
+                    let icon_path = job_icon(info.job, member.dead);
+                    let icon_key = if info.online { icon_path } else { format!("{icon_path}|grey") };
+                    if let Some(Some(icon)) = icons.get(&icon_key) {
+                        layer.sprites.push((icon, at([sx + 4.0, sy + 3.0]), [16.0, 16.0]));
+                    }
+                    let label = format!("Lv.{} {}", info.level, info.name);
+                    let fit = window::fit(font, &label, sw - 74.0);
+                    let col = if info.online { crate::glass::TEXT } else { crate::glass::MUTED };
+                    crate::glass::shadowed(layer, fit, at([sx + 24.0, sy + ((sh - font.line_height()) * 0.5).floor()]), col, false);
+                    let hp = if info.account == me { Some(our_hp) } else { member.hp };
+                    if shows_bar(info.account, me, info.online, on_screen(info.account))
+                        && let Some([now, max]) = hp
+                    {
+                        let share = if max > 0 { (now as f32 / max as f32).clamp(0.0, 1.0) } else { 0.0 };
+                        layer.sprites.push((&tech.rule_line, at([sx + sw - 48.0, sy + 8.0]), [42.0, 6.0]));
+                        let fill_tex = if max > 0 && now * 4 < max { &hud.fill_low[1] } else { &hud.fill_hp[1] };
+                        if share > 0.0 {
+                            layer.sprites.push((fill_tex, at([sx + sw - 48.0, sy + 8.0]), [(42.0 * share).max(2.0), 6.0]));
+                        }
+                    }
+                } else {
+                    tech.row_bar.draw(layer, at([sx, sy]), [sw, sh]);
+                }
+            }
+        }
+
+        // Bottom chamfered icon action bar.
+        for (place, button) in self.buttons(party).into_iter().enumerate() {
+            let [bx, by, bw, bh] = glass_action_rect(height, place);
+            let hovered = hit == Some(Hit::Button(button));
+            let active_lock = matches!(button, Button::Lock(true));
+            if active_lock {
+                tech.tab_gold.draw(layer, at([bx, by]), [bw, bh]);
+            } else {
+                tech.btn_secondary[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
+            }
+            let icon = match button {
+                Button::Agency => &tech.icon_agency,
+                Button::Setup | Button::FriendSetup => &tech.icon_gear,
+                Button::Lock(locked) => &tech.icon_lock[usize::from(locked)],
+                Button::Create | Button::Invite => &tech.icon_invite,
+                Button::Leave => &tech.icon_leave,
+                Button::Sort => &tech.icon_list,
+                Button::Whisper => &tech.icon_chat,
+                Button::Delete => &tech.icon_delete,
+            };
+            layer.sprites.push((icon, at([bx + ((bw - icon.size[0]) * 0.5).floor(), by + ((bh - icon.size[1]) * 0.5).floor()]), icon.size));
+            if hovered {
+                let tip = message(button.message());
+                if !tip.is_empty() {
+                    window::tooltip(tooltip, chrome, font, tip, at([bx, by - 20.0]), [255; 3]);
+                }
+            }
+        }
+        let _ = assets;
+    }
+}
+
+fn glass_party_tab_rect(friends: bool) -> [f32; 4] {
+    let x = if friends { GLASS_MARGIN_X } else { GLASS_MARGIN_X + GLASS_TAB_SIZE[0] + GLASS_TAB_GAP };
+    [x, GLASS_TAB_Y, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+}
+
+fn glass_action_rect(height: f32, index: usize) -> [f32; 4] {
+    [GLASS_MARGIN_X + index as f32 * GLASS_BTN_STEP, height - 42.0, GLASS_BTN_SIZE[0], GLASS_BTN_SIZE[1]]
+}
+
+fn format_commas(value: i32) -> String {
+    let neg = value < 0;
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3 + usize::from(neg));
+    if neg {
+        out.push('-');
+    }
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// A click on a small member window.
@@ -2182,5 +2689,15 @@ mod tests {
         assert!(windows.names(None).is_empty());
         assert_eq!(mini_line(9, "M1", "Prontera"), "Lv.9 M1(Prontera)");
         assert_eq!(mini_line(9, "M1", ""), "Lv.9 M1");
+    }
+
+    #[test]
+    fn glass_party_formats_commas_and_keeps_symmetric_grid() {
+        assert_eq!(format_commas(0), "0");
+        assert_eq!(format_commas(1286320), "1,286,320");
+        assert_eq!(format_commas(-42000), "-42,000");
+        // Leader card and 2-column member grid are symmetric inside 520 px width.
+        assert_eq!(GLASS_FULL_SIZE[0] - (GLASS_LEADER_CARD[0] + GLASS_LEADER_CARD[2]), GLASS_LEADER_CARD[0]);
+        assert_eq!(GLASS_GRID_COL_W * 2.0 + GLASS_GRID_COL_GAP, GLASS_LEADER_CARD[2]);
     }
 }
