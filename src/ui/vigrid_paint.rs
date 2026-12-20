@@ -75,9 +75,54 @@ const CARAVAN: [(u32, u32); 29] = [
     (0xB4C5E0, 0xA9BFEA),
 ];
 
-/// `value` as the current skin draws it: itself under Vigrid's skin, else the Caravan colour it replaced.
+/// Under the Glass skin: Vigrid 2026 dark midnight-navy + antique-gold + ice-blue palette.
+const GLASS_SHADES: [(u32, u32); 32] = [
+    (WINDOW_BG, 0x0A1324),
+    (PANEL, 0x0C172A),
+    (STRIP, 0x112038),
+    (BORDER, 0x4A6992),
+    (TEXT, 0xECF3FC),
+    (HINT, 0x94AECB),
+    (DANGER, 0xE86464),
+    (OK, 0x42DC8E),
+    (ACCENT, 0x2665A2),
+    (ACCENT_HIGH, 0x3A84C8),
+    (DISABLED, 0x22334C),
+    (TAB_BOTTOM, 0x101E34),
+    (LIST_HOVER, 0x1B3352),
+    (ROW_SEPARATOR, 0x233856),
+    (SECTION_TITLE, 0xF0CA76),
+    (NO_ICON, 0x14243B),
+    // Auto window's own colours.
+    (0x0E1A2F, 0xF0CA76), // NAVY (section titles / active labels -> warm gold)
+    (0xF3F5FA, 0x1A2E4D), // TAB_TOP
+    (0xFBE9E8, 0x3A191E), // MESSAGE_FILL
+    (0xA03A37, 0xFFA29E), // MESSAGE_TEXT
+    (0xDDE3ED, 0x15243A), // SWITCH_OFF
+    (0xFBF3E1, 0x1C3556), // BUTTON_HOVER
+    (0xEEF1F7, 0x172B48), // BAND_TOP
+    (0xE1E6EE, 0x101E34), // BAND_BOTTOM
+    (0xC6CFDE, 0x7A663F), // CARD_OUTLINE (subtle antique gold)
+    (0x0E7C8C, 0x48E29E), // RUNNING
+    (0xC0C0C0, 0x365072), // BOX_LINE
+    // Skill tags & Database colours.
+    (0xAA6600, 0xF2B857),
+    (0x777777, 0x9AB2D0),
+    (0xF7E9C6, 0x1E3658),
+    (0xFBF7EC, 0x112036),
+    (0xE9D6A6, 0x8C7040),
+];
+
+/// `value` as the current skin draws it: dark Glass under Glass, Vigrid light under Vigrid, else Caravan.
 pub fn shade(value: u32) -> u32 {
+    if crate::window::glass() {
+        return shade_glass(value);
+    }
     shade_for(value, crate::window::look() == crate::window::Look::VIGRID)
+}
+
+fn shade_glass(value: u32) -> u32 {
+    GLASS_SHADES.iter().find(|&&(src, _)| src == value).map_or(value, |&(_, dark)| dark)
 }
 
 fn shade_for(value: u32, vigrid: bool) -> u32 {
@@ -117,6 +162,27 @@ pub enum Look {
     Image(String),
     /// What follows is drawn over everything before it, text included (a popup inside the window).
     Above,
+    /// Glass TechWindow NineSlice surfaces & 2×2 SSAA emerald pill toggle (`paint_glass`).
+    GlassTab {
+        active: bool,
+        hovered: bool,
+    },
+    GlassCard {
+        gold: bool,
+    },
+    GlassSection,
+    GlassButton {
+        primary: bool,
+        danger: bool,
+        hovered: bool,
+        enabled: bool,
+    },
+    GlassSwitch {
+        on: bool,
+    },
+    GlassInput {
+        focused: bool,
+    },
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -227,6 +293,30 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look([0; 4], Look::Above);
     }
 
+    pub fn glass_tab(&mut self, rect: [i32; 4], active: bool, hovered: bool) {
+        self.look(rect, Look::GlassTab { active, hovered });
+    }
+
+    pub fn glass_card(&mut self, rect: [i32; 4], gold: bool) {
+        self.look(rect, Look::GlassCard { gold });
+    }
+
+    pub fn glass_section(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassSection);
+    }
+
+    pub fn glass_button(&mut self, rect: [i32; 4], primary: bool, danger: bool, hovered: bool, enabled: bool) {
+        self.look(rect, Look::GlassButton { primary, danger, hovered, enabled });
+    }
+
+    pub fn glass_switch(&mut self, rect: [i32; 4], on: bool) {
+        self.look(rect, Look::GlassSwitch { on });
+    }
+
+    pub fn glass_input(&mut self, rect: [i32; 4], focused: bool) {
+        self.look(rect, Look::GlassInput { focused });
+    }
+
     pub fn hit(&mut self, rect: [i32; 4], hit: H, tip: Option<String>) {
         self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
     }
@@ -287,9 +377,9 @@ pub fn tip_at<H>(parts: Vec<Part<H>>, local: [f32; 2]) -> Option<String> {
 
 /// One texture per colour.
 pub fn colors(gpu: &Gpu, palette: &[u32]) -> HashMap<u32, Texture> {
-    // Each colour and the Caravan one it stands for, so the windows follow a skin change without reloading.
+    // Each colour in Vigrid, Caravan, and Glass dark themes, so windows follow skin changes without reloading.
     let solid = |rgb: u32| (rgb, gpu.solid([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255]));
-    palette.iter().flat_map(|&rgb| [solid(rgb), solid(shade_for(rgb, false))]).collect()
+    palette.iter().flat_map(|&rgb| [solid(rgb), solid(shade_for(rgb, false)), solid(shade_glass(rgb))]).collect()
 }
 
 /// The Vigrid title bar: navy under a gold hairline, the window's badge, the title in light gold bold; the game's minimize and close buttons on it.
@@ -339,10 +429,41 @@ pub fn paint<'a, H>(
     colors: &'a HashMap<u32, Texture>,
     icons: &'a HashMap<String, Option<Texture>>,
     items: &HashMap<u32, ItemInfo>,
+    above: impl FnMut(&mut Layer<'a>),
+) {
+    paint_themed(layer, parts, origin, colors, None, icons, items, above);
+}
+
+/// Draws `parts` with Glass TechWindow NineSlices and 2×2 SSAA pill switches when `glass` is supplied.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_glass<'a, H>(
+    layer: &mut Layer<'a>,
+    parts: Vec<Part<H>>,
+    origin: [f32; 2],
+    colors: &'a HashMap<u32, Texture>,
+    glass: &'a crate::glass::Assets,
+    icons: &'a HashMap<String, Option<Texture>>,
+    items: &HashMap<u32, ItemInfo>,
+    above: impl FnMut(&mut Layer<'a>),
+) {
+    paint_themed(layer, parts, origin, colors, Some(glass), icons, items, above);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_themed<'a, H>(
+    layer: &mut Layer<'a>,
+    parts: Vec<Part<H>>,
+    origin: [f32; 2],
+    colors: &'a HashMap<u32, Texture>,
+    glass: Option<&'a crate::glass::Assets>,
+    icons: &'a HashMap<String, Option<Texture>>,
+    items: &HashMap<u32, ItemInfo>,
     mut above: impl FnMut(&mut Layer<'a>),
 ) {
-    let rgb = |value: u32| {
-        let value = shade(value);
+    let is_glass = crate::window::glass();
+    let text_rgb = |value: u32| {
+        // `WHITE` shares `0xFFFFFF` with `PANEL`: keep text crisp white under Glass instead of dark panel navy.
+        let value = if is_glass && value == WHITE { WHITE } else { shade(value) };
         [(value >> 16) as u8, (value >> 8) as u8, value as u8]
     };
     for part in parts {
@@ -354,12 +475,20 @@ pub fn paint<'a, H>(
                 colors.get(&shade(color))
             }
             Some(Look::Text(text, color)) => {
-                layer.texts.push((text, at, rgb(color)));
+                if is_glass {
+                    crate::glass::shadowed(layer, text, at, text_rgb(color), false);
+                } else {
+                    layer.texts.push((text, at, text_rgb(color)));
+                }
                 None
             }
             Some(Look::Bold(text, color)) => {
-                layer.bold.push(layer.texts.len());
-                layer.texts.push((text, at, rgb(color)));
+                if is_glass {
+                    crate::glass::shadowed(layer, text, at, text_rgb(color), true);
+                } else {
+                    layer.bold.push(layer.texts.len());
+                    layer.texts.push((text, at, text_rgb(color)));
+                }
                 None
             }
             Some(Look::Icon(item)) => items
@@ -371,6 +500,62 @@ pub fn paint<'a, H>(
             Some(Look::Image(path)) => icons.get(&path).and_then(Option::as_ref).or_else(|| colors.get(&shade(NO_ICON))),
             Some(Look::Above) => {
                 above(layer);
+                None
+            }
+            Some(Look::GlassTab { active, hovered }) => {
+                if let Some(glass) = glass {
+                    let tech = &glass.tech;
+                    if active {
+                        tech.btn_primary[usize::from(hovered)].draw(layer, at, [w, h]);
+                    } else if hovered {
+                        tech.tab_gold.draw(layer, at, [w, h]);
+                    } else {
+                        tech.tab_dark.draw(layer, at, [w, h]);
+                    }
+                }
+                None
+            }
+            Some(Look::GlassCard { gold }) => {
+                if let Some(glass) = glass {
+                    if gold {
+                        glass.tech.tab_gold.draw(layer, at, [w, h]);
+                    } else {
+                        glass.tech.row_bar.draw(layer, at, [w, h]);
+                    }
+                }
+                None
+            }
+            Some(Look::GlassSection) => {
+                if let Some(glass) = glass {
+                    glass.tech.section_bar.draw(layer, at, [w, h]);
+                }
+                None
+            }
+            Some(Look::GlassButton { primary, danger, hovered, enabled }) => {
+                if let Some(glass) = glass {
+                    let tech = &glass.tech;
+                    if !enabled {
+                        tech.tab_dark.draw(layer, at, [w, h]);
+                    } else if danger {
+                        tech.btn_danger[usize::from(hovered)].draw(layer, at, [w, h]);
+                    } else if primary {
+                        tech.btn_primary[usize::from(hovered)].draw(layer, at, [w, h]);
+                    } else {
+                        tech.btn_secondary[usize::from(hovered)].draw(layer, at, [w, h]);
+                    }
+                }
+                None
+            }
+            Some(Look::GlassSwitch { on }) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.auto_switch[usize::from(on)], at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassInput { focused }) => {
+                if let Some(glass) = glass {
+                    (if focused { &glass.tech.tab_gold } else { &glass.tech.row_bar }).draw(layer, at, [w, h]);
+                }
                 None
             }
             None => None,

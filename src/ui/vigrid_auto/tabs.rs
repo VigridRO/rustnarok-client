@@ -96,6 +96,14 @@ impl<'a> Kit<'a> {
     fn band(&self, title: &'static str) -> Row<'a> {
         let mut row = Row::new(lay::BAND_H, lay::SPACING, move |p, [x, y, w, h]| {
             let (x, w) = (x - BAND_OUT, w + 2 * BAND_OUT);
+            if crate::window::glass() {
+                p.fill(x + 2, y + h - 1, w - 4, 1, ROW_SEPARATOR);
+                p.outline(x + 10, y + h / 2 - 4, 8, 8, SECTION_TITLE);
+                p.fill(x + 13, y + h / 2 - 1, 2, 2, SECTION_TITLE);
+                p.outline(x + w - 18, y + h / 2 - 3, 6, 6, BORDER);
+                p.bold(x + 26, y + (h - SMALL_H) / 2 + 1, &title.to_uppercase(), SECTION_TITLE);
+                return;
+            }
             p.fill(x, y, w, h / 2, BAND_TOP);
             p.fill(x, y + h / 2, w, h - h / 2, BAND_BOTTOM);
             p.outline(x, y, w, h, CARD_OUTLINE);
@@ -232,8 +240,17 @@ fn range_text(num: Num, unit: &str) -> String {
     }
 }
 
-/// A light button (Caravan's frame buttons): the label centred, greyed when off.
+/// A light button (Caravan's frame buttons) or chamfered Glass secondary button: the label centred, greyed when off.
 pub(super) fn button(p: &mut Parts<Hit>, rect: [i32; 4], label: &str, hit: Option<Hit>) {
+    if crate::window::glass() {
+        let enabled = hit.is_some();
+        p.glass_button(rect, false, false, enabled && p.hovered(rect), enabled);
+        p.centred(rect, label, if enabled { TEXT } else { HINT }, false);
+        if let Some(hit) = hit {
+            p.hit(rect, hit, None);
+        }
+        return;
+    }
     let fill = if hit.is_none() {
         STRIP
     } else if p.hovered(rect) {
@@ -248,6 +265,15 @@ pub(super) fn button(p: &mut Parts<Hit>, rect: [i32; 4], label: &str, hit: Optio
     }
 }
 
+fn glass_action_button(p: &mut Parts<Hit>, rect: [i32; 4], label: &str, primary: bool, danger: bool, hit: Option<Hit>) {
+    let enabled = hit.is_some();
+    p.glass_button(rect, primary, danger, enabled && p.hovered(rect), enabled);
+    p.centred(rect, label, if enabled { WHITE } else { HINT }, primary || danger);
+    if let Some(hit) = hit {
+        p.hit(rect, hit, None);
+    }
+}
+
 fn small_button(p: &mut Parts<Hit>, x: i32, y: i32, label: &str, hit: Option<Hit>) -> i32 {
     let w = p.width(label) + 12;
     button(p, [x, y, w, SMALL_BUTTON_H], label, hit);
@@ -255,9 +281,22 @@ fn small_button(p: &mut Parts<Hit>, x: i32, y: i32, label: &str, hit: Option<Hit
 }
 
 fn control_paint(p: &mut Parts<Hit>, w: &Window, control: &Control, [x, y]: [i32; 2], on: bool) {
+    let is_glass = crate::window::glass();
     match control {
         Control::Switch { on: lit, hit } => {
             let rect = [x, y, lay::SWITCH_W, lay::SWITCH_H];
+            if is_glass {
+                p.glass_switch(rect, *lit && on);
+                if *lit {
+                    p.bold(x + 11, y + (lay::SWITCH_H - SMALL_H) / 2 + 1, "ON", if on { WHITE } else { HINT });
+                } else {
+                    p.bold(x + lay::SWITCH_W - 10 - p.bold_width("OFF"), y + (lay::SWITCH_H - SMALL_H) / 2 + 1, "OFF", HINT);
+                }
+                if on {
+                    p.hit(rect, *hit, None);
+                }
+                return;
+            }
             let fill = match (*lit, on) {
                 (true, true) if p.hovered(rect) => ACCENT_HIGH,
                 (true, true) => ACCENT,
@@ -281,7 +320,25 @@ fn control_paint(p: &mut Parts<Hit>, w: &Window, control: &Control, [x, y]: [i32
             let seg_w = lay::segment_w(labels.len());
             for (i, (label, hit)) in labels.iter().zip(hits).enumerate() {
                 let rect = [x + i as i32 * (seg_w + lay::SEGMENT_GAP), y, seg_w, lay::SEGMENT_H];
-                if i as i32 == *selected {
+                if is_glass {
+                    let active = i as i32 == *selected;
+                    p.glass_button(rect, active, false, on && !active && p.hovered(rect), on);
+                    p.centred(
+                        rect,
+                        label,
+                        if active {
+                            WHITE
+                        } else if on {
+                            TEXT
+                        } else {
+                            HINT
+                        },
+                        active,
+                    );
+                    if on && !active {
+                        p.hit(rect, *hit, None);
+                    }
+                } else if i as i32 == *selected {
                     p.fill(rect[0], rect[1], rect[2], rect[3], if on { ACCENT } else { DISABLED });
                     p.centred(rect, label, WHITE, true);
                 } else {
@@ -341,7 +398,11 @@ fn list_body(
     on: bool,
 ) {
     let h = visible as i32 * line_h + 4;
-    p.framed([x, y, row_w, h], PANEL, BORDER);
+    if crate::window::glass() {
+        p.glass_card([x, y, row_w, h], false);
+    } else {
+        p.framed([x, y, row_w, h], PANEL, BORDER);
+    }
     let max = lines.len().saturating_sub(visible);
     let top = w.tops.get(&scroll).copied().unwrap_or(0).min(max);
     p.hit([x, y, row_w, h], Hit::Scroll(scroll, max as u16), None);
@@ -503,7 +564,6 @@ fn profile_slot<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
         let profiles = &w.profiles;
         let view = profiles.slot(slot);
         let text_y = y + (h - SMALL_H) / 2 + 1;
-        p.text(x, text_y, &slot.to_string(), TEXT);
         let (name, grey) = if !profiles.loaded() {
             ("...".to_owned(), true)
         } else if view.used {
@@ -511,10 +571,43 @@ fn profile_slot<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
         } else {
             ("(empty)".to_owned(), true)
         };
-        let name = p.fit(&name, 216 - 14 - lay::SPACING);
-        p.text(x + 14, text_y, &name, if grey { HINT } else { TEXT });
         let usable = profiles.loaded() && connected && !profiles.busy(slot);
         let ops: &[ProfileOp] = if view.used { &[ProfileOp::Load, ProfileOp::Save, ProfileOp::Rename, ProfileOp::Delete] } else { &[ProfileOp::Save] };
+        if crate::window::glass() {
+            p.glass_card([x, y, row_w, h], false);
+            p.bold(x + 10, text_y, &slot.to_string(), TEXT);
+            let shown_name = p.fit(&name, 220);
+            p.text(x + 24, text_y, &shown_name, if grey { HINT } else { TEXT });
+            let mut right = x + row_w - 6;
+            for &op in ops.iter().rev() {
+                let label = format!("{op:?}").to_uppercase();
+                let bw = (p.bold_width(&label) + 18).max(52);
+                right -= bw;
+                let primary = matches!(op, ProfileOp::Save | ProfileOp::Load);
+                let danger = op == ProfileOp::Delete;
+                glass_action_button(p, [right, y + 3, bw, SMALL_BUTTON_H], &label, primary, danger, usable.then_some(Hit::Profile(op, slot)));
+                right -= 6;
+            }
+            if let Some(message) = profiles.message(slot, now_ms()) {
+                let msg_w = (right - (x + 250)).max(0);
+                if msg_w > 24 {
+                    let text = p.fit(&message.text, msg_w);
+                    let tw = p.width(&text);
+                    p.text(right - tw - 4, text_y, &text, if message.ok { OK } else { DANGER });
+                }
+            } else {
+                // Subtle slate pointer leader pointing cleanly toward the right-aligned action button (matching mockup).
+                let line_x = (right - 34).max(x + 240);
+                if right > line_x + 8 {
+                    p.fill(line_x, y + h / 2, right - line_x - 4, 1, BORDER);
+                    p.fill(right - 6, y + h / 2 - 1, 2, 3, BORDER);
+                }
+            }
+            return;
+        }
+        p.text(x, text_y, &slot.to_string(), TEXT);
+        let name = p.fit(&name, 216 - 14 - lay::SPACING);
+        p.text(x + 14, text_y, &name, if grey { HINT } else { TEXT });
         let mut bx = x + 216;
         for &op in ops {
             bx += small_button(p, bx, y + 3, &format!("{op:?}"), usable.then_some(Hit::Profile(op, slot))) + lay::SPACING;
@@ -1114,7 +1207,11 @@ fn autobuy<'a>(k: &Kit<'a>, label_w: i32, slot: i32, filled: bool) -> Row<'a> {
 /// A number box: the server's value, or what's typed while it has the keys.
 fn number_box(p: &mut Parts<Hit>, w: &Window, rect: [i32; 4], num: Num, value: i32, enabled: bool) {
     let focused = w.focus == Some(Focus::Number(num));
-    p.framed(rect, if enabled { PANEL } else { STRIP }, if focused { ACCENT } else { BORDER });
+    if crate::window::glass() {
+        p.glass_input(rect, focused);
+    } else {
+        p.framed(rect, if enabled { PANEL } else { STRIP }, if focused { ACCENT } else { BORDER });
+    }
     let (text, rgb) = match (focused, w.typed.is_empty()) {
         (true, false) => (format!("{}|", w.typed), TEXT),
         (true, true) => (format!("{value}|"), HINT),
@@ -1403,19 +1500,26 @@ fn picker_view(w: &Window, picker: &Picker) -> PickerView {
 
 /// The picker over the middle of the window (Caravan's `CUIVigridPickerWnd`): title, search, the list, Done.
 pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
+    let is_glass = crate::window::glass();
+    let win_h = window_height() as i32;
     let view = picker_view(w, picker);
     p.above();
-    p.hit([0, TITLE_HEIGHT as i32, lay::W, HEIGHT as i32], Hit::Window, None);
+    p.hit([0, TITLE_HEIGHT as i32, lay::W, win_h], Hit::Window, None);
     let box_w = PICKER_W + 2 * PAD_X;
     let list_h = PICKER_LINES as i32 * PICKER_LINE + 4;
     let search_h = if view.search { lay::BUTTON_H + lay::SPACING } else { 0 };
     let types_h = if view.types.is_empty() { 0 } else { TYPE_TAB_H + lay::SPACING };
     let h = PICKER_TITLE_H + lay::PAD_Y + search_h + types_h + list_h + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
-    let (x, y) = ((lay::W - box_w) / 2, (HEIGHT as i32 - h) / 2);
-    p.framed([x, y, box_w, h], PANEL, BORDER);
-    p.fill(x + 1, y + 1, box_w - 2, PICKER_TITLE_H - 1, NAVY);
+    let (x, y) = ((lay::W - box_w) / 2, (win_h - h) / 2);
+    if is_glass {
+        p.glass_card([x, y, box_w, h], true);
+        p.glass_section([x + 2, y + 2, box_w - 4, PICKER_TITLE_H]);
+    } else {
+        p.framed([x, y, box_w, h], PANEL, BORDER);
+        p.fill(x + 1, y + 1, box_w - 2, PICKER_TITLE_H - 1, NAVY);
+    }
     let title = p.fit(&view.title, box_w - 2 * PAD_X - 20);
-    p.bold(x + PAD_X, y + (PICKER_TITLE_H - SMALL_H) / 2 + 1, &title, WHITE);
+    p.bold(x + PAD_X, y + (PICKER_TITLE_H - SMALL_H) / 2 + 1, &title, if is_glass { SECTION_TITLE } else { WHITE });
     let close = [x + box_w - 18, y + 4, 12, 12];
     p.centred(close, "x", WHITE, true);
     p.hit(close, Hit::PickerClose, None);
@@ -1423,7 +1527,11 @@ pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
     if view.search {
         let rect = [x + PAD_X, at, PICKER_W, lay::BUTTON_H];
         let focused = w.focus == Some(Focus::Search);
-        p.framed(rect, STRIP, if focused { ACCENT } else { BORDER });
+        if is_glass {
+            p.glass_input(rect, focused);
+        } else {
+            p.framed(rect, STRIP, if focused { ACCENT } else { BORDER });
+        }
         let (text, rgb) = match (picker.search.is_empty(), focused) {
             (true, false) => ("Search".to_owned(), HINT),
             (true, true) => ("|".to_owned(), HINT),
