@@ -370,9 +370,9 @@ pub struct StatusHud {
     /// Pointed-top beveled gold hexagonal crest frames: full (`62×68`) and minimised (`44×48`).
     pub hex_full: Texture,
     pub hex_mini: Texture,
-    /// Chamfered dark-navy gold-rimmed level shield badges: full (`40×17`) and minimised (`34×14`).
+    /// Chamfered dark-navy gold-rimmed level shield badge (`40×16`) and hexagonal toggle button `[normal, hover]` (`22×16`).
     pub lv_full: Texture,
-    pub lv_mini: Texture,
+    pub hex_btn: [Texture; 2],
     /// Pointed chevron bar left label caps: HP (emerald), SP (sapphire), AP (amethyst).
     pub caps: [Texture; 3],
     /// Pointed-right gold-outlined bar track.
@@ -387,13 +387,43 @@ pub struct StatusHud {
     pub exp_fill: Texture,
     /// Chamfered bottom menu toggle tab (`54×14`).
     pub menu_tab: Texture,
-    /// Small gold crown accent (`11×9`).
+    /// Small gold crown accent (`11×9`), mini job crest (`12×12`), weight (`12×12`) & zeny pouch (`12×12`).
     pub crown: Texture,
+    pub job_crest: Texture,
+    pub icon_weight: Texture,
+    pub icon_zeny: Texture,
 }
 
-pub const STATUS_HUD_WIDTH: f32 = 324.0;
-pub const STATUS_HUD_FULL_H: [f32; 2] = [142.0, 164.0];
-pub const STATUS_HUD_MINI_H: [f32; 2] = [76.0, 96.0];
+pub const STATUS_HUD_WIDTH: f32 = 328.0;
+pub const STATUS_HUD_FULL_H: [f32; 2] = [144.0, 166.0];
+pub const STATUS_HUD_MINI_H: [f32; 2] = [88.0, 108.0];
+
+/// Renders a procedural RGBA texture with 2×2 supersampled anti-aliasing (4× SSAA, premultiplied alpha) so diagonal
+/// gold bevels, hexagonal vertices, chamfered corners and chevron tips look razor-sharp with zero stair-stepping.
+fn ssaa_image(w: u32, h: u32, sample: impl Fn(f32, f32) -> [u8; 4]) -> RgbaImage {
+    const OFFSETS: [[f32; 2]; 4] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for [ox, oy] in OFFSETS {
+            let c = sample(x as f32 + ox, y as f32 + oy);
+            let af = f32::from(c[3]) / 255.0;
+            r += f32::from(c[0]) * af;
+            g += f32::from(c[1]) * af;
+            b += f32::from(c[2]) * af;
+            a += af;
+        }
+        let a_avg = a * 0.25;
+        if a_avg <= 1e-4 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        Rgba([
+            (r / a).round().clamp(0.0, 255.0) as u8,
+            (g / a).round().clamp(0.0, 255.0) as u8,
+            (b / a).round().clamp(0.0, 255.0) as u8,
+            (a_avg * 255.0).round().clamp(0.0, 255.0) as u8,
+        ])
+    })
+}
 
 /// Exact signed distance to a closed 2D polygon (`<= 0` inside, `> 0` outside).
 fn poly_sdf(px: f32, py: f32, pts: &[[f32; 2]]) -> f32 {
@@ -425,18 +455,19 @@ fn poly_sdf(px: f32, py: f32, pts: &[[f32; 2]]) -> f32 {
     if inside { -dist } else { dist }
 }
 
-/// Bakes the stepped chamfered tech-fantasy navy/gold status plate (`w × h`, with or without dark footer).
+/// Bakes the high-quality 2×2 SSAA chamfered navy/gold status plate (`w × h`, full stepped or sleek flat minimised).
 fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
     let wf = w as f32;
     let hf = h as f32;
     let foot_y = if with_footer { hf - 23.0 } else { hf - 4.0 };
-    // Stepped top-right shoulder + chamfered corners + bottom trapezoid footer.
+    // Full: stepped top-right shoulder + chamfered corners + bottom trapezoid footer.
+    // Minimised: sleek flat chamfered top rim (no stepped cutout) matching the compact mockup.
     let outer: Vec<[f32; 2]> = if with_footer {
         vec![
             [32.0, 7.0],
-            [218.0, 7.0],
-            [231.0, 19.0],
-            [304.0, 19.0],
+            [220.0, 7.0],
+            [233.0, 19.0],
+            [308.0, 19.0],
             [wf - 4.0, 31.0],
             [wf - 4.0, foot_y - 11.0],
             [wf - 15.0, foot_y],
@@ -449,86 +480,76 @@ fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
             [15.0, 22.0],
         ]
     } else {
-        vec![
-            [24.0, 5.0],
-            [218.0, 5.0],
-            [230.0, 16.0],
-            [306.0, 16.0],
-            [wf - 4.0, 27.0],
-            [wf - 4.0, hf - 14.0],
-            [wf - 15.0, hf - 3.0],
-            [28.0, hf - 3.0],
-            [16.0, hf - 15.0],
-            [16.0, 18.0],
-        ]
+        vec![[30.0, 7.0], [wf - 15.0, 7.0], [wf - 4.0, 18.0], [wf - 4.0, hf - 14.0], [wf - 15.0, hf - 3.0], [28.0, hf - 3.0], [16.0, hf - 15.0], [16.0, 19.0]]
     };
-    // Subtle layered upper-right wing accent behind the stepped shoulder.
-    let wing: [[f32; 2]; 4] =
-        if with_footer { [[222.0, 11.0], [274.0, 11.0], [284.0, 21.0], [230.0, 21.0]] } else { [[222.0, 9.0], [272.0, 9.0], [282.0, 18.0], [230.0, 18.0]] };
+    let wing: [[f32; 2]; 4] = [[224.0, 11.0], [278.0, 11.0], [288.0, 21.0], [232.0, 21.0]];
 
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &outer);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
+            if !with_footer {
+                return [0, 0, 0, 0];
+            }
             let dw = poly_sdf(px, py, &wing);
             let wcov = (0.5 - dw).clamp(0.0, 1.0);
             if wcov <= 0.0 {
-                return Rgba([0, 0, 0, 0]);
+                return [0, 0, 0, 0];
             }
-            let mut wc = [0x12, 0x26, 0x42, 0xD4];
+            let mut wc = [0x12, 0x26, 0x42, 0xD8];
             let wrim = (dw + 1.3).clamp(0.0, 1.0);
             if wrim > 0.0 {
-                wc = over(wc, [0x6B, 0xB8, 0xE8, (165.0 * wrim).round() as u8]);
+                wc = over(wc, [0x6B, 0xB8, 0xE8, (175.0 * wrim).round() as u8]);
             }
             wc[3] = (f32::from(wc[3]) * wcov).round() as u8;
-            return Rgba(wc);
+            return wc;
         }
 
         let ty = (py / hf).clamp(0.0, 1.0);
         let mut col = if with_footer && py >= foot_y {
-            lerp_rgba([0x07, 0x0E, 0x1C, 0xEC], [0x05, 0x0A, 0x15, 0xF0], ((py - foot_y) / 22.0).clamp(0.0, 1.0))
+            lerp_rgba([0x07, 0x0E, 0x1C, 0xEE], [0x05, 0x0A, 0x15, 0xF4], ((py - foot_y) / 22.0).clamp(0.0, 1.0))
         } else if py < 66.0 && with_footer {
-            lerp_rgba([0x16, 0x28, 0x45, 0xE2], [0x0D, 0x19, 0x2E, 0xE6], (py / 66.0).clamp(0.0, 1.0))
+            lerp_rgba([0x16, 0x2A, 0x48, 0xE6], [0x0D, 0x19, 0x2E, 0xEA], (py / 66.0).clamp(0.0, 1.0))
         } else {
-            lerp_rgba([0x0E, 0x1B, 0x31, 0xE6], [0x09, 0x12, 0x22, 0xEC], ty)
+            lerp_rgba([0x12, 0x24, 0x40, 0xE8], [0x09, 0x12, 0x22, 0xF0], ty)
         };
 
-        // Soft top sheen across the upper header region.
+        // Soft luminous cyan-white top sheen across the upper header bar.
         if py < 28.0 && d < -2.0 {
             let s = 1.0 - (py / 28.0);
-            col = over(col, [255, 255, 255, (30.0 * s * s).round() as u8]);
+            col = over(col, [0x9E, 0xDC, 0xFF, (38.0 * s * s).round() as u8]);
         }
 
-        // Subtle separator line above the footer trapezoid.
-        if with_footer && (py - foot_y).abs() < 0.8 && d < -3.0 {
-            col = over(col, [0xBE, 0xD6, 0xF6, 0x50]);
+        // Subtle separator line above the footer trapezoid (full) or under header (mini).
+        if with_footer && (py - foot_y).abs() < 0.75 && d < -3.0 {
+            col = over(col, [0xBE, 0xD6, 0xF6, 0x56]);
+        } else if !with_footer && (py - 32.0).abs() < 0.65 && d < -4.0 {
+            col = over(col, [0x78, 0xB2, 0xE6, 0x44]);
         }
 
         // Crisp double metallic bevel: outer gold rim -> dark ink channel -> inner slate-cyan line.
         if d > -1.8 {
             let t = ((d + 1.8) / 1.8).clamp(0.0, 1.0);
             let gold = if py < hf * 0.45 {
-                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xF7, 0xE3, 0xAE, 0xFF], 1.0 - (py / (hf * 0.45)).clamp(0.0, 1.0))
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xFA, 0xE6, 0xB4, 0xFF], 1.0 - (py / (hf * 0.45)).clamp(0.0, 1.0))
             } else {
                 lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0x92, 0x6B, 0x29, 0xFF], ((py - hf * 0.45) / (hf * 0.55)).clamp(0.0, 1.0))
             };
             col = over(col, [gold[0], gold[1], gold[2], (255.0 * t).round() as u8]);
         } else if d > -3.4 {
-            col = over(col, [0x05, 0x0B, 0x18, 0xCC]);
+            col = over(col, [0x05, 0x0B, 0x18, 0xD2]);
         } else if d > -4.6 {
             let t = 1.0 - ((d + 4.0).abs() / 0.7).clamp(0.0, 1.0);
-            let inner = if py < 36.0 { [0x82, 0xC8, 0xF5, (115.0 * t).round() as u8] } else { [0x90, 0xB0, 0xDC, (70.0 * t).round() as u8] };
+            let inner = if py < 36.0 { [0x82, 0xC8, 0xF5, (120.0 * t).round() as u8] } else { [0x90, 0xB0, 0xDC, (74.0 * t).round() as u8] };
             col = over(col, inner);
         }
 
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes a pointed-top beveled gold hexagonal crest medallion (`w × h`).
+/// Bakes a high-quality 2×2 SSAA pointed-top beveled gold hexagonal crest medallion (`w × h`).
 fn bake_hex_crest(w: u32, h: u32) -> RgbaImage {
     let wf = w as f32;
     let hf = h as f32;
@@ -544,143 +565,133 @@ fn bake_hex_crest(w: u32, h: u32) -> RgbaImage {
     };
     let outer = hex(1.0);
     let inner = hex(0.84);
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d_out = poly_sdf(px, py, &outer);
         let cov = (0.5 - d_out).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let d_in = poly_sdf(px, py, &inner);
         let mut col = if d_in <= 0.0 {
-            // Deep navy radial glow inside the crest behind the job icon.
             let dist = ((px - cx) / (rx * 0.84)).hypot((py - cy) / (ry * 0.84)).min(1.0);
-            let base = lerp_rgba([0x1E, 0x35, 0x5E, 0xFA], [0x09, 0x12, 0x24, 0xFC], dist);
+            let base = lerp_rgba([0x1E, 0x37, 0x62, 0xFA], [0x09, 0x12, 0x24, 0xFC], dist);
             let inner_rim = (d_in + 1.3).clamp(0.0, 1.0);
-            if inner_rim > 0.0 { over(base, [0xD7, 0xA9, 0x57, (175.0 * inner_rim).round() as u8]) } else { base }
+            if inner_rim > 0.0 { over(base, [0xD7, 0xA9, 0x57, (185.0 * inner_rim).round() as u8]) } else { base }
         } else {
-            // Faceted antique gold metallic bevel frame (bright top-left, warm mid, deep bottom-right).
             let light = (((cx - px) / wf + (cy - py) / hf) * 0.7 + 0.5).clamp(0.0, 1.0);
             let mut g = if light > 0.5 {
-                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xFF, 0xF0, 0xC2, 0xFF], (light - 0.5) * 2.0)
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xFF, 0xF2, 0xC8, 0xFF], (light - 0.5) * 2.0)
             } else {
                 lerp_rgba([0x7E, 0x5B, 0x20, 0xFF], [0xD7, 0xA9, 0x57, 0xFF], light * 2.0)
             };
-            // Dark recessed groove midway through the gold bezel.
             if d_out < -2.2 && d_in > 1.2 {
                 g = over(g, [0x08, 0x12, 0x24, 0xD8]);
             }
-            // Crisp dark outer edge line.
-            if d_out > -1.0 {
+            if d_out > -0.9 {
                 g = over(g, [0x26, 0x1A, 0x0A, 0xAA]);
             }
             g
         };
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes a chamfered dark-navy gold-rimmed badge (`w × h`), used for the Base Level pill under the hex crest.
-fn bake_chamfer_badge(w: u32, h: u32) -> RgbaImage {
+/// Bakes a 2×2 SSAA chamfered hexagonal dark-navy gold-rimmed badge or toggle button (`w × h`).
+fn bake_chamfer_badge(w: u32, h: u32, hovered: bool) -> RgbaImage {
     let wf = w as f32;
     let hf = h as f32;
     let c = (hf * 0.36).min(6.0);
     let pts = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, hf * 0.5], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf * 0.5]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    let (top, bot, rim_col) = if hovered {
+        ([0x28, 0x42, 0x6B, 0xFA], [0x15, 0x26, 0x42, 0xFC], [0xFF, 0xEE, 0xB8])
+    } else {
+        ([0x17, 0x2A, 0x48, 0xF8], [0x0A, 0x13, 0x24, 0xFA], [0xE3, 0xBA, 0x6B])
+    };
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
-        let mut col = lerp_rgba([0x17, 0x28, 0x44, 0xF8], [0x0A, 0x13, 0x24, 0xFA], (py / hf).clamp(0.0, 1.0));
+        let mut col = lerp_rgba(top, bot, (py / hf).clamp(0.0, 1.0));
         let rim = (d + 1.5).clamp(0.0, 1.0);
         if rim > 0.0 {
-            col = over(col, [0xE3, 0xBA, 0x6B, (255.0 * rim).round() as u8]);
+            col = over(col, [rim_col[0], rim_col[1], rim_col[2], (255.0 * rim).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the pointed-left / slanted-right label cap for HP, SP, or AP (`42 × 18`).
+/// Bakes the 2×2 SSAA pointed-left / slanted-right label cap for HP, SP, or AP (`42 × 18`).
 fn bake_chevron_cap(tint: [u8; 3], rim: [u8; 3]) -> RgbaImage {
     let (w, h) = (42u32, 18u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[7.0, 1.0], [wf - 1.0, 1.0], [wf - 8.0, hf - 1.0], [7.0, hf - 1.0], [1.0, hf * 0.5]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let ty = (py / hf).clamp(0.0, 1.0);
-        let top = [tint[0].saturating_add(16), tint[1].saturating_add(16), tint[2].saturating_add(16), 0xE8];
-        let bot = [tint[0] / 2, tint[1] / 2, tint[2] / 2, 0xF0];
+        let top = [tint[0].saturating_add(18), tint[1].saturating_add(18), tint[2].saturating_add(18), 0xEC];
+        let bot = [tint[0] / 2, tint[1] / 2, tint[2] / 2, 0xF4];
         let mut col = lerp_rgba(top, bot, ty);
         let r = (d + 1.4).clamp(0.0, 1.0);
         if r > 0.0 {
-            col = over(col, [rim[0], rim[1], rim[2], (220.0 * r).round() as u8]);
+            col = over(col, [rim[0], rim[1], rim[2], (225.0 * r).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the slanted-left, pointed-right gold-outlined bar track (`242 × 18`).
+/// Bakes the 2×2 SSAA slanted-left, pointed-right gold-outlined bar track (`246 × 18`).
 fn bake_chevron_track() -> RgbaImage {
-    let (w, h) = (242u32, 18u32);
+    let (w, h) = (246u32, 18u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[8.0, 1.0], [wf - 8.0, 1.0], [wf - 1.0, hf * 0.5], [wf - 8.0, hf - 1.0], [1.0, hf - 1.0]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
-        let mut col = lerp_rgba([0x06, 0x0D, 0x1A, 0xE8], [0x0A, 0x15, 0x26, 0xE8], (py / hf).clamp(0.0, 1.0));
+        let mut col = lerp_rgba([0x06, 0x0D, 0x1A, 0xEC], [0x0A, 0x15, 0x26, 0xEC], (py / hf).clamp(0.0, 1.0));
         let r = (d + 1.5).clamp(0.0, 1.0);
         if r > 0.0 {
-            let gold = if py < hf * 0.5 { [0xEC, 0xC9, 0x7A, (235.0 * r).round() as u8] } else { [0xA8, 0x80, 0x38, (220.0 * r).round() as u8] };
+            let gold = if py < hf * 0.5 { [0xEE, 0xCC, 0x7E, (240.0 * r).round() as u8] } else { [0xA8, 0x80, 0x38, (225.0 * r).round() as u8] };
             col = over(col, gold);
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes a slanted-left, pointed-right luminous gradient fill split into `[left_slant, middle, right_tip]`.
+/// Bakes a 2×2 SSAA slanted-left, pointed-right luminous gradient fill split into `[left_slant, middle, right_tip]`.
 fn bake_chevron_fill(gpu: &Gpu, left_rgb: [u8; 3], right_rgb: [u8; 3]) -> [Texture; 3] {
-    let (w, h) = (236u32, 14u32);
+    let (w, h) = (240u32, 14u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[7.0, 0.5], [wf - 6.5, 0.5], [wf - 0.5, hf * 0.5], [wf - 6.5, hf - 0.5], [0.5, hf - 0.5]];
-    let full = RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    let full = ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let tx = (px / wf).clamp(0.0, 1.0);
         let ty = (py / hf).clamp(0.0, 1.0);
-        let mut col = [lerp_u8(left_rgb[0], right_rgb[0], tx), lerp_u8(left_rgb[1], right_rgb[1], tx), lerp_u8(left_rgb[2], right_rgb[2], tx), 0xF8];
-        // Crisp glossy upper glass highlight + subtle bright bottom rim.
+        let mut col = [lerp_u8(left_rgb[0], right_rgb[0], tx), lerp_u8(left_rgb[1], right_rgb[1], tx), lerp_u8(left_rgb[2], right_rgb[2], tx), 0xFA];
         if ty < 0.45 {
             let s = 1.0 - (ty / 0.45);
-            col = over(col, [255, 255, 255, (92.0 * s).round() as u8]);
+            col = over(col, [255, 255, 255, (96.0 * s).round() as u8]);
         } else if ty > 0.82 {
-            col = over(col, [255, 255, 255, 36]);
+            col = over(col, [255, 255, 255, 40]);
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     });
     let cap = 10u32;
     [
@@ -690,18 +701,16 @@ fn bake_chevron_fill(gpu: &Gpu, left_rgb: [u8; 3], right_rgb: [u8; 3]) -> [Textu
     ]
 }
 
-/// Bakes a thin diamond-ended bar (`w × h`) for the gold EXP progress bar.
+/// Bakes a 2×2 SSAA thin diamond-ended bar (`w × h`) for the gold EXP progress bar.
 fn bake_diamond_bar(w: u32, h: u32, left: [u8; 3], right: [u8; 3], rim: Option<[u8; 4]>, alpha: u8) -> RgbaImage {
     let (wf, hf) = (w as f32, h as f32);
     let tip = (hf * 0.65).min(5.0);
     let pts = [[tip, 0.5], [wf - tip, 0.5], [wf - 0.5, hf * 0.5], [wf - tip, hf - 0.5], [tip, hf - 0.5], [0.5, hf * 0.5]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let tx = (px / wf).clamp(0.0, 1.0);
         let mut col = [lerp_u8(left[0], right[0], tx), lerp_u8(left[1], right[1], tx), lerp_u8(left[2], right[2], tx), alpha];
@@ -712,32 +721,30 @@ fn bake_diamond_bar(w: u32, h: u32, left: [u8; 3], right: [u8; 3], rim: Option<[
             }
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the chamfered trapezoid bottom menu toggle tab (`54 × 14`).
+/// Bakes the 2×2 SSAA chamfered trapezoid bottom menu toggle tab (`54 × 14`).
 fn bake_menu_chevron_tab() -> RgbaImage {
     let (w, h) = (54u32, 14u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[1.0, 0.0], [wf - 1.0, 0.0], [wf - 10.0, hf - 1.0], [10.0, hf - 1.0]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
-        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEC], [0x07, 0x0F, 0x1E, 0xF2], (py / hf).clamp(0.0, 1.0));
+        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEE], [0x07, 0x0F, 0x1E, 0xF4], (py / hf).clamp(0.0, 1.0));
         if py > 1.2 {
             let r = (d + 1.4).clamp(0.0, 1.0);
             if r > 0.0 {
-                col = over(col, [0xC6, 0x9C, 0x4E, (220.0 * r).round() as u8]);
+                col = over(col, [0xCE, 0xA4, 0x54, (225.0 * r).round() as u8]);
             }
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
@@ -773,10 +780,10 @@ impl StatusHud {
                 tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_MINI_H[0] as u32, false)),
                 tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_MINI_H[1] as u32, false)),
             ],
-            hex_full: tex(bake_hex_crest(62, 68)),
-            hex_mini: tex(bake_hex_crest(44, 48)),
-            lv_full: tex(bake_chamfer_badge(40, 16)),
-            lv_mini: tex(bake_chamfer_badge(34, 14)),
+            hex_full: tex(bake_hex_crest(64, 70)),
+            hex_mini: tex(bake_hex_crest(54, 60)),
+            lv_full: tex(bake_chamfer_badge(40, 16, false)),
+            hex_btn: [tex(bake_chamfer_badge(22, 16, false)), tex(bake_chamfer_badge(22, 16, true))],
             caps: [
                 tex(bake_chevron_cap([0x1F, 0x6E, 0x48], [0x58, 0xD9, 0x92])),
                 tex(bake_chevron_cap([0x1C, 0x55, 0x8A], [0x58, 0xC4, 0xF0])),
@@ -787,10 +794,64 @@ impl StatusHud {
             fill_low: bake_chevron_fill(gpu, [0xA8, 0x2E, 0x2E], [0xED, 0x64, 0x5E]),
             fill_sp: bake_chevron_fill(gpu, [0x1C, 0x6C, 0xB8], [0x67, 0xD8, 0xFA]),
             fill_ap: bake_chevron_fill(gpu, [0x62, 0x3A, 0xAD], [0xCB, 0x87, 0xFA]),
-            exp_track: tex(bake_diamond_bar(180, 7, [0x08, 0x11, 0x20], [0x0C, 0x18, 0x2A], Some([0xC8, 0x9E, 0x52, 0xA8]), 0xE6)),
-            exp_fill: tex(bake_diamond_bar(176, 5, [0xC9, 0x97, 0x3D], [0xFF, 0xEE, 0xB8], None, 0xFA)),
+            exp_track: tex(bake_diamond_bar(182, 7, [0x08, 0x11, 0x20], [0x0C, 0x18, 0x2A], Some([0xC8, 0x9E, 0x52, 0xA8]), 0xE6)),
+            exp_fill: tex(bake_diamond_bar(178, 5, [0xC9, 0x97, 0x3D], [0xFF, 0xEE, 0xB8], None, 0xFA)),
             menu_tab: tex(bake_menu_chevron_tab()),
             crown: tex(bake_crown()),
+            job_crest: tex(bake_pixel_icon(
+                [
+                    ".....++.....",
+                    ".....++.....",
+                    ".#..+##+..#.",
+                    "##..+##+..##",
+                    ".##.+##+.##.",
+                    "..########..",
+                    "....+##+....",
+                    "...######...",
+                    ".....++.....",
+                    ".....++.....",
+                    ".....##.....",
+                    "............",
+                ],
+                [0xDF, 0xB2, 0x5C, 0xFF],
+                [0xFF, 0xF2, 0xCC, 0xFF],
+            )),
+            icon_weight: tex(bake_pixel_icon(
+                [
+                    "....++++....",
+                    "...+....+...",
+                    "...+....+...",
+                    "..++++++++..",
+                    ".+########+.",
+                    ".+#++##++#+.",
+                    ".+#+####+#+.",
+                    ".+#++##++#+.",
+                    ".+########+.",
+                    ".++++++++++.",
+                    "............",
+                    "............",
+                ],
+                [0x9A, 0xB2, 0xD0, 0xFF],
+                [0xD8, 0xE6, 0xF8, 0xFF],
+            )),
+            icon_zeny: tex(bake_pixel_icon(
+                [
+                    "....++++....",
+                    "...+####+...",
+                    "....++++....",
+                    "..++####++..",
+                    ".+#++++++#+.",
+                    ".+#+##+##+#.",
+                    ".+#++++++#+.",
+                    ".+#+##+##+#.",
+                    ".+########+.",
+                    "..++++++++..",
+                    "............",
+                    "............",
+                ],
+                [0xD7, 0xA9, 0x57, 0xFF],
+                [0xFF, 0xEE, 0xB8, 0xFF],
+            )),
         }
     }
 
@@ -868,6 +929,9 @@ pub struct TechWindow {
     pub line_slate: Texture,
     pub line_cyan: Texture,
     pub grid_line: Texture,
+    /// Dedicated 2×2 SSAA beveled 34×34 hotbar slot tiles (`[empty, occupied]`) and protruding 18×32 row tabs (`[inactive, active]`).
+    pub hotbar_slot: [Texture; 2],
+    pub hotbar_tab: [Texture; 2],
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -886,13 +950,11 @@ fn bake_tech_panel_image() -> RgbaImage {
     let (wf, hf) = (w as f32, h as f32);
     let c = 8.0;
     let outer = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, c], [wf - 1.0, hf - c], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf - c], [1.0, c]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &outer);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let ty = (py / hf).clamp(0.0, 1.0);
         let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEA], [0x08, 0x10, 0x1F, 0xF0], ty);
@@ -915,7 +977,7 @@ fn bake_tech_panel_image() -> RgbaImage {
         }
 
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
@@ -1140,6 +1202,72 @@ fn bake_diamond_emblem() -> RgbaImage {
             col = over(col, dcol);
         }
         Rgba(col)
+    })
+}
+
+/// Bakes a 2×2 SSAA chamfered double-beveled square hotbar slot tile (`size × size`), empty or occupied.
+fn bake_hotbar_slot(size: u32, occupied: bool) -> RgbaImage {
+    let sf = size as f32;
+    let c = 4.5;
+    let outer = [[c, 0.5], [sf - c, 0.5], [sf - 0.5, c], [sf - 0.5, sf - c], [sf - c, sf - 0.5], [c, sf - 0.5], [0.5, sf - c], [0.5, c]];
+    ssaa_image(size, size, |px, py| {
+        let d = poly_sdf(px, py, &outer);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / sf).clamp(0.0, 1.0);
+        let mut col = if occupied {
+            lerp_rgba([0x12, 0x22, 0x3B, 0xF6], [0x08, 0x10, 0x20, 0xFA], ty)
+        } else {
+            lerp_rgba([0x07, 0x0F, 0x1D, 0xEE], [0x0B, 0x15, 0x26, 0xF2], ty)
+        };
+        if d > -1.35 {
+            let t = ((d + 1.35) / 1.35).clamp(0.0, 1.0);
+            let rim = if occupied {
+                lerp_rgba([0xC8, 0xA6, 0x62, 0xFF], [0xF6, 0xDF, 0xA2, 0xFF], 1.0 - ty)
+            } else {
+                lerp_rgba([0x54, 0x76, 0xA0, 0xFF], [0x86, 0xAC, 0xD8, 0xFF], 1.0 - ty)
+            };
+            col = over(col, [rim[0], rim[1], rim[2], (235.0 * t).round() as u8]);
+        } else if d > -2.6 {
+            col = over(col, [0x04, 0x09, 0x14, 0xDC]);
+        } else if d > -3.5 {
+            let inner = if occupied { [0xE6, 0xBD, 0x6D, 0x52] } else { [0x76, 0x9E, 0xCC, 0x42] };
+            col = over(col, inner);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA protruding chamfered left row tab (`18×32`) for the Glass hotbar (`active == true` = warm antique gold).
+fn bake_hotbar_tab(active: bool) -> RgbaImage {
+    let (w, h) = (18u32, 32u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[5.0, 1.0], [wf - 1.0, 1.0], [wf - 1.0, hf - 1.0], [5.0, hf - 1.0], [1.0, hf - 5.0], [1.0, 5.0]];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if active {
+            lerp_rgba([0x8C, 0x6D, 0x35, 0xF8], [0x4B, 0x36, 0x16, 0xFA], ty)
+        } else {
+            lerp_rgba([0x15, 0x26, 0x42, 0xEC], [0x0A, 0x14, 0x26, 0xF2], ty)
+        };
+        if active && ty < 0.45 {
+            col = over(col, [0xFF, 0xF4, 0xCE, ((1.0 - ty / 0.45) * 60.0).round() as u8]);
+        }
+        if d > -1.5 {
+            let t = ((d + 1.5) / 1.5).clamp(0.0, 1.0);
+            let rim = if active { [0xFF, 0xEC, 0xB8, (255.0 * t).round() as u8] } else { [0x6A, 0x8E, 0xB8, (200.0 * t).round() as u8] };
+            col = over(col, rim);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
     })
 }
 
@@ -1416,6 +1544,8 @@ impl TechWindow {
             line_slate: gpu.solid([0x5A, 0x76, 0x9A, 0xA0]),
             line_cyan: gpu.solid([0x7E, 0xDC, 0xFF, 0xF0]),
             grid_line: gpu.solid([0x4C, 0x72, 0x9E, 0x24]),
+            hotbar_slot: [tex(bake_hotbar_slot(34, false)), tex(bake_hotbar_slot(34, true))],
+            hotbar_tab: [tex(bake_hotbar_tab(false)), tex(bake_hotbar_tab(true))],
         }
     }
 
@@ -1840,7 +1970,7 @@ mod tests {
         assert!(cap.get_pixel(2, 9)[3] > 180);
         let track = bake_chevron_track();
         assert_eq!(track.get_pixel(0, 0)[3], 0);
-        assert_eq!(track.get_pixel(241, 0)[3], 0);
+        assert_eq!(track.get_pixel(245, 0)[3], 0);
         assert!(track.get_pixel(120, 9)[3] > 200);
     }
 

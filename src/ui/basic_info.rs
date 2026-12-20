@@ -133,11 +133,11 @@ const FOURTH: Layout = Layout {
     label_messages: Some([3068, 3069, 3628]),
 };
 /// The Glass Status HUD's layout: stepped navy/gold plate (`glass::StatusHud`), hexagonal crest, chevron bars and tab.
-const GLASS_MINI_BTN: [f32; 2] = [12.0, 12.0];
+const GLASS_MINI_BTN: [f32; 2] = [22.0, 16.0];
 const GLASS_TAB: [f32; 2] = [54.0, 14.0];
 const GLASS_DIVIDER_GAP: f32 = 8.0;
 const GLASS_HEX_ICON_MAX: f32 = 34.0;
-const GLASS_HEX_MINI_ICON_MAX: f32 = 24.0;
+const GLASS_HEX_MINI_ICON_MAX: f32 = 30.0;
 /// The recessed tile behind each real RO icon in the open Glass menu grid.
 const GLASS_MENU_TILE: [f32; 2] = [36.0, 36.0];
 
@@ -164,10 +164,22 @@ pub fn glass_numbers(now: i64, most: i64) -> [String; 3] {
     [format!("{grouped}{percent}"), grouped, format!("{} / {}", units(now), units(most))]
 }
 
-/// The Glass panel's last line in two parts, the weight and the zeny (the panel draws a divider between them).
-pub fn glass_extra(fourth: bool, messages: &[String], weight: i64, limit: i64, zeny: i64) -> [String; 2] {
-    let (weight_text, zeny, _) = extra_line(fourth, messages, weight, limit, zeny);
-    [weight_text, zeny.trim_start_matches(" | ").to_owned()]
+/// Compact minimised Glass bar readout matching the mockup: "1.28M (100%)", "78.1K (100%)", "200 (100%)".
+pub fn glass_mini_numbers(now: i64, most: i64) -> String {
+    let short = match now {
+        1_000_000.. => format!("{:.2}M", now as f64 / 1e6),
+        10_000.. => format!("{:.1}K", now as f64 / 1e3),
+        _ => zeny_grouped(now),
+    };
+    match percent_text(now, most) {
+        Some(pct) => format!("{short} ({pct})"),
+        None => short,
+    }
+}
+
+/// The Glass panel's footer in two parts: comma-grouped Weight and Zeny.
+pub fn glass_extra(weight: i64, limit: i64, zeny: i64) -> [String; 2] {
+    [format!("Weight: {} / {}", zeny_grouped(weight / 10), zeny_grouped(limit / 10)), format!("Zeny: {}", zeny_grouped(zeny))]
 }
 
 /// AP and its most (rathena's SP_AP, SP_MAXAP).
@@ -611,7 +623,7 @@ impl BasicInfo {
 
     /// The minimize button's corner inside the window.
     pub fn minimize_button(&self) -> [f32; 2] {
-        if crate::window::glass() { [self.width - 34.0, if self.frame.minimized { 19.0 } else { 23.0 }] } else { [self.width - 14.0, 3.0] }
+        if crate::window::glass() { if self.frame.minimized { [self.width - 36.0, 12.0] } else { [self.width - 38.0, 23.0] } } else { [self.width - 14.0, 3.0] }
     }
 
     fn minimize_button_size(&self) -> [f32; 2] {
@@ -974,13 +986,15 @@ impl BasicInfo {
         let plate = if self.frame.minimized { &hud.plate_mini[usize::from(self.fourth)] } else { &hud.plate_full[usize::from(self.fourth)] };
         layer.sprites.push((plate, at([0.0, 0.0]), [w, h]));
 
-        // 2. Compact glass minimise / expand button inside the stepped upper-right shoulder.
+        // 2. Chamfered hexagonal gold-rimmed minimise (`−`) / expand (`+`) button.
         let minimize = self.minimize_button();
         let mini_hover = contains(at(minimize), GLASS_MINI_BTN, cursor);
-        (if mini_hover { &glass.button_hover } else { &glass.button }).draw(layer, at(minimize), GLASS_MINI_BTN);
-        layer.sprites.push((&glass.arrow, at([minimize[0] + 3.0, minimize[1] + 5.0]), [GLASS_MINI_BTN[0] - 6.0, 1.0]));
+        layer.sprites.push((&hud.hex_btn[usize::from(mini_hover)], at(minimize), GLASS_MINI_BTN));
+        let mid_x = minimize[0] + (GLASS_MINI_BTN[0] * 0.5).floor();
+        let mid_y = minimize[1] + (GLASS_MINI_BTN[1] * 0.5).floor();
+        layer.sprites.push((&glass.arrow, at([mid_x - 3.0, mid_y]), [7.0, 1.0]));
         if self.frame.minimized {
-            layer.sprites.push((&glass.arrow, at([minimize[0] + 5.0, minimize[1] + 3.0]), [1.0, GLASS_MINI_BTN[1] - 6.0]));
+            layer.sprites.push((&glass.arrow, at([mid_x, mid_y - 3.0]), [1.0, 7.0]));
         }
 
         let base_lv = value(net::STATUS_BASE_LEVEL);
@@ -995,18 +1009,23 @@ impl BasicInfo {
         let label_messages = layout(self.fourth).label_messages;
 
         if self.frame.minimized {
-            // Compact header: name + levels in the upper plateau, keeping at least a 10 px gap after the name.
-            let name_x = 54.0;
-            text(layer, info.name.to_owned(), [name_x, 9.0], crate::glass::TEXT, true);
-            let levels = format!("Lv {base_lv}  •  J.{job_lv}");
-            let lv_x = (220.0 - font.width(&levels)).max(name_x + font.width(info.name) + 10.0);
-            if lv_x + font.width(&levels) <= 284.0 {
-                text(layer, levels, [lv_x, 9.0], [0xB4, 0xCA, 0xE6], false);
+            // Minimised header: bold name + crown on the left, `Lv. 500 • J. 120` right-aligned left of `[+]`.
+            let name_x = 62.0;
+            text(layer, info.name.to_owned(), [name_x, 14.0], crate::glass::TEXT, true);
+            let crown_x = name_x + font.width(info.name) + 6.0;
+            let levels = format!("Lv. {base_lv}  •  J. {job_lv}");
+            let lv_w = font.width(&levels);
+            let lv_x = (minimize[0] - 8.0 - lv_w).max(crown_x + 16.0);
+            if crown_x + hud.crown.size[0] + 4.0 <= lv_x {
+                layer.sprites.push((&hud.crown, at([crown_x, 15.0]), hud.crown.size));
+            }
+            if lv_x + lv_w <= minimize[0] - 4.0 {
+                text(layer, levels, [lv_x, 14.0], [0xC2, 0xD4, 0xEC], false);
             }
 
-            // Compact pointed chevron HP / SP / AP bars.
-            let (bar_x, bar_w, bar_h, step_y) = (48.0, 258.0, 15.0, 18.0);
-            let mut y = 33.0;
+            // Three sleek pointed chevron bars (`HP`, `SP`, `AP`) right of the large hex crest.
+            let (bar_x, bar_w, bar_h, step_y) = (56.0, 256.0, 17.0, 20.0);
+            let mut y = 38.0;
             for (row, (now, most)) in rows.into_iter().enumerate() {
                 let share = if most > 0 { (now as f32 / most as f32).clamp(0.0, 1.0) } else { 0.0 };
                 let low = row < 2 && most > 0 && now * 4 < most;
@@ -1016,39 +1035,34 @@ impl BasicInfo {
                     .and_then(|ids| messages.get(ids[row]).filter(|t| !t.is_empty()).cloned())
                     .unwrap_or_else(|| ["HP", "SP", "AP"][row].to_owned());
                 let cap_w = (42.0 * (bar_h / 18.0)).round();
-                let lx = bar_x + ((cap_w - font.width(&label)) * 0.5).floor();
-                text(layer, label, [lx, y + 1.0], crate::glass::TEXT, true);
-                let numbers = glass_numbers(now, most);
-                let num_room = bar_w - cap_w - 14.0;
-                let num = numbers.iter().find(|t| font.width(t) <= num_room).unwrap_or(&numbers[2]).clone();
-                text(layer, num, [bar_x + cap_w + 5.0, y + 1.0], crate::glass::TEXT, false);
+                let lx = bar_x + ((cap_w - font.width(&label)) * 0.5).floor() + 2.0;
+                text(layer, label, [lx, y + 2.0], crate::glass::TEXT, true);
+                text(layer, glass_mini_numbers(now, most), [bar_x + cap_w + 8.0, y + 2.0], crate::glass::TEXT, false);
                 y += step_y;
             }
 
-            // Compact hexagonal crest + level pill on the top-left corner.
-            layer.sprites.push((&hud.hex_mini, at([2.0, 0.0]), hud.hex_mini.size));
+            // Proud gold hexagonal crest breaking out of the top-left corner (matching compact mockup).
+            layer.sprites.push((&hud.hex_mini, at([0.0, 6.0]), hud.hex_mini.size));
             if let Some(icon) = info.job_icon {
                 let [iw, ih] = icon.size;
-                let scale = (GLASS_HEX_MINI_ICON_MAX / iw.max(ih).max(1.0)).min(1.0);
+                let target = if iw.max(ih) <= 24.0 { 28.0 } else { GLASS_HEX_MINI_ICON_MAX };
+                let scale = target / iw.max(ih).max(1.0);
                 let size = [(iw * scale).round(), (ih * scale).round()];
-                let place = [2.0 + ((hud.hex_mini.size[0] - size[0]) * 0.5).floor(), ((hud.hex_mini.size[1] - size[1]) * 0.5).floor() - 1.0];
+                let place = [((hud.hex_mini.size[0] - size[0]) * 0.5).floor(), 6.0 + ((hud.hex_mini.size[1] - size[1]) * 0.5).floor()];
                 layer.sprites.push((icon, at(place), size));
             }
-            layer.sprites.push((&hud.lv_mini, at([7.0, 38.0]), hud.lv_mini.size));
-            let lv_text = base_lv.to_string();
-            let lv_tx = 7.0 + ((hud.lv_mini.size[0] - font.width(&lv_text)) * 0.5).floor();
-            text(layer, lv_text, [lv_tx, 37.0], crate::glass::TEXT, true);
             return;
         }
 
         // Full header right of hexagonal crest.
-        let hx = 66.0;
+        let hx = 68.0;
         text(layer, info.name.to_owned(), [hx, 11.0], crate::glass::TEXT, true);
         let crown_x = hx + font.width(info.name) + 7.0;
-        if crown_x + hud.crown.size[0] <= 214.0 {
+        if crown_x + hud.crown.size[0] <= 216.0 {
             layer.sprites.push((&hud.crown, at([crown_x, 12.0]), hud.crown.size));
         }
-        text(layer, info.job.to_owned(), [hx, 25.0], crate::glass::GOLD_TEXT, false);
+        layer.sprites.push((&hud.job_crest, at([hx, 26.0]), hud.job_crest.size));
+        text(layer, info.job.to_owned(), [hx + 14.0, 25.0], crate::glass::GOLD_TEXT, false);
 
         // Base Lv. & Job Lv. line + diamond-end gold EXP bar.
         let base_line = if self.fourth { fill(&words(messages, LEVEL_MESSAGES[0], "Base Lv. %d"), &[&base_lv]) } else { format!("Base Lv. {base_lv}") };
@@ -1064,8 +1078,8 @@ impl BasicInfo {
         } else {
             ("MAX LV", 1.0)
         };
-        text(layer, exp_label.to_owned(), [hx, 53.0], [0xA4, 0xB8, 0xD2], false);
-        let (exp_x, exp_y) = (124.0, 56.0);
+        text(layer, exp_label.to_owned(), [hx, 54.0], [0xA4, 0xB8, 0xD2], false);
+        let (exp_x, exp_y) = (126.0, 57.0);
         layer.sprites.push((&hud.exp_track, at([exp_x, exp_y]), hud.exp_track.size));
         let fill_w = (hud.exp_fill.size[0] * exp_share).round();
         if fill_w >= 2.0 {
@@ -1086,8 +1100,8 @@ impl BasicInfo {
         }
 
         // 4. Pointed chevron HP / SP / AP bars.
-        let (bar_x, bar_w, bar_h, step_y) = (28.0, 278.0, 18.0, 22.0);
-        let mut y = 71.0;
+        let (bar_x, bar_w, bar_h, step_y) = (28.0, 282.0, 18.0, 22.0);
+        let mut y = 72.0;
         for (row, (now, most)) in rows.into_iter().enumerate() {
             let share = if most > 0 { (now as f32 / most as f32).clamp(0.0, 1.0) } else { 0.0 };
             let low = row < 2 && most > 0 && now * 4 < most;
@@ -1113,25 +1127,28 @@ impl BasicInfo {
             let place = [((hud.hex_full.size[0] - size[0]) * 0.5).floor(), ((hud.hex_full.size[1] - size[1]) * 0.5).floor() - 2.0];
             layer.sprites.push((icon, at(place), size));
         }
-        layer.sprites.push((&hud.lv_full, at([11.0, 53.0]), hud.lv_full.size));
+        layer.sprites.push((&hud.lv_full, at([12.0, 54.0]), hud.lv_full.size));
         let lv_text = base_lv.to_string();
-        let lv_tx = 11.0 + ((hud.lv_full.size[0] - font.width(&lv_text)) * 0.5).floor();
-        text(layer, lv_text, [lv_tx, 53.0], crate::glass::TEXT, true);
+        let lv_tx = 12.0 + ((hud.lv_full.size[0] - font.width(&lv_text)) * 0.5).floor();
+        text(layer, lv_text, [lv_tx, 54.0], crate::glass::TEXT, true);
 
-        // 6. Dark trapezoid bottom footer: Weight | Zeny.
+        // 6. Dark trapezoid bottom footer: [Kg] Weight | [Coins] Zeny.
         let (weight, limit) = (value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT));
-        let [weight_text, zeny] = glass_extra(self.fourth, messages, weight, limit, value(net::STATUS_ZENY));
+        let [weight_text, zeny] = glass_extra(weight, limit, value(net::STATUS_ZENY));
         let heavy = heavy(weight, limit, info.overweight);
-        let weight_w = font.width(&weight_text);
-        let zeny_w = font.width(&zeny);
+        let weight_w = 14.0 + font.width(&weight_text);
+        let zeny_w = 14.0 + font.width(&zeny);
         let total_w = weight_w + GLASS_DIVIDER_GAP * 2.0 + 1.0 + zeny_w;
-        let foot_left = (167.0 - total_w * 0.5).floor().max(40.0);
+        let foot_left = (169.0 - total_w * 0.5).floor().max(38.0);
         let foot_y = h - 19.0;
-        text(layer, weight_text, [foot_left, foot_y], if heavy { crate::glass::HEAVY_TEXT } else { [0xD4, 0xDF, 0xEE] }, false);
+        layer.sprites.push((&hud.icon_weight, at([foot_left, foot_y + 1.0]), hud.icon_weight.size));
+        text(layer, weight_text, [foot_left + 14.0, foot_y], if heavy { crate::glass::HEAVY_TEXT } else { [0xD4, 0xDF, 0xEE] }, false);
         let div_x = foot_left + weight_w + GLASS_DIVIDER_GAP;
         layer.sprites.push((&glass.divider, at([div_x, foot_y + 2.0]), [1.0, 10.0]));
-        text(layer, zeny, [div_x + 1.0 + GLASS_DIVIDER_GAP, foot_y], crate::glass::GOLD_TEXT, false);
-        if limit > 0 && contains(at([foot_left, foot_y - 2.0]), [weight_w + 6.0, 16.0], cursor) {
+        let zeny_x = div_x + 1.0 + GLASS_DIVIDER_GAP;
+        layer.sprites.push((&hud.icon_zeny, at([zeny_x, foot_y + 1.0]), hud.icon_zeny.size));
+        text(layer, zeny, [zeny_x + 14.0, foot_y], crate::glass::GOLD_TEXT, false);
+        if limit > 0 && contains(at([foot_left, foot_y - 2.0]), [weight_w + 4.0, 16.0], cursor) {
             crate::window::tooltip(tooltip, chrome, font, &format!("Weight {}%", weight * 100 / limit), at([foot_left, foot_y - 19.0]), [255; 3]);
         }
     }
@@ -1452,7 +1469,10 @@ mod tests {
         assert_eq!(glass_mini_height(true), crate::glass::STATUS_HUD_MINI_H[1]);
         assert_eq!(glass_numbers(1_692_019, 1_852_019), ["1,692,019 / 1,852,019 (91%)".to_owned(), "1,692,019 / 1,852,019".into(), "1.7M / 1.9M".into()]);
         assert_eq!(glass_numbers(65, 208)[0], "65 / 208 (31%)");
-        assert_eq!(glass_extra(false, &[], 22650, 420000, 992_744_866), ["Weight : 2265 / 42000".to_owned(), "Zeny : 992,744,866".into()]);
+        assert_eq!(glass_mini_numbers(1_286_320, 1_286_320), "1.29M (100%)");
+        assert_eq!(glass_mini_numbers(78_130, 78_130), "78.1K (100%)");
+        assert_eq!(glass_mini_numbers(200, 200), "200 (100%)");
+        assert_eq!(glass_extra(22650, 420000, 992_744_866), ["Weight: 2,265 / 42,000".to_owned(), "Zeny: 992,744,866".into()]);
     }
 
     #[test]
