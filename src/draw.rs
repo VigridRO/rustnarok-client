@@ -2221,7 +2221,6 @@ impl App {
                     pointer.0,
                     &cooling,
                     &self.keybinds,
-                    game.chat_mode.enabled(),
                 ),
                 Panel::Skills => game.skill_window.draw(
                     &mut layer,

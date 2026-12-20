@@ -47,20 +47,19 @@ const SWITCH_SIZE: [f32; 2] = [10.0, 26.0];
 const STEP_BUTTON: [f32; 2] = [11.0, 11.0];
 const DEFAULT_POSITION: [f32; 2] = [230.0, 0.0];
 /// Under the Glass skin: Vigrid TechWindow chamfered navy/gold hotbar docked beside the chat box.
-const GLASS_WIDTH: f32 = 340.0;
+const GLASS_WIDTH: f32 = 332.0;
 const GLASS_ROW_STEP: f32 = 33.0;
 const GLASS_FIRST_SLOT: [f32; 2] = [21.0, 9.0];
 const GLASS_SLOT_STEP: f32 = 31.0;
 const GLASS_SLOT_BOX: f32 = 28.0;
 const GLASS_TAB_X: f32 = 2.0;
 const GLASS_TAB_SIZE: [f32; 2] = [15.0, 26.0];
-const GLASS_BM_X: f32 = 304.0;
-const GLASS_BM_W: f32 = 24.0;
-const GLASS_STEP_X: f32 = 306.0;
+const GLASS_STEP_X: f32 = 304.0;
 const GLASS_STEP_SIZE: [f32; 2] = [20.0, 15.0];
-const GLASS_DEFAULT_X: f32 = 604.0;
+const GLASS_DEFAULT_X: f32 = 608.0;
 const GLASS_BOTTOM_MARGIN: f32 = 8.0;
-const GLASS_QUICK_SIZE: [f32; 2] = [76.0, 40.0];
+const GLASS_QUICK_SIZE: [f32; 2] = [78.0, 40.0];
+const GLASS_QUICK_GRIP: f32 = 66.0;
 /// The bar is held to move by its margins: left of x 15, from x 276 on, above y 4.
 const MARGIN_RIGHT: f32 = 276.0;
 const DEFAULT_ROWS: usize = 2;
@@ -105,8 +104,6 @@ pub enum Hit {
     Plus,
     /// The bar switch: hotbar 1 or 2.
     Switch,
-    /// Battle mode (/bm) toggle on the Glass hotbar.
-    BattleMode,
     /// The quick slot window's margin that moves it.
     QuickGrip,
     Slot(usize),
@@ -209,7 +206,7 @@ impl Hotkeys {
     fn step_buttons(&self) -> [[f32; 2]; 2] {
         if crate::window::glass() {
             let h = self.height();
-            if self.rows == 1 { [[GLASS_STEP_X, h - 22.0], [GLASS_STEP_X, h - 22.0]] } else { [[GLASS_STEP_X, h - 38.0], [GLASS_STEP_X, h - 21.0]] }
+            [[GLASS_STEP_X, h - 38.0], [GLASS_STEP_X, h - 21.0]]
         } else {
             let bottom = ROW_HEIGHT * self.rows as f32;
             [[277.0, bottom - 28.0], [277.0, bottom - 13.0]]
@@ -220,10 +217,8 @@ impl Hotkeys {
         if crate::window::glass() { GLASS_STEP_SIZE } else { STEP_BUTTON }
     }
 
-    /// The Glass Battle Mode (`BM`) toggle pill rect in bar-local coordinates.
-    fn bm_rect(&self) -> [f32; 4] {
-        let h = if self.rows == 1 { 16.0 } else { 28.0 };
-        [GLASS_BM_X, 8.0, GLASS_BM_W, h]
+    fn quick_grip(&self) -> f32 {
+        if crate::window::glass() { GLASS_QUICK_GRIP } else { QUICK_GRIP }
     }
 
     fn switch_rect(&self) -> [f32; 4] {
@@ -239,29 +234,17 @@ impl Hotkeys {
         let qsize = self.quick_size();
         if let Some(local) = self.quick_window.local(cursor, qsize[1]) {
             let slot = self.quick_slots().into_iter().find(|&(_, corner)| contains(corner, SLOT, cursor));
-            return Some(slot.map_or(if local[0] > QUICK_GRIP { Hit::QuickGrip } else { Hit::Window }, |(index, _)| Hit::Slot(index)));
+            return Some(slot.map_or(if local[0] > self.quick_grip() { Hit::QuickGrip } else { Hit::Window }, |(index, _)| Hit::Slot(index)));
         }
         let local = self.frame.local(cursor, self.height())?;
         let is_glass = crate::window::glass();
-        if is_glass {
-            let [bx, by, bw, bh] = self.bm_rect();
-            if contains([bx, by], [bw, bh], local) {
-                return Some(Hit::BattleMode);
-            }
-        }
         let [minus, plus] = self.step_buttons();
         let bsize = self.step_button_size();
-        if is_glass && self.rows == 1 {
-            if contains(plus, bsize, local) {
-                return Some(Hit::Plus);
-            }
-        } else {
-            if contains(minus, bsize, local) {
-                return Some(Hit::Minus);
-            }
-            if contains(plus, bsize, local) {
-                return Some(Hit::Plus);
-            }
+        if contains(minus, bsize, local) {
+            return Some(Hit::Minus);
+        }
+        if contains(plus, bsize, local) {
+            return Some(Hit::Plus);
         }
         let [sx, sy, sw, sh] = self.switch_rect();
         if contains([sx, sy], [sw, sh], local) {
@@ -283,7 +266,7 @@ impl Hotkeys {
             return false;
         };
         let (left_edge, right_edge, top_edge) = if crate::window::glass() {
-            (GLASS_FIRST_SLOT[0] - 2.0, GLASS_BM_X - 2.0, GLASS_FIRST_SLOT[1] - 1.0)
+            (GLASS_FIRST_SLOT[0] - 2.0, GLASS_STEP_X - 2.0, GLASS_FIRST_SLOT[1] - 1.0)
         } else {
             (FIRST_SLOT[0] - 1.0, MARGIN_RIGHT, FIRST_SLOT[1])
         };
@@ -377,7 +360,7 @@ impl Hotkeys {
             Hit::Minus => self.rows = self.rows.saturating_sub(1).max(1),
             Hit::Plus => self.rows = (self.rows + 1).min(ROWS),
             Hit::Switch => self.switch(),
-            Hit::BattleMode | Hit::QuickGrip | Hit::Slot(_) | Hit::Window => {}
+            Hit::QuickGrip | Hit::Slot(_) | Hit::Window => {}
         }
     }
 
@@ -399,7 +382,6 @@ impl Hotkeys {
         cursor: [f32; 2],
         cooling: &crate::skills::Cooling<'a>,
         keys: &crate::shortcuts::Shortcuts,
-        battle_mode: bool,
     ) {
         let is_glass = crate::window::glass();
         let tech = &glass.tech;
@@ -434,39 +416,10 @@ impl Hotkeys {
                     }
                 }
 
-                // Right column top: glowing ice-blue `BM` (Battle Mode) toggle pill.
-                let [bx, by, bw, bh] = self.bm_rect();
-                let bm_hover = contains(self.frame.at([bx, by]), [bw, bh], cursor);
-                if battle_mode {
-                    tech.btn_primary[usize::from(bm_hover)].draw(layer, self.frame.at([bx, by]), [bw, bh]);
-                } else if bm_hover {
-                    tech.tab_gold.draw(layer, self.frame.at([bx, by]), [bw, bh]);
-                } else {
-                    tech.tab_dark.draw(layer, self.frame.at([bx, by]), [bw, bh]);
-                }
-                let bm_x = bx + ((bw - font.width("BM")) * 0.5).floor();
-                let bm_y = if self.rows == 1 { by + 1.0 } else { by + 4.0 };
-                crate::glass::shadowed(
-                    layer,
-                    "BM".to_owned(),
-                    self.frame.at([bm_x, bm_y]),
-                    if battle_mode { crate::glass::TEXT } else { crate::glass::MUTED },
-                    battle_mode,
-                );
-                if self.rows > 1 {
-                    let dot = if battle_mode { &glass.dot_ice } else { &glass.divider };
-                    layer.sprites.push((dot, self.frame.at([bx + ((bw - 4.0) * 0.5).floor(), by + bh - 8.0]), [4.0, 4.0]));
-                }
-                if bm_hover {
-                    let label = if battle_mode { "Battle Mode: ON (/bm)" } else { "Battle Mode: OFF (/bm)" };
-                    window::tooltip(tooltip, chrome, font, label, self.frame.at([bx - 70.0, by - 20.0]), [255; 3]);
-                }
-
                 // Right column bottom: chamfered gold-rimmed `−` and `+` row steppers.
                 let [minus, plus] = self.step_buttons();
                 let bsize = self.step_button_size();
-                let buttons: Vec<([f32; 2], bool)> = if self.rows == 1 { vec![(plus, true)] } else { vec![(minus, false), (plus, true)] };
-                for (place, is_plus) in buttons {
+                for (place, is_plus) in [(minus, false), (plus, true)] {
                     let hovered = contains(self.frame.at(place), bsize, cursor);
                     (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, self.frame.at(place), bsize);
                     let cx = place[0] + (bsize[0] * 0.5).floor();
@@ -500,7 +453,7 @@ impl Hotkeys {
             if is_glass {
                 tech.panel.draw(layer, self.quick_window.at([0.0, 0.0]), GLASS_QUICK_SIZE);
                 for dot in 0..3 {
-                    layer.sprites.push((&tech.line_gold, self.quick_window.at([QUICK_GRIP + 7.0, 12.0 + dot as f32 * 7.0]), [3.0, 2.0]));
+                    layer.sprites.push((&tech.line_gold, self.quick_window.at([GLASS_QUICK_GRIP + 3.0, 12.0 + dot as f32 * 7.0]), [3.0, 2.0]));
                 }
             } else {
                 layer.sprites.push((&assets.quick, self.quick_window.at([0.0, 0.0]), QUICK_SIZE));
@@ -626,7 +579,8 @@ impl Hotkeys {
         let [sx, sy, sw, sh] = self.switch_rect();
         let bar = [("hotkey_minus", minus, bsize), ("hotkey_plus", plus, bsize), ("hotkey_switch", [sx, sy], [sw, sh])];
         let qsize = self.quick_size();
-        let grip = ("quick_slot_grip", [QUICK_GRIP + 1.0, 0.0], [qsize[0] - QUICK_GRIP - 1.0, qsize[1]]);
+        let qgrip = self.quick_grip();
+        let grip = ("quick_slot_grip", [qgrip + 1.0, 0.0], [qsize[0] - qgrip - 1.0, qsize[1]]);
         let bar = bar.into_iter().filter(|_| self.frame.open).map(|button| place(&self.frame, button));
         bar.chain([grip].into_iter().filter(|_| self.quick_window.open).map(|button| place(&self.quick_window, button))).collect()
     }
