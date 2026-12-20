@@ -2156,6 +2156,10 @@ impl App {
         game.status_window.sync_skin();
         game.skill_window.sync_skin();
         game.hotkeys.sync_skin();
+        game.inventory.sync_skin();
+        if !game.inventory.search.is_empty() {
+            game.inventory.refresh_filter(items);
+        }
         game.status_height = game.status_window.height();
         // Our own HP in the party window comes from our status.
         let own_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|kind| game.status.get(&kind).copied().unwrap_or(0) as i32);
@@ -2258,6 +2262,7 @@ impl App {
                     &mut tooltip,
                     &assets.chrome,
                     &assets.inventory,
+                    &assets.glass,
                     icons,
                     items,
                     messages,
@@ -2270,6 +2275,7 @@ impl App {
                     &mut tooltip,
                     &assets.chrome,
                     &assets.inventory,
+                    &assets.glass,
                     icons,
                     items,
                     messages,
