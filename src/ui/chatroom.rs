@@ -274,6 +274,8 @@ pub struct Room {
     pub picked: Option<usize>,
     /// Its size, and the corner grip while held.
     pub size: [f32; 2],
+    /// How many wrapped talk lines above the bottom the view is scrolled (0 = pinned to newest).
+    pub scroll: usize,
     grip: window::Grip,
 }
 
@@ -414,23 +416,63 @@ pub enum RoomHit {
     Resize,
     /// The member list: a name by its row, or the room under the names.
     Members(Option<usize>),
+    /// The Glass `SEND` button.
+    Send,
     Window,
 }
 
+/// Minimum window size under the Glass skin (`540×290`, dual gold-corner cards + input bar).
+const GLASS_ROOM_MIN: [f32; 2] = [540.0, 290.0];
+const GLASS_ROOM_MAX: [f32; 2] = [700.0, 482.0];
+
 /// A room window's size as far as the grip would take it.
 pub fn room_size(asked: [f32; 2]) -> [f32; 2] {
+    if crate::window::glass() {
+        return [asked[0].clamp(GLASS_ROOM_MIN[0], GLASS_ROOM_MAX[0]).round(), asked[1].clamp(GLASS_ROOM_MIN[1], GLASS_ROOM_MAX[1]).round()];
+    }
     [0, 1].map(|axis| ROOM_SIZE[axis] + ROOM_STEP * window::steps(asked[axis], ROOM_SIZE[axis], ROOM_STEP, ROOM_STEPS[axis]) as f32)
 }
 
 impl Room {
     pub fn new(sign: Sign, members: Vec<(String, bool)>, size: [f32; 2]) -> Self {
-        let mut frame = Frame::new(ROOM_POSITION, size[0]);
+        let initial_w = if crate::window::glass() { size[0].max(GLASS_ROOM_MIN[0]) } else { size[0] };
+        let mut frame = Frame::new(ROOM_POSITION, initial_w);
         frame.open = true;
-        Self { frame, sign, members, lines: Vec::new(), input: String::new(), picked: None, size, grip: window::Grip::default() }
+        Self { frame, sign, members, lines: Vec::new(), input: String::new(), picked: None, size, scroll: 0, grip: window::Grip::default() }
+    }
+
+    /// Rendered window size: at least `GLASS_ROOM_MIN` under Glass, or `self.size` in classic.
+    pub fn visual_size(&self) -> [f32; 2] {
+        if crate::window::glass() { [self.size[0].max(GLASS_ROOM_MIN[0]), self.size[1].max(GLASS_ROOM_MIN[1])] } else { self.size }
     }
 
     pub fn height(&self) -> f32 {
-        self.size[1]
+        self.visual_size()[1]
+    }
+
+    /// Scrolls the talk log by `rows` (positive scrolls up into older messages, negative back toward newest).
+    pub fn scroll_by(&mut self, rows: i32) {
+        if rows > 0 {
+            self.scroll = self.scroll.saturating_add(rows as usize);
+        } else {
+            self.scroll = self.scroll.saturating_sub((-rows) as usize);
+        }
+    }
+
+    /// Glass layout geometry `(log_rect, members_rect, input_rect, send_rect)` in window-local coordinates.
+    fn glass_layout(&self) -> ([f32; 4], [f32; 4], [f32; 4], [f32; 4]) {
+        let [w, h] = self.visual_size();
+        let cards_y = 44.0;
+        let cards_h = (h - cards_y - 48.0).max(96.0);
+        let members_w = (w * 0.285).round().clamp(146.0, 186.0);
+        let log_w = (w - 28.0 - 10.0 - members_w).max(160.0);
+        let log_rect = [14.0, cards_y, log_w, cards_h];
+        let mem_rect = [14.0 + log_w + 10.0, cards_y, members_w, cards_h];
+        let foot_y = h - 38.0;
+        let send_w = 82.0;
+        let input_rect = [14.0, foot_y, (w - 28.0 - send_w - 8.0).max(120.0), 26.0];
+        let send_rect = [w - 14.0 - send_w, foot_y, send_w, 26.0];
+        (log_rect, mem_rect, input_rect, send_rect)
     }
 
     /// Where the line between the talk and the member list stands; the list is a fifth of the width.
@@ -445,6 +487,47 @@ impl Room {
 
     /// What `cursor` is on.
     pub fn hit(&self, cursor: [f32; 2]) -> Option<RoomHit> {
+        let size = self.visual_size();
+        if crate::window::glass() {
+            let local = offset(cursor, self.frame.position.map(|v| -v));
+            let h = if self.frame.minimized { crate::glass::TECH_HEADER_H } else { size[1] };
+            if !self.frame.open || !contains([0.0; 2], [size[0], h], local) {
+                return None;
+            }
+            let [min_btn, close_btn] = crate::glass::tech_title_buttons(size[0]);
+            if contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
+                return Some(RoomHit::Title(TitleHit::Close));
+            }
+            if contains([min_btn[0], min_btn[1]], [min_btn[2], min_btn[3]], local) {
+                return Some(RoomHit::Title(TitleHit::Minimize));
+            }
+            if local[1] < crate::glass::TECH_HEADER_H {
+                return Some(RoomHit::Title(TitleHit::Title));
+            }
+            if self.frame.minimized {
+                return Some(RoomHit::Window);
+            }
+            let (_, mem_rect, _, send_rect) = self.glass_layout();
+            if contains([send_rect[0], send_rect[1]], [send_rect[2], send_rect[3]], local) {
+                return Some(RoomHit::Send);
+            }
+            if window::on_grip(size, local) {
+                return Some(RoomHit::Resize);
+            }
+            if contains([mem_rect[0], mem_rect[1]], [mem_rect[2], mem_rect[3]], local) {
+                let y0 = mem_rect[1] + 34.0;
+                let rel_y = local[1] - y0;
+                if rel_y >= 0.0 {
+                    let row = (rel_y / 26.0).floor() as usize;
+                    let within = rel_y - row as f32 * 26.0;
+                    if within <= 22.0 && row < self.members.len() {
+                        return Some(RoomHit::Members(Some(row)));
+                    }
+                }
+                return Some(RoomHit::Members(None));
+            }
+            return Some(RoomHit::Window);
+        }
         let local = self.frame.local(cursor, self.height())?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(RoomHit::Title(hit));
@@ -497,14 +580,14 @@ impl Room {
     }
 
     pub fn start_resize(&mut self, cursor: [f32; 2]) {
-        self.grip.start(cursor, self.size);
+        self.grip.start(cursor, self.visual_size());
     }
 
     /// While held by its grip, takes the size the pointer asks for; returns whether it's held.
     pub fn resize_to(&mut self, cursor: [f32; 2]) -> bool {
         let Some(asked) = self.grip.asked(cursor) else { return false };
         self.size = room_size(asked);
-        self.frame.set_width(self.size[0]);
+        self.frame.set_width(self.visual_size()[0]);
         true
     }
 
@@ -516,6 +599,22 @@ impl Room {
     pub fn button_boxes(&self) -> Vec<(String, [f32; 4])> {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
+        }
+        if crate::window::glass() {
+            let size = self.visual_size();
+            let (_, mem_rect, _, send_rect) = self.glass_layout();
+            let [x, y] = self.frame.at([size[0] - window::GRIP, size[1] - window::GRIP]);
+            let mut boxes = vec![("room_resize".to_owned(), [x, y, window::GRIP, window::GRIP])];
+            for (row, (name, _)) in self.members.iter().enumerate() {
+                let [mx, my] = self.frame.at([mem_rect[0] + 8.0, mem_rect[1] + 34.0 + row as f32 * 26.0]);
+                boxes.push((format!("room_member_{name}"), [mx, my, mem_rect[2] - 16.0, 22.0]));
+            }
+            let [sx, sy] = self.frame.at([send_rect[0], send_rect[1]]);
+            boxes.push(("room_send".to_owned(), [sx, sy, send_rect[2], send_rect[3]]));
+            let [_, close] = crate::glass::tech_title_buttons(size[0]);
+            let [cx, cy] = self.frame.at([close[0], close[1]]);
+            boxes.push(("room_close".to_owned(), [cx, cy, close[2], close[3]]));
+            return boxes;
         }
         let [x, y] = self.frame.at([self.size[0] - window::GRIP, self.size[1] - window::GRIP]);
         let mut boxes = vec![("room_resize".to_owned(), [x, y, window::GRIP, window::GRIP])];
@@ -541,12 +640,16 @@ impl Room {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         grip: &'a Texture,
         font: &Font,
         messages: &[String],
         pointer: [f32; 2],
         caret: bool,
     ) {
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, font, pointer, caret);
+        }
         let at = |local: [f32; 2]| self.frame.at(local);
         self.frame.draw_title(layer, chrome, &self.title(messages), pointer);
         if self.frame.minimized {
@@ -582,6 +685,163 @@ impl Room {
             layer.texts.push((name.clone(), at([divider + 4.0, TITLE_HEIGHT + 5.0 + row as f32 * LINE]), if *owner { OWNER } else { [0, 0, 0] }));
         }
         layer.clipped(None);
+    }
+
+    /// Vigrid 2026 Glass Chat Room window: `TechWindow` chrome with gold `PUB:`/`PRV:` + ice-blue `[ n / limit ]`,
+    /// dual gold-corner chamfered cards (chat log + scrollbar on left, `MEMBERS (n)` with green dots & owner crown
+    /// on right), and dark glass message input + glowing `SEND` button along the bottom.
+    fn draw_glass<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, pointer: [f32; 2], caret: bool) {
+        let corner = self.frame.position;
+        let at = |local: [f32; 2]| offset(corner, local);
+        let size = self.visual_size();
+        let [w, _h] = size;
+        let tech = &glass.tech;
+
+        // Header banner: `PUB: <TITLE>` (gold) + `[ users / limit ]` (ice-blue).
+        let prefix = if self.sign.kind == 0 { "PRV:" } else { "PUB:" };
+        let count_text = format!("[ {} / {} ]", self.sign.users, self.sign.limit);
+        let count_w = font.bold_width(&count_text);
+        let max_title_w = (w - 150.0 - count_w).max(60.0);
+        let raw_title = format!("{prefix} {}", self.sign.title);
+        let shown_title = window::fit(font, &raw_title, max_title_w);
+        let title_w = font.bold_width(&shown_title);
+        let banner_text_w = title_w + 10.0 + count_w;
+        tech.draw_frame(layer, glass, corner, size, &shown_title, banner_text_w, self.frame.minimized, pointer);
+        crate::glass::shadowed(layer, count_text, at([45.0 + title_w + 10.0, 11.0]), [0x88, 0xD6, 0xFF], true);
+
+        if self.frame.minimized {
+            return;
+        }
+
+        let (log_rect, mem_rect, input_rect, send_rect) = self.glass_layout();
+
+        // Left card: Chat log + slim right scrollbar.
+        tech.tab_gold.draw(layer, at([log_rect[0], log_rect[1]]), [log_rect[2], log_rect[3]]);
+        let text_x = log_rect[0] + 12.0;
+        let text_y = log_rect[1] + 12.0;
+        let text_w = (log_rect[2] - 32.0).max(80.0);
+        let text_h = (log_rect[3] - 24.0).max(20.0);
+        let line_h = 18.0;
+        let visible_rows = (text_h / line_h).floor().max(1.0) as usize;
+
+        let map_color = |color: [u8; 3]| -> [u8; 3] {
+            if color == OTHER_LINE {
+                [0xEC, 0xF2, 0xFC]
+            } else if color == OWN_LINE {
+                [0x88, 0xF0, 0xAE]
+            } else if color == JOIN_LINE {
+                [0x84, 0xD4, 0xF8]
+            } else if color == LEAVE_LINE {
+                [0xF5, 0x8E, 0x8E]
+            } else {
+                color
+            }
+        };
+
+        // Prepend subtle `[System]` room welcome lines for display without mutating `self.lines` (keeps `save()` pure).
+        let sys_col = [0xB4, 0xC4, 0xDC];
+        let sys_lines = [
+            (format!("[System] Chat room \"{}\" has been created.", self.sign.title), sys_col),
+            (format!("[System] Welcome to the chat room. Max capacity: {}.", self.sign.limit), sys_col),
+        ];
+        let wrapped: Vec<(String, [u8; 3])> = sys_lines
+            .iter()
+            .map(|(l, c)| (l.as_str(), *c))
+            .chain(self.lines.iter().map(|(l, c)| (l.as_str(), map_color(*c))))
+            .flat_map(|(line, color)| window::wrap(font, line, text_w, usize::MAX).into_iter().map(move |piece| (piece, color)))
+            .collect();
+
+        let total = wrapped.len();
+        let max_scroll = total.saturating_sub(visible_rows);
+        let scroll = self.scroll.min(max_scroll);
+        let start = max_scroll - scroll;
+        let [clip_x, clip_y] = at([log_rect[0] + 6.0, log_rect[1] + 6.0]);
+        layer.clipped(Some([clip_x, clip_y, log_rect[2] - 20.0, log_rect[3] - 12.0]));
+        for (row, (line, color)) in wrapped.iter().skip(start).take(visible_rows).enumerate() {
+            crate::glass::shadowed(layer, line.clone(), at([text_x, text_y + row as f32 * line_h]), *color, false);
+        }
+        layer.clipped(None);
+
+        // Slim vertical scrollbar with subtle top `▲` / bottom `▼` arrows inside the left card's right edge.
+        let sb_x = log_rect[0] + log_rect[2] - 11.0;
+        let sb_y = log_rect[1] + 18.0;
+        let sb_h = (log_rect[3] - 36.0).max(20.0);
+        // Subtle 5×3 top/bottom chevrons.
+        for (i, half) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
+            layer.sprites.push((&glass.arrow, at([sb_x + 1.0 - half, log_rect[1] + 10.0 + i]), [1.0 + half * 2.0, 1.0]));
+            layer.sprites.push((&glass.arrow, at([sb_x + 1.0 - half, log_rect[1] + log_rect[3] - 11.0 - i]), [1.0 + half * 2.0, 1.0]));
+        }
+        layer.sprites.push((&glass.scroll_track, at([sb_x, sb_y]), [3.0, sb_h]));
+        let thumb_h = if total <= visible_rows { (sb_h * 0.72).round() } else { ((visible_rows as f32 / total as f32) * sb_h).clamp(20.0, sb_h) };
+        let thumb_y = if max_scroll == 0 {
+            sb_y
+        } else {
+            let frac = 1.0 - (scroll as f32 / max_scroll as f32);
+            sb_y + ((sb_h - thumb_h) * frac).round()
+        };
+        layer.sprites.push((&glass.scroll_thumb, at([sb_x, thumb_y]), [3.0, thumb_h]));
+
+        // Right card: `MEMBERS (n)` header + member pills + empty slots.
+        tech.tab_gold.draw(layer, at([mem_rect[0], mem_rect[1]]), [mem_rect[2], mem_rect[3]]);
+        layer.sprites.push((&tech.icon_guild, at([mem_rect[0] + 10.0, mem_rect[1] + 8.0]), tech.icon_guild.size));
+        let mem_title = format!("MEMBERS ({})", self.members.len());
+        crate::glass::shadowed(layer, mem_title, at([mem_rect[0] + 26.0, mem_rect[1] + 8.0]), [0xA8, 0xBE, 0xDC], true);
+        layer.sprites.push((&tech.rule_line, at([mem_rect[0] + 8.0, mem_rect[1] + 26.0]), [mem_rect[2] - 16.0, 1.0]));
+
+        let slot_x = mem_rect[0] + 8.0;
+        let slot_w = (mem_rect[2] - 16.0).max(40.0);
+        let slot_y0 = mem_rect[1] + 34.0;
+        let slot_h = 22.0;
+        let slot_stride = 26.0;
+        let visible_slots = ((mem_rect[3] - 40.0) / slot_stride).floor().max(1.0) as usize;
+        let text_dy = ((slot_h - font.line_height()) * 0.5).floor();
+        for row in 0..visible_slots {
+            let sy = slot_y0 + row as f32 * slot_stride;
+            if let Some((name, owner)) = self.members.get(row) {
+                if self.picked == Some(row) {
+                    glass.slot_cyan.draw(layer, at([slot_x, sy]), [slot_w, slot_h]);
+                } else {
+                    tech.btn_secondary[0].draw(layer, at([slot_x, sy]), [slot_w, slot_h]);
+                }
+                layer.sprites.push((&tech.dot_online, at([slot_x + 6.0, sy + ((slot_h - tech.dot_online.size[1]) * 0.5).floor()]), tech.dot_online.size));
+                let crown_space = if *owner { glass.status_hud.crown.size[0] + 6.0 } else { 0.0 };
+                let shown = window::fit(font, name, (slot_w - 26.0 - crown_space).max(20.0));
+                let name_x = slot_x + 20.0;
+                crate::glass::shadowed(layer, shown.clone(), at([name_x, sy + text_dy]), crate::glass::TEXT, *owner);
+                if *owner {
+                    let crown = &glass.status_hud.crown;
+                    let cx = name_x + font.bold_width(&shown) + 5.0;
+                    let cy = sy + ((slot_h - crown.size[1]) * 0.5).floor();
+                    layer.sprites.push((crown, at([cx, cy]), crown.size));
+                }
+            } else {
+                tech.row_bar.draw(layer, at([slot_x, sy]), [slot_w, slot_h]);
+            }
+        }
+
+        // Bottom input bar + glowing `SEND` button.
+        tech.row_bar.draw(layer, at([input_rect[0], input_rect[1]]), [input_rect[2], input_rect[3]]);
+        let iy = input_rect[1] + ((input_rect[3] - font.line_height()) * 0.5).floor();
+        if self.input.is_empty() {
+            let placeholder = if caret { "|Type a message..." } else { "Type a message..." };
+            layer.texts.push((placeholder.to_owned(), at([input_rect[0] + 10.0, iy]), crate::glass::MUTED));
+        } else {
+            let max_in_w = (input_rect[2] - 20.0).max(20.0);
+            let mut shown = if caret { format!("{}|", self.input) } else { self.input.clone() };
+            while font.width(&shown) > max_in_w && shown.chars().count() > 1 {
+                shown.remove(0);
+            }
+            crate::glass::shadowed(layer, shown, at([input_rect[0] + 10.0, iy]), crate::glass::TEXT, false);
+        }
+
+        let send_hov = self.hit(pointer) == Some(RoomHit::Send);
+        tech.btn_primary[usize::from(send_hov)].draw(layer, at([send_rect[0], send_rect[1]]), [send_rect[2], send_rect[3]]);
+        let pip_y = send_rect[1] + (send_rect[3] * 0.5).floor() - 1.0;
+        layer.sprites.push((&tech.line_cyan, at([send_rect[0] + 5.0, pip_y]), [3.0, 3.0]));
+        layer.sprites.push((&tech.line_cyan, at([send_rect[0] + send_rect[2] - 8.0, pip_y]), [3.0, 3.0]));
+        let sx = send_rect[0] + ((send_rect[2] - font.bold_width("SEND")) * 0.5).floor();
+        let sy = send_rect[1] + ((send_rect[3] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, "SEND".to_owned(), at([sx, sy]), crate::glass::TEXT, true);
     }
 
     /// Typing in the room's line: 234 bytes of the code page at most.

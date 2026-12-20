@@ -50,6 +50,7 @@ impl App {
         }
         // Trade with Screenshot Trade ticked: the shot first (Trade goes out once it's saved, in `redraw_game`).
         let mut trade_shot = false;
+        let mut room_command = None;
         match &mut self.scene {
             Scene::Login => {
                 let local = offset(cursor, login_position().map(|value| -value));
@@ -702,7 +703,18 @@ impl App {
                     }
                     Some(chatroom::RoomHit::Title(title)) => room.frame.click_title(title),
                     // A member's row: picked, for the line's whisper and the right-click menu.
-                    Some(chatroom::RoomHit::Members(Some(row))) => room.picked = Some(row),
+                    Some(chatroom::RoomHit::Members(row)) => room.picked = row,
+                    Some(chatroom::RoomHit::Send) => {
+                        let text = std::mem::take(&mut room.input);
+                        let text = text.trim();
+                        if let Some(name) = room.whisper_to(&game.me.name, text) {
+                            game.whisper_room_member(&name, text);
+                        } else if text.starts_with('/') {
+                            room_command = Some(text.to_owned());
+                        } else if !text.is_empty() {
+                            let _ = game.session.chat(&game.me.name, text);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -2034,6 +2046,15 @@ impl App {
             }
             Scene::Quit => {}
         }
+        if let Some(text) = room_command
+            && let Scene::Game(game) = &mut self.scene
+        {
+            let kept = std::mem::replace(&mut game.chat.input, text);
+            self.send_chat_input(false, false);
+            if let Scene::Game(game) = &mut self.scene {
+                game.chat.input = kept;
+            }
+        }
         // A trade's shot is tagged "[Trade_<partner>]" (msg 1832) at the front of its file name.
         if trade_shot {
             let partner = if let Scene::Game(game) = &self.scene { game.trade_with.clone() } else { String::new() };
@@ -2769,6 +2790,7 @@ impl App {
                 _ if game.dressroom.as_ref().is_some_and(|room| room.hit(self.cursor).is_some()) => {
                     game.dressroom.as_mut().unwrap().scroll_by(rows, &game.dress_lists)
                 }
+                _ if game.room.as_ref().is_some_and(|room| room.hit(self.cursor).is_some()) => game.room.as_mut().unwrap().scroll_by(rows),
                 _ if on_vigrid_db => game.vigrid_db.wheel(self.cursor, rows, &self.font),
                 _ if on_vigrid_auto => {
                     let state = vigrid_auto::bridge_state(game.vigrid.as_ref());

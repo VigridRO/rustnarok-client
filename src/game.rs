@@ -3907,7 +3907,17 @@ impl Game {
     /// A room window at the size and place the last one was left at.
     pub(crate) fn room_at_place(&self, sign: chatroom::Sign, members: Vec<(String, bool)>) -> chatroom::Room {
         let mut room = chatroom::Room::new(sign, members, self.room_size);
-        room.frame.position = self.room_place;
+        if crate::window::glass() {
+            let [sw, sh] = screen();
+            let [rw, rh] = room.visual_size();
+            room.frame.position = if self.room_place == chatroom::ROOM_POSITION {
+                [((sw - rw) * 0.5).floor().max(0.0), ((sh - rh) * 0.5).floor().max(0.0)]
+            } else {
+                [self.room_place[0].clamp(0.0, (sw - rw).max(0.0)), self.room_place[1].clamp(0.0, (sh - rh).max(0.0))]
+            };
+        } else {
+            room.frame.position = self.room_place;
+        }
         room
     }
 
