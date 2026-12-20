@@ -183,15 +183,12 @@ pub struct Assets {
     pub slot: NineSlice,
     /// Hovered slot tile with a warm light-gold rim.
     pub slot_hover: NineSlice,
-    /// Subtle tier-accented slot tiles for enchanted / graded gear on dark glass.
-    pub slot_gold: NineSlice,
+    /// Subtle cyan-accented slot tile for mid-tier enchanted / graded gear on dark glass.
     pub slot_cyan: NineSlice,
-    /// Character spotlight pedestal for the Glass Equipment window (pre-baked radial glow + floor ring).
+    /// Character spotlight pedestal for the Glass Equipment window (pre-baked chamfered gold frame + concentric rings).
     pub pedestal: Texture,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
-    /// Sleek 26 px top-rounded glass window header (matches `panel`'s 7 px top corners with a 1 px gold top hairline).
-    pub header: NineSlice,
     /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
     pub status_hud: StatusHud,
     /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
@@ -265,20 +262,6 @@ impl Assets {
                     border_top: true,
                 },
             ),
-            slot_gold: NineSlice::bake(
-                gpu,
-                7,
-                SurfaceSpec {
-                    top_fill: [0x12, 0x16, 0x24, 0xA8],
-                    bot_fill: [0x0C, 0x11, 0x1E, 0xB4],
-                    rim: [0xD7, 0xA9, 0x57, 0xB8],
-                    inner_top: [0xF7, 0xE3, 0xAE, 0x26],
-                    sheen_alpha: 14,
-                    radii: [5.0; 4],
-                    border_bottom: true,
-                    border_top: true,
-                },
-            ),
             slot_cyan: NineSlice::bake(
                 gpu,
                 7,
@@ -293,22 +276,8 @@ impl Assets {
                     border_top: true,
                 },
             ),
-            pedestal: gpu.texture(&bake_pedestal(122, 194), false),
+            pedestal: gpu.texture(&bake_pedestal(146, 212), false),
             switch: [gpu.texture(&bake_switch(false), false), gpu.texture(&bake_switch(true), false)],
-            header: NineSlice::bake(
-                gpu,
-                9,
-                SurfaceSpec {
-                    top_fill: [0x1A, 0x2C, 0x4A, 0xEA],
-                    bot_fill: [0x0D, 0x18, 0x2C, 0xEA],
-                    rim: [0xD7, 0xA9, 0x57, 0xE6],
-                    inner_top: [0xF7, 0xE3, 0xAE, 0x2E],
-                    sheen_alpha: 24,
-                    radii: [7.0, 7.0, 0.0, 0.0],
-                    border_bottom: false,
-                    border_top: true,
-                },
-            ),
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
             button: NineSlice::bake(
@@ -389,44 +358,6 @@ impl Assets {
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
             selection: gpu.solid([0x58, 0x9E, 0xE0, 0x99]),
-        }
-    }
-
-    /// Draws the modern 26 px rounded Glass window header (no 90s square dot on the left): gold-hairlined top bar,
-    /// bold light-gold title, and two 15×15 rounded glass buttons (`−` and `×`) on the right.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_header<'a>(
-        &'a self,
-        layer: &mut Layer<'a>,
-        corner: [f32; 2],
-        width: f32,
-        height: f32,
-        title: &str,
-        minimize: [f32; 4],
-        close: [f32; 4],
-        cursor: [f32; 2],
-    ) {
-        self.header.draw(layer, corner, [width, height]);
-        layer.sprites.push((&self.divider, offset(corner, [1.0, height - 1.0]), [width - 2.0, 1.0]));
-        shadowed(layer, title.to_owned(), offset(corner, [11.0, ((height - 14.0) * 0.5).floor()]), GOLD_TEXT, true);
-
-        // Minimize button (`−`)
-        let min_at = offset(corner, [minimize[0], minimize[1]]);
-        let min_hover = crate::contains(min_at, [minimize[2], minimize[3]], cursor);
-        (if min_hover { &self.button_hover } else { &self.button }).draw(layer, min_at, [minimize[2], minimize[3]]);
-        let bar_y = (minimize[3] * 0.5).floor();
-        layer.sprites.push((&self.arrow, offset(min_at, [4.0, bar_y]), [minimize[2] - 8.0, 1.0]));
-
-        // Close button (`×`)
-        let cls_at = offset(corner, [close[0], close[1]]);
-        let cls_hover = crate::contains(cls_at, [close[2], close[3]], cursor);
-        (if cls_hover { &self.button_hover } else { &self.button }).draw(layer, cls_at, [close[2], close[3]]);
-        let cx = (close[2] * 0.5).floor();
-        let cy = (close[3] * 0.5).floor();
-        for d in -3..=3 {
-            let df = d as f32;
-            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
-            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
         }
     }
 }
@@ -1742,66 +1673,97 @@ fn chrome_text_button(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: Opti
 }
 
 /// Bakes a character showcase pedestal: rounded dark glass recessed stage with a soft radial spotlight halo and
-/// glowing gold floor ring under the character's feet.
+/// Bakes the ornate character spotlight stage for Glass Equipment: chamfered antique-gold frame, 4 cyan midpoint
+/// diamond pips, atmospheric midnight-blue spotlight, and concentric gold/cyan rune rings beneath the character's feet.
 fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
     let wf = w as f32;
     let hf = h as f32;
     let cx = wf * 0.5;
-    let halo_cy = hf * 0.48;
+    let cy = hf * 0.5;
+    let halo_cy = hf * 0.44;
     let ring_cy = hf - 36.0;
+    let c = 10.0;
+    let outer = [[c, 3.0], [wf - c, 3.0], [wf - 3.0, c], [wf - 3.0, hf - c], [wf - c, hf - 3.0], [c, hf - 3.0], [3.0, hf - c], [3.0, c]];
+    let pip = |px: f32, py: f32, mx: f32, my: f32| -> f32 {
+        let pts = [[mx, my - 3.5], [mx + 3.5, my], [mx, my + 3.5], [mx - 3.5, my]];
+        (0.5 - poly_sdf(px, py, &pts)).clamp(0.0, 1.0)
+    };
     RgbaImage::from_fn(w, h, |x, y| {
         let px = x as f32 + 0.5;
         let py = y as f32 + 0.5;
-        let d = rounded_box_sdf(px, py, wf, hf, [6.0; 4]);
+        let d = poly_sdf(px, py, &outer);
         let cov = (0.5 - d).clamp(0.0, 1.0);
-        if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
-        }
-        let ty = (py / hf).clamp(0.0, 1.0);
-        let mut col = lerp_rgba([0x07, 0x0E, 0x1B, 0x8C], [0x05, 0x0A, 0x14, 0xAE], ty);
+        let mut col = if cov > 0.0 {
+            let ty = (py / hf).clamp(0.0, 1.0);
+            let mut c = lerp_rgba([0x0D, 0x1A, 0x30, 0xDC], [0x06, 0x0E, 0x1C, 0xEC], ty);
 
-        // Soft atmospheric blue-slate spotlight behind the character.
-        let hx = (px - cx) / (wf * 0.48);
-        let hy = (py - halo_cy) / (hf * 0.42);
-        let hdist = hx.hypot(hy);
-        if hdist < 1.0 {
-            let s = (1.0 - hdist).powf(1.8);
-            col = over(col, [0x70, 0xA4, 0xE8, (54.0 * s).round() as u8]);
-        }
-
-        // Elliptical golden floor glow + thin ring where the character stands.
-        let rx = (px - cx) / 40.0;
-        let ry = (py - ring_cy) / 9.5;
-        let rdist = rx.hypot(ry);
-        if rdist < 1.08 {
-            let glow = (1.0 - rdist.min(1.0)).powf(1.4);
-            col = over(col, [0xD7, 0xA9, 0x57, (78.0 * glow).round() as u8]);
-            let ring_band = (1.0 - (rdist - 0.94).abs() / 0.14).clamp(0.0, 1.0);
-            if ring_band > 0.0 {
-                col = over(col, [0xF7, 0xE3, 0xAE, (96.0 * ring_band).round() as u8]);
+            // Soft atmospheric blue spotlight behind the character.
+            let hx = (px - cx) / (wf * 0.48);
+            let hy = (py - halo_cy) / (hf * 0.42);
+            let hdist = hx.hypot(hy);
+            if hdist < 1.0 {
+                let s = (1.0 - hdist).powf(1.8);
+                c = over(c, [0x68, 0xB2, 0xEE, (56.0 * s).round() as u8]);
             }
-        }
 
-        // Subtle 1 px frosted rim.
-        let rim_t = (d + 1.1).clamp(0.0, 1.0);
-        if rim_t > 0.0 {
-            col = over(col, [0xBE, 0xD6, 0xF6, (72.0 * rim_t).round() as u8]);
-        }
+            // Concentric antique-gold + cyan magic floor rings under the character's feet.
+            let rx = (px - cx) / 50.0;
+            let ry = (py - ring_cy) / 13.0;
+            let rdist = rx.hypot(ry);
+            if rdist < 1.08 {
+                let glow = (1.0 - rdist.min(1.0)).powf(1.5);
+                c = over(c, [0x74, 0xC8, 0xF8, (48.0 * glow).round() as u8]);
+                c = over(c, [0xD7, 0xA9, 0x57, (58.0 * glow).round() as u8]);
+                // Outer ice-blue halo ring.
+                let outer_ring = (1.0 - (rdist - 0.96).abs() / 0.09).clamp(0.0, 1.0);
+                if outer_ring > 0.0 {
+                    c = over(c, [0x82, 0xDC, 0xFF, (125.0 * outer_ring).round() as u8]);
+                }
+                // Crisp primary antique-gold ring.
+                let gold_ring = (1.0 - (rdist - 0.78).abs() / 0.08).clamp(0.0, 1.0);
+                if gold_ring > 0.0 {
+                    c = over(c, [0xF7, 0xE0, 0xA2, (195.0 * gold_ring).round() as u8]);
+                }
+                // Inner delicate gold compass circle.
+                let inner_ring = (1.0 - (rdist - 0.56).abs() / 0.07).clamp(0.0, 1.0);
+                if inner_ring > 0.0 {
+                    c = over(c, [0xDF, 0xB4, 0x60, (125.0 * inner_ring).round() as u8]);
+                }
+            }
 
-        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+            // Double antique-gold bevel + subtle inner slate border.
+            if d > -1.6 {
+                let t = ((d + 1.6) / 1.6).clamp(0.0, 1.0);
+                c = over(c, [0xE2, 0xBB, 0x6C, (235.0 * t).round() as u8]);
+            } else if d > -3.2 {
+                c = over(c, [0x05, 0x0A, 0x16, 0xB8]);
+            } else if d > -4.3 {
+                c = over(c, [0x78, 0xA4, 0xD4, 0x62]);
+            }
+            c[3] = (f32::from(c[3]) * cov).round().clamp(0.0, 255.0) as u8;
+            c
+        } else {
+            [0, 0, 0, 0]
+        };
+
+        // 4 glowing ice-blue midpoint diamond accents on the stage frame.
+        let p = pip(px, py, cx, 3.5).max(pip(px, py, cx, hf - 3.5)).max(pip(px, py, 3.5, cy)).max(pip(px, py, wf - 3.5, cy));
+        if p > 0.0 {
+            col = over(col, [0x82, 0xDC, 0xFF, (245.0 * p).round() as u8]);
+        }
         Rgba(col)
     })
 }
 
-/// Bakes a compact 28×14 modern pill toggle switch (knob left when off, glowing green knob right when on).
+/// Bakes a compact 28×14 modern pill toggle switch (knob left when off, glowing ice-blue knob right when on).
 fn bake_switch(on: bool) -> RgbaImage {
     let (w, h) = (28u32, 14u32);
     let (wf, hf) = (w as f32, h as f32);
     let knob_x = if on { wf - 7.0 } else { 7.0 };
     let knob_y = hf * 0.5;
-    let fill = if on { [0x2D, 0x9C, 0x58, 0xB8] } else { [0x14, 0x20, 0x36, 0xB0] };
-    let rim = if on { [0x5F, 0xD9, 0x8C, 0xD0] } else { [0xBE, 0xD6, 0xF6, 0x6C] };
-    let knob_col = if on { [0x92, 0xF5, 0xB6, 0xFF] } else { [0xC4, 0xD2, 0xE8, 0xF0] };
+    let fill = if on { [0x17, 0x3F, 0x6B, 0xDC] } else { [0x11, 0x1D, 0x32, 0xCC] };
+    let rim = if on { [0x7E, 0xDC, 0xFF, 0xEB] } else { [0x6E, 0x90, 0xB8, 0x90] };
+    let knob_col = if on { [0x9E, 0xEB, 0xFF, 0xFF] } else { [0xB4, 0xC6, 0xDF, 0xF0] };
     RgbaImage::from_fn(w, h, |x, y| {
         let px = x as f32 + 0.5;
         let py = y as f32 + 0.5;
@@ -1811,11 +1773,11 @@ fn bake_switch(on: bool) -> RgbaImage {
             return Rgba([0, 0, 0, 0]);
         }
         let mut col = fill;
-        let rim_t = (d + 1.1).clamp(0.0, 1.0);
+        let rim_t = (d + 1.2).clamp(0.0, 1.0);
         if rim_t > 0.0 {
             col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * rim_t).round() as u8]);
         }
-        let kd = (px - knob_x).hypot(py - knob_y) - 4.3;
+        let kd = (px - knob_x).hypot(py - knob_y) - 4.4;
         let kcov = (0.5 - kd).clamp(0.0, 1.0);
         if kcov > 0.0 {
             col = over(col, [knob_col[0], knob_col[1], knob_col[2], (f32::from(knob_col[3]) * kcov).round() as u8]);
