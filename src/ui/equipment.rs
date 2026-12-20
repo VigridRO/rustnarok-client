@@ -26,30 +26,34 @@ const SWAP_HEIGHT: f32 = 194.0;
 /// Under the Glass skin (Konsep B: Wide Gear Cards): spacious 3-column dark glass layout with single-line item names
 /// beside a central character spotlight pedestal.
 const GLASS_WIDTH: f32 = 462.0;
-const GLASS_HEIGHT: f32 = 288.0;
-const GLASS_OTHERS_HEIGHT: f32 = 258.0;
-const GLASS_SWAP_HEIGHT: f32 = 288.0;
-const GLASS_TAB_BAR: [f32; 4] = [10.0, 24.0, 442.0, 24.0];
+const GLASS_HEADER_H: f32 = 26.0;
+const GLASS_MINIMIZE_BTN: [f32; 4] = [GLASS_WIDTH - 42.0, 5.0, 15.0, 15.0];
+const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_WIDTH - 23.0, 5.0, 15.0, 15.0];
+const GLASS_HEIGHT: f32 = 296.0;
+const GLASS_OTHERS_HEIGHT: f32 = 266.0;
+const GLASS_SWAP_HEIGHT: f32 = 296.0;
+const GLASS_TAB_BAR: [f32; 4] = [10.0, 32.0, 442.0, 24.0];
 const GLASS_CARD_X: [f32; 2] = [10.0, 298.0];
 const GLASS_CARD_W: f32 = 154.0;
 const GLASS_CARD_H: f32 = 36.0;
-const GLASS_CARD_TOP: f32 = 54.0;
+const GLASS_CARD_TOP: f32 = 62.0;
 const GLASS_CARD_STEP: f32 = 39.5;
 const GLASS_ICON_TILE: f32 = 30.0;
-const GLASS_PEDESTAL: [f32; 4] = [170.0, 54.0, 122.0, 194.0];
-const GLASS_PREVIEW_FEET: [f32; 2] = [231.0, 212.0];
-const GLASS_AMMO: [f32; 4] = [175.0, 59.0, 30.0, 30.0];
-const GLASS_CART_ITEMS: [f32; 4] = [175.0, 222.0, 34.0, 20.0];
-const GLASS_DISMOUNT: [f32; 4] = [250.0, 210.0, 36.0, 36.0];
-const GLASS_TITLES_WORN: [f32; 4] = [10.0, 54.0, 442.0, 28.0];
-const GLASS_TITLES_LIST: [f32; 4] = [10.0, 88.0, 442.0, 160.0];
+const GLASS_PEDESTAL: [f32; 4] = [170.0, 62.0, 122.0, 194.0];
+const GLASS_PREVIEW_FEET: [f32; 2] = [231.0, 220.0];
+const GLASS_AMMO: [f32; 4] = [175.0, 67.0, 30.0, 30.0];
+const GLASS_CART_ITEMS: [f32; 4] = [175.0, 230.0, 34.0, 20.0];
+const GLASS_DISMOUNT: [f32; 4] = [250.0, 218.0, 36.0, 36.0];
+const GLASS_TITLES_WORN: [f32; 4] = [10.0, 62.0, 442.0, 28.0];
+const GLASS_TITLES_LIST: [f32; 4] = [10.0, 96.0, 442.0, 160.0];
 const GLASS_TITLE_ROW: f32 = 20.0;
-const GLASS_SHOW_BOX: [f32; 4] = [12.0, 258.0, 130.0, 22.0];
-const GLASS_SWITCH_AT: [f32; 2] = [12.0, 263.0];
-const GLASS_SWITCH_LABEL: [f32; 2] = [46.0, 263.0];
-const GLASS_SWAP_BTN: [f32; 4] = [296.0, 259.0, 72.0, 22.0];
-const GLASS_UNEQUIP_BTN: [f32; 4] = [374.0, 259.0, 78.0, 22.0];
-const GLASS_CHANGE_BTN: [f32; 4] = [12.0, 259.0, 132.0, 22.0];
+const GLASS_FOOTER_DIVIDER_Y: f32 = 261.0;
+const GLASS_SHOW_BOX: [f32; 4] = [12.0, 266.0, 130.0, 22.0];
+const GLASS_SWITCH_AT: [f32; 2] = [12.0, 271.0];
+const GLASS_SWITCH_LABEL: [f32; 2] = [46.0, 271.0];
+const GLASS_SWAP_BTN: [f32; 4] = [296.0, 267.0, 72.0, 22.0];
+const GLASS_UNEQUIP_BTN: [f32; 4] = [374.0, 267.0, 78.0, 22.0];
+const GLASS_CHANGE_BTN: [f32; 4] = [12.0, 267.0, 132.0, 22.0];
 const GLASS_SLOT_TAG: [u8; 3] = [0x8F, 0xA4, 0xC4];
 const GLASS_SLOT_LABELS: [[[&str; 5]; 2]; 2] = [
     [["Top Head", "Low Head", "R. Hand", "Garment", "Acc. Right"], ["Mid Head", "Armor", "L. Hand", "Shoes", "Acc. Left"]],
@@ -493,16 +497,18 @@ impl Equipment {
     }
 
     pub fn height(&self) -> f32 {
-        if self.frame.minimized {
-            TITLE_HEIGHT
-        } else if crate::window::glass() {
-            if self.swapping {
+        if crate::window::glass() {
+            if self.frame.minimized {
+                GLASS_HEADER_H
+            } else if self.swapping {
                 GLASS_SWAP_HEIGHT
             } else if self.owner.is_some() {
                 GLASS_OTHERS_HEIGHT
             } else {
                 GLASS_HEIGHT
             }
+        } else if self.frame.minimized {
+            TITLE_HEIGHT
         } else if self.swapping {
             SWAP_HEIGHT
         } else if self.owner.is_some() {
@@ -606,8 +612,18 @@ impl Equipment {
     /// Hit testing for the Glass Konsep B wide gear-card layout.
     fn hit_glass(&self, cursor: [f32; 2], items: &[InventoryItem]) -> Option<Hit> {
         let local = self.frame.local(cursor, self.height())?;
-        if let Some(hit) = self.frame.title_hit(local) {
-            return Some(Hit::Title(hit));
+        let in_box = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
+        if in_box(GLASS_CLOSE_BTN) {
+            return Some(Hit::Title(TitleHit::Close));
+        }
+        if in_box(GLASS_MINIMIZE_BTN) {
+            return Some(Hit::Title(TitleHit::Minimize));
+        }
+        if local[1] < GLASS_HEADER_H {
+            return Some(Hit::Title(TitleHit::Title));
+        }
+        if self.frame.minimized {
+            return Some(Hit::Window);
         }
         if let Some(tab) = self.tab_at(local) {
             return Some(Hit::Tab(tab));
@@ -619,7 +635,6 @@ impl Equipment {
             return Some(picked.map_or(Hit::Window, Hit::WearTitle));
         }
         let footer = self.owner.is_none() && self.tab != TITLES_TAB;
-        let in_box = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
         if footer && in_box(GLASS_SWAP_BTN) {
             return Some(Hit::Swap);
         }
@@ -1038,13 +1053,14 @@ impl Equipment {
         };
         let height = self.height();
         if self.frame.minimized {
-            self.frame.draw_title(layer, chrome, &title, cursor);
+            glass.panel.draw(layer, at([0.0, 0.0]), [GLASS_WIDTH, GLASS_HEADER_H]);
+            glass.draw_header(layer, at([0.0, 0.0]), GLASS_WIDTH, GLASS_HEADER_H, &title, GLASS_MINIMIZE_BTN, GLASS_CLOSE_BTN, cursor);
             return;
         }
 
-        // Translucent 9-slice dark glass shell + navy/gold title bar at the top.
+        // Translucent 9-slice dark glass shell + modern 26 px top-rounded glass header (matching the mockup).
         glass.panel.draw(layer, at([0.0, 0.0]), [GLASS_WIDTH, height]);
-        self.frame.draw_title(layer, chrome, &title, cursor);
+        glass.draw_header(layer, at([0.0, 0.0]), GLASS_WIDTH, GLASS_HEADER_H, &title, GLASS_MINIMIZE_BTN, GLASS_CLOSE_BTN, cursor);
 
         // Segmented pill tabs inside a recessed dark bar.
         glass.input.draw(layer, at([GLASS_TAB_BAR[0], GLASS_TAB_BAR[1]]), [GLASS_TAB_BAR[2], GLASS_TAB_BAR[3]]);
@@ -1207,7 +1223,7 @@ impl Equipment {
                 window::tooltip(tooltip, chrome, font, text, at([bx, by - 20.0]), [255; 3]);
             }
         };
-        layer.sprites.push((&glass.divider, at([10.0, 253.0]), [GLASS_WIDTH - 20.0, 1.0]));
+        layer.sprites.push((&glass.divider, at([10.0, GLASS_FOOTER_DIVIDER_Y]), [GLASS_WIDTH - 20.0, 1.0]));
 
         // Swap button (always shown in own footer; returns from Swap view when swapping).
         let [sx, sy, sw, sh] = GLASS_SWAP_BTN;
@@ -1572,7 +1588,7 @@ mod tests {
         let right_card = glass_card_box(1, 0);
         assert!(left_card[0] + left_card[2] < GLASS_PEDESTAL[0]);
         assert!(right_card[0] > GLASS_PEDESTAL[0] + GLASS_PEDESTAL[2]);
-        assert!(left_card[1] + left_card[3] < 253.0);
+        assert!(left_card[1] + left_card[3] < GLASS_FOOTER_DIVIDER_Y);
         // High-contrast dark-glass tier colours stay bright enough to read on dark navy.
         let items: HashMap<u32, ItemInfo> = [2301, 4700].into_iter().map(|id| (id, ItemInfo { slots: 1, ..ItemInfo::default() })).collect();
         let shirt = |cards: [u32; 4]| InventoryItem { id: 2301, identified: true, cards, ..Default::default() };

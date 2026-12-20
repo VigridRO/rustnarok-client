@@ -263,6 +263,8 @@ pub struct Assets {
     pub pedestal: Texture,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
+    /// Sleek 26 px top-rounded glass window header (matches `panel`'s 7 px top corners with a 1 px gold top hairline).
+    pub header: NineSlice,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
     pub button: NineSlice,
     pub button_hover: NineSlice,
@@ -385,6 +387,20 @@ impl Assets {
             ),
             pedestal: gpu.texture(&bake_pedestal(122, 194), false),
             switch: [gpu.texture(&bake_switch(false), false), gpu.texture(&bake_switch(true), false)],
+            header: NineSlice::bake(
+                gpu,
+                9,
+                SurfaceSpec {
+                    top_fill: [0x1A, 0x2C, 0x4A, 0xEA],
+                    bot_fill: [0x0D, 0x18, 0x2C, 0xEA],
+                    rim: [0xD7, 0xA9, 0x57, 0xE6],
+                    inner_top: [0xF7, 0xE3, 0xAE, 0x2E],
+                    sheen_alpha: 24,
+                    radii: [7.0, 7.0, 0.0, 0.0],
+                    border_bottom: false,
+                    border_top: true,
+                },
+            ),
             button: NineSlice::bake(
                 gpu,
                 6,
@@ -491,6 +507,44 @@ impl Assets {
         self.track.draw(layer, corner, [width, height]);
         if filled >= 1.0 {
             fill.draw(layer, corner, [filled.min(width), height]);
+        }
+    }
+
+    /// Draws the modern 26 px rounded Glass window header (no 90s square dot on the left): gold-hairlined top bar,
+    /// bold light-gold title, and two 15×15 rounded glass buttons (`−` and `×`) on the right.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_header<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        corner: [f32; 2],
+        width: f32,
+        height: f32,
+        title: &str,
+        minimize: [f32; 4],
+        close: [f32; 4],
+        cursor: [f32; 2],
+    ) {
+        self.header.draw(layer, corner, [width, height]);
+        layer.sprites.push((&self.divider, offset(corner, [1.0, height - 1.0]), [width - 2.0, 1.0]));
+        shadowed(layer, title.to_owned(), offset(corner, [11.0, ((height - 14.0) * 0.5).floor()]), GOLD_TEXT, true);
+
+        // Minimize button (`−`)
+        let min_at = offset(corner, [minimize[0], minimize[1]]);
+        let min_hover = crate::contains(min_at, [minimize[2], minimize[3]], cursor);
+        (if min_hover { &self.button_hover } else { &self.button }).draw(layer, min_at, [minimize[2], minimize[3]]);
+        let bar_y = (minimize[3] * 0.5).floor();
+        layer.sprites.push((&self.arrow, offset(min_at, [4.0, bar_y]), [minimize[2] - 8.0, 1.0]));
+
+        // Close button (`×`)
+        let cls_at = offset(corner, [close[0], close[1]]);
+        let cls_hover = crate::contains(cls_at, [close[2], close[3]], cursor);
+        (if cls_hover { &self.button_hover } else { &self.button }).draw(layer, cls_at, [close[2], close[3]]);
+        let cx = (close[2] * 0.5).floor();
+        let cy = (close[3] * 0.5).floor();
+        for d in -3..=3 {
+            let df = d as f32;
+            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
+            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
         }
     }
 }
