@@ -1484,7 +1484,9 @@ impl App {
                     Panel::Hotkeys => {
                         let hit = game.hotkeys.hit(cursor).unwrap();
                         game.hotkeys.click(hit);
-                        if let hotkeys::Hit::Slot(slot) = hit
+                        if hit == hotkeys::Hit::BattleMode {
+                            game.client_command(chat::Command::BattleMode, &self.messages, &mut self.graphics);
+                        } else if let hotkeys::Hit::Slot(slot) = hit
                             && game.hotkeys.clicks.double(slot as u16)
                         {
                             game.press_hotkey(slot, &self.messages);
