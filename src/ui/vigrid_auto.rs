@@ -732,12 +732,14 @@ impl Window {
         let laid = Self::lay_rows(&rows, first, page_h);
         // The cards' outlines under the rows, from their band down.
         for [card_top, bottom] in card_spans(&rows, &laid.y, page_h) {
-            let (x, w) = (ROWS_X - 6, ROW_W + 12);
             if is_glass {
+                // Keep a clean 4 px gutter on the right for the slim scrollbar so it never overlaps the gold card border.
+                let (x, w) = (ROWS_X - 5, ROW_W + 6);
                 let top = (page_top + card_top - lay::BAND_H + 1).max(page_top - 4);
-                let bot = (page_top + bottom).min(page_top + page_h + 2);
+                let bot = (page_top + bottom + 3).min(page_top + page_h + 2);
                 p.glass_card([x, top, w, (bot - top).max(8)], true);
             } else {
+                let (x, w) = (ROWS_X - 6, ROW_W + 12);
                 let (top, bottom) = (page_top + card_top.max(-4), page_top + bottom);
                 p.fill(x, top, 1, bottom - top, CARD_OUTLINE);
                 p.fill(x + w - 1, top, 1, bottom - top, CARD_OUTLINE);
@@ -746,14 +748,20 @@ impl Window {
                 }
             }
         }
-        for ((row, &at), &h) in rows.iter().zip(&laid.y).zip(&laid.h) {
+        for (i, ((row, &at), &h)) in rows.iter().zip(&laid.y).zip(&laid.h).enumerate() {
             if at >= 0 {
+                // Under Glass, draw clean inset row dividers strictly between sibling setting rows (never colliding with card borders).
+                if is_glass && !row.band && i > 0 && !rows[i - 1].band && laid.y[i - 1] >= 0 && row.h >= lay::ICON {
+                    p.fill(ROWS_X + 4, page_top + at - 2, ROW_W - 10, 1, ROW_SEPARATOR);
+                }
                 (row.paint)(&mut p, [ROWS_X, page_top + at, ROW_W, row.h.min(h - row.space)]);
             }
         }
         if laid.max_first > 0 {
             let shown = laid.y.iter().filter(|&&at| at >= 0).count().max(1);
-            p.scroll_bar(ROWS_X + ROW_W + 1, page_top, SCROLL_W - 2, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
+            let sb_x = if is_glass { ROWS_X + ROW_W + 3 } else { ROWS_X + ROW_W + 1 };
+            let sb_w = if is_glass { SCROLL_W - 4 } else { SCROLL_W - 2 };
+            p.scroll_bar(sb_x, page_top, sb_w, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
         }
         if let Some(picker) = &self.picker {
             p.pointer = if self.confirm.is_none() { pointer } else { [-1.0; 2] };
@@ -817,7 +825,7 @@ impl Window {
                 let icon_x = x + TAB_PAD_LEFT + ((w - content) / 2).max(0);
                 let icon_y = rect[1] + (rect[3] - TAB_ICON) / 2;
                 if icon == 0 {
-                    crosshair(p, icon_x + TAB_ICON / 2, icon_y + TAB_ICON / 2);
+                    p.glass_crosshair([icon_x + 2, icon_y + 2, 16, 16]);
                 } else {
                     p.icon(icon_x, icon_y, TAB_ICON, icon);
                 }

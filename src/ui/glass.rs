@@ -952,6 +952,8 @@ pub struct TechWindow {
     pub badge_green: NineSlice,
     /// Dedicated 2×2 SSAA 56×22 rounded pill switch (`[off, on]`) for Glass Vigrid Auto toggles.
     pub auto_switch: [Texture; 2],
+    /// Dedicated 2×2 SSAA 16×16 circular crosshair reticle for Glass Vigrid Auto's Target tab.
+    pub icon_crosshair: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1473,6 +1475,34 @@ fn bake_auto_switch(on: bool) -> RgbaImage {
     })
 }
 
+/// Bakes a 2×2 SSAA 16×16 crisp circular crosshair reticle for Glass Vigrid Auto's Target tab.
+fn bake_crosshair_icon() -> RgbaImage {
+    ssaa_image(16, 16, |px, py| {
+        let mut col = [0u8; 4];
+        let dx = px - 8.0;
+        let dy = py - 8.0;
+        let r = dx.hypot(dy);
+        // Outer circular reticle ring (`r = 5.2`).
+        let ring = (1.0 - (r - 5.2).abs()).clamp(0.0, 1.0);
+        if ring > 0.0 {
+            col = over(col, [0xD4, 0xE2, 0xF4, (235.0 * ring).round() as u8]);
+        }
+        // 4 cardinal ticks extending across the ring (`r = 3.0..7.2`).
+        let h_tick = (0.85 - dy.abs()).clamp(0.0, 1.0) * if (3.0..=7.3).contains(&dx.abs()) { 1.0 } else { 0.0 };
+        let v_tick = (0.85 - dx.abs()).clamp(0.0, 1.0) * if (3.0..=7.3).contains(&dy.abs()) { 1.0 } else { 0.0 };
+        let tick = h_tick.max(v_tick);
+        if tick > 0.0 {
+            col = over(col, [0xF2, 0xCA, 0x76, (245.0 * tick).round() as u8]);
+        }
+        // Warm crimson-gold center target dot.
+        let dot = (1.6 - r).clamp(0.0, 1.0);
+        if dot > 0.0 {
+            col = over(col, [0xF0, 0x6A, 0x66, (250.0 * dot).round() as u8]);
+        }
+        col
+    })
+}
+
 /// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
 fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
@@ -1979,6 +2009,7 @@ impl TechWindow {
                 },
             ),
             auto_switch: [tex(bake_auto_switch(false)), tex(bake_auto_switch(true))],
+            icon_crosshair: tex(bake_crosshair_icon()),
         }
     }
 

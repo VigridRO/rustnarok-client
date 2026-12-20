@@ -97,11 +97,9 @@ impl<'a> Kit<'a> {
         let mut row = Row::new(lay::BAND_H, lay::SPACING, move |p, [x, y, w, h]| {
             let (x, w) = (x - BAND_OUT, w + 2 * BAND_OUT);
             if crate::window::glass() {
-                p.fill(x + 2, y + h - 1, w - 4, 1, ROW_SEPARATOR);
-                p.outline(x + 10, y + h / 2 - 4, 8, 8, SECTION_TITLE);
-                p.fill(x + 13, y + h / 2 - 1, 2, 2, SECTION_TITLE);
-                p.outline(x + w - 18, y + h / 2 - 3, 6, 6, BORDER);
-                p.bold(x + 26, y + (h - SMALL_H) / 2 + 1, &title.to_uppercase(), SECTION_TITLE);
+                p.fill(x + 6, y + h - 1, w - 16, 1, ROW_SEPARATOR);
+                p.glass_star([x + 8, y + (h - 12) / 2, 12, 12]);
+                p.bold(x + 24, y + (h - SMALL_H) / 2 + 1, &title.to_uppercase(), SECTION_TITLE);
                 return;
             }
             p.fill(x, y, w, h / 2, BAND_TOP);
@@ -159,9 +157,11 @@ impl<'a> Kit<'a> {
             for (i, line) in lines.iter().enumerate() {
                 p.text(x + lay::ICON_COL, label_y + LABEL_H + 2 + i as i32 * HINT_LINE, line, HINT);
             }
-            control_paint(p, w, &control, [x + w_row - cw, y + (h - ch) / 2], on);
-            // Under the row, its line (Caravan's dotted one).
-            p.fill(x, y + h + 1, w_row, 1, ROW_SEPARATOR);
+            control_paint(p, w, &control, [x + w_row - cw - if crate::window::glass() { 4 } else { 0 }, y + (h - ch) / 2], on);
+            // Under classic/Vigrid, draw the row's bottom separator (Glass draws clean sibling-only dividers in vigrid_auto.rs).
+            if !crate::window::glass() {
+                p.fill(x, y + h + 1, w_row, 1, ROW_SEPARATOR);
+            }
         })
     }
 
@@ -436,7 +436,12 @@ fn list_line(p: &mut Parts<Hit>, line: &Line, [x, y, w, h]: [i32; 4], connected:
     }
     if let Some((ticked, hit)) = line.check {
         let rect = [at, y + (h - CHECK) / 2, CHECK, CHECK];
-        if ticked {
+        if crate::window::glass() {
+            p.glass_button(rect, ticked, false, live && p.hovered(rect), live);
+            if ticked {
+                tick(p, rect[0] + 4, rect[1] + 5);
+            }
+        } else if ticked {
             p.fill(rect[0], rect[1], CHECK, CHECK, if live { ACCENT } else { DISABLED });
             tick(p, rect[0] + 4, rect[1] + 5);
         } else {
@@ -574,11 +579,12 @@ fn profile_slot<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
         let usable = profiles.loaded() && connected && !profiles.busy(slot);
         let ops: &[ProfileOp] = if view.used { &[ProfileOp::Load, ProfileOp::Save, ProfileOp::Rename, ProfileOp::Delete] } else { &[ProfileOp::Save] };
         if crate::window::glass() {
-            p.glass_card([x, y, row_w, h], false);
+            let gw = row_w - 4;
+            p.glass_card([x, y, gw, h], false);
             p.bold(x + 10, text_y, &slot.to_string(), TEXT);
             let shown_name = p.fit(&name, 220);
             p.text(x + 24, text_y, &shown_name, if grey { HINT } else { TEXT });
-            let mut right = x + row_w - 6;
+            let mut right = x + gw - 6;
             for &op in ops.iter().rev() {
                 let label = format!("{op:?}").to_uppercase();
                 let bw = (p.bold_width(&label) + 18).max(52);
@@ -634,13 +640,21 @@ fn profile_edit<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
         if naming {
             let focused = w.focus == Some(Focus::ProfileName);
             let rect = [x0, y, 200, lay::BUTTON_H];
-            parts.framed(rect, PANEL, if focused { ACCENT } else { BORDER });
+            if crate::window::glass() {
+                parts.glass_input(rect, focused);
+            } else {
+                parts.framed(rect, PANEL, if focused { ACCENT } else { BORDER });
+            }
             let shown = if focused { format!("{}|", p.name) } else { p.name.clone() };
             parts.text(x0 + 6, text_y, &shown, TEXT);
             parts.hit(rect, Hit::ProfileName, None);
             let ok = profile_name_ok(&p.name).then_some(Hit::Profile(ProfileOp::Ok, 0));
             let ok_w = parts.width("OK") + 24;
-            button(parts, [x0 + 200 + lay::SPACING, y, ok_w, lay::BUTTON_H], "OK", ok);
+            if crate::window::glass() {
+                glass_action_button(parts, [x0 + 200 + lay::SPACING, y, ok_w, lay::BUTTON_H], "OK", true, false, ok);
+            } else {
+                button(parts, [x0 + 200 + lay::SPACING, y, ok_w, lay::BUTTON_H], "OK", ok);
+            }
             let cancel_x = x0 + 200 + 2 * lay::SPACING + ok_w;
             button(parts, [cancel_x, y, parts.width("Cancel") + 24, lay::BUTTON_H], "Cancel", Some(Hit::Profile(ProfileOp::Cancel, 0)));
             if invalid {
@@ -652,7 +666,18 @@ fn profile_edit<'a>(k: &Kit<'a>, slot: i32) -> Row<'a> {
             let qw = parts.text(x0, text_y, &question, TEXT);
             let yes_x = x0 + qw + lay::SPACING;
             let yes_w = parts.width("Yes") + 24;
-            button(parts, [yes_x, y, yes_w, lay::BUTTON_H], "Yes", Some(Hit::Profile(ProfileOp::Yes, 0)));
+            if crate::window::glass() {
+                glass_action_button(
+                    parts,
+                    [yes_x, y, yes_w, lay::BUTTON_H],
+                    "Yes",
+                    false,
+                    p.edit != Edit::ConfirmOverwrite,
+                    Some(Hit::Profile(ProfileOp::Yes, 0)),
+                );
+            } else {
+                button(parts, [yes_x, y, yes_w, lay::BUTTON_H], "Yes", Some(Hit::Profile(ProfileOp::Yes, 0)));
+            }
             button(parts, [yes_x + yes_w + lay::SPACING, y, parts.width("No") + 24, lay::BUTTON_H], "No", Some(Hit::Profile(ProfileOp::No, 0)));
         }
     })
@@ -676,7 +701,11 @@ fn log<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
         return rows;
     }
     rows.push(Row::new(LOG_LINES as i32 * LOG_LINE + 4, 4, move |p, [x, y, row_w, h]| {
-        p.outline(x, y, row_w, h, BOX_LINE);
+        if crate::window::glass() {
+            p.glass_card([x, y, row_w - 4, h], false);
+        } else {
+            p.outline(x, y, row_w, h, BOX_LINE);
+        }
         let entries = w.log.entries();
         let max = entries.len().saturating_sub(LOG_LINES);
         let top = w.tops.get(&Scroll::Log).copied().unwrap_or(0).min(max);
@@ -897,11 +926,19 @@ fn skill<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
 fn page_buttons<'a>(pages: Vec<usize>, chosen: usize) -> Row<'a> {
     use crate::vigrid::auto_model::SKILL_PAGES;
     Row::new(lay::SEGMENT_H, lay::SPACING, move |p, [x, y, _, h]| {
+        let is_glass = crate::window::glass();
         let mut at = x;
         for &page in &pages {
             let name = SKILL_PAGES[page].name;
             let rect = [at, y, p.bold_width(name) + 28, h];
-            if page == chosen {
+            if is_glass {
+                let active = page == chosen;
+                p.glass_button(rect, active, false, !active && p.hovered(rect), true);
+                p.centred(rect, name, if active { WHITE } else { TEXT }, true);
+                if !active {
+                    p.hit(rect, Hit::SkillPage(page), None);
+                }
+            } else if page == chosen {
                 p.fill(rect[0], rect[1], rect[2], rect[3], ACCENT);
                 p.centred(rect, name, WHITE, true);
             } else {
@@ -929,20 +966,30 @@ enum PickIcon {
 #[allow(clippy::too_many_arguments)]
 fn pick_button(p: &mut Parts<Hit>, rect: [i32; 4], icon: PickIcon, name: &str, rgb: u32, tag: &str, tag_rgb: u32, hit: Option<Hit>) {
     let [x, y, w, h] = rect;
-    let fill = if hit.is_none() {
-        STRIP
-    } else if p.hovered(rect) {
-        BUTTON_HOVER
+    let is_glass = crate::window::glass();
+    if is_glass {
+        p.glass_input(rect, hit.is_some() && p.hovered(rect));
     } else {
-        PANEL
-    };
-    p.framed(rect, fill, BORDER);
+        let fill = if hit.is_none() {
+            STRIP
+        } else if p.hovered(rect) {
+            BUTTON_HOVER
+        } else {
+            PANEL
+        };
+        p.framed(rect, fill, BORDER);
+    }
     let icon_y = y + (h - PICK_ICON) / 2;
     let text_x = match icon {
         PickIcon::None => x + 8,
         PickIcon::Blank => x + PICK_ICON + 16,
         PickIcon::Box => {
-            p.outline(x + 6, icon_y, PICK_ICON, PICK_ICON, BORDER);
+            if is_glass {
+                p.glass_card([x + 6, icon_y, PICK_ICON, PICK_ICON], false);
+                p.centred([x + 6, icon_y, PICK_ICON, PICK_ICON], "+", HINT, false);
+            } else {
+                p.outline(x + 6, icon_y, PICK_ICON, PICK_ICON, BORDER);
+            }
             x + PICK_ICON + 16
         }
         PickIcon::Image(icon) => {
@@ -1283,10 +1330,18 @@ fn sell<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
     ];
     let store = w.store_list;
     rows.push(Row::new(lay::SEGMENT_H, lay::SPACING, move |p, [x, y, _, h]| {
+        let is_glass = crate::window::glass();
         let mut at = x;
         for (name, list) in [("Sell List", false), ("Store List", true)] {
             let rect = [at, y, p.bold_width(name) + 28, h];
-            if list == store {
+            if is_glass {
+                let active = list == store;
+                p.glass_button(rect, active, false, !active && p.hovered(rect), true);
+                p.centred(rect, name, if active { WHITE } else { TEXT }, true);
+                if !active {
+                    p.hit(rect, Hit::ItemList(list), None);
+                }
+            } else if list == store {
                 p.fill(rect[0], rect[1], rect[2], rect[3], ACCENT);
                 p.centred(rect, name, WHITE, true);
             } else {

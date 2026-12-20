@@ -183,6 +183,10 @@ pub enum Look {
     GlassInput {
         focused: bool,
     },
+    GlassStar,
+    GlassCrosshair,
+    GlassScrollTrack,
+    GlassScrollThumb,
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -317,6 +321,14 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look(rect, Look::GlassInput { focused });
     }
 
+    pub fn glass_star(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassStar);
+    }
+
+    pub fn glass_crosshair(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassCrosshair);
+    }
+
     pub fn hit(&mut self, rect: [i32; 4], hit: H, tip: Option<String>) {
         self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
     }
@@ -356,11 +368,17 @@ impl<'a, H: Copy> Parts<'a, H> {
         if total <= shown || total == 0 {
             return;
         }
-        self.fill(x, y, bar, h, STRIP);
-        let thumb = ((h as f32 * shown as f32 / total as f32) as i32).max(12).min(h);
+        let thumb = ((h as f32 * shown as f32 / total as f32) as i32).max(16).min(h);
         let room = (h - thumb).max(0);
         let max_top = total - shown;
         let at = (room as f32 * top.min(max_top) as f32 / max_top.max(1) as f32) as i32;
+        if crate::window::glass() {
+            let cx = x + (bar - 3).max(0) / 2;
+            self.look([cx, y, 3, h], Look::GlassScrollTrack);
+            self.look([cx, y + at, 3, thumb], Look::GlassScrollThumb);
+            return;
+        }
+        self.fill(x, y, bar, h, STRIP);
         self.fill(x + 2, y + at, bar - 4, thumb, BORDER);
     }
 }
@@ -555,6 +573,30 @@ fn paint_themed<'a, H>(
             Some(Look::GlassInput { focused }) => {
                 if let Some(glass) = glass {
                     (if focused { &glass.tech.tab_gold } else { &glass.tech.row_bar }).draw(layer, at, [w, h]);
+                }
+                None
+            }
+            Some(Look::GlassStar) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.icon_star, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassCrosshair) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.icon_crosshair, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassScrollTrack) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.rule_line, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassScrollThumb) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.line_gold, at, [w, h]));
                 }
                 None
             }
