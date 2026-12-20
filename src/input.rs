@@ -3373,7 +3373,14 @@ impl App {
                 }
             }
         }
-        // Vigrid Auto: supports dragging from either the classic 17 px title bar or Glass 36 px TechWindow header.
+        // Vigrid Database & Auto: support dragging from either classic 17 px title bar or Glass 36 px TechWindow header.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::VigridDb))
+            && game.vigrid_db.hit(cursor, &self.font) == Some(vigrid_db::Hit::Title(TitleHit::Title))
+        {
+            game.vigrid_db.frame.start_drag(cursor);
+            return;
+        }
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::VigridAuto))
             && game.vigrid_auto.hit(cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref())) == Some(vigrid_auto::Hit::Title(TitleHit::Title))

@@ -957,6 +957,9 @@ pub struct TechWindow {
     /// Dedicated 2×2 SSAA 16×16 glowing cyan radio circles (`[off, on]`) and 10×7 cyan dropdown chevron (`▼`).
     pub radio: [Texture; 2],
     pub icon_down_cyan: Texture,
+    /// Dedicated icons for Glass Vigrid Database: 5 tab icons (`Items`, `Equipment`, `Monsters`, `NPCs`, `Maps`) + 48×48 empty-state compass-tome emblem.
+    pub icon_db_tabs: [Texture; 5],
+    pub icon_db_empty: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1547,6 +1550,83 @@ fn bake_down_cyan_icon() -> RgbaImage {
     })
 }
 
+/// Bakes a 2×2 SSAA 14×14 compass circle icon for the Glass Vigrid Database `MAPS` tab.
+fn bake_compass_icon() -> RgbaImage {
+    ssaa_image(14, 14, |px, py| {
+        let mut col = [0u8; 4];
+        let dx = px - 7.0;
+        let dy = py - 7.0;
+        let r = dx.hypot(dy);
+        let ring = (1.05 - (r - 5.2).abs()).clamp(0.0, 1.0);
+        if ring > 0.0 {
+            col = over(col, [0xE6, 0xC6, 0x7A, (240.0 * ring).round() as u8]);
+        }
+        // Diagonal compass needle pointing NE/SW.
+        let n1 = [[7.0, 2.8], [8.5, 7.0], [7.0, 11.2], [5.5, 7.0]];
+        let d1 = poly_sdf(px, py, &n1);
+        let cov1 = (0.5 - d1).clamp(0.0, 1.0);
+        if cov1 > 0.0 {
+            let c = if py < 7.0 { [0xFF, 0xF0, 0xC0, 255] } else { [0x8A, 0xC6, 0xF0, 230] };
+            col = over(col, [c[0], c[1], c[2], (f32::from(c[3]) * cov1).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 48×48 muted antique-gold/slate compass-over-open-book emblem for the Vigrid Database empty pane.
+fn bake_db_empty_emblem() -> RgbaImage {
+    let (w, h) = (48u32, 48u32);
+    let tone = [0x92, 0x9C, 0xAA];
+    let hi = [0xC6, 0xB8, 0x96];
+    ssaa_image(w, h, |px, py| {
+        let mut col = [0u8; 4];
+        // Open book pages along the lower half (`y = 28..44`).
+        let left_page = [[7.0, 39.0], [11.0, 28.0], [23.5, 31.0], [23.5, 43.0]];
+        let right_page = [[41.0, 39.0], [37.0, 28.0], [24.5, 31.0], [24.5, 43.0]];
+        for page in [&left_page, &right_page] {
+            let d = poly_sdf(px, py, page);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                let mut c = [tone[0], tone[1], tone[2], (70.0 * cov).round() as u8];
+                if d > -1.8 {
+                    c = [hi[0], hi[1], hi[2], (165.0 * cov).round() as u8];
+                }
+                col = over(col, c);
+            }
+        }
+        // Subtle base cover underline under the open book.
+        if (6.0..=42.0).contains(&px) && (41.5..=44.0).contains(&py) {
+            col = over(col, [tone[0], tone[1], tone[2], 125]);
+        }
+        // Ornate compass rose floating above the open book (`cx = 24, cy = 19`).
+        let dx = px - 24.0;
+        let dy = py - 19.0;
+        let r = dx.hypot(dy);
+        let outer_ring = (1.15 - (r - 11.0).abs()).clamp(0.0, 1.0);
+        if outer_ring > 0.0 {
+            col = over(col, [hi[0], hi[1], hi[2], (175.0 * outer_ring).round() as u8]);
+        }
+        let inner_ring = (0.85 - (r - 8.2).abs()).clamp(0.0, 1.0);
+        if inner_ring > 0.0 {
+            col = over(col, [tone[0], tone[1], tone[2], (125.0 * inner_ring).round() as u8]);
+        }
+        // 4-point compass star (N/S/E/W long spikes + 4 diagonal secondary spikes).
+        let star_v = [[24.0, 4.0], [26.8, 19.0], [24.0, 34.0], [21.2, 19.0]];
+        let star_h = [[9.0, 19.0], [24.0, 16.2], [39.0, 19.0], [24.0, 21.8]];
+        let d_star = poly_sdf(px, py, &star_v).min(poly_sdf(px, py, &star_h));
+        let cov_s = (0.5 - d_star).clamp(0.0, 1.0);
+        if cov_s > 0.0 {
+            col = over(col, [hi[0], hi[1], hi[2], (200.0 * cov_s).round() as u8]);
+        }
+        // Dark navy center hub dot.
+        let hub = (2.4 - r).clamp(0.0, 1.0);
+        if hub > 0.0 {
+            col = over(col, [0x0C, 0x17, 0x2A, (230.0 * hub).round() as u8]);
+        }
+        col
+    })
+}
+
 /// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
 fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
@@ -2056,6 +2136,87 @@ impl TechWindow {
             icon_crosshair: tex(bake_crosshair_icon()),
             radio: [tex(bake_radio_icon(false)), tex(bake_radio_icon(true))],
             icon_down_cyan: tex(bake_down_cyan_icon()),
+            icon_db_tabs: [
+                // 0: ITEMS (diagonal blade)
+                tex(bake_pixel_icon(
+                    [
+                        "........+++.",
+                        ".......+##+.",
+                        "......+##+..",
+                        ".....+##+...",
+                        "....+##+....",
+                        "...+##+.....",
+                        ".+.+##......",
+                        ".###+.......",
+                        "..##+.......",
+                        ".+#.##......",
+                        ".++.........",
+                        "............",
+                    ],
+                    [0xB4, 0xCA, 0xE6, 0xFF],
+                    [0xF4, 0xFA, 0xFF, 0xFF],
+                )),
+                // 1: EQUIPMENT (chestplate armor)
+                tex(bake_pixel_icon(
+                    [
+                        "............",
+                        ".+++....+++.",
+                        "++##++++##++",
+                        "+##########+",
+                        "..+######+..",
+                        "..+######+..",
+                        "..+######+..",
+                        "..+#++++#+..",
+                        "..+######+..",
+                        "...+####+...",
+                        "....++++....",
+                        "............",
+                    ],
+                    [0xA8, 0xC2, 0xE2, 0xFF],
+                    [0xEC, 0xF4, 0xFF, 0xFF],
+                )),
+                // 2: MONSTERS (horned skull)
+                tex(bake_pixel_icon(
+                    [
+                        ".+........+.",
+                        ".#+......+#.",
+                        ".##+....+##.",
+                        "..+######+..",
+                        ".+########+.",
+                        ".+##+##+##+.",
+                        ".+#..##..#+.",
+                        ".+########+.",
+                        "..+######+..",
+                        "...#.##.#...",
+                        "............",
+                        "............",
+                    ],
+                    [0xB8, 0xCE, 0xE8, 0xFF],
+                    [0xF2, 0xF8, 0xFF, 0xFF],
+                )),
+                // 3: NPCs (person bust)
+                tex(bake_pixel_icon(
+                    [
+                        "....++++....",
+                        "...+####+...",
+                        "...+####+...",
+                        "...+####+...",
+                        "....++++....",
+                        "............",
+                        "..++++++++..",
+                        ".+########+.",
+                        ".+########+.",
+                        ".+########+.",
+                        "............",
+                        "............",
+                    ],
+                    [0xA8, 0xC2, 0xE2, 0xFF],
+                    [0xEC, 0xF4, 0xFF, 0xFF],
+                )),
+                // 4: MAPS (compass circle)
+                tex(bake_compass_icon()),
+            ],
+            icon_db_empty: tex(bake_db_empty_emblem()),
         }
     }
 

@@ -4193,7 +4193,7 @@ impl Game {
             own(&mut self.memorial.frame, memorial),
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
-            title(&mut self.vigrid_db.frame, vigrid_db::HEIGHT, Top::Esc(VigridDb)),
+            own(&mut self.vigrid_db.frame, vigrid_db::window_height()),
             own(&mut self.vigrid_auto.frame, vigrid_auto::window_height()),
             own(&mut self.vigrid_quick.frame, vigrid_quick::HEIGHT),
             own(&mut self.vigrid_gacha.frame, gacha),
