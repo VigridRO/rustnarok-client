@@ -46,21 +46,22 @@ const SWITCH: [f32; 2] = [3.0, 4.0];
 const SWITCH_SIZE: [f32; 2] = [10.0, 26.0];
 const STEP_BUTTON: [f32; 2] = [11.0, 11.0];
 const DEFAULT_POSITION: [f32; 2] = [230.0, 0.0];
-/// Under the Glass skin: Vigrid TechWindow chamfered navy/gold hotbar with roomy 34×34 2×2 SSAA double-beveled slots.
-const GLASS_WIDTH: f32 = 384.0;
-const GLASS_ROW_STEP: f32 = 38.0;
+/// Under the Glass skin: perfectly symmetric Vigrid TechWindow hotbar (4+18+4 left & right, 34×34 square slots, 3 px gap X & Y).
+const GLASS_WIDTH: f32 = 382.0;
+const GLASS_ROW_STEP: f32 = 37.0;
 const GLASS_SLOT_BOX: f32 = 34.0;
-const GLASS_SLOT_PAD: f32 = 5.0;
-const GLASS_FIRST_SLOT: [f32; 2] = [30.0, 13.0];
+const GLASS_ICON_SIZE: f32 = 28.0;
+const GLASS_SLOT_PAD: f32 = 3.0;
+const GLASS_FIRST_SLOT: [f32; 2] = [29.0, 12.0];
 const GLASS_SLOT_STEP: f32 = 37.0;
-const GLASS_TAB_X: f32 = 3.0;
-const GLASS_TAB_SIZE: [f32; 2] = [18.0, 32.0];
+const GLASS_TAB_X: f32 = 4.0;
+const GLASS_TAB_SIZE: [f32; 2] = [18.0, 34.0];
 const GLASS_STEP_X: f32 = 360.0;
 const GLASS_STEP_SIZE: [f32; 2] = [18.0, 16.0];
 const GLASS_DEFAULT_X: f32 = 608.0;
 const GLASS_BOTTOM_MARGIN: f32 = 8.0;
-const GLASS_QUICK_SIZE: [f32; 2] = [88.0, 46.0];
-const GLASS_QUICK_GRIP: f32 = 76.0;
+const GLASS_QUICK_SIZE: [f32; 2] = [90.0, 48.0];
+const GLASS_QUICK_GRIP: f32 = 78.0;
 /// The bar is held to move by its margins: left of x 15, from x 276 on, above y 4.
 const MARGIN_RIGHT: f32 = 276.0;
 const DEFAULT_ROWS: usize = 2;
@@ -131,7 +132,7 @@ pub struct Hotkeys {
 
 /// The hotbar's first position under the Glass skin: docked at the bottom beside the chat box.
 pub fn glass_default_position(screen: [f32; 2]) -> [f32; 2] {
-    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 16.0;
+    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0;
     let x = GLASS_DEFAULT_X.min((screen[0] - GLASS_WIDTH).max(0.0));
     let y = (screen[1] - height - GLASS_BOTTOM_MARGIN).max(0.0);
     [x, y]
@@ -141,7 +142,7 @@ pub fn glass_default_position(screen: [f32; 2]) -> [f32; 2] {
 /// right corner on narrow screens so it never clips off-screen.
 pub fn glass_quick_position(screen: [f32; 2]) -> [f32; 2] {
     let bar = glass_default_position(screen);
-    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 16.0;
+    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0;
     if bar[0] + GLASS_WIDTH + 6.0 + GLASS_QUICK_SIZE[0] <= screen[0] {
         [bar[0] + GLASS_WIDTH + 6.0, (bar[1] + height - GLASS_QUICK_SIZE[1]).max(0.0)]
     } else {
@@ -189,9 +190,9 @@ impl Hotkeys {
         if crate::window::glass() { GLASS_QUICK_SIZE } else { QUICK_SIZE }
     }
 
-    /// 33 a row plus 10 (or plus 16 under Glass for the chamfered gold frame).
+    /// 33 a row plus 10 (or 37 a row plus 15 under Glass: 9 px top & bottom bezel + 34 px slots + 3 px row gap).
     pub fn height(&self) -> f32 {
-        if crate::window::glass() { GLASS_ROW_STEP * self.rows as f32 + 16.0 } else { ROW_HEIGHT * self.rows as f32 + 10.0 }
+        if crate::window::glass() { GLASS_ROW_STEP * self.rows as f32 + 15.0 } else { ROW_HEIGHT * self.rows as f32 + 10.0 }
     }
 
     /// The bar's slots showing: key index and icon corner in the bar, row by row.
@@ -201,16 +202,16 @@ impl Hotkeys {
 
     /// The quick slot window's two slots while it's open: key index and icon corner on screen (also its hover box).
     fn quick_slots(&self) -> Vec<(usize, [f32; 2])> {
-        let (first, step) = if crate::window::glass() { ([11.0, 11.0], 36.0) } else { (QUICK_FIRST, SLOT_STEP) };
+        let (first, step) = if crate::window::glass() { ([10.0, 10.0], 37.0) } else { (QUICK_FIRST, SLOT_STEP) };
         let slots = QUICK.into_iter().enumerate().map(|(column, index)| (index, self.quick_window.at([first[0] + column as f32 * step, first[1]])));
         slots.filter(|_| self.quick_window.open).collect()
     }
 
-    /// Where the minus and plus buttons sit: by the last row.
+    /// Where the minus and plus buttons sit: flush with the top and bottom of the last row (`16 + 2 + 16 = 34`).
     fn step_buttons(&self) -> [[f32; 2]; 2] {
         if crate::window::glass() {
-            let h = self.height();
-            [[GLASS_STEP_X, h - 43.0], [GLASS_STEP_X, h - 25.0]]
+            let last_slot_y = (GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD) + (self.rows - 1) as f32 * GLASS_ROW_STEP;
+            [[GLASS_STEP_X, last_slot_y], [GLASS_STEP_X, last_slot_y + 18.0]]
         } else {
             let bottom = ROW_HEIGHT * self.rows as f32;
             [[277.0, bottom - 28.0], [277.0, bottom - 13.0]]
@@ -227,7 +228,7 @@ impl Hotkeys {
 
     fn switch_rect(&self) -> [f32; 4] {
         if crate::window::glass() {
-            [GLASS_TAB_X, GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD + 1.0, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+            [GLASS_TAB_X, GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
         } else {
             [SWITCH[0], SWITCH[1], SWITCH_SIZE[0], SWITCH_SIZE[1]]
         }
@@ -236,12 +237,18 @@ impl Hotkeys {
     /// The slot (row by row) or button under the pointer; the quick slot window first, drawn over the bar.
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
         let qsize = self.quick_size();
+        let is_glass = crate::window::glass();
         if let Some(local) = self.quick_window.local(cursor, qsize[1]) {
-            let slot = self.quick_slots().into_iter().find(|&(_, corner)| contains(corner, SLOT, cursor));
+            let slot = self.quick_slots().into_iter().find(|&(_, corner)| {
+                if is_glass {
+                    contains([corner[0] - GLASS_SLOT_PAD, corner[1] - GLASS_SLOT_PAD], [GLASS_SLOT_BOX, GLASS_SLOT_BOX], cursor)
+                } else {
+                    contains(corner, SLOT, cursor)
+                }
+            });
             return Some(slot.map_or(if local[0] > self.quick_grip() { Hit::QuickGrip } else { Hit::Window }, |(index, _)| Hit::Slot(index)));
         }
         let local = self.frame.local(cursor, self.height())?;
-        let is_glass = crate::window::glass();
         let [minus, plus] = self.step_buttons();
         let bsize = self.step_button_size();
         if contains(minus, bsize, local) {
@@ -400,9 +407,9 @@ impl Hotkeys {
                 let glow_w = 56.0;
                 layer.sprites.push((&tech.cyan_accent, self.frame.at([((w - glow_w) * 0.5).floor(), 1.0]), [glow_w, 2.0]));
 
-                // Left protruding 2×2 SSAA chamfered row tabs (`1`..`4`): row 0 is warm antique gold (switches Hotbar 1 <-> 2).
+                // Left protruding 2×2 SSAA chamfered row tabs (`1`..`4`): exact 34 px height, flush with each row's slots.
                 for row in 0..self.rows {
-                    let tab_y = GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD + 1.0 + row as f32 * GLASS_ROW_STEP;
+                    let tab_y = (GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD) + row as f32 * GLASS_ROW_STEP;
                     let tab_at = [GLASS_TAB_X, tab_y];
                     let number =
                         if row == 0 { if self.tab == 0 { "1".to_owned() } else { "2".to_owned() } } else { ((self.rotation() + row) % ROWS + 1).to_string() };
@@ -414,7 +421,7 @@ impl Hotkeys {
                     crate::glass::shadowed(layer, number, self.frame.at([nx, ny]), col, active);
                 }
 
-                // Right column: compact chamfered gold-rimmed `−` and `+` row steppers.
+                // Right column: compact chamfered gold-rimmed `−` and `+` row steppers with crisp 2 px strokes.
                 let [minus, plus] = self.step_buttons();
                 let bsize = self.step_button_size();
                 for (place, is_plus) in [(minus, false), (plus, true)] {
@@ -422,9 +429,9 @@ impl Hotkeys {
                     (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, self.frame.at(place), bsize);
                     let cx = place[0] + (bsize[0] * 0.5).floor();
                     let cy = place[1] + (bsize[1] * 0.5).floor();
-                    layer.sprites.push((&glass.arrow, self.frame.at([cx - 3.0, cy]), [7.0, 1.0]));
+                    layer.sprites.push((&glass.arrow, self.frame.at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
                     if is_plus {
-                        layer.sprites.push((&glass.arrow, self.frame.at([cx, cy - 3.0]), [1.0, 7.0]));
+                        layer.sprites.push((&glass.arrow, self.frame.at([cx - 1.0, cy - 4.0]), [2.0, 8.0]));
                     }
                 }
             } else {
@@ -509,14 +516,15 @@ impl Hotkeys {
                     window::tooltip(tooltip, chrome, font, &text, tip_corner, [255; 3]);
                 }
             };
-            // A skill: its icon; on hover its name, the level it's used at (no higher than learnt) and that level's SP.
+            // A skill: its icon (28×28 inside the 34×34 beveled Glass slot); on hover its name, use level and SP.
+            let icon_draw = if is_glass { [GLASS_ICON_SIZE; 2] } else { SLOT };
             if let Some(Hotkey { skill: true, id, count }) = key.as_ref()
                 && let Some(info) = u16::try_from(*id).ok().and_then(|id| skills.get(&id))
             {
                 if let Some(Some(icon)) = icons.get(&crate::skills::icon_path(info)) {
-                    layer.sprites.push((icon, corner, icon.size));
+                    layer.sprites.push((icon, corner, if is_glass { icon_draw } else { icon.size }));
                 }
-                cooling.draw(layer, *id as u16, corner, [24.0, 24.0]);
+                cooling.draw(layer, *id as u16, corner, icon_draw);
                 // The level it's used at, bottom right, as an item's amount; a clock while it's blocked.
                 count_text(layer, font, corner, &count.to_string());
                 let used = learnt.iter().find(|skill| u32::from(skill.id) == *id).map(|skill| u16::try_from(*count).unwrap_or(0).min(skill.level).max(1));
@@ -537,12 +545,12 @@ impl Hotkeys {
                 continue;
             };
             if let Some(Some(icon)) = icons.get(&inventory::icon_path(info, true)) {
-                layer.sprites.push((icon, corner, icon.size));
+                layer.sprites.push((icon, corner, if is_glass { icon_draw } else { icon.size }));
             }
             // A graded item carries its grade's mark.
             let grade = inventory.iter().find(|item| item.id == id).map_or(0, |item| item.grade);
             if let Some(mark) = usize::from(grade).checked_sub(1).and_then(|index| assets.grades.get(index)) {
-                layer.sprites.push((mark, [corner[0], corner[1] + 12.0], mark.size));
+                layer.sprites.push((mark, [corner[0], corner[1] + icon_draw[1] - 12.0], mark.size));
             }
             // How many are carried, bottom right.
             count_text(layer, font, corner, &amount.to_string());
@@ -615,11 +623,11 @@ fn count_place(corner: [f32; 2], width: f32) -> [f32; 2] {
     [corner[0] + 27.0 - width, corner[1] + 17.0]
 }
 
-/// A number at a slot's bottom right: tucked cleanly inside the 34×34 beveled slot under Glass.
+/// A number at a slot's bottom right: tucked cleanly inside the 28×28 icon area of the 34×34 Glass slot.
 fn count_text(layer: &mut Layer<'_>, font: &Font, corner: [f32; 2], text: &str) {
     if crate::window::glass() {
         let w = font.width(text);
-        crate::glass::shadowed(layer, text.to_owned(), [corner[0] + 27.0 - w, corner[1] + 14.0], crate::glass::TEXT, false);
+        crate::glass::shadowed(layer, text.to_owned(), [corner[0] + GLASS_ICON_SIZE - w, corner[1] + GLASS_ICON_SIZE - 13.0], crate::glass::TEXT, true);
         return;
     }
     let place = count_place(corner, font.width(text));
@@ -674,7 +682,7 @@ mod tests {
     fn glass_hotbar_docks_bottom_beside_chat_on_normal_and_narrow_screens() {
         let pos = glass_default_position([1522.0, 717.0]);
         assert_eq!(pos[0], GLASS_DEFAULT_X);
-        assert!(pos[1] > 600.0 && pos[1] + GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 16.0 < 717.0);
+        assert!(pos[1] > 600.0 && pos[1] + GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0 < 717.0);
         // On a narrow 800 px screen, clamps right edge inside the screen.
         let narrow = glass_default_position([800.0, 600.0]);
         assert!(narrow[0] + GLASS_WIDTH <= 800.0);

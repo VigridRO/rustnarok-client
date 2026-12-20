@@ -929,7 +929,7 @@ pub struct TechWindow {
     pub line_slate: Texture,
     pub line_cyan: Texture,
     pub grid_line: Texture,
-    /// Dedicated 2×2 SSAA beveled 34×34 hotbar slot tiles (`[empty, occupied]`) and protruding 18×32 row tabs (`[inactive, active]`).
+    /// Dedicated 2×2 SSAA beveled 34×34 hotbar slot tiles (`[empty, occupied]`) and protruding 18×34 row tabs (`[inactive, active]`).
     pub hotbar_slot: [Texture; 2],
     pub hotbar_tab: [Texture; 2],
 }
@@ -1241,9 +1241,9 @@ fn bake_hotbar_slot(size: u32, occupied: bool) -> RgbaImage {
     })
 }
 
-/// Bakes a 2×2 SSAA protruding chamfered left row tab (`18×32`) for the Glass hotbar (`active == true` = warm antique gold).
+/// Bakes a 2×2 SSAA protruding chamfered left row tab (`18×34`, flush with 34×34 hotbar slots).
 fn bake_hotbar_tab(active: bool) -> RgbaImage {
-    let (w, h) = (18u32, 32u32);
+    let (w, h) = (18u32, 34u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[5.0, 1.0], [wf - 1.0, 1.0], [wf - 1.0, hf - 1.0], [5.0, hf - 1.0], [1.0, hf - 5.0], [1.0, 5.0]];
     ssaa_image(w, h, |px, py| {
