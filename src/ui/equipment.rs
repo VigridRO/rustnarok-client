@@ -23,6 +23,41 @@ const OTHERS_HEIGHT: f32 = 167.0;
 // ponytail: the swap view keeps its own layout and height; the game grows the window to 280×345 with the set's
 // 280×179 panel at (0, 167) under the slots.
 const SWAP_HEIGHT: f32 = 194.0;
+/// Under the Glass skin (Konsep B: Wide Gear Cards): spacious 3-column dark glass layout with single-line item names
+/// beside a central character spotlight pedestal.
+const GLASS_WIDTH: f32 = 462.0;
+const GLASS_HEIGHT: f32 = 288.0;
+const GLASS_OTHERS_HEIGHT: f32 = 258.0;
+const GLASS_SWAP_HEIGHT: f32 = 288.0;
+const GLASS_TAB_BAR: [f32; 4] = [10.0, 24.0, 442.0, 24.0];
+const GLASS_CARD_X: [f32; 2] = [10.0, 298.0];
+const GLASS_CARD_W: f32 = 154.0;
+const GLASS_CARD_H: f32 = 36.0;
+const GLASS_CARD_TOP: f32 = 54.0;
+const GLASS_CARD_STEP: f32 = 39.5;
+const GLASS_ICON_TILE: f32 = 30.0;
+const GLASS_PEDESTAL: [f32; 4] = [170.0, 54.0, 122.0, 194.0];
+const GLASS_PREVIEW_FEET: [f32; 2] = [231.0, 212.0];
+const GLASS_AMMO: [f32; 4] = [175.0, 59.0, 30.0, 30.0];
+const GLASS_CART_ITEMS: [f32; 4] = [175.0, 222.0, 34.0, 20.0];
+const GLASS_DISMOUNT: [f32; 4] = [250.0, 210.0, 36.0, 36.0];
+const GLASS_TITLES_WORN: [f32; 4] = [10.0, 54.0, 442.0, 28.0];
+const GLASS_TITLES_LIST: [f32; 4] = [10.0, 88.0, 442.0, 160.0];
+const GLASS_TITLE_ROW: f32 = 20.0;
+const GLASS_SHOW_BOX: [f32; 4] = [12.0, 258.0, 130.0, 22.0];
+const GLASS_SWITCH_AT: [f32; 2] = [12.0, 263.0];
+const GLASS_SWITCH_LABEL: [f32; 2] = [46.0, 263.0];
+const GLASS_SWAP_BTN: [f32; 4] = [296.0, 259.0, 72.0, 22.0];
+const GLASS_UNEQUIP_BTN: [f32; 4] = [374.0, 259.0, 78.0, 22.0];
+const GLASS_CHANGE_BTN: [f32; 4] = [12.0, 259.0, 132.0, 22.0];
+const GLASS_SLOT_TAG: [u8; 3] = [0x8F, 0xA4, 0xC4];
+const GLASS_SLOT_LABELS: [[[&str; 5]; 2]; 2] = [
+    [["Top Head", "Low Head", "R. Hand", "Garment", "Acc. Right"], ["Mid Head", "Armor", "L. Hand", "Shoes", "Acc. Left"]],
+    [
+        ["Costume Top", "Costume Low", "Shadow Weapon", "Costume Robe", "Shadow Acc. R"],
+        ["Costume Mid", "Shadow Armor", "Shadow Shield", "Shadow Shoes", "Shadow Acc. L"],
+    ],
+];
 /// The slot panel, under the tab strip; the Costume tab's from 3 higher.
 const PANEL_TOP: f32 = 37.0;
 const PANEL_HEIGHT: f32 = 130.0;
@@ -306,8 +341,9 @@ fn worn_now(items: &[InventoryItem]) -> Vec<(u16, u32)> {
 
 impl Default for Equipment {
     fn default() -> Self {
+        let width = if crate::window::glass() { GLASS_WIDTH } else { WIDTH };
         Self {
-            frame: Frame::new(DEFAULT_POSITION, WIDTH).collapsing(),
+            frame: Frame::new(DEFAULT_POSITION, width).collapsing(),
             tab: 0,
             clicks: Clicks::default(),
             owner: None,
@@ -336,6 +372,46 @@ fn tab_boxes(widths: &[f32]) -> Vec<[f32; 4]> {
             [x - width, TITLE_HEIGHT, width, TAB_HEIGHT]
         })
         .collect()
+}
+
+/// The segmented pill tabs under the Glass skin: evenly divided across `GLASS_TAB_BAR`.
+fn glass_tab_boxes(count: usize) -> Vec<[f32; 4]> {
+    let count = count.max(1);
+    let pad = 3.0;
+    let gap = 3.0;
+    let inner_w = GLASS_TAB_BAR[2] - pad * 2.0 - gap * (count - 1) as f32;
+    let each = (inner_w / count as f32).floor();
+    let y = GLASS_TAB_BAR[1] + pad;
+    let h = GLASS_TAB_BAR[3] - pad * 2.0;
+    (0..count)
+        .map(|i| {
+            let x = GLASS_TAB_BAR[0] + pad + i as f32 * (each + gap);
+            let w = if i + 1 == count { GLASS_TAB_BAR[0] + GLASS_TAB_BAR[2] - pad - x } else { each };
+            [x, y, w, h]
+        })
+        .collect()
+}
+
+/// One Glass gear card's box `[x, y, w, h]` for `(column, row)`.
+fn glass_card_box(column: usize, row: usize) -> [f32; 4] {
+    [GLASS_CARD_X[column], GLASS_CARD_TOP + row as f32 * GLASS_CARD_STEP, GLASS_CARD_W, GLASS_CARD_H]
+}
+
+/// The icon tile `[x, y, w, h]` inside a Glass gear card (left end for col 0, right end for col 1).
+fn glass_icon_box(column: usize, row: usize) -> [f32; 4] {
+    let [cx, cy, cw, _] = glass_card_box(column, row);
+    let ix = if column == 0 { cx + 3.0 } else { cx + cw - GLASS_ICON_TILE - 3.0 };
+    [ix, cy + 3.0, GLASS_ICON_TILE, GLASS_ICON_TILE]
+}
+
+/// High-contrast worn item name colour on translucent dark glass, by enchant count.
+pub fn glass_slot_name_color(item: &InventoryItem, items: &HashMap<u32, ItemInfo>) -> [u8; 3] {
+    match inventory::enchants(item, items) {
+        0 => crate::glass::TEXT,
+        1 => [0xA8, 0xE8, 0x70],
+        2 => [0x7F, 0xD4, 0xFF],
+        _ => [0xFF, 0xD1, 0x80],
+    }
 }
 
 /// The switch button's corner (in the swap view's footer).
@@ -400,9 +476,15 @@ fn drop_slots(location: u32) -> Vec<(usize, usize)> {
 impl Equipment {
     /// Another player's equipment, open, at the game's place for the screen size.
     pub fn of(name: String, screen: [f32; 2]) -> Self {
-        let mut frame = Frame::new(crate::escape::menu_origin(screen), WIDTH).collapsing();
+        let width = if crate::window::glass() { GLASS_WIDTH } else { WIDTH };
+        let mut frame = Frame::new(crate::escape::menu_origin(screen), width).collapsing();
         frame.open = true;
         Self { frame, owner: Some(name), ..Self::default() }
+    }
+
+    /// Keeps the window's frame width aligned with the active skin (280 stock, 462 under Glass).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(if crate::window::glass() { GLASS_WIDTH } else { WIDTH });
     }
 
     /// Measures the tabs' labels: each tab is its label's width + 15.
@@ -413,6 +495,14 @@ impl Equipment {
     pub fn height(&self) -> f32 {
         if self.frame.minimized {
             TITLE_HEIGHT
+        } else if crate::window::glass() {
+            if self.swapping {
+                GLASS_SWAP_HEIGHT
+            } else if self.owner.is_some() {
+                GLASS_OTHERS_HEIGHT
+            } else {
+                GLASS_HEIGHT
+            }
         } else if self.swapping {
             SWAP_HEIGHT
         } else if self.owner.is_some() {
@@ -464,6 +554,9 @@ impl Equipment {
     }
 
     pub fn hit(&self, cursor: [f32; 2], items: &[InventoryItem]) -> Option<Hit> {
+        if crate::window::glass() {
+            return self.hit_glass(cursor, items);
+        }
         let local = self.frame.local(cursor, self.height())?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(Hit::Title(hit));
@@ -508,6 +601,56 @@ impl Equipment {
             Some(if within(PRESS_X[column]) { Hit::Slot(item.index) } else { Hit::Name(item.index) })
         });
         Some(slot.unwrap_or(Hit::Window))
+    }
+
+    /// Hit testing for the Glass Konsep B wide gear-card layout.
+    fn hit_glass(&self, cursor: [f32; 2], items: &[InventoryItem]) -> Option<Hit> {
+        let local = self.frame.local(cursor, self.height())?;
+        if let Some(hit) = self.frame.title_hit(local) {
+            return Some(Hit::Title(hit));
+        }
+        if let Some(tab) = self.tab_at(local) {
+            return Some(Hit::Tab(tab));
+        }
+        let [lx, ly, lw, lh] = GLASS_TITLES_LIST;
+        if self.tab == TITLES_TAB && contains([lx, ly], [lw, lh], local) {
+            let row = ((local[1] - ly) / GLASS_TITLE_ROW) as usize;
+            let picked = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id)).nth(row);
+            return Some(picked.map_or(Hit::Window, Hit::WearTitle));
+        }
+        let footer = self.owner.is_none() && self.tab != TITLES_TAB;
+        let in_box = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
+        if footer && in_box(GLASS_SWAP_BTN) {
+            return Some(Hit::Swap);
+        }
+        if self.swapping && in_box(GLASS_CHANGE_BTN) {
+            return Some(Hit::SwitchAll);
+        }
+        let own = footer && !self.swapping;
+        if own && in_box(GLASS_SHOW_BOX) {
+            return Some(if self.tab == 0 { Hit::ShowBox } else { Hit::ViewCostume });
+        }
+        if own && in_box(GLASS_UNEQUIP_BTN) {
+            return Some(Hit::TakeOffAll);
+        }
+        if own && self.tab == 0 && !self.dismounts().is_empty() && in_box(GLASS_DISMOUNT) {
+            return Some(Hit::Dismount);
+        }
+        if own && self.tab == 0 && self.cart && in_box(GLASS_CART_ITEMS) {
+            return Some(Hit::CartItems);
+        }
+        if let Some(ammo) = self.ammo(items).filter(|_| in_box(GLASS_AMMO)) {
+            return Some(Hit::Slot(ammo.index));
+        }
+        for (column, row, item) in self.slots(items) {
+            if in_box(glass_icon_box(column, row)) {
+                return Some(Hit::Slot(item.index));
+            }
+            if in_box(glass_card_box(column, row)) {
+                return Some(Hit::Name(item.index));
+            }
+        }
+        Some(Hit::Window)
     }
 
     /// The worn ammo, shown on General in the player's own window.
@@ -595,7 +738,8 @@ impl Equipment {
 
     /// The tab under a point in the window.
     fn tab_at(&self, local: [f32; 2]) -> Option<usize> {
-        tab_boxes(&self.tab_widths[..self.tabs()]).into_iter().position(|[x, y, width, height]| contains([x, y], [width, height], local))
+        let boxes = if crate::window::glass() { glass_tab_boxes(self.tabs()) } else { tab_boxes(&self.tab_widths[..self.tabs()]) };
+        boxes.into_iter().position(|[x, y, width, height]| contains([x, y], [width, height], local))
     }
 
     /// The tabs and the titles on screen, named for scripted clicks: `equipment_tab:<n>`, `title:<id>` (0: none).
@@ -607,37 +751,44 @@ impl Equipment {
             let [x, y] = self.frame.at(local);
             [x, y, size[0], size[1]]
         };
-        let tabs = tab_boxes(&self.tab_widths[..self.tabs()]).into_iter().enumerate();
-        let mut boxes: Vec<_> = tabs.map(|(tab, [x, y, width, height])| (format!("equipment_tab:{tab}"), place([x, y], [width, height]))).collect();
+        let is_glass = crate::window::glass();
+        let tab_list = if is_glass { glass_tab_boxes(self.tabs()) } else { tab_boxes(&self.tab_widths[..self.tabs()]) };
+        let mut boxes: Vec<_> =
+            tab_list.into_iter().enumerate().map(|(tab, [x, y, width, height])| (format!("equipment_tab:{tab}"), place([x, y], [width, height]))).collect();
         let footer = self.owner.is_none() && self.tab != TITLES_TAB;
+        let place_rect = |[x, y, w, h]: [f32; 4]| place([x, y], [w, h]);
         if footer {
-            boxes.push(("swap".to_owned(), place(SWAP, TAKE_OFF)));
+            boxes.push(("swap".to_owned(), if is_glass { place_rect(GLASS_SWAP_BTN) } else { place(SWAP, TAKE_OFF) }));
         }
         if footer && !self.swapping {
-            boxes.push(("take_off_all".to_owned(), place(UNEQUIP, TAKE_OFF)));
-            boxes.push((if self.tab == 0 { "show_box" } else { "view_costume" }.to_owned(), place(BOX, BOX_AREA)));
+            boxes.push(("take_off_all".to_owned(), if is_glass { place_rect(GLASS_UNEQUIP_BTN) } else { place(UNEQUIP, TAKE_OFF) }));
+            boxes.push((
+                if self.tab == 0 { "show_box" } else { "view_costume" }.to_owned(),
+                if is_glass { place_rect(GLASS_SHOW_BOX) } else { place(BOX, BOX_AREA) },
+            ));
         }
         if footer && !self.swapping && self.tab == 0 && !self.dismounts().is_empty() {
-            boxes.push(("dismount".to_owned(), place(DISMOUNT, DISMOUNT_SIZE)));
+            boxes.push(("dismount".to_owned(), if is_glass { place_rect(GLASS_DISMOUNT) } else { place(DISMOUNT, DISMOUNT_SIZE) }));
         }
         if footer && !self.swapping && self.tab == 0 && self.cart {
-            boxes.push(("cart_items".to_owned(), place(CART_ITEMS, CART_ITEMS_SIZE)));
+            boxes.push(("cart_items".to_owned(), if is_glass { place_rect(GLASS_CART_ITEMS) } else { place(CART_ITEMS, CART_ITEMS_SIZE) }));
         }
         if self.swapping {
-            boxes.push(("switch_all".to_owned(), place(change_at(), CHANGE)));
+            boxes.push(("switch_all".to_owned(), if is_glass { place_rect(GLASS_CHANGE_BTN) } else { place(change_at(), CHANGE) }));
         }
         if self.tab == TITLES_TAB {
             let ids = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id));
-            let [x, y, width, height] = TITLES_LIST;
-            let rows = (height / TITLE_ROW) as usize;
-            boxes.extend(ids.take(rows).enumerate().map(|(row, id)| (format!("title:{id}"), place([x, y + row as f32 * TITLE_ROW], [width, TITLE_ROW]))));
+            let ([x, y, width, height], row_h) = if is_glass { (GLASS_TITLES_LIST, GLASS_TITLE_ROW) } else { (TITLES_LIST, TITLE_ROW) };
+            let rows = (height / row_h) as usize;
+            boxes.extend(ids.take(rows).enumerate().map(|(row, id)| (format!("title:{id}"), place([x, y + row as f32 * row_h], [width, row_h]))));
         }
         boxes
     }
 
     /// Where the character preview stands on screen, while it shows.
     pub fn preview_feet(&self) -> Option<[f32; 2]> {
-        (self.frame.open && !self.frame.minimized && self.tab != TITLES_TAB).then(|| self.frame.at(PREVIEW_FEET))
+        let feet = if crate::window::glass() { GLASS_PREVIEW_FEET } else { PREVIEW_FEET };
+        (self.frame.open && !self.frame.minimized && self.tab != TITLES_TAB).then(|| self.frame.at(feet))
     }
 
     /// The preview's look on this tab (`preview_look`).
@@ -653,6 +804,7 @@ impl Equipment {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         messages: &[String],
@@ -664,6 +816,10 @@ impl Equipment {
         dropping: Option<u32>,
     ) {
         if !self.frame.open {
+            return;
+        }
+        if crate::window::glass() {
+            self.draw_glass(layer, tooltip, chrome, assets, glass, icons, items, messages, font, cursor, worn, preview, names, dropping);
             return;
         }
         let at = |local: [f32; 2]| self.frame.at(local);
@@ -851,6 +1007,304 @@ impl Equipment {
             let button = &assets.cart_items[usize::from(contains(at(CART_ITEMS), CART_ITEMS_SIZE, cursor))];
             layer.sprites.push((button, at(CART_ITEMS), CART_ITEMS_SIZE));
             name(tooltip, CART_ITEMS, CART_ITEMS_SIZE, CART_ITEMS_MESSAGE);
+        }
+    }
+
+    /// The 2026 Glass Equipment window (Konsep B: Wide Gear Cards flanking a character spotlight pedestal).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        messages: &[String],
+        font: &Font,
+        cursor: [f32; 2],
+        worn: &[InventoryItem],
+        preview: Vec<Sprite<'a>>,
+        names: (&inventory::CardNames, &HashMap<u32, Option<String>>),
+        dropping: Option<u32>,
+    ) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let title = match &self.owner {
+            Some(name) => rustnarok_client::messages::fill(message(OTHERS_TITLE), &[name]),
+            None if self.swapping => message(SWAP_TITLE).to_owned(),
+            None => message(TITLE_MESSAGE).to_owned(),
+        };
+        let height = self.height();
+        if self.frame.minimized {
+            self.frame.draw_title(layer, chrome, &title, cursor);
+            return;
+        }
+
+        // Translucent 9-slice dark glass shell + navy/gold title bar at the top.
+        glass.panel.draw(layer, at([0.0, 0.0]), [GLASS_WIDTH, height]);
+        self.frame.draw_title(layer, chrome, &title, cursor);
+
+        // Segmented pill tabs inside a recessed dark bar.
+        glass.input.draw(layer, at([GLASS_TAB_BAR[0], GLASS_TAB_BAR[1]]), [GLASS_TAB_BAR[2], GLASS_TAB_BAR[3]]);
+        for (tab, [tx, ty, tw, th]) in glass_tab_boxes(self.tabs()).into_iter().enumerate() {
+            let open = tab == self.tab;
+            let hovered = contains(at([tx, ty]), [tw, th], cursor);
+            if open {
+                glass.slot_gold.draw(layer, at([tx, ty]), [tw, th]);
+            } else if hovered {
+                glass.button.draw(layer, at([tx, ty]), [tw, th]);
+            }
+            let raw = message(TAB_LABELS[tab]);
+            let fallback = ["General", "Costume", "Title"][tab];
+            let label = window::fit(font, if raw.is_empty() { fallback } else { raw }, tw - 8.0);
+            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let ly = ty + ((th - font.line_height()) * 0.5).floor();
+            let colour = if open {
+                crate::glass::GOLD_TEXT
+            } else if hovered {
+                crate::glass::TEXT
+            } else {
+                crate::glass::MUTED
+            };
+            crate::glass::shadowed(layer, label, at([lx, ly]), colour, open);
+            let tip = message(TAB_TOOLTIPS[tab]);
+            if hovered && !tip.is_empty() && tip != raw {
+                window::tooltip(tooltip, chrome, font, tip, at([tx, ty - 20.0]), [255; 3]);
+            }
+        }
+
+        // Title tab: worn title banner + dark glass list of earned titles.
+        if self.tab == TITLES_TAB {
+            let [wx, wy, ww, wh] = GLASS_TITLES_WORN;
+            glass.slot_gold.draw(layer, at([wx, wy]), [ww, wh]);
+            let worn_text = self.titles.iter().find(|(id, _)| *id == self.title).map_or(message(NO_TITLE), |(_, name)| name.as_str());
+            let worn_fit = window::fit(font, worn_text, ww - 16.0);
+            let lx = wx + ((ww - font.width(&worn_fit)) * 0.5).floor();
+            crate::glass::shadowed(layer, worn_fit, at([lx, wy + 7.0]), crate::glass::GOLD_TEXT, true);
+
+            let [lx, ly, lw, lh] = GLASS_TITLES_LIST;
+            glass.slot.draw(layer, at([lx, ly]), [lw, lh]);
+            let rows = std::iter::once((0, message(NO_TITLE).to_owned())).chain(self.titles.iter().cloned());
+            for (row, (id, name)) in rows.enumerate().take((lh / GLASS_TITLE_ROW) as usize) {
+                let ry = ly + row as f32 * GLASS_TITLE_ROW;
+                let active = id == self.title;
+                let hovered = contains(at([lx + 3.0, ry]), [lw - 6.0, GLASS_TITLE_ROW], cursor);
+                if active || hovered {
+                    glass.slot_hover.draw(layer, at([lx + 3.0, ry + 1.0]), [lw - 6.0, GLASS_TITLE_ROW - 2.0]);
+                }
+                let colour = if active {
+                    crate::glass::GOLD_TEXT
+                } else if hovered {
+                    crate::glass::TEXT
+                } else {
+                    crate::glass::MUTED
+                };
+                crate::glass::shadowed(layer, window::fit(font, &name, lw - 16.0), at([lx + 10.0, ry + 3.0]), colour, active);
+            }
+            return;
+        }
+
+        // Center character spotlight pedestal + character sprites.
+        let [px, py, pw, ph] = GLASS_PEDESTAL;
+        layer.sprites.push((&glass.pedestal, at([px, py]), [pw, ph]));
+        layer.sprites.extend(preview);
+
+        // Eligible drop targets while dragging an inventory item over General.
+        let drop_targets = dropping.filter(|_| self.tab == 0 && contains(at([0.0, 0.0]), [GLASS_WIDTH, height], cursor)).map(drop_slots).unwrap_or_default();
+
+        // Collect worn/swap items keyed by `(column, row)` so all 10 cards render cleanly (filled or empty).
+        let mut equipped: [[Option<&InventoryItem>; 5]; 2] = [[None; 5]; 2];
+        for (column, row, item) in self.slots(worn) {
+            if column < 2 && row < 5 {
+                equipped[column][row] = Some(item);
+            }
+        }
+        let slot_labels = &GLASS_SLOT_LABELS[usize::from(self.tab == 1)];
+        let draw_item_icon = |layer: &mut Layer<'a>, item: &InventoryItem, corner: [f32; 2]| {
+            if let Some(Some(icon)) = items.get(&item.id).and_then(|info| icons.get(&inventory::icon_path(info, item.identified))) {
+                layer.sprites.push((icon, at(corner), icon.size));
+            }
+            if let Some(Some(mark)) = usize::from(item.grade).checked_sub(1).and_then(|grade| assets.grades.get(grade)) {
+                layer.sprites.push((mark, at(offset(corner, GRADE_AT)), mark.size));
+            }
+        };
+
+        for column in 0..2 {
+            for row in 0..5 {
+                let [cx, cy, cw, ch] = glass_card_box(column, row);
+                let [ix, iy, iw, ih] = glass_icon_box(column, row);
+                let hovered = contains(at([cx, cy]), [cw, ch], cursor);
+                let is_drop = drop_targets.contains(&(column, row));
+                let card_bg = if hovered || is_drop { &glass.slot_hover } else { &glass.slot };
+                card_bg.draw(layer, at([cx, cy]), [cw, ch]);
+
+                let item = equipped[column][row];
+                let tile_bg = if hovered || is_drop {
+                    &glass.slot_hover
+                } else if let Some(item) = item {
+                    let ench = inventory::enchants(item, items);
+                    if item.grade >= 4 || ench >= 3 {
+                        &glass.slot_gold
+                    } else if item.grade >= 1 || ench == 2 {
+                        &glass.slot_cyan
+                    } else {
+                        &glass.slot
+                    }
+                } else {
+                    &glass.slot
+                };
+                tile_bg.draw(layer, at([ix, iy]), [iw, ih]);
+
+                let tag = slot_labels[column][row];
+                let text_room = cw - GLASS_ICON_TILE - 12.0;
+                let text_x = |w: f32| if column == 0 { cx + GLASS_ICON_TILE + 8.0 } else { cx + cw - GLASS_ICON_TILE - 8.0 - w };
+                if let Some(item) = item {
+                    draw_item_icon(layer, item, [ix + 3.0, iy + 3.0]);
+                    let tag_fit = window::fit(font, tag, text_room);
+                    crate::glass::shadowed(layer, tag_fit.clone(), at([text_x(font.width(&tag_fit)), cy + 3.0]), GLASS_SLOT_TAG, false);
+                    let full = inventory::full_name(items, names.0, messages, names.1, item, false);
+                    let name_fit = window::fit(font, &full, text_room);
+                    let colour = glass_slot_name_color(item, items);
+                    crate::glass::shadowed(layer, name_fit.clone(), at([text_x(font.width(&name_fit)), cy + 18.0]), colour, false);
+                    if hovered {
+                        let text = if item.amount > 1 {
+                            inventory::hover_text(messages, &full, item)
+                        } else {
+                            inventory::option_text(messages, &inventory::full_name(items, names.0, messages, names.1, item, true), item)
+                        };
+                        let tip_x = if column == 0 { cx } else { (cx + cw - font.width(&text) - 10.0).max(6.0) };
+                        window::tooltip(tooltip, chrome, font, &text, at([tip_x, cy - 20.0]), inventory::name_color(item, items));
+                    }
+                } else {
+                    let tag_fit = window::fit(font, tag, text_room);
+                    crate::glass::shadowed(layer, tag_fit.clone(), at([text_x(font.width(&tag_fit)), cy + 11.0]), GLASS_SLOT_TAG, false);
+                }
+            }
+        }
+
+        // Ammo badge tucked at the top-left of the pedestal (own General tab).
+        if let Some(ammo) = self.ammo(worn) {
+            let [ax, ay, aw, ah] = GLASS_AMMO;
+            let hovered = contains(at([ax, ay]), [aw, ah], cursor);
+            (if hovered { &glass.slot_hover } else { &glass.slot }).draw(layer, at([ax, ay]), [aw, ah]);
+            draw_item_icon(layer, ammo, [ax + 3.0, ay + 3.0]);
+            if hovered {
+                let full = inventory::full_name(items, names.0, messages, names.1, ammo, false);
+                let text = inventory::hover_text(messages, &full, ammo);
+                window::tooltip(tooltip, chrome, font, &text, at([ax, ay - 20.0]), inventory::name_color(ammo, items));
+            }
+        }
+
+        // Footer bar: own window off Title tab.
+        if self.owner.is_some() {
+            return;
+        }
+        let tip_id = |tooltip: &mut Layer<'a>, [bx, by, bw, bh]: [f32; 4], id: usize| {
+            let text = message(id);
+            if !text.is_empty() && contains(at([bx, by]), [bw, bh], cursor) {
+                window::tooltip(tooltip, chrome, font, text, at([bx, by - 20.0]), [255; 3]);
+            }
+        };
+        layer.sprites.push((&glass.divider, at([10.0, 253.0]), [GLASS_WIDTH - 20.0, 1.0]));
+
+        // Swap button (always shown in own footer; returns from Swap view when swapping).
+        let [sx, sy, sw, sh] = GLASS_SWAP_BTN;
+        let swap_hover = contains(at([sx, sy]), [sw, sh], cursor);
+        (if self.swapping {
+            &glass.slot_gold
+        } else if swap_hover {
+            &glass.button_hover
+        } else {
+            &glass.button
+        })
+        .draw(layer, at([sx, sy]), [sw, sh]);
+        let swap_lbl = if self.swapping { "Back" } else { "Swap" };
+        let slx = sx + ((sw - font.width(swap_lbl)) * 0.5).floor();
+        crate::glass::shadowed(
+            layer,
+            swap_lbl.to_owned(),
+            at([slx, sy + 4.0]),
+            if self.swapping || swap_hover { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
+            self.swapping,
+        );
+        tip_id(tooltip, GLASS_SWAP_BTN, SWAP_TITLE);
+
+        if self.swapping {
+            let [cx, cy, cw, ch] = GLASS_CHANGE_BTN;
+            let cooling = self.cooling(crate::control::now());
+            let hovered = !cooling && contains(at([cx, cy]), [cw, ch], cursor);
+            (if cooling {
+                &glass.slot
+            } else if hovered {
+                &glass.button_hover
+            } else {
+                &glass.slot_gold
+            })
+            .draw(layer, at([cx, cy]), [cw, ch]);
+            let raw = message(CHANGE_LABEL);
+            let label = window::fit(font, if raw.is_empty() { "Switch All" } else { raw }, cw - 10.0);
+            let lx = cx + ((cw - font.width(&label)) * 0.5).floor();
+            crate::glass::shadowed(layer, label, at([lx, cy + 4.0]), if cooling { crate::glass::MUTED } else { crate::glass::GOLD_TEXT }, !cooling);
+            return;
+        }
+
+        // Modern pill toggle switch: Show Equipment (General) or View Costume (Costume).
+        let (ticked, label_id) = if self.tab == 0 { (self.shown, SHOW_EQUIPMENT_MESSAGE) } else { (self.costumes_shown, VIEW_COSTUME_MESSAGE) };
+        let switch = &glass.switch[usize::from(ticked)];
+        layer.sprites.push((switch, at(GLASS_SWITCH_AT), switch.size));
+        let label = match message(label_id) {
+            "" if label_id == VIEW_COSTUME_MESSAGE => VIEW_COSTUME_FALLBACK,
+            "" => "Show Equip",
+            text => text,
+        };
+        crate::glass::shadowed(layer, label.to_owned(), at(GLASS_SWITCH_LABEL), crate::glass::TEXT, false);
+
+        // Unequip All glass button.
+        let [ux, uy, uw, uh] = GLASS_UNEQUIP_BTN;
+        let enabled = self.unequip_enabled(worn);
+        let unequip_hover = enabled && contains(at([ux, uy]), [uw, uh], cursor);
+        (if !enabled {
+            &glass.slot
+        } else if unequip_hover {
+            &glass.button_hover
+        } else {
+            &glass.button
+        })
+        .draw(layer, at([ux, uy]), [uw, uh]);
+        let ulbl = "Unequip";
+        let ulx = ux + ((uw - font.width(ulbl)) * 0.5).floor();
+        crate::glass::shadowed(
+            layer,
+            ulbl.to_owned(),
+            at([ulx, uy + 4.0]),
+            if !enabled {
+                crate::glass::MUTED
+            } else if unequip_hover {
+                crate::glass::GOLD_TEXT
+            } else {
+                crate::glass::TEXT
+            },
+            false,
+        );
+        tip_id(tooltip, GLASS_UNEQUIP_BTN, TAKE_OFF_NAME);
+
+        // Dismount and Cart Items tucked cleanly in the bottom corners of the pedestal on General.
+        if self.tab != 0 {
+            return;
+        }
+        if let Some(id) = self.dismount_name() {
+            let [dx, dy, dw, dh] = GLASS_DISMOUNT;
+            layer.sprites.push((&assets.dismount, at([dx, dy]), [dw, dh]));
+            tip_id(tooltip, GLASS_DISMOUNT, id);
+        }
+        if self.cart {
+            let [cx, cy, cw, ch] = GLASS_CART_ITEMS;
+            let hovered = contains(at([cx, cy]), [cw, ch], cursor);
+            let button = &assets.cart_items[usize::from(hovered)];
+            layer.sprites.push((button, at([cx + 2.0, cy]), CART_ITEMS_SIZE));
+            tip_id(tooltip, GLASS_CART_ITEMS, CART_ITEMS_MESSAGE);
         }
     }
 }
@@ -1106,5 +1560,25 @@ mod tests {
         assert!(window.preview_feet().is_some());
         window.tab = TITLES_TAB;
         assert_eq!(window.preview_feet(), None);
+    }
+
+    #[test]
+    fn glass_layout_places_cards_tabs_and_tier_colours_cleanly() {
+        let tabs = glass_tab_boxes(3);
+        assert_eq!(tabs.len(), 3);
+        assert!(tabs[0][0] >= GLASS_TAB_BAR[0] && tabs[2][0] + tabs[2][2] <= GLASS_TAB_BAR[0] + GLASS_TAB_BAR[2]);
+        // Left cards clear the pedestal, right cards clear the pedestal, and all 5 rows stay above the footer divider.
+        let left_card = glass_card_box(0, 4);
+        let right_card = glass_card_box(1, 0);
+        assert!(left_card[0] + left_card[2] < GLASS_PEDESTAL[0]);
+        assert!(right_card[0] > GLASS_PEDESTAL[0] + GLASS_PEDESTAL[2]);
+        assert!(left_card[1] + left_card[3] < 253.0);
+        // High-contrast dark-glass tier colours stay bright enough to read on dark navy.
+        let items: HashMap<u32, ItemInfo> = [2301, 4700].into_iter().map(|id| (id, ItemInfo { slots: 1, ..ItemInfo::default() })).collect();
+        let shirt = |cards: [u32; 4]| InventoryItem { id: 2301, identified: true, cards, ..Default::default() };
+        for cards in [[0; 4], [0, 4700, 0, 0], [0, 4700, 4700, 0], [4700; 4]] {
+            let col = glass_slot_name_color(&shirt(cards), &items);
+            assert!(col.into_iter().max().unwrap() >= 0xE0, "colour too dark for dark glass: {col:?}");
+        }
     }
 }

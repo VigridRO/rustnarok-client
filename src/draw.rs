@@ -515,6 +515,10 @@ impl App {
             _ => Vec::new(),
         };
         // The equipment window shows the character standing, facing front.
+        game.equipment.sync_skin();
+        if let Some(viewed) = &mut game.viewing {
+            viewed.window.sync_skin();
+        }
         let preview_feet = game.equipment.preview_feet();
         let viewed_feet = game.viewing.as_ref().and_then(|viewed| viewed.window.preview_feet());
         // Dressed from the open tab's headgear and garment, with no weapon or shield.
@@ -2370,6 +2374,7 @@ impl App {
                     &mut tooltip,
                     &assets.chrome,
                     &assets.equipment,
+                    &assets.glass,
                     icons,
                     items,
                     messages,
@@ -2674,6 +2679,7 @@ impl App {
                 &mut tooltip,
                 &assets.chrome,
                 &assets.equipment,
+                &assets.glass,
                 icons,
                 items,
                 messages,
