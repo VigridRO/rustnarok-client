@@ -700,14 +700,34 @@ impl Make {
         }
     }
 
-    /// At ((W - 640)/2 + 185, 300 H / 480): (377, 480) at 1024 x 768.
+    fn size() -> [f32; 2] {
+        if crate::window::glass() { GLASS_MAKE_SIZE } else { MAKE_SIZE }
+    }
+
+    /// At ((W - 640)/2 + 185, 300 H / 480) in classic; centered cleanly under Glass.
     fn corner() -> [f32; 2] {
         let [width, height] = screen();
+        if crate::window::glass() {
+            return [((width - GLASS_MAKE_SIZE[0]) * 0.5).floor().max(0.0), ((height - GLASS_MAKE_SIZE[1]) * 0.5).floor().max(0.0)];
+        }
         [((width - 640.0) / 2.0 + 185.0).floor(), (300.0 * height / 480.0).floor()]
     }
 
     /// What each place in the window is, in the window: the title bar's close and Cancel cancel.
     fn targets() -> [(&'static str, [f32; 2], [f32; 2], MakeHit); 8] {
+        if crate::window::glass() {
+            let [_, close] = crate::glass::tech_title_buttons(GLASS_MAKE_SIZE[0]);
+            return [
+                ("room_make_close", [close[0], close[1]], [close[2], close[3]], MakeHit::Cancel),
+                ("room_make_ok", [GLASS_MAKE_OK[0], GLASS_MAKE_OK[1]], [GLASS_MAKE_OK[2], GLASS_MAKE_OK[3]], MakeHit::Ok),
+                ("room_make_cancel", [GLASS_MAKE_CANCEL[0], GLASS_MAKE_CANCEL[1]], [GLASS_MAKE_CANCEL[2], GLASS_MAKE_CANCEL[3]], MakeHit::Cancel),
+                ("room_make_title", [GLASS_MAKE_TITLE[0], GLASS_MAKE_TITLE[1]], [GLASS_MAKE_TITLE[2], GLASS_MAKE_TITLE[3]], MakeHit::Title),
+                ("room_make_limit", [GLASS_MAKE_LIMIT[0], GLASS_MAKE_LIMIT[1]], [GLASS_MAKE_LIMIT[2], GLASS_MAKE_LIMIT[3]], MakeHit::Limit),
+                ("room_make_public", [GLASS_MAKE_PUBLIC[0], GLASS_MAKE_PUBLIC[1]], [GLASS_MAKE_PUBLIC[2], GLASS_MAKE_PUBLIC[3]], MakeHit::Public(true)),
+                ("room_make_private", [GLASS_MAKE_PRIVATE[0], GLASS_MAKE_PRIVATE[1]], [GLASS_MAKE_PRIVATE[2], GLASS_MAKE_PRIVATE[3]], MakeHit::Public(false)),
+                ("room_make_password", [GLASS_MAKE_PASS[0], GLASS_MAKE_PASS[1]], [GLASS_MAKE_PASS[2], GLASS_MAKE_PASS[3]], MakeHit::Password),
+            ];
+        }
         let close = Frame::new([0.0; 2], MAKE_SIZE[0]).close_button();
         [
             ("room_make_close", close, window::BUTTON_SIZE, MakeHit::Cancel),
@@ -724,7 +744,7 @@ impl Make {
     pub fn hit(&self, cursor: [f32; 2]) -> Option<MakeHit> {
         let local = offset(cursor, Self::corner().map(|value| -value));
         // ponytail: the kind box has one entry, so its drop button opens nothing.
-        contains([0.0; 2], MAKE_SIZE, local)
+        contains([0.0; 2], Self::size(), local)
             .then(|| Self::targets().into_iter().find(|&(_, place, size, _)| contains(place, size, local)).map_or(MakeHit::Window, |(.., hit)| hit))
     }
 
@@ -747,6 +767,9 @@ impl Make {
 
     /// Where the limit's pick list opens: under its box.
     pub fn limit_list() -> [f32; 2] {
+        if crate::window::glass() {
+            return offset(Self::corner(), [GLASS_MAKE_LIMIT[0], GLASS_MAKE_LIMIT[1] + GLASS_MAKE_LIMIT[3] + 2.0]);
+        }
         offset(Self::corner(), LIMIT_LIST)
     }
 
@@ -779,7 +802,21 @@ impl Make {
         };
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, messages: &[String], pointer: ([f32; 2], bool), caret: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        pointer: ([f32; 2], bool),
+        caret: bool,
+    ) {
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, font, messages, pointer, caret);
+        }
         let corner = Self::corner();
         let at = |local: [f32; 2]| offset(corner, local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -814,7 +851,125 @@ impl Make {
             layer.sprites.push((&images[look(target)], at(place), BUTTON));
         }
     }
+
+    fn draw_glass<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, messages: &[String], pointer: ([f32; 2], bool), caret: bool) {
+        let corner = Self::corner();
+        let at = |local: [f32; 2]| offset(corner, local);
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let tech = &glass.tech;
+        let hit = self.hit(pointer.0);
+
+        let header_title = if self.editing { "ROOM SETUP" } else { "CREATE CHAT ROOM" };
+        tech.draw_frame(layer, glass, corner, GLASS_MAKE_SIZE, header_title, font.width(header_title), false, pointer.0);
+
+        // Inner gold-trimmed chamfered card.
+        tech.tab_gold.draw(layer, at([GLASS_MAKE_CARD[0], GLASS_MAKE_CARD[1]]), [GLASS_MAKE_CARD[2], GLASS_MAKE_CARD[3]]);
+
+        let label_col = [0xA8, 0xBE, 0xDC];
+        // Row 1: Title input (`Enter room title...`).
+        layer.texts.push(("Title".to_owned(), at([28.0, 54.0]), label_col));
+        let title_active = !self.on_password;
+        (if title_active { &tech.tab_gold } else { &tech.row_bar }).draw(
+            layer,
+            at([GLASS_MAKE_TITLE[0], GLASS_MAKE_TITLE[1]]),
+            [GLASS_MAKE_TITLE[2], GLASS_MAKE_TITLE[3]],
+        );
+        let ty = GLASS_MAKE_TITLE[1] + ((GLASS_MAKE_TITLE[3] - font.line_height()) * 0.5).floor();
+        if self.title.is_empty() && !title_active {
+            layer.texts.push(("Enter room title...".to_owned(), at([GLASS_MAKE_TITLE[0] + 10.0, ty]), crate::glass::MUTED));
+        } else if self.title.is_empty() {
+            let shown = if caret { "|Enter room title..." } else { "Enter room title..." };
+            layer.texts.push((shown.to_owned(), at([GLASS_MAKE_TITLE[0] + 10.0, ty]), crate::glass::MUTED));
+        } else {
+            let shown = if title_active && caret { format!("{}|", self.title) } else { self.title.clone() };
+            let fit = window::fit(font, &shown, GLASS_MAKE_TITLE[2] - 20.0);
+            crate::glass::shadowed(layer, fit, at([GLASS_MAKE_TITLE[0] + 10.0, ty]), crate::glass::TEXT, false);
+        }
+
+        // Row 2: Limit & Type dropdown selectors.
+        layer.texts.push(("Limit".to_owned(), at([28.0, 108.0]), label_col));
+        let limit_hov = hit == Some(MakeHit::Limit);
+        (if limit_hov { &tech.tab_gold } else { &tech.row_bar }).draw(
+            layer,
+            at([GLASS_MAKE_LIMIT[0], GLASS_MAKE_LIMIT[1]]),
+            [GLASS_MAKE_LIMIT[2], GLASS_MAKE_LIMIT[3]],
+        );
+        let limit_text = limit_label(self.limit, messages);
+        let ly = GLASS_MAKE_LIMIT[1] + ((GLASS_MAKE_LIMIT[3] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, limit_text, at([GLASS_MAKE_LIMIT[0] + 10.0, ly]), crate::glass::TEXT, false);
+        layer.sprites.push((
+            &tech.icon_down_cyan,
+            at([GLASS_MAKE_LIMIT[0] + GLASS_MAKE_LIMIT[2] - 18.0, GLASS_MAKE_LIMIT[1] + ((GLASS_MAKE_LIMIT[3] - tech.icon_down_cyan.size[1]) * 0.5).floor()]),
+            tech.icon_down_cyan.size,
+        ));
+
+        layer.texts.push(("Type".to_owned(), at([226.0, 108.0]), label_col));
+        tech.row_bar.draw(layer, at([GLASS_MAKE_TYPE[0], GLASS_MAKE_TYPE[1]]), [GLASS_MAKE_TYPE[2], GLASS_MAKE_TYPE[3]]);
+        let kind_raw = message(KIND);
+        let kind_text = if kind_raw.is_empty() { "Chat Room" } else { kind_raw };
+        crate::glass::shadowed(layer, kind_text.to_owned(), at([GLASS_MAKE_TYPE[0] + 10.0, ly]), crate::glass::TEXT, false);
+        layer.sprites.push((
+            &tech.icon_down_cyan,
+            at([GLASS_MAKE_TYPE[0] + GLASS_MAKE_TYPE[2] - 18.0, GLASS_MAKE_TYPE[1] + ((GLASS_MAKE_TYPE[3] - tech.icon_down_cyan.size[1]) * 0.5).floor()]),
+            tech.icon_down_cyan.size,
+        ));
+
+        // Row 3: Access radio buttons (`Public` / `Private`) + `Sign (Password)` input.
+        layer.texts.push(("Access".to_owned(), at([28.0, 162.0]), label_col));
+        for (rect, is_public, msg_id, fallback) in [(GLASS_MAKE_PUBLIC, true, PUBLIC, "Public"), (GLASS_MAKE_PRIVATE, false, PRIVATE, "Private")] {
+            let on = self.public == is_public;
+            let radio = &tech.radio[usize::from(on)];
+            layer.sprites.push((radio, at([rect[0], rect[1] + 2.0]), radio.size));
+            let raw = message(msg_id);
+            let lbl = if raw.is_empty() { fallback } else { raw };
+            let col = if on { crate::glass::TEXT } else { crate::glass::MUTED };
+            crate::glass::shadowed(layer, lbl.to_owned(), at([rect[0] + 22.0, rect[1] + 3.0]), col, on);
+        }
+
+        layer.texts.push(("Sign (Password)".to_owned(), at([226.0, 162.0]), label_col));
+        (if self.on_password { &tech.tab_gold } else { &tech.row_bar }).draw(
+            layer,
+            at([GLASS_MAKE_PASS[0], GLASS_MAKE_PASS[1]]),
+            [GLASS_MAKE_PASS[2], GLASS_MAKE_PASS[3]],
+        );
+        let py = GLASS_MAKE_PASS[1] + ((GLASS_MAKE_PASS[3] - font.line_height()) * 0.5).floor();
+        if self.password.is_empty() {
+            let shown = if self.on_password && caret { "|Optional password..." } else { "Optional password..." };
+            layer.texts.push((shown.to_owned(), at([GLASS_MAKE_PASS[0] + 10.0, py]), crate::glass::MUTED));
+        } else {
+            let stars = "*".repeat(self.password.chars().count());
+            let shown = if self.on_password && caret { format!("{stars}|") } else { stars };
+            crate::glass::shadowed(layer, shown, at([GLASS_MAKE_PASS[0] + 10.0, py]), crate::glass::TEXT, false);
+        }
+
+        // Footer buttons: glowing blue-gold `OK` + dark `CANCEL`.
+        let ok_hov = hit == Some(MakeHit::Ok);
+        tech.btn_primary[usize::from(ok_hov)].draw(layer, at([GLASS_MAKE_OK[0], GLASS_MAKE_OK[1]]), [GLASS_MAKE_OK[2], GLASS_MAKE_OK[3]]);
+        let mid_y = GLASS_MAKE_OK[1] + (GLASS_MAKE_OK[3] * 0.5).floor() - 1.0;
+        layer.sprites.push((&tech.line_cyan, at([GLASS_MAKE_OK[0] + 5.0, mid_y]), [3.0, 3.0]));
+        layer.sprites.push((&tech.line_cyan, at([GLASS_MAKE_OK[0] + GLASS_MAKE_OK[2] - 8.0, mid_y]), [3.0, 3.0]));
+        let ok_x = GLASS_MAKE_OK[0] + ((GLASS_MAKE_OK[2] - font.width("OK")) * 0.5).floor();
+        let btn_ty = GLASS_MAKE_OK[1] + ((GLASS_MAKE_OK[3] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, "OK".to_owned(), at([ok_x, btn_ty]), crate::glass::TEXT, true);
+
+        let cancel_hov = hit == Some(MakeHit::Cancel);
+        tech.btn_secondary[usize::from(cancel_hov)].draw(layer, at([GLASS_MAKE_CANCEL[0], GLASS_MAKE_CANCEL[1]]), [GLASS_MAKE_CANCEL[2], GLASS_MAKE_CANCEL[3]]);
+        let cx = GLASS_MAKE_CANCEL[0] + ((GLASS_MAKE_CANCEL[2] - font.width("CANCEL")) * 0.5).floor();
+        crate::glass::shadowed(layer, "CANCEL".to_owned(), at([cx, btn_ty]), crate::glass::TEXT, true);
+    }
 }
+
+/// Under the Glass skin: Vigrid TechWindow chamfered Create Chat Room modal (`440×266`).
+const GLASS_MAKE_SIZE: [f32; 2] = [440.0, 266.0];
+const GLASS_MAKE_CARD: [f32; 4] = [16.0, 44.0, 408.0, 174.0];
+const GLASS_MAKE_TITLE: [f32; 4] = [28.0, 72.0, 384.0, 28.0];
+const GLASS_MAKE_LIMIT: [f32; 4] = [28.0, 126.0, 186.0, 26.0];
+const GLASS_MAKE_TYPE: [f32; 4] = [226.0, 126.0, 186.0, 26.0];
+const GLASS_MAKE_PUBLIC: [f32; 4] = [28.0, 182.0, 82.0, 22.0];
+const GLASS_MAKE_PRIVATE: [f32; 4] = [118.0, 182.0, 82.0, 22.0];
+const GLASS_MAKE_PASS: [f32; 4] = [226.0, 179.0, 186.0, 26.0];
+const GLASS_MAKE_OK: [f32; 4] = [272.0, 228.0, 72.0, 26.0];
+const GLASS_MAKE_CANCEL: [f32; 4] = [352.0, 228.0, 72.0, 26.0];
 
 #[cfg(test)]
 mod tests {
