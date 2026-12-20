@@ -413,12 +413,12 @@ impl Hotkeys {
                     let tab_at = [GLASS_TAB_X, tab_y];
                     let number =
                         if row == 0 { if self.tab == 0 { "1".to_owned() } else { "2".to_owned() } } else { ((self.rotation() + row) % ROWS + 1).to_string() };
-                    let active = row == 0;
-                    layer.sprites.push((&tech.hotbar_tab[usize::from(active)], self.frame.at(tab_at), GLASS_TAB_SIZE));
+                    let hovered = row == 0 && contains(self.frame.at(tab_at), GLASS_TAB_SIZE, cursor);
+                    layer.sprites.push((&tech.hotbar_tab[usize::from(hovered)], self.frame.at(tab_at), GLASS_TAB_SIZE));
                     let nx = tab_at[0] + ((GLASS_TAB_SIZE[0] - font.width(&number)) * 0.5).floor();
                     let ny = tab_y + ((GLASS_TAB_SIZE[1] - font.line_height()) * 0.5).floor();
-                    let col = if active { crate::glass::TEXT } else { [0xC6, 0xD4, 0xE8] };
-                    crate::glass::shadowed(layer, number, self.frame.at([nx, ny]), col, active);
+                    let col = if hovered { crate::glass::TEXT } else { [0xC6, 0xD4, 0xE8] };
+                    crate::glass::shadowed(layer, number, self.frame.at([nx, ny]), col, hovered);
                 }
 
                 // Right column: compact chamfered gold-rimmed `−` and `+` row steppers with crisp 2 px strokes.
