@@ -947,6 +947,9 @@ pub struct TechWindow {
     pub icon_list: Texture,
     pub icon_chat: Texture,
     pub icon_delete: Texture,
+    /// Crimson-gold chamfered danger action button (`DISBAND`) and emerald status badge (`ON 1`) for Glass Guild.
+    pub btn_danger: [NineSlice; 2],
+    pub badge_green: NineSlice,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1880,6 +1883,50 @@ impl TechWindow {
                 [0xE6, 0x7A, 0x7A, 0xFF],
                 [0xFF, 0xC4, 0xC4, 0xFF],
             )),
+            btn_danger: [
+                NineSlice::bake(
+                    gpu,
+                    6,
+                    SurfaceSpec {
+                        top_fill: [0x8E, 0x26, 0x2B, 0xF2],
+                        bot_fill: [0x58, 0x15, 0x1A, 0xF8],
+                        rim: [0xE4, 0xBC, 0x70, 0xEC],
+                        inner_top: [0xFF, 0xAE, 0xAA, 0x44],
+                        sheen_alpha: 26,
+                        radii: [4.0; 4],
+                        border_bottom: true,
+                        border_top: true,
+                    },
+                ),
+                NineSlice::bake(
+                    gpu,
+                    6,
+                    SurfaceSpec {
+                        top_fill: [0xB4, 0x34, 0x3A, 0xFA],
+                        bot_fill: [0x74, 0x1D, 0x23, 0xFC],
+                        rim: [0xFF, 0xEC, 0xB4, 0xFF],
+                        inner_top: [0xFF, 0xCE, 0xCA, 0x56],
+                        sheen_alpha: 34,
+                        radii: [4.0; 4],
+                        border_bottom: true,
+                        border_top: true,
+                    },
+                ),
+            ],
+            badge_green: NineSlice::bake(
+                gpu,
+                4,
+                SurfaceSpec {
+                    top_fill: [0x1C, 0x5E, 0x3D, 0xEE],
+                    bot_fill: [0x12, 0x3E, 0x29, 0xF4],
+                    rim: [0x58, 0xD6, 0x8E, 0xD8],
+                    inner_top: [0xA8, 0xFF, 0xCE, 0x30],
+                    sheen_alpha: 12,
+                    radii: [3.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
         }
     }
 
