@@ -19,6 +19,26 @@ const GREY: [u8; 3] = [0x80, 0x80, 0x80];
 
 const WIDTH: f32 = 560.0;
 const HEIGHT: f32 = 400.0;
+/// Glass Skill Tree window dimensions: wide Vigrid tech-fantasy tree + right-hand Skill Inspector.
+const GLASS_WIDTH: f32 = 768.0;
+const GLASS_HEIGHT: f32 = 490.0;
+const GLASS_LIST_WIDTH: f32 = 364.0;
+const GLASS_LIST_HEIGHT: f32 = 432.0;
+const GLASS_TREE_BOX: [f32; 4] = [14.0, 66.0, 502.0, 374.0];
+const GLASS_INSPECTOR_BOX: [f32; 4] = [524.0, 66.0, 230.0, 374.0];
+const GLASS_ICON_AT: [f32; 2] = [44.0, 86.0];
+const GLASS_STEP: [f32; 2] = [68.0, 60.0];
+const GLASS_TAB_Y: f32 = 40.0;
+const GLASS_TAB_SIZE: [f32; 2] = [54.0, 20.0];
+const GLASS_TAB_GAP: f32 = 6.0;
+const GLASS_BUTTON_SIZE: [f32; 2] = [106.0, 26.0];
+const GLASS_LIST_BUTTON_SIZE: [f32; 2] = [76.0, 24.0];
+const GLASS_APPLY_AT: [f32; 2] = [534.0, 450.0];
+const GLASS_RESET_AT: [f32; 2] = [648.0, 450.0];
+const GLASS_ARROWS: [[f32; 2]; 2] = [[-17.0, 29.0], [30.0, 29.0]];
+const GLASS_ICE: [u8; 3] = [0x78, 0xD2, 0xFA];
+const GLASS_SILVER: [u8; 3] = [0xC6, 0xD4, 0xE8];
+const GLASS_DIM: [u8; 3] = [0x7E, 0x90, 0xAC];
 /// First opened at ((W − 640)/2 + 50, H·50/480) on the 1024×768 screen.
 const DEFAULT_POSITION: [f32; 2] = [242.0, 80.0];
 const COLUMNS: usize = 7;
@@ -190,6 +210,8 @@ pub struct SkillWindow {
     pending: Vec<u16>,
     /// The skill whose prerequisites stay lit (a right click), instead of the hovered one's.
     pinned: Option<u16>,
+    /// The skill last clicked/selected for the Glass Skill Inspector when nothing is hovered.
+    inspected: Option<u16>,
     /// The simple list rather than the tree.
     simple: bool,
     /// The list view's rows, and its corner grip while held.
@@ -207,6 +229,7 @@ impl Default for SkillWindow {
             chosen: HashMap::new(),
             pending: Vec::new(),
             pinned: None,
+            inspected: None,
             simple: false,
             list_rows: LIST_ROWS,
             grip: window::Grip::default(),
@@ -309,12 +332,50 @@ pub fn plan(id: u16, level: impl Fn(u16) -> u16, max: impl Fn(u16) -> u16, needs
 fn icon_corner(place: usize, scroll: usize) -> Option<[f32; 2]> {
     let [column, row] = [place % COLUMNS, place / COLUMNS];
     let row = row.checked_sub(scroll).filter(|&row| row < ROWS)?;
-    Some([ICON_AT[0] + column as f32 * STEP[0], ICON_AT[1] + row as f32 * STEP[1]])
+    let (base, step) = if crate::window::glass() { (GLASS_ICON_AT, GLASS_STEP) } else { (ICON_AT, STEP) };
+    Some([base[0] + column as f32 * step[0], base[1] + row as f32 * step[1]])
 }
 
-/// Where a tab sits down the left.
+/// Where a tab sits down the left (classic) or right-aligned horizontally across the top (Glass).
 fn tab_corner(tab: usize) -> [f32; 2] {
     [TAB_LEFT, TITLE_HEIGHT + 4.0 + tab as f32 * (TAB[1] + 2.0)]
+}
+
+fn glass_tab_corner(tab: usize, count: usize, width: f32) -> [f32; 2] {
+    let stride = GLASS_TAB_SIZE[0] + GLASS_TAB_GAP;
+    let total = count as f32 * stride - GLASS_TAB_GAP;
+    let start = (width - 14.0 - total).max(14.0);
+    [start + tab as f32 * stride, GLASS_TAB_Y]
+}
+
+/// Maps a skill's `kind` bitmask from rathena to human-readable `(type, target)` labels for the Glass Skill Inspector.
+fn skill_type_target(kind: Option<u32>, has_sp: bool) -> (&'static str, &'static str) {
+    match kind {
+        Some(0) => ("Passive", "Self"),
+        Some(k) if k & 1 != 0 => ("Active", "Enemy"),
+        Some(k) if k & 2 != 0 => ("Active", "Ground"),
+        Some(k) if k & 16 != 0 => ("Active", "Ally"),
+        Some(k) if k & 4 != 0 => ("Active / Buff", "Self"),
+        Some(k) if k & 32 != 0 => ("Active", "Trap"),
+        Some(_) => ("Active", "Self"),
+        None if has_sp => ("Active", "Target"),
+        None => ("Passive", "Self"),
+    }
+}
+
+/// Brightens dark/grey description text colours (`^000000`, `^777777`) so `skilldescript.lub` stays crisp on dark glass.
+fn glass_desc_color(color: [u8; 3]) -> [u8; 3] {
+    let luma = (u16::from(color[0]) * 3 + u16::from(color[1]) * 6 + u16::from(color[2])) / 10;
+    let chroma = color.into_iter().max().unwrap_or(0) - color.into_iter().min().unwrap_or(0);
+    if luma < 45 {
+        GLASS_SILVER
+    } else if chroma < 18 && luma < 165 {
+        [0xB4, 0xC6, 0xDF]
+    } else if luma < 140 {
+        [color[0].saturating_add(85), color[1].saturating_add(90), color[2].saturating_add(105)]
+    } else {
+        color
+    }
 }
 
 /// Skills blocked for a while after use (ZC_SKILL_POSTDELAY): when each block began and how long it lasts. A block
@@ -454,8 +515,23 @@ impl Sheet<'_> {
 }
 
 impl SkillWindow {
+    /// Keeps the window frame width aligned with the active skin and view mode (and clears the top-left Hex Status HUD
+    /// on first Glass open).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(self.width());
+        if crate::window::glass() && self.frame.position == DEFAULT_POSITION {
+            self.frame.position = [220.0, 174.0];
+        }
+    }
+
     pub fn height(&self) -> f32 {
-        if self.simple { HEIGHT - (LIST_ROWS - self.list_rows) as f32 * LIST_ROW } else { HEIGHT }
+        if crate::window::glass() {
+            if self.simple { GLASS_LIST_HEIGHT - (LIST_ROWS - self.list_rows) as f32 * LIST_ROW } else { GLASS_HEIGHT }
+        } else if self.simple {
+            HEIGHT - (LIST_ROWS - self.list_rows) as f32 * LIST_ROW
+        } else {
+            HEIGHT
+        }
     }
 
     /// The list view's rows.
@@ -472,10 +548,11 @@ impl SkillWindow {
     }
 
     /// While held by its grip, the list view's bottom follows the pointer from the press, a row per 32 px (rounding
-    /// toward the full 400); returns whether it's held.
+    /// toward the full height); returns whether it's held.
     pub fn resize_to(&mut self, cursor: [f32; 2]) -> bool {
         let Some([_, asked]) = self.grip.asked(cursor) else { return false };
-        let fewer = window::steps(HEIGHT - asked, 0.0, LIST_ROW, LIST_ROWS - LIST_LEAST_ROWS);
+        let full = if crate::window::glass() { GLASS_LIST_HEIGHT } else { HEIGHT };
+        let fewer = window::steps(full - asked, 0.0, LIST_ROW, LIST_ROWS - LIST_LEAST_ROWS);
         self.set_list_rows(LIST_ROWS - fewer);
         true
     }
@@ -491,7 +568,13 @@ impl SkillWindow {
     }
 
     fn width(&self) -> f32 {
-        if self.simple { LIST_WIDTH } else { WIDTH }
+        if crate::window::glass() {
+            if self.simple { GLASS_LIST_WIDTH } else { GLASS_WIDTH }
+        } else if self.simple {
+            LIST_WIDTH
+        } else {
+            WIDTH
+        }
     }
 
     /// The simple list (`true`) or the tree.
@@ -503,13 +586,32 @@ impl SkillWindow {
 
     /// Where the level arrows sit from a skill's icon.
     fn arrows(&self) -> [[f32; 2]; 2] {
-        if self.simple { LIST_ARROWS } else { ARROWS }
+        if self.simple {
+            LIST_ARROWS
+        } else if crate::window::glass() {
+            GLASS_ARROWS
+        } else {
+            ARROWS
+        }
     }
 
-    /// Apply and Reset.
+    /// Apply and Reset positions and button size.
     fn buttons(&self) -> [[f32; 2]; 2] {
-        let lift = HEIGHT - self.height();
-        if self.simple { [LIST_APPLY_AT, LIST_RESET_AT].map(|[x, y]| [x, y - lift]) } else { [APPLY_AT, RESET_AT] }
+        if crate::window::glass() {
+            if self.simple {
+                let y = self.height() - 34.0;
+                [[GLASS_LIST_WIDTH - 172.0, y], [GLASS_LIST_WIDTH - 88.0, y]]
+            } else {
+                [GLASS_APPLY_AT, GLASS_RESET_AT]
+            }
+        } else {
+            let lift = HEIGHT - self.height();
+            if self.simple { [LIST_APPLY_AT, LIST_RESET_AT].map(|[x, y]| [x, y - lift]) } else { [APPLY_AT, RESET_AT] }
+        }
+    }
+
+    fn button_size(&self) -> [f32; 2] {
+        if crate::window::glass() { if self.simple { GLASS_LIST_BUTTON_SIZE } else { GLASS_BUTTON_SIZE } } else { BUTTON }
     }
 
     /// The level to use a skill at: the one picked, kept within what's learned, else the learned level.
@@ -600,7 +702,8 @@ impl SkillWindow {
     fn shown(&self, sheet: &Sheet) -> Vec<(u16, [f32; 2])> {
         let tree = self.tree(sheet).into_iter();
         if self.simple {
-            let row = |row: usize| [LIST_ICON_X, LIST_TOP + 2.0 + row as f32 * LIST_ROW];
+            let (icon_x, top) = if crate::window::glass() { (20.0, 70.0) } else { (LIST_ICON_X, LIST_TOP + 2.0) };
+            let row = |row: usize| [icon_x, top + row as f32 * LIST_ROW];
             return tree.skip(self.scroll).take(self.list_rows).enumerate().map(|(index, (_, id))| (id, row(index))).collect();
         }
         tree.filter_map(|(place, id)| Some((id, icon_corner(place, self.scroll)?))).collect()
@@ -621,25 +724,44 @@ impl SkillWindow {
 
     pub fn hit(&self, cursor: [f32; 2], sheet: &Sheet) -> Option<Hit> {
         let local = self.frame.local(cursor, self.height())?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let glass = crate::window::glass();
+        if glass {
+            let [minimize, close] = crate::glass::tech_title_buttons(self.width());
+            if contains([close[0], close[1]], [close[2], close[3]], local) {
+                return Some(Hit::Title(TitleHit::Close));
+            }
+            if contains([minimize[0], minimize[1]], [minimize[2], minimize[3]], local) {
+                return Some(Hit::Title(TitleHit::Minimize));
+            }
+            if local[1] < crate::glass::TECH_HEADER_H {
+                return Some(Hit::Title(TitleHit::Title));
+            }
+        } else if let Some(hit) = self.frame.title_hit(local) {
             return Some(Hit::Title(hit));
         }
         if self.simple && !self.frame.minimized && window::on_grip([self.width(), self.height()], local) {
             return Some(Hit::Resize);
         }
         let tabs = self.tab_jobs(sheet);
-        if let Some(tab) = (0..tabs.len()).find(|&tab| contains(tab_corner(tab), TAB, local)) {
+        let hit_tab = if glass {
+            (0..tabs.len()).find(|&tab| contains(glass_tab_corner(tab, tabs.len(), self.width()), GLASS_TAB_SIZE, local))
+        } else {
+            (0..tabs.len()).find(|&tab| contains(tab_corner(tab), TAB, local))
+        };
+        if let Some(tab) = hit_tab {
             return Some(Hit::Tab(tab));
         }
         let [apply, reset] = self.buttons();
+        let btn_size = self.button_size();
         if !self.pending.is_empty() {
-            if contains(apply, BUTTON, local) {
+            if contains(apply, btn_size, local) {
                 return Some(Hit::Apply);
             }
-            if contains(reset, BUTTON, local) {
+            if contains(reset, btn_size, local) {
                 return Some(Hit::Reset);
             }
         }
+        let pad = if glass && !self.simple { 4.0 } else { 1.0 };
         for (id, corner) in self.shown(sheet) {
             if self.simple && self.raisable(sheet, id) && contains(offset(corner, LIST_UP), UP_SIZE, local) {
                 return Some(Hit::LevelUp(id));
@@ -650,7 +772,7 @@ impl SkillWindow {
             {
                 return Some(Hit::Step { id, up: arrow == 1, learned });
             }
-            if contains(offset(corner, [-1.0, -1.0]), [ICON + 2.0, ICON + 2.0], local) {
+            if contains(offset(corner, [-pad, -pad]), [ICON + pad * 2.0, ICON + pad * 2.0], local) {
                 return Some(Hit::Skill(id));
             }
         }
@@ -670,16 +792,22 @@ impl SkillWindow {
             Hit::Tab(tab) => {
                 self.tab = tab;
                 self.scroll = 0;
+                self.inspected = None;
             }
             // A double click uses it; one click raises it in the tree (the list has its buttons).
             Hit::Skill(id) => {
+                self.inspected = Some(id);
                 return match self.clicks.double(id) {
                     true => Some(Action::Use(id)),
                     false => (!self.simple).then_some(Action::LevelUp(id)),
                 };
             }
-            Hit::LevelUp(id) => return Some(Action::LevelUp(id)),
+            Hit::LevelUp(id) => {
+                self.inspected = Some(id);
+                return Some(Action::LevelUp(id));
+            }
             Hit::Step { id, up, learned } => {
+                self.inspected = Some(id);
                 let level = self.use_level(id, learned);
                 let level = if up { level + 1 } else { level.saturating_sub(1) };
                 self.chosen.insert(id, level.clamp(1, learned));
@@ -698,6 +826,9 @@ impl SkillWindow {
 
     /// A right click: on a skill, keeps its prerequisites lit (again on it: lets go); elsewhere, lets go.
     pub fn pin(&mut self, skill: Option<u16>) {
+        if let Some(id) = skill {
+            self.inspected = Some(id);
+        }
         self.pinned = if skill == self.pinned { None } else { skill };
     }
 
@@ -742,12 +873,16 @@ impl SkillWindow {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
-        self.tab_jobs(sheet)
-            .into_iter()
+        let tabs = self.tab_jobs(sheet);
+        let count = tabs.len();
+        let glass = crate::window::glass();
+        let size = if glass { GLASS_TAB_SIZE } else { TAB };
+        tabs.into_iter()
             .enumerate()
             .flat_map(|(tab, jobs)| {
-                let [x, y] = self.frame.at(tab_corner(tab));
-                jobs.into_iter().map(move |job| (job, [x, y, TAB[0], TAB[1]]))
+                let corner = if glass { glass_tab_corner(tab, count, self.width()) } else { tab_corner(tab) };
+                let [x, y] = self.frame.at(corner);
+                jobs.into_iter().map(move |job| (job, [x, y, size[0], size[1]]))
             })
             .collect()
     }
@@ -769,8 +904,16 @@ impl SkillWindow {
 
     /// The title bar's minimize button, which switches the view, on screen (for the test driver).
     pub fn view_box(&self) -> Option<[f32; 4]> {
-        let [x, y] = self.frame.at(self.frame.minimize_button());
-        self.frame.open.then_some([x, y, window::BUTTON_SIZE[0], window::BUTTON_SIZE[1]])
+        self.frame.open.then(|| {
+            if crate::window::glass() {
+                let [min, _] = crate::glass::tech_title_buttons(self.width());
+                let [x, y] = self.frame.at([min[0], min[1]]);
+                [x, y, min[2], min[3]]
+            } else {
+                let [x, y] = self.frame.at(self.frame.minimize_button());
+                [x, y, window::BUTTON_SIZE[0], window::BUTTON_SIZE[1]]
+            }
+        })
     }
 
     /// Whether the simple list shows rather than the tree.
@@ -784,11 +927,12 @@ impl SkillWindow {
             return Vec::new();
         }
         let [apply, reset] = self.buttons();
+        let size = self.button_size();
         [("skill_apply", apply), ("skill_reset", reset)]
             .map(|(name, at)| {
                 (name, {
                     let [x, y] = self.frame.at(at);
-                    [x, y, BUTTON[0], BUTTON[1]]
+                    [x, y, size[0], size[1]]
                 })
             })
             .to_vec()
@@ -809,7 +953,9 @@ impl SkillWindow {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
+        descriptions: &HashMap<u16, Vec<String>>,
         font: &Font,
         messages: &[String],
         sheet: &Sheet,
@@ -817,6 +963,10 @@ impl SkillWindow {
         cooling: &Cooling<'a>,
     ) {
         if !self.frame.open {
+            return;
+        }
+        if crate::window::glass() {
+            self.draw_glass(layer, tooltip, chrome, assets, glass, icons, descriptions, font, messages, sheet, pointer, cooling);
             return;
         }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -1058,6 +1208,474 @@ impl SkillWindow {
                 layer.texts.push((sp, place(LIST_SP), [0, 0, 0]));
             }
         }
+    }
+
+    /// Vigrid 2026 Glass Skill Tree & Skill Inspector (and compact Glass List view).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        descriptions: &HashMap<u16, Vec<String>>,
+        font: &Font,
+        messages: &[String],
+        sheet: &Sheet,
+        pointer: ([f32; 2], bool),
+        cooling: &Cooling<'a>,
+    ) {
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let tech = &glass.tech;
+        let width = self.width();
+        let height = self.height();
+        let text =
+            |layer: &mut Layer<'a>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool| crate::glass::shadowed(layer, text, at(place), colour, bold);
+
+        let title = if self.simple { "SKILL LIST" } else { "SKILL TREE" };
+        tech.draw_frame(layer, glass, at([0.0, 0.0]), [width, height], title, font.width(title), false, pointer.0);
+        let hit = self.hit(pointer.0, sheet);
+
+        // Horizontal tier tabs (`1ST`, `2ND`, `3RD`, `4TH`, `ETC`) right-aligned under the header.
+        let tabs = self.tab_jobs(sheet);
+        let open = self.tab(&tabs);
+        let mut tier = 0;
+        for (tab, jobs) in tabs.iter().enumerate() {
+            let corner = glass_tab_corner(tab, tabs.len(), width);
+            let active = tab == open;
+            let label = if jobs == &[ETC] {
+                let raw = message(ETC_LABEL);
+                if raw.is_empty() { "ETC".to_owned() } else { raw.trim_end_matches('.').to_uppercase() }
+            } else {
+                tier += 1;
+                TIER_NAMES.get(tier - 1).map_or_else(|| format!("{tier}TH"), |name| name.to_uppercase())
+            };
+            (if active { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at(corner), GLASS_TAB_SIZE);
+            let tx = corner[0] + ((GLASS_TAB_SIZE[0] - font.width(&label)) * 0.5).floor();
+            text(layer, label, [tx, corner[1] + 3.0], if active { GLASS_ICE } else { GLASS_DIM }, active);
+        }
+
+        if self.simple {
+            self.draw_glass_list(layer, tooltip, chrome, assets, glass, icons, font, messages, sheet, hit, pointer, cooling);
+        } else {
+            self.draw_glass_tree(layer, assets, glass, icons, descriptions, font, sheet, hit, cooling);
+        }
+
+        // Bottom footer: gold Skill Points pill on the left, chamfered APPLY & RESET buttons on the right.
+        let pts_y = if self.simple { height - 34.0 } else { 450.0 };
+        let pts_h = if self.simple { 24.0 } else { 26.0 };
+        let pts_w = if self.simple { 154.0 } else { 164.0 };
+        tech.gold_pill.draw(layer, at([14.0, pts_y]), [pts_w, pts_h]);
+        layer.sprites.push((&tech.icon_star, at([22.0, pts_y + ((pts_h - 12.0) * 0.5).floor()]), tech.icon_star.size));
+        let pts_label = if self.pending.is_empty() {
+            format!("Skill Points: {}", sheet.points)
+        } else {
+            format!("Skill Points: {} (-{})", self.points_left(sheet), self.pending.len())
+        };
+        text(layer, pts_label, [38.0, pts_y + ((pts_h - 14.0) * 0.5).floor()], crate::glass::GOLD_TEXT, true);
+
+        let [apply_at, reset_at] = self.buttons();
+        let btn_size = self.button_size();
+        let has_pending = !self.pending.is_empty();
+        for (at_pos, label, hit_kind, primary) in [(apply_at, "APPLY", Hit::Apply, true), (reset_at, "RESET", Hit::Reset, false)] {
+            let hovered = has_pending && hit == Some(hit_kind);
+            let skin = if primary { &tech.btn_primary[usize::from(hovered)] } else { &tech.btn_secondary[usize::from(hovered)] };
+            skin.draw(layer, at(at_pos), btn_size);
+            if !has_pending {
+                layer.sprites.push((&tech.dark_veil, at(offset(at_pos, [1.0, 1.0])), [btn_size[0] - 2.0, btn_size[1] - 2.0]));
+            }
+            let lx = at_pos[0] + ((btn_size[0] - font.width(label)) * 0.5).floor();
+            let ly = at_pos[1] + ((btn_size[1] - 14.0) * 0.5).floor();
+            let col = if has_pending { crate::glass::TEXT } else { GLASS_DIM };
+            text(layer, label.to_owned(), [lx, ly], col, true);
+        }
+        if self.simple {
+            layer.sprites.push((&assets.resize, at([width - window::GRIP, height - window::GRIP]), assets.resize.size));
+        }
+    }
+
+    /// Draws the Glass Skill Tree grid (with subtle tech grid lines & orthogonal prerequisite connectors) and right-hand
+    /// Skill Inspector card.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass_tree<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        descriptions: &HashMap<u16, Vec<String>>,
+        font: &Font,
+        sheet: &Sheet,
+        hit: Option<Hit>,
+        cooling: &Cooling<'a>,
+    ) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let tech = &glass.tech;
+        let text =
+            |layer: &mut Layer<'a>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool| crate::glass::shadowed(layer, text, at(place), colour, bold);
+
+        // Left tree container with subtle blueprint grid lines.
+        let [tx, ty, tw, th] = GLASS_TREE_BOX;
+        tech.row_bar.draw(layer, at([tx, ty]), [tw, th]);
+        let mut gx = tx + 34.0;
+        while gx < tx + tw - 8.0 {
+            layer.sprites.push((&tech.grid_line, at([gx, ty + 4.0]), [1.0, th - 8.0]));
+            gx += 34.0;
+        }
+        let mut gy = ty + 30.0;
+        while gy < ty + th - 8.0 {
+            layer.sprites.push((&tech.grid_line, at([tx + 4.0, gy]), [tw - 8.0, 1.0]));
+            gy += 30.0;
+        }
+
+        let shown = self.shown(sheet);
+        let hovered = match hit {
+            Some(Hit::Skill(id) | Hit::Step { id, .. }) => Some(id),
+            _ => None,
+        };
+        let inspected_id = hovered
+            .or(self.pinned)
+            .or(self.inspected.filter(|id| shown.iter().any(|(s, _)| s == id)))
+            .or_else(|| shown.iter().find(|(id, _)| sheet.learned(*id) > 0).map(|(id, _)| *id))
+            .or_else(|| shown.first().map(|(id, _)| *id));
+        let chain = hovered.or(self.pinned).map(|id| sheet.chain(id)).unwrap_or_default();
+
+        // Prerequisite connector lines between visible nodes on this tab.
+        let positions: HashMap<u16, [f32; 2]> = shown.iter().copied().collect();
+        for &(id, dst) in &shown {
+            for (need_id, req_lv) in sheet.needs(id) {
+                let Some(&src) = positions.get(&need_id) else { continue };
+                let active_edge = chain.contains_key(&need_id) && (hovered.or(self.pinned) == Some(id) || chain.contains_key(&id));
+                let met = self.level(sheet, need_id) >= req_lv;
+                let line = if active_edge {
+                    &tech.line_cyan
+                } else if met {
+                    &tech.line_gold
+                } else {
+                    &tech.line_slate
+                };
+                draw_tree_connector(layer, line, at(src), at(dst));
+            }
+        }
+
+        // Skill nodes: centered name above, gold/cyan framed 24×24 real RO icon, and dark rounded `lv / max` pill below.
+        for &(id, corner) in &shown {
+            let learned = sheet.learned(id);
+            let pending = self.pending_levels(id);
+            let max_lv = sheet.info.get(&id).map_or(0, |info| info.max_level).max(learned);
+            let skill_info = sheet.info.get(&id);
+            let needed = chain.get(&id).copied();
+            let raisable = self.raisable(sheet, id);
+            let selected = inspected_id == Some(id);
+
+            if selected {
+                tech.node_selected.draw(layer, at([corner[0] - 10.0, corner[1] - 5.0]), [ICON + 20.0, ICON + 28.0]);
+            }
+            if needed.is_some() || raisable || learned > 0 {
+                tech.node_gold.draw(layer, at([corner[0] - 3.0, corner[1] - 3.0]), [ICON + 6.0, ICON + 6.0]);
+            } else {
+                tech.tab_dark.draw(layer, at([corner[0] - 3.0, corner[1] - 3.0]), [ICON + 6.0, ICON + 6.0]);
+            }
+            if let Some(Some(icon)) = skill_info.map(icon_path).and_then(|path| icons.get(&path)) {
+                layer.sprites.push((icon, at(corner), [ICON, ICON]));
+                if learned == 0 && !raisable && needed.is_none() {
+                    layer.sprites.push((&tech.dark_veil, at(corner), [ICON, ICON]));
+                }
+            }
+            if learned > 0 {
+                cooling.draw(layer, id, at(corner), [ICON, ICON]);
+            }
+
+            let mid_x = corner[0] + ICON * 0.5;
+            let name = skill_info.map_or_else(|| id.to_string(), |info| info.name.clone());
+            let fit_name = window::fit(font, &name, 64.0);
+            text(
+                layer,
+                fit_name.clone(),
+                [(mid_x - font.width(&fit_name) * 0.5).floor(), corner[1] - 18.0],
+                if learned > 0 { crate::glass::TEXT } else { GLASS_DIM },
+                false,
+            );
+
+            // Level pill (`5 / 5` or `use / lv`).
+            let pill_w = 42.0;
+            let pill_at = [(mid_x - pill_w * 0.5).floor(), corner[1] + ICON + 4.0];
+            tech.tag_pill.draw(layer, at(pill_at), [pill_w, 14.0]);
+            let (lv_text, lv_col) = if let Some(step_lv) = sheet.steppable(id).filter(|_| self.pending.is_empty()) {
+                let chosen = self.use_level(id, step_lv);
+                let col = if chosen == step_lv { crate::glass::TEXT } else { GLASS_ICE };
+                (format!("{chosen} / {step_lv}"), col)
+            } else if pending > 0 {
+                (format!("{} / {}", learned + pending, max_lv), crate::glass::GOLD_TEXT)
+            } else if max_lv > 0 {
+                (format!("{learned} / {max_lv}"), if learned > 0 { crate::glass::TEXT } else { GLASS_DIM })
+            } else {
+                (learned.to_string(), crate::glass::TEXT)
+            };
+            text(layer, lv_text.clone(), [(mid_x - font.width(&lv_text) * 0.5).floor(), pill_at[1]], lv_col, false);
+
+            if pending > 0 {
+                text(layer, format!("+{pending}"), [corner[0] + ICON + 3.0, corner[1] - 2.0], crate::glass::GOLD_TEXT, true);
+            }
+            if self.pending.is_empty() && sheet.steppable(id).is_some() {
+                for (arrow, place) in assets.arrows.iter().zip(GLASS_ARROWS) {
+                    layer.sprites.push((arrow, at(offset(corner, place)), arrow.size));
+                }
+            }
+            if let Some(req) = needed {
+                let badge = format!("Lv{req}");
+                text(layer, badge, [corner[0] + ICON + 2.0, corner[1] + 12.0], GLASS_ICE, true);
+            }
+        }
+
+        // Right-hand SKILL INSPECTOR card.
+        let [ix, iy, iw, ih] = GLASS_INSPECTOR_BOX;
+        tech.panel.draw(layer, at([ix, iy]), [iw, ih]);
+        let hdr = "SKILL INSPECTOR";
+        let hdr_w = font.width(hdr);
+        let hdr_x = ix + ((iw - hdr_w - 16.0) * 0.5).floor();
+        layer.sprites.push((&tech.icon_swords, at([hdr_x, iy + 11.0]), tech.icon_swords.size));
+        text(layer, hdr.to_owned(), [hdr_x + 16.0, iy + 10.0], crate::glass::GOLD_TEXT, true);
+        layer.sprites.push((&tech.rule_line, at([ix + 12.0, iy + 28.0]), [iw - 24.0, 1.0]));
+
+        let Some(id) = inspected_id else {
+            let empty = "Hover or select a skill";
+            text(layer, empty.to_owned(), [ix + ((iw - font.width(empty)) * 0.5).floor(), iy + 160.0], GLASS_DIM, false);
+            return;
+        };
+
+        let skill_info = sheet.info.get(&id);
+        let known = sheet.skills.iter().find(|s| s.id == id);
+        let learned = sheet.learned(id);
+        let pending = self.pending_levels(id);
+        let max_lv = skill_info.map_or(0, |info| info.max_level).max(learned);
+
+        // Hero gold-framed skill icon (`44×44` frame holding `32×32` real RO icon).
+        let frame_x = ix + ((iw - 44.0) * 0.5).floor();
+        let frame_y = iy + 38.0;
+        tech.node_gold.draw(layer, at([frame_x, frame_y]), [44.0, 44.0]);
+        if let Some(Some(icon)) = skill_info.map(icon_path).and_then(|path| icons.get(&path)) {
+            layer.sprites.push((icon, at([frame_x + 6.0, frame_y + 6.0]), [32.0, 32.0]));
+        }
+
+        // Centered bold skill name + level subtitle.
+        let name = skill_info.map_or_else(|| format!("Skill #{id}"), |info| info.name.clone());
+        let fit_title = window::fit(font, &name, iw - 20.0);
+        text(layer, fit_title.clone(), [ix + ((iw - font.width(&fit_title)) * 0.5).floor(), iy + 90.0], crate::glass::TEXT, true);
+
+        let lv_sub = if max_lv > 0 && learned >= max_lv {
+            format!("Level {learned} / {max_lv} (MAX)")
+        } else if pending > 0 {
+            format!("Level {learned} (+{pending}) / {max_lv}")
+        } else if max_lv > 0 {
+            format!("Level {learned} / {max_lv}")
+        } else {
+            format!("Level {learned}")
+        };
+        text(layer, lv_sub.clone(), [ix + ((iw - font.width(&lv_sub)) * 0.5).floor(), iy + 106.0], GLASS_ICE, false);
+
+        // Two compact tag pills: Type + Target.
+        let sp_val = known
+            .filter(|s| s.level > 0 && s.kind != 0)
+            .map(|s| i32::from(s.sp))
+            .or_else(|| skill_info.and_then(|i| i.sp_amount.get(usize::from(learned.saturating_sub(1))).or_else(|| i.sp_amount.first()).copied()));
+        let (kind_str, target_str) = skill_type_target(known.map(|s| s.kind), sp_val.is_some_and(|sp| sp > 0));
+        let tag1 = format!("Type: {kind_str}");
+        let tag2 = format!("Target: {target_str}");
+        let t1_w = (font.width(&tag1) + 14.0).min(106.0);
+        let t2_w = (font.width(&tag2) + 14.0).min(96.0);
+        let tags_x = ix + ((iw - (t1_w + t2_w + 6.0)) * 0.5).floor();
+        let tags_y = iy + 124.0;
+        tech.tag_pill.draw(layer, at([tags_x, tags_y]), [t1_w, 17.0]);
+        text(layer, window::fit(font, &tag1, t1_w - 8.0), [tags_x + 7.0, tags_y + 2.0], GLASS_SILVER, false);
+        tech.tag_pill.draw(layer, at([tags_x + t1_w + 6.0, tags_y]), [t2_w, 17.0]);
+        text(layer, window::fit(font, &tag2, t2_w - 8.0), [tags_x + t1_w + 13.0, tags_y + 2.0], GLASS_SILVER, false);
+
+        // Compact 2-column stats grid: SP Cost & Range.
+        let stat_y = iy + 148.0;
+        let sp_line = match sp_val {
+            Some(sp) if sp > 0 => format!("SP Cost: {sp}"),
+            _ => "SP Cost: -".to_owned(),
+        };
+        let range_val = known
+            .filter(|s| s.range > 0)
+            .map(|s| s.range)
+            .or_else(|| skill_info.and_then(|i| i.attack_range.get(usize::from(learned.saturating_sub(1))).or_else(|| i.attack_range.first()).copied()));
+        let range_line = match range_val {
+            Some(r) if r > 0 => format!("Range: {r} cells"),
+            _ => "Range: Self".to_owned(),
+        };
+        text(layer, sp_line, [ix + 14.0, stat_y], GLASS_SILVER, false);
+        text(layer, range_line, [ix + 120.0, stat_y], GLASS_SILVER, false);
+        layer.sprites.push((&tech.rule_line, at([ix + 12.0, iy + 168.0]), [iw - 24.0, 1.0]));
+
+        // Wrapped skill description from `skilldescript.lub`.
+        let mut dy = iy + 176.0;
+        let max_y = iy + ih - 32.0;
+        let raw_lines = descriptions.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+        let colored_lines = crate::skill_descript::colored(raw_lines);
+        let skip_first = colored_lines.first().is_some_and(|runs| {
+            let plain: String = runs.iter().map(|(_, s)| s.as_str()).collect();
+            plain.trim().eq_ignore_ascii_case(name.trim())
+        });
+        let body_w = iw - 28.0;
+        'desc: for runs in colored_lines.iter().skip(usize::from(skip_first)) {
+            let plain: String = runs.iter().map(|(_, s)| s.as_str()).collect();
+            if plain.trim().is_empty() {
+                dy += 6.0;
+                if dy >= max_y {
+                    break;
+                }
+                continue;
+            }
+            let first_col = runs.iter().find(|(_, s)| !s.trim().is_empty()).map_or(GLASS_SILVER, |(c, _)| glass_desc_color(*c));
+            let mut cur_col = first_col;
+            for line in crate::wrap_plain(font, plain.trim(), body_w, 0.0, &mut cur_col, false) {
+                if dy + 14.0 > max_y {
+                    break 'desc;
+                }
+                let txt: String = line.into_iter().map(|(_, s)| s).collect();
+                text(layer, txt, [ix + 14.0, dy], first_col, false);
+                dy += 14.0;
+            }
+        }
+
+        // Bottom inspector status footer.
+        layer.sprites.push((&tech.rule_line, at([ix + 12.0, iy + ih - 28.0]), [iw - 24.0, 1.0]));
+        let (status_msg, status_col) = if max_lv > 0 && learned >= max_lv {
+            ("Max Level Reached", crate::glass::GOLD_TEXT)
+        } else if self.raisable(sheet, id) {
+            ("Click node to allocate (+1)", GLASS_ICE)
+        } else if self.points_left(sheet) <= 0 {
+            ("No Skill Points Available", GLASS_DIM)
+        } else {
+            ("Prerequisites Required", [0xE6, 0xA8, 0x62])
+        };
+        text(layer, status_msg.to_owned(), [ix + ((iw - font.width(status_msg)) * 0.5).floor(), iy + ih - 22.0], status_col, false);
+    }
+
+    /// Compact Glass list view (switched with the top-right `−` button).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass_list<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        font: &Font,
+        messages: &[String],
+        sheet: &Sheet,
+        hit: Option<Hit>,
+        pointer: ([f32; 2], bool),
+        cooling: &Cooling<'a>,
+    ) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let tech = &glass.tech;
+        let hovered = match hit {
+            Some(Hit::Skill(id) | Hit::LevelUp(id) | Hit::Step { id, .. }) => Some(id),
+            _ => None,
+        };
+        for (id, corner) in self.shown(sheet) {
+            let place = |local: [f32; 2]| at(offset(corner, local));
+            let learned = sheet.learned(id);
+            let raisable = self.raisable(sheet, id);
+            let row_skin = if hovered == Some(id) { &glass.slot_hover } else { &tech.row_bar };
+            row_skin.draw(layer, at([14.0, corner[1] - 3.0]), [self.width() - 28.0, LIST_ROW - 2.0]);
+            let skill_info = sheet.info.get(&id);
+            if let Some(Some(icon)) = skill_info.map(icon_path).and_then(|path| icons.get(&path)) {
+                layer.sprites.push((icon, at(corner), [ICON, ICON]));
+                if learned == 0 && !raisable {
+                    layer.sprites.push((&tech.dark_veil, at(corner), [ICON, ICON]));
+                }
+            }
+            if learned > 0 {
+                cooling.draw(layer, id, at(corner), [ICON, ICON]);
+            }
+            if raisable {
+                let state = if hit == Some(Hit::LevelUp(id)) { 1 + usize::from(pointer.1) } else { 0 };
+                layer.sprites.push((&assets.up[state], place(LIST_UP), UP_SIZE));
+            }
+            let name = skill_info.map_or_else(|| id.to_string(), |info| info.name.clone());
+            if hovered == Some(id) && pointer.0[0] - self.frame.position[0] <= 96.0 {
+                window::tooltip(tooltip, chrome, font, &name, offset(pointer.0, [-10.0, -20.0]), [255; 3]);
+            }
+            let fit_name = window::fit(font, &name, self.width() - 36.0 - corner[0] - LIST_NAME[0]);
+            crate::glass::shadowed(layer, fit_name, place(LIST_NAME), if learned > 0 { crate::glass::TEXT } else { GLASS_DIM }, false);
+            let steppable = sheet.steppable(id).filter(|_| self.pending.is_empty());
+            let mut x = if steppable.is_some() { LIST_LEVEL_ARROWS[0] + 2.0 } else { LIST_LEVEL[0] };
+            let mut put = |txt: String, col: [u8; 3]| {
+                let w = font.width(&txt);
+                crate::glass::shadowed(layer, txt, place([x, LIST_LEVEL[1]]), col, false);
+                x += w;
+            };
+            put("Lv: ".to_owned(), GLASS_DIM);
+            let pending = self.pending_levels(id);
+            match steppable {
+                Some(learned) => {
+                    let lv = self.use_level(id, learned);
+                    put(format!("{lv}"), if lv == learned { crate::glass::TEXT } else { GLASS_ICE });
+                    put(format!(" / {learned}"), GLASS_SILVER);
+                }
+                None => put(format!("{}", learned + pending), if pending > 0 { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }),
+            }
+            if steppable.is_some() {
+                for (arrow, pos) in assets.arrows.iter().zip(LIST_ARROWS) {
+                    layer.sprites.push((arrow, place(pos), arrow.size));
+                }
+            }
+            if let Some(skill) = sheet.skills.iter().find(|skill| skill.id == id && skill.level > 0) {
+                let sp = if skill.kind == 0 { message(PASSIVE_MESSAGE).to_owned() } else { format!("SP: {}", skill.sp) };
+                crate::glass::shadowed(layer, sp, place(LIST_SP), GLASS_ICE, false);
+            }
+        }
+    }
+}
+
+/// Draws a crisp orthogonal connector line + arrowhead between two visible skill icons in the Glass Skill Tree.
+fn draw_tree_connector<'a>(layer: &mut Layer<'a>, line: &'a Texture, src: [f32; 2], dst: [f32; 2]) {
+    let sy = src[1] + ICON * 0.5;
+    let dy = dst[1] + ICON * 0.5;
+    let sx = src[0] + ICON * 0.5;
+    let dx = dst[0] + ICON * 0.5;
+    if (sy - dy).abs() < 1.0 && dx > sx {
+        let x0 = src[0] + ICON + 5.0;
+        let x1 = dst[0] - 6.0;
+        if x1 > x0 {
+            layer.sprites.push((line, [x0, sy], [x1 - x0, 2.0]));
+            draw_arrow_right(layer, line, [x1, sy + 1.0]);
+        }
+    } else if (sx - dx).abs() < 1.0 && dy > sy {
+        let y0 = src[1] + ICON + 18.0;
+        let y1 = dst[1] - 18.0;
+        if y1 > y0 {
+            layer.sprites.push((line, [sx, y0], [2.0, y1 - y0]));
+        }
+    } else if dx > sx {
+        let x0 = src[0] + ICON + 5.0;
+        let x1 = dst[0] - 6.0;
+        let mid_x = (x0 + (x1 - x0).min(18.0)).floor();
+        if mid_x > x0 {
+            layer.sprites.push((line, [x0, sy], [mid_x - x0, 2.0]));
+        }
+        let (y_top, y_bot) = if dy >= sy { (sy, dy + 2.0) } else { (dy, sy + 2.0) };
+        layer.sprites.push((line, [mid_x, y_top], [2.0, (y_bot - y_top).max(2.0)]));
+        if x1 > mid_x {
+            layer.sprites.push((line, [mid_x, dy], [x1 - mid_x, 2.0]));
+            draw_arrow_right(layer, line, [x1, dy + 1.0]);
+        }
+    }
+}
+
+fn draw_arrow_right<'a>(layer: &mut Layer<'a>, line: &'a Texture, tip: [f32; 2]) {
+    for step in 0..3 {
+        let s = step as f32;
+        layer.sprites.push((line, [tip[0] - s - 1.0, tip[1] - s - 1.0], [1.0, s * 2.0 + 2.0]));
     }
 }
 
@@ -1510,5 +2128,19 @@ mod tests {
         let text = |ms| cooldown_text(Duration::from_millis(ms));
         assert_eq!((text(15_000), text(14_001), text(300), text(60_000)), ("15".into(), "15".into(), "1".into(), "60".into()));
         assert_eq!((text(60_001), text(300_000)), ("2m".into(), "5m".into()));
+    }
+
+    #[test]
+    fn glass_skill_tree_maps_types_and_brightens_grey_descriptions() {
+        assert_eq!(skill_type_target(Some(0), false), ("Passive", "Self"));
+        assert_eq!(skill_type_target(Some(1), true), ("Active", "Enemy"));
+        assert_eq!(skill_type_target(Some(2), true), ("Active", "Ground"));
+        assert_eq!(skill_type_target(Some(4), true), ("Active / Buff", "Self"));
+        assert_eq!(skill_type_target(Some(16), true), ("Active", "Ally"));
+        assert_eq!(glass_desc_color([0, 0, 0]), GLASS_SILVER);
+        assert!(glass_desc_color([0x77, 0x77, 0x77])[2] > 200);
+        // Right-aligned Glass tier tabs stay inside the window width.
+        let last = glass_tab_corner(3, 4, GLASS_WIDTH);
+        assert_eq!(last[0] + GLASS_TAB_SIZE[0], GLASS_WIDTH - 14.0);
     }
 }

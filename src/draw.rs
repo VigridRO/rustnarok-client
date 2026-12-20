@@ -2154,6 +2154,7 @@ impl App {
             quest_tracker::draw(&mut chat_layer, &quest_tracker::blocks(&game.quests, quest_texts, &game.quest_window.hidden, messages));
         }
         game.status_window.sync_skin();
+        game.skill_window.sync_skin();
         game.status_height = game.status_window.height();
         // Our own HP in the party window comes from our status.
         let own_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|kind| game.status.get(&kind).copied().unwrap_or(0) as i32);
@@ -2220,9 +2221,20 @@ impl App {
                     &cooling,
                     &self.keybinds,
                 ),
-                Panel::Skills => {
-                    game.skill_window.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.skills, icons, font, messages, &sheet, pointer, &cooling)
-                }
+                Panel::Skills => game.skill_window.draw(
+                    &mut layer,
+                    &mut tooltip,
+                    &assets.chrome,
+                    &assets.skills,
+                    &assets.glass,
+                    icons,
+                    &self.skill_descriptions,
+                    font,
+                    messages,
+                    &sheet,
+                    pointer,
+                    &cooling,
+                ),
                 Panel::BasicInfo => {
                     let info = basic_info::Info {
                         name: &game.me.name,
