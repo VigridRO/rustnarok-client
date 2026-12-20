@@ -93,7 +93,8 @@ pub struct QuickBar {
 
 impl Default for QuickBar {
     fn default() -> Self {
-        Self { frame: Frame::new(PLACE, WIDTH), press: None, gate: Gate::default(), with_db: false }
+        let start = if crate::window::glass() { [crate::screen()[0] - WIDTH_DB - 10.0, 175.0] } else { PLACE };
+        Self { frame: Frame::new(start, WIDTH), press: None, gate: Gate::default(), with_db: false }
     }
 }
 
@@ -182,10 +183,15 @@ impl QuickBar {
             .collect()
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, bridge: Option<&Bridge>) {
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, bridge: Option<&Bridge>) {
         let Some(bridge) = bridge.filter(|_| self.frame.open) else { return };
+        let running = bridge.value("running").is_some_and(|v| v != 0);
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
-        layer.sprites.push((start_stop, self.corner(Button::StartStop), [BUTTON; 2]));
+        let at = self.corner(Button::StartStop);
+        layer.sprites.push((start_stop, at, [BUTTON; 2]));
+        if crate::window::glass() && running {
+            layer.sprites.push((&glass.dot_ice, [at[0] + 6.0, at[1] + BUTTON + 1.0], [BUTTON - 12.0, 2.0]));
+        }
         layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
         if self.with_db {
             layer.sprites.push((&assets.database, self.corner(Button::Database), [BUTTON; 2]));

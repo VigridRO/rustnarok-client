@@ -46,6 +46,9 @@ const SWITCH: [f32; 2] = [3.0, 4.0];
 const SWITCH_SIZE: [f32; 2] = [10.0, 26.0];
 const STEP_BUTTON: [f32; 2] = [11.0, 11.0];
 const DEFAULT_POSITION: [f32; 2] = [230.0, 0.0];
+/// Under the Glass skin, the bar docks along the bottom right of the 600 px chat box.
+const GLASS_DEFAULT_X: f32 = 610.0;
+const GLASS_BOTTOM_MARGIN: f32 = 8.0;
 /// The bar is held to move by its margins: left of x 15, from x 276 on, above y 4.
 const MARGIN_RIGHT: f32 = 276.0;
 const DEFAULT_ROWS: usize = 2;
@@ -114,11 +117,31 @@ pub struct Hotkeys {
     pub clicks: window::Clicks,
 }
 
+/// The hotbar's first position under the Glass skin: docked at the bottom beside the chat box.
+pub fn glass_default_position(screen: [f32; 2]) -> [f32; 2] {
+    let height = ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0;
+    let x = GLASS_DEFAULT_X.min((screen[0] - WIDTH).max(0.0));
+    let y = (screen[1] - height - GLASS_BOTTOM_MARGIN).max(0.0);
+    [x, y]
+}
+
+/// The quick-slot window's first position under the Glass skin: beside the bottom hotbar, clear of the minimap.
+pub fn glass_quick_position(screen: [f32; 2]) -> [f32; 2] {
+    let bar = glass_default_position(screen);
+    let height = ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0;
+    let x = (bar[0] + WIDTH + 6.0).min((screen[0] - QUICK_SIZE[0] - 8.0).max(0.0));
+    let y = (bar[1] + height - QUICK_SIZE[1]).max(0.0);
+    [x, y]
+}
+
 impl Default for Hotkeys {
     fn default() -> Self {
-        let mut frame = Frame::new(DEFAULT_POSITION, WIDTH);
+        let is_glass = crate::window::glass();
+        let start = if is_glass { glass_default_position(screen()) } else { DEFAULT_POSITION };
+        let mut frame = Frame::new(start, WIDTH);
         frame.open = true;
-        let mut quick_window = Frame::new([screen()[0] - QUICK_FROM_RIGHT, 0.0], QUICK_SIZE[0]);
+        let quick_start = if is_glass { glass_quick_position(screen()) } else { [screen()[0] - QUICK_FROM_RIGHT, 0.0] };
+        let mut quick_window = Frame::new(quick_start, QUICK_SIZE[0]);
         quick_window.open = true;
         Self {
             frame,
@@ -283,6 +306,7 @@ impl Hotkeys {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         skills: &HashMap<u16, SkillInfo>,
@@ -294,26 +318,58 @@ impl Hotkeys {
         cooling: &crate::skills::Cooling<'a>,
         keys: &crate::shortcuts::Shortcuts,
     ) {
+        let is_glass = crate::window::glass();
         if self.frame.open {
-            for row in 0..self.rows {
-                let top = row as f32 * ROW_HEIGHT;
-                layer.sprites.push((&assets.frame, self.frame.at([0.0, top]), assets.frame.size));
-                let number = ((self.rotation() + row) % ROWS + 1).to_string();
-                layer.texts.push((number, self.frame.at([ROW_NUMBER[0], top + ROW_NUMBER[1]]), ROW_NUMBER_COLOR));
+            if is_glass {
+                glass.panel.draw(layer, self.frame.at([0.0, 0.0]), [WIDTH, self.height()]);
+                for row in 0..self.rows {
+                    let top = row as f32 * ROW_HEIGHT;
+                    if row > 0 {
+                        let number = ((self.rotation() + row) % ROWS + 1).to_string();
+                        crate::glass::shadowed(layer, number, self.frame.at([ROW_NUMBER[0], top + ROW_NUMBER[1]]), crate::glass::MUTED, false);
+                    }
+                }
+                let sw_hover = contains(self.frame.at(SWITCH), SWITCH_SIZE, cursor);
+                (if sw_hover { &glass.button_hover } else { &glass.button }).draw(layer, self.frame.at(SWITCH), SWITCH_SIZE);
+                let tab_label = if self.tab == 0 { "1" } else { "2" };
+                crate::glass::shadowed(layer, tab_label.to_owned(), self.frame.at([SWITCH[0] + 2.0, SWITCH[1] + 6.0]), crate::glass::GOLD_TEXT, true);
+                let [minus, plus] = self.step_buttons();
+                for (place, is_plus) in [(minus, false), (plus, true)] {
+                    let hovered = contains(self.frame.at(place), STEP_BUTTON, cursor);
+                    (if hovered { &glass.button_hover } else { &glass.button }).draw(layer, self.frame.at(place), STEP_BUTTON);
+                    layer.sprites.push((&glass.arrow, self.frame.at([place[0] + 2.0, place[1] + 5.0]), [7.0, 1.0]));
+                    if is_plus {
+                        layer.sprites.push((&glass.arrow, self.frame.at([place[0] + 5.0, place[1] + 2.0]), [1.0, 7.0]));
+                    }
+                }
+            } else {
+                for row in 0..self.rows {
+                    let top = row as f32 * ROW_HEIGHT;
+                    layer.sprites.push((&assets.frame, self.frame.at([0.0, top]), assets.frame.size));
+                    let number = ((self.rotation() + row) % ROWS + 1).to_string();
+                    layer.texts.push((number, self.frame.at([ROW_NUMBER[0], top + ROW_NUMBER[1]]), ROW_NUMBER_COLOR));
+                }
+                layer.sprites.push((&assets.switch[usize::from(self.tab)], self.frame.at(SWITCH), SWITCH_SIZE));
+                let [minus, plus] = self.step_buttons();
+                layer.sprites.push((&assets.minus, self.frame.at(minus), STEP_BUTTON));
+                layer.sprites.push((&assets.plus, self.frame.at(plus), STEP_BUTTON));
             }
-            layer.sprites.push((&assets.switch[usize::from(self.tab)], self.frame.at(SWITCH), SWITCH_SIZE));
             if contains(self.frame.at(SWITCH), SWITCH_SIZE, cursor) {
                 let text = messages.get(SWITCH_TIP).map_or("", String::as_str);
                 if !text.is_empty() {
                     window::tooltip(tooltip, chrome, font, text, self.frame.at(offset(SWITCH, [0.0, -20.0])), [255; 3]);
                 }
             }
-            let [minus, plus] = self.step_buttons();
-            layer.sprites.push((&assets.minus, self.frame.at(minus), STEP_BUTTON));
-            layer.sprites.push((&assets.plus, self.frame.at(plus), STEP_BUTTON));
         }
         if self.quick_window.open {
-            layer.sprites.push((&assets.quick, self.quick_window.at([0.0, 0.0]), QUICK_SIZE));
+            if is_glass {
+                glass.panel.draw(layer, self.quick_window.at([0.0, 0.0]), QUICK_SIZE);
+                for dot in 0..3 {
+                    layer.sprites.push((&glass.divider, self.quick_window.at([QUICK_GRIP + 7.0, 9.0 + dot as f32 * 6.0]), [3.0, 2.0]));
+                }
+            } else {
+                layer.sprites.push((&assets.quick, self.quick_window.at([0.0, 0.0]), QUICK_SIZE));
+            }
         }
         let bar = if self.tab() == 0 { 1 } else { 2 };
         // Each slot: its key index, its icon's corner, its hover box's (the bar's a pixel lower), and its tooltip's corner
@@ -335,7 +391,10 @@ impl Hotkeys {
             let pressed = keyed.then(|| keys.hotbar_key(bar, index).unwrap_or_default());
             // The slot under the pointer: a box under its icon, and its tooltip.
             let pointed = contains(hover, SLOT, cursor);
-            if pointed {
+            if is_glass {
+                let tile = [corner[0] - 2.0, corner[1] - 2.0];
+                (if pointed { &glass.slot_hover } else { &glass.slot }).draw(layer, tile, [SLOT[0] + 4.0, SLOT[1] + 4.0]);
+            } else if pointed {
                 let image = if crate::window::look() == crate::window::Look::VIGRID { &assets.hover_vigrid } else { &assets.hover };
                 layer.sprites.push((image, hover, SLOT));
             }
@@ -360,12 +419,18 @@ impl Hotkeys {
                 continue;
             }
             let Some(Hotkey { skill: false, id, .. }) = key else {
+                if is_glass && let Some(label) = pressed.as_deref().filter(|s| !s.is_empty() && s.len() <= 3) {
+                    crate::glass::shadowed(layer, label.to_owned(), [corner[0] + 1.0, corner[1] - 1.0], crate::glass::MUTED, false);
+                }
                 tip(None, None);
                 continue;
             };
             // An item none of is carried (worn ones don't count) is drawn as an empty slot but stays on it.
             let amount: u32 = inventory.iter().filter(|item| item.id == id && item.worn == 0).map(|item| u32::from(item.amount)).sum();
             let Some(info) = items.get(&id).filter(|_| amount > 0) else {
+                if is_glass && let Some(label) = pressed.as_deref().filter(|s| !s.is_empty() && s.len() <= 3) {
+                    crate::glass::shadowed(layer, label.to_owned(), [corner[0] + 1.0, corner[1] - 1.0], crate::glass::MUTED, false);
+                }
                 tip(None, None);
                 continue;
             };
@@ -444,9 +509,13 @@ fn count_place(corner: [f32; 2], width: f32) -> [f32; 2] {
     [corner[0] + 27.0 - width, corner[1] + 17.0]
 }
 
-/// A number at a slot's bottom right: black, outlined in white on four sides.
+/// A number at a slot's bottom right: shadowed white under Glass, else black outlined in white on four sides.
 fn count_text(layer: &mut Layer<'_>, font: &Font, corner: [f32; 2], text: &str) {
     let place = count_place(corner, font.width(text));
+    if crate::window::glass() {
+        crate::glass::shadowed(layer, text.to_owned(), place, crate::glass::TEXT, false);
+        return;
+    }
     for nudge in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
         layer.texts.push((text.to_owned(), [place[0] + nudge[0], place[1] + nudge[1]], [255; 3]));
     }
@@ -489,6 +558,16 @@ pub fn drop_on(keys: &[Option<Hotkey>], key: Hotkey, to: usize) -> Vec<(usize, O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glass_hotbar_docks_bottom_beside_chat_on_normal_and_narrow_screens() {
+        let pos = glass_default_position([1522.0, 717.0]);
+        assert_eq!(pos[0], 610.0);
+        assert!(pos[1] > 600.0 && pos[1] + ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0 < 717.0);
+        // On a narrow 800 px screen, clamps right edge inside the screen.
+        let narrow = glass_default_position([800.0, 600.0]);
+        assert!(narrow[0] + WIDTH <= 800.0);
+    }
 
     #[test]
     fn puts_a_slots_tooltip_over_its_own_row() {

@@ -457,6 +457,7 @@ impl Tab {
         &self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         log: LogBox,
         name_of: &dyn Fn(&ItemLink) -> String,
@@ -482,11 +483,17 @@ impl Tab {
         if self.room(log) > 0 {
             let [x, y] = log.scrollbar();
             let height = log.size[1];
-            layer.sprites.push((&assets.track, [x, y + ARROW + 1.0], [ARROW, height - 2.0 * ARROW - 1.0]));
             let (thumb_top, thumb_height) = self.thumb(log);
-            layer.sprites.push((&assets.thumb, [x, thumb_top], [ARROW, thumb_height]));
-            layer.sprites.push((&assets.arrows[0], [x, y], [ARROW; 2]));
-            layer.sprites.push((&assets.arrows[1], [x, y + height - ARROW - 1.0], [ARROW; 2]));
+            if crate::window::glass() {
+                let slim_x = x + 3.0;
+                layer.sprites.push((&glass.scroll_track, [slim_x, y + 2.0], [5.0, (height - 4.0).max(1.0)]));
+                layer.sprites.push((&glass.scroll_thumb, [slim_x, thumb_top], [5.0, thumb_height.max(10.0)]));
+            } else {
+                layer.sprites.push((&assets.track, [x, y + ARROW + 1.0], [ARROW, height - 2.0 * ARROW - 1.0]));
+                layer.sprites.push((&assets.thumb, [x, thumb_top], [ARROW, thumb_height]));
+                layer.sprites.push((&assets.arrows[0], [x, y], [ARROW; 2]));
+                layer.sprites.push((&assets.arrows[1], [x, y + height - ARROW - 1.0], [ARROW; 2]));
+            }
         }
     }
 }
@@ -2311,6 +2318,7 @@ impl Chat {
         &self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         open: bool,
@@ -2321,30 +2329,43 @@ impl Chat {
         if self.hidden {
             return link_boxes;
         }
+        let is_glass = crate::window::glass();
         let at = |local: [f32; 2]| self.at(local);
         if self.step() > 0 {
-            // Tabs: the backgrounds every average width from x 4, the shown one's black, the others darker and a pixel
-            // lower; over them each tab's outline (the others grey, with a white line along their bottom) and label.
+            let height = self.height();
+            if is_glass {
+                glass.panel.draw(layer, at([3.0, 16.0]), [WIDTH - 6.0, height - 16.0]);
+            }
             let spacing = self.average_tab();
             for tab in 0..self.tabs.len() {
                 let shown = tab == self.tab;
-                let [left, top] = at([4.0 + spacing * tab as f32, 0.0]);
-                let (fill, lower) = if shown { (&assets.dark, 1.0) } else { (&assets.tab_dark, 2.0) };
-                layer.sprites.push((fill, [left, top + lower], [spacing - 1.0, TAB_HEIGHT + 1.0 - lower]));
                 let [left, top] = at(self.tab_corner(tab));
                 let width = self.tab_width(tab);
-                let border = if shown { &assets.white } else { &assets.tab_border };
-                layer.sprites.push((border, [left, top], [width, 1.0]));
-                layer.sprites.push((border, [left, top], [1.0, TAB_HEIGHT]));
-                layer.sprites.push((border, [left + width - 1.0, top], [1.0, TAB_HEIGHT]));
-                if !shown {
-                    layer.sprites.push((&assets.white, [left, top + TAB_HEIGHT - 1.0], [width, 1.0]));
+                if is_glass {
+                    let skin = if shown { &glass.tab_active } else { &glass.tab_inactive };
+                    let y = top + if shown { 0.0 } else { 1.0 };
+                    skin.draw(layer, [left, y], [width, TAB_HEIGHT + if shown { 2.0 } else { 0.0 }]);
+                } else {
+                    let [bg_left, bg_top] = at([4.0 + spacing * tab as f32, 0.0]);
+                    let (fill, lower) = if shown { (&assets.dark, 1.0) } else { (&assets.tab_dark, 2.0) };
+                    layer.sprites.push((fill, [bg_left, bg_top + lower], [spacing - 1.0, TAB_HEIGHT + 1.0 - lower]));
+                    let border = if shown { &assets.white } else { &assets.tab_border };
+                    layer.sprites.push((border, [left, top], [width, 1.0]));
+                    layer.sprites.push((border, [left, top], [1.0, TAB_HEIGHT]));
+                    layer.sprites.push((border, [left + width - 1.0, top], [1.0, TAB_HEIGHT]));
+                    if !shown {
+                        layer.sprites.push((&assets.white, [left, top + TAB_HEIGHT - 1.0], [width, 1.0]));
+                    }
                 }
                 let label = crate::window::fit(font, self.tabs[tab].label.text(messages), self.label_room());
                 let x = (left + (width - font.width(&label)) / 2.0).round();
                 let y = top + if shown { 1.0 } else { 2.0 };
-                layer.texts.push((label.clone(), [x + 1.0, y + 1.0], [0, 0, 0]));
-                layer.texts.push((label, [x, y], [255; 3]));
+                if is_glass {
+                    crate::glass::shadowed(layer, label, [x, y], if shown { crate::glass::TEXT } else { crate::glass::MUTED }, shown);
+                } else {
+                    layer.texts.push((label.clone(), [x + 1.0, y + 1.0], [0, 0, 0]));
+                    layer.texts.push((label, [x, y], [255; 3]));
+                }
             }
             // The row, right to left from the lock. Locking leaves only tab settings and moves the icon.
             for button in top_row(self.locked) {
@@ -2369,25 +2390,32 @@ impl Chat {
             let lock = &assets.lock[usize::from(!self.locked)];
             layer.sprites.push((lock, at(LOCK_AT), lock.size));
 
-            // The log: translucent black from (4, 17) to the window's bottom (behind the input bar too, seen when
-            // battle mode closes the line), newest line at the bottom. White down x 3 and along y 16 from the tabs'
-            // end to w - 7, then a grey cut corner and grey down x w - 4.
-            let height = self.height();
-            let tabs_end = self.tab_corner(self.tabs.len())[0];
-            layer.sprites.push((&assets.dark, at([4.0, 17.0]), [WIDTH - 8.0, height - 17.0]));
-            layer.sprites.push((&assets.white, at([3.0, 16.0]), [1.0, height - 16.0]));
-            layer.sprites.push((&assets.white, at([tabs_end, 16.0]), [WIDTH - 7.0 - tabs_end, 1.0]));
-            layer.sprites.push((&assets.frame_line, at([WIDTH - 6.0, 16.0]), [1.0, 1.0]));
-            layer.sprites.push((&assets.frame_line, at([WIDTH - 5.0, 17.0]), [1.0, 1.0]));
-            layer.sprites.push((&assets.frame_line, at([WIDTH - 4.0, 18.0]), [1.0, height - 18.0]));
+            if !is_glass {
+                // The log: translucent black from (4, 17) to the window's bottom (behind the input bar too, seen when
+                // battle mode closes the line), newest line at the bottom. White down x 3 and along y 16 from the tabs'
+                // end to w - 7, then a grey cut corner and grey down x w - 4.
+                let tabs_end = self.tab_corner(self.tabs.len())[0];
+                layer.sprites.push((&assets.dark, at([4.0, 17.0]), [WIDTH - 8.0, height - 17.0]));
+                layer.sprites.push((&assets.white, at([3.0, 16.0]), [1.0, height - 16.0]));
+                layer.sprites.push((&assets.white, at([tabs_end, 16.0]), [WIDTH - 7.0 - tabs_end, 1.0]));
+                layer.sprites.push((&assets.frame_line, at([WIDTH - 6.0, 16.0]), [1.0, 1.0]));
+                layer.sprites.push((&assets.frame_line, at([WIDTH - 5.0, 17.0]), [1.0, 1.0]));
+                layer.sprites.push((&assets.frame_line, at([WIDTH - 4.0, 18.0]), [1.0, height - 18.0]));
+            }
             // The rows from the top down, then the scrollbar at the right.
-            self.tabs[self.tab].draw(layer, assets, font, self.log_box(), name_of, &mut link_boxes);
+            self.tabs[self.tab].draw(layer, assets, glass, font, self.log_box(), name_of, &mut link_boxes);
             if self.rename.as_ref().is_some_and(|rename| matches!(rename.target, Renamed::Tab(_))) {
                 self.draw_rename(layer, assets, font, caret);
             }
         }
-        // The grey line over the input bar, whatever the size, the line open or not.
-        layer.sprites.push((&assets.frame_line, at([4.0, self.height() - INPUT_HEIGHT]), [WIDTH - 8.0, 1.0]));
+        // The divider over the input bar, whatever the size, the line open or not.
+        if is_glass {
+            if self.step() > 0 {
+                layer.sprites.push((&glass.divider, at([10.0, self.height() - INPUT_HEIGHT]), [WIDTH - 20.0, 1.0]));
+            }
+        } else {
+            layer.sprites.push((&assets.frame_line, at([4.0, self.height() - INPUT_HEIGHT]), [WIDTH - 8.0, 1.0]));
+        }
         if !open {
             return link_boxes;
         }
@@ -2395,10 +2423,26 @@ impl Chat {
         // The input bar with what's being typed and the caret.
         let bar = self.height() - INPUT_HEIGHT;
         let in_bar = |offset: [f32; 2]| at([offset[0], bar + offset[1]]);
-        layer.sprites.push((&assets.input, in_bar([0.0, 0.0]), assets.input.size));
-        layer.sprites.push((&assets.list, in_bar(LIST_BUTTON), assets.list.size));
-        for button in [SEND_TO_BUTTON, SIZE_BUTTON] {
-            layer.sprites.push((&assets.base, in_bar(button), assets.base.size));
+        if is_glass {
+            if self.step() == 0 {
+                glass.panel.draw(layer, in_bar([3.0, 0.0]), [WIDTH - 6.0, INPUT_HEIGHT]);
+            }
+            glass.input.draw(layer, in_bar([NAME_BOX.0[0] - 1.0, NAME_BOX.0[1] - 1.0]), [NAME_BOX.1[0] + 2.0, NAME_BOX.1[1] + 2.0]);
+            glass.input.draw(layer, in_bar([MESSAGE_BOX.0[0] - 2.0, MESSAGE_BOX.0[1] - 1.0]), [MESSAGE_BOX.1[0] + 2.0, MESSAGE_BOX.1[1] + 2.0]);
+            glass.button.draw(layer, in_bar(LIST_BUTTON), LIST_BUTTON_SIZE);
+            layer.sprites.push((&glass.arrow, in_bar([LIST_BUTTON[0] + 2.0, LIST_BUTTON[1] + 8.0]), [4.0, 1.0]));
+            layer.sprites.push((&glass.arrow, in_bar([LIST_BUTTON[0] + 3.0, LIST_BUTTON[1] + 9.0]), [2.0, 1.0]));
+            for button in [SEND_TO_BUTTON, SIZE_BUTTON] {
+                glass.button.draw(layer, in_bar(button), BUTTON_SIZE);
+                layer.sprites.push((&glass.arrow, in_bar([button[0] + 3.0, button[1] + 5.0]), [5.0, 1.0]));
+            }
+            layer.sprites.push((&glass.arrow, in_bar([SIZE_BUTTON[0] + 5.0, SIZE_BUTTON[1] + 3.0]), [1.0, 5.0]));
+        } else {
+            layer.sprites.push((&assets.input, in_bar([0.0, 0.0]), assets.input.size));
+            layer.sprites.push((&assets.list, in_bar(LIST_BUTTON), assets.list.size));
+            for button in [SEND_TO_BUTTON, SIZE_BUTTON] {
+                layer.sprites.push((&assets.base, in_bar(button), assets.base.size));
+            }
         }
         let [name_x, text_top] = in_bar([NAME_BOX.0[0], NAME_BOX.0[1] + ((NAME_BOX.1[1] - font.line_height()) / 2.0).round()]);
         let message_x = in_bar(MESSAGE_BOX.0)[0];
@@ -2411,14 +2455,18 @@ impl Chat {
         let shown = format!("{}{preedit}{}", &focused[..at], &focused[at..]);
         if let Some(range) = selection {
             let left = focused_x + font.width(&focused[..range.start]);
-            layer.sprites.push((&assets.selection, [left, text_top], [font.width(&focused[range]), font.line_height()]));
+            let sel = if is_glass { &glass.selection } else { &assets.selection };
+            layer.sprites.push((sel, [left, text_top], [font.width(&focused[range]), font.line_height()]));
         }
         let (name, typed) = if self.naming { (shown, self.input.clone()) } else { (self.whisper.clone(), shown) };
-        layer.texts.push((name, [name_x, text_top], [0, 0, 0]));
-        layer.texts.push((typed, [message_x, text_top], self.ink));
+        let name_color = if is_glass { crate::glass::MUTED } else { [0, 0, 0] };
+        let typed_color = if is_glass && self.ink == [0, 0, 0] { crate::glass::TEXT } else { self.ink };
+        layer.texts.push((name, [name_x + if is_glass { 3.0 } else { 0.0 }, text_top], name_color));
+        layer.texts.push((typed, [message_x + if is_glass { 3.0 } else { 0.0 }, text_top], typed_color));
         if caret && !renaming {
-            let x = focused_x + font.width(&format!("{}{preedit}", &focused[..at]));
-            layer.sprites.push((&assets.darker, [x + 1.0, text_top + 1.0], [1.0, font.line_height() - 2.0]));
+            let x = focused_x + if is_glass { 3.0 } else { 0.0 } + font.width(&format!("{}{preedit}", &focused[..at]));
+            let caret_tex = if is_glass { &glass.caret } else { &assets.darker };
+            layer.sprites.push((caret_tex, [x + 1.0, text_top + 1.0], [1.0, font.line_height() - 2.0]));
         }
         link_boxes
     }
@@ -2426,23 +2474,42 @@ impl Chat {
     /// The dropped whisper-name and send-to lists, on their own layer over the window (a layer draws its texts after
     /// its sprites, so on the window's they'd sit under the log's lines).
     // ponytail: the lists' look (white rows, the picked one blue) is ours.
-    pub fn draw_lists<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, messages: &[String]) {
+    pub fn draw_lists<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, messages: &[String]) {
         if self.hidden {
             return;
         }
+        let is_glass = crate::window::glass();
         if self.list_open {
             for (row, name) in self.list_entries().into_iter().enumerate() {
                 let [x, y, w, h] = self.row_box(row);
                 let picked = !name.is_empty() && name == self.whisper;
-                layer.sprites.push((if picked { &assets.picked } else { &assets.white }, [x, y], [w, h]));
-                layer.texts.push((name.to_owned(), [x + 3.0, y + 2.0], [0, 0, 0]));
+                if is_glass {
+                    (if picked { &glass.slot_hover } else { &glass.slot }).draw(layer, [x, y], [w, h]);
+                    crate::glass::shadowed(
+                        layer,
+                        name.to_owned(),
+                        [x + 4.0, y + 2.0],
+                        if picked { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
+                        false,
+                    );
+                } else {
+                    layer.sprites.push((if picked { &assets.picked } else { &assets.white }, [x, y], [w, h]));
+                    layer.texts.push((name.to_owned(), [x + 3.0, y + 2.0], [0, 0, 0]));
+                }
             }
         }
         if self.groups_open {
             for (row, group) in SendTo::ALL.into_iter().enumerate() {
                 let [x, y, w, h] = self.group_box(row);
-                layer.sprites.push((if group == self.send_to { &assets.picked } else { &assets.white }, [x, y], [w, h]));
-                layer.texts.push((messages.get(group.message()).cloned().unwrap_or_default(), [x + 3.0, y + 2.0], [0, 0, 0]));
+                let picked = group == self.send_to;
+                let label = messages.get(group.message()).cloned().unwrap_or_default();
+                if is_glass {
+                    (if picked { &glass.slot_hover } else { &glass.slot }).draw(layer, [x, y], [w, h]);
+                    crate::glass::shadowed(layer, label, [x + 4.0, y + 2.0], if picked { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, false);
+                } else {
+                    layer.sprites.push((if picked { &assets.picked } else { &assets.white }, [x, y], [w, h]));
+                    layer.texts.push((label, [x + 3.0, y + 2.0], [0, 0, 0]));
+                }
             }
         }
     }
@@ -2454,13 +2521,14 @@ impl Chat {
         index: usize,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         caret: bool,
         name_of: &dyn Fn(&ItemLink) -> String,
     ) -> Vec<([f32; 4], Target)> {
         let mut link_boxes = Vec::new();
-        self.torn[index].draw(layer, assets, font, messages, self.locked, name_of, &mut link_boxes);
+        self.torn[index].draw(layer, assets, glass, font, messages, self.locked, name_of, &mut link_boxes);
         if self.rename.as_ref().is_some_and(|rename| rename.target == Renamed::Torn(index)) {
             self.draw_rename(layer, assets, font, caret);
         }

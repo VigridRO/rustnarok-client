@@ -226,6 +226,7 @@ impl Torn {
         &self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         locked: bool,
@@ -234,34 +235,45 @@ impl Torn {
     ) {
         let [w, h] = self.size;
         let tab = self.title_width;
-        let line = |layer: &mut Layer<'a>, texture: &'a crate::render::Texture, at: [f32; 2], size: [f32; 2]| layer.sprites.push((texture, self.at(at), size));
-        line(layer, &assets.dark, [1.0, 1.0], [tab - 2.0, TITLE_HEIGHT]);
-        line(layer, &assets.dark, [1.0, 17.0], [w - 2.0, h - 18.0]);
-        // White: the name's tab's top, its corner, the left edge, the body's top right of the tab.
-        let white = &assets.white;
-        line(layer, white, [2.0, 0.0], [tab - 6.0, 1.0]);
-        line(layer, white, [1.0, 1.0], [1.0, 1.0]);
-        line(layer, white, [0.0, 2.0], [1.0, h - 4.0]);
-        line(layer, white, [tab, 16.0], [w - 4.0 - tab, 1.0]);
-        // Grey: the tab's right corner and edge, the body's right corner and edge, the bottom.
-        let grey = &assets.frame_line;
-        for (at, size) in [
-            ([tab - 3.0, 0.0], [1.0, 1.0]),
-            ([tab - 2.0, 1.0], [1.0, 1.0]),
-            ([tab - 1.0, 2.0], [1.0, 15.0]),
-            ([w - 3.0, 16.0], [1.0, 1.0]),
-            ([w - 2.0, 17.0], [1.0, 1.0]),
-            ([w - 1.0, 18.0], [1.0, h - 20.0]),
-            ([1.0, h - 2.0], [1.0, 1.0]),
-            ([w - 2.0, h - 2.0], [1.0, 1.0]),
-            ([2.0, h - 1.0], [w - 4.0, 1.0]),
-        ] {
-            line(layer, grey, at, size);
+        let is_glass = crate::window::glass();
+        if is_glass {
+            glass.tab_active.draw(layer, self.at([0.0, 0.0]), [tab, TITLE_HEIGHT + 1.0]);
+            glass.panel.draw(layer, self.at([0.0, 16.0]), [w, h - 16.0]);
+        } else {
+            let line =
+                |layer: &mut Layer<'a>, texture: &'a crate::render::Texture, at: [f32; 2], size: [f32; 2]| layer.sprites.push((texture, self.at(at), size));
+            line(layer, &assets.dark, [1.0, 1.0], [tab - 2.0, TITLE_HEIGHT]);
+            line(layer, &assets.dark, [1.0, 17.0], [w - 2.0, h - 18.0]);
+            // White: the name's tab's top, its corner, the left edge, the body's top right of the tab.
+            let white = &assets.white;
+            line(layer, white, [2.0, 0.0], [tab - 6.0, 1.0]);
+            line(layer, white, [1.0, 1.0], [1.0, 1.0]);
+            line(layer, white, [0.0, 2.0], [1.0, h - 4.0]);
+            line(layer, white, [tab, 16.0], [w - 4.0 - tab, 1.0]);
+            // Grey: the tab's right corner and edge, the body's right corner and edge, the bottom.
+            let grey = &assets.frame_line;
+            for (at, size) in [
+                ([tab - 3.0, 0.0], [1.0, 1.0]),
+                ([tab - 2.0, 1.0], [1.0, 1.0]),
+                ([tab - 1.0, 2.0], [1.0, 15.0]),
+                ([w - 3.0, 16.0], [1.0, 1.0]),
+                ([w - 2.0, 17.0], [1.0, 1.0]),
+                ([w - 1.0, 18.0], [1.0, h - 20.0]),
+                ([1.0, h - 2.0], [1.0, 1.0]),
+                ([w - 2.0, h - 2.0], [1.0, 1.0]),
+                ([2.0, h - 1.0], [w - 4.0, 1.0]),
+            ] {
+                line(layer, grey, at, size);
+            }
         }
         let name = self.tab.label.text(messages);
-        layer.texts.push((name.to_owned(), self.at([5.0, 4.0]), [0, 0, 0]));
-        layer.texts.push((name.to_owned(), self.at([4.0, 3.0]), [255; 3]));
-        self.tab.draw(layer, assets, font, self.log_box(), name_of, link_boxes);
+        if is_glass {
+            crate::glass::shadowed(layer, name.to_owned(), self.at([5.0, 2.0]), crate::glass::TEXT, true);
+        } else {
+            layer.texts.push((name.to_owned(), self.at([5.0, 4.0]), [0, 0, 0]));
+            layer.texts.push((name.to_owned(), self.at([4.0, 3.0]), [255; 3]));
+        }
+        self.tab.draw(layer, assets, glass, font, self.log_box(), name_of, link_boxes);
         for (hit, at, _) in self.buttons(locked) {
             let image = match hit {
                 Hit::RemoveTab => &assets.remove_tab[0],

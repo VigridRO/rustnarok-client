@@ -1846,6 +1846,8 @@ impl App {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
         }
         party::load_icons(icons, gpu, grf, game.party.as_ref());
+        let my_job_icon = party::job_icon(game.me.job, false);
+        icons.entry(my_job_icon.clone()).or_insert_with(|| gpu.try_load_texture(grf, &my_job_icon, false).ok());
         roulette::load_grey(icons, gpu, grf, items, game.roulette.as_ref());
         // Online guild members' heads, for the member list.
         if game.guild_window.frame.open {
@@ -1991,15 +1993,15 @@ impl App {
         game.chat.layout(&|text| font.width(text), &name_of);
         game.chat.measure_tabs(messages, &|text| font.width(text));
         game.chat.mode_icon = game.chat_mode.icon();
-        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, font, messages, open, caret, &name_of);
+        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, &name_of);
         let mut chat_lists = Layer::of(Top::Chat);
-        game.chat.draw_lists(&mut chat_lists, &assets.chat, messages);
+        game.chat.draw_lists(&mut chat_lists, &assets.chat, &assets.glass, messages);
         // Torn-off chat windows over it, each on its own layer to fade while held.
         let caret_blink = (game.entered.elapsed().as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
         let mut torn_layers = Vec::new();
         for (index, window) in game.chat.torn.iter().enumerate() {
             let mut layer = Layer { faded: window.faded(), ..Layer::of(Top::Chat) };
-            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, font, messages, caret_blink, &name_of);
+            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, &assets.glass, font, messages, caret_blink, &name_of);
             game.chat_links.extend(links);
             torn_layers.push(layer);
         }
@@ -2080,7 +2082,7 @@ impl App {
         };
         if game.minimap_shown() {
             let pointed = minimap::Pointer { at: pointer.0, down: pointer.1 };
-            minimap::draw(&mut chat_layer, &assets.minimap, overview, size, game.minimap_zoom, &markers, pointed, game.minimap_buttons);
+            minimap::draw(&mut chat_layer, &assets.minimap, &assets.glass, overview, size, game.minimap_zoom, &markers, pointed, game.minimap_buttons);
         }
         if game.minimap_buttons
             && !game.minimap_window.covers(pointer.0)
@@ -2162,7 +2164,7 @@ impl App {
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
         game.level_ups.draw(&mut announce_layer, &assets.level_up, pointer);
-        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, game.vigrid.as_ref());
+        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, &assets.glass, game.vigrid.as_ref());
         if game.top_at(pointer.0, assets.message.size) == Some(Top::VigridQuick)
             && let Some(button) = game.vigrid_quick.hit(pointer.0)
         {
@@ -2200,6 +2202,7 @@ impl App {
                     &mut tooltip,
                     &assets.chrome,
                     &assets.hotkeys,
+                    &assets.glass,
                     icons,
                     items,
                     skill_info,
@@ -2218,6 +2221,7 @@ impl App {
                     let info = basic_info::Info {
                         name: &game.me.name,
                         job: pc_job_names.get(&game.me.job).map_or("", String::as_str),
+                        job_icon: icons.get(&my_job_icon).and_then(Option::as_ref),
                         status: &game.status,
                         unread_mail: game.mail.unread,
                         reward_waiting: game.achievements.values().any(|achievement| achievement::claimable(Some(achievement))),
@@ -2228,7 +2232,7 @@ impl App {
                         keys: Some(&self.keybinds),
                         exp_hundredths: self.graphics.exp_hundredths,
                     };
-                    game.basic_info.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.basic_info, font, messages, &info, pointer.0);
+                    game.basic_info.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.basic_info, &assets.glass, font, messages, &info, pointer.0);
                 }
                 Panel::Inventory => game.inventory.draw(
                     &mut layer,

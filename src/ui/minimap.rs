@@ -392,9 +392,11 @@ pub struct Markers<'a> {
 /// markers through it, then the bottom row. Indoors or hidden it isn't drawn at all (`shown`). A button uses its hover
 /// image under `pointer` and its pressed image while the button is held there.
 /// The minimap with its bottom row's buttons, unless /minimap hid them (`buttons` false); the coordinates stay.
+#[allow(clippy::too_many_arguments)]
 pub fn draw<'a>(
     layer: &mut Layer<'a>,
     assets: &'a Assets,
+    glass: &'a crate::glass::Assets,
     overview: Option<&'a Texture>,
     size: [u32; 2],
     zoom: f32,
@@ -402,6 +404,12 @@ pub fn draw<'a>(
     pointer: Pointer,
     buttons: bool,
 ) {
+    let is_glass = crate::window::glass();
+    if is_glass {
+        let [ox, oy] = origin();
+        glass.panel.draw(layer, [ox - 6.0, oy - 6.0], [SIZE + 12.0, SIZE + 29.0]);
+        layer.sprites.push((&glass.divider, [ox, oy + SIZE + 1.0], [SIZE, 1.0]));
+    }
     let player = share(markers.cell, size);
     let window = window(player, zoom);
     if let Some(overview) = overview {
@@ -466,12 +474,17 @@ pub fn draw<'a>(
     let over = button_at(pointer.at);
     for ((name, from_right), frames) in BUTTONS.iter().zip(&assets.buttons).filter(|_| buttons) {
         let hovered = over == Some(*name);
+        let at = [screen()[0] - from_right, ROW];
         let button = &frames[button_frame(hovered, hovered && pointer.down)];
-        layer.sprites.push((button, [screen()[0] - from_right, ROW], [BUTTON, BUTTON]));
+        layer.sprites.push((button, at, [BUTTON, BUTTON]));
     }
     let text = coordinates(markers.cell);
-    layer.texts.push((text.clone(), [screen()[0] - 126.0, ROW], [0, 0, 0]));
-    layer.texts.push((text, [screen()[0] - 125.0, ROW], [255; 3]));
+    if is_glass {
+        crate::glass::shadowed(layer, text, [screen()[0] - 125.0, ROW - 1.0], crate::glass::TEXT, false);
+    } else {
+        layer.texts.push((text.clone(), [screen()[0] - 126.0, ROW], [0, 0, 0]));
+        layer.texts.push((text, [screen()[0] - 125.0, ROW], [255; 3]));
+    }
 }
 
 #[cfg(test)]

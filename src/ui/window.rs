@@ -42,8 +42,8 @@ impl Look {
 // ponytail: one global, like `screen()`, for the windows that draw their own title without the chrome at hand.
 static VIGRID_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-// The Glass skin: the HUD's own windows as dark see-through panels (`basic_info.rs`); every other window stays the
-// game's.
+// The Glass skin: the HUD's own windows as translucent rounded dark glass (`glass.rs`: status, hotbar, chat, minimap
+// and top-right icon tiles); every other window stays the game's.
 static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The skin whose HUD windows are dark glass.
