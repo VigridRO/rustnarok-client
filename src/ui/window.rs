@@ -33,9 +33,9 @@ impl Look {
     pub const VIGRID: Self =
         Self { title: [0xF7, 0xE3, 0xAE], title_shadow: [0x05, 0x0B, 0x18], body: [0xF3, 0xF5, 0xFA, 0xFF], frame: [0x0D, 0x1A, 0x2F, 0xFF] };
 
-    /// The look of the skin named `skin` (`Grf::skin`).
+    /// The look of the skin named `skin` (`Grf::skin`): both Vigrid and Glass take Vigrid's navy-and-gold palette.
     pub fn of(skin: &str) -> Self {
-        if skin.eq_ignore_ascii_case(VIGRID_SKIN) { Self::VIGRID } else { Self::BASIC }
+        if skin.eq_ignore_ascii_case(VIGRID_SKIN) || skin.eq_ignore_ascii_case(GLASS_SKIN) { Self::VIGRID } else { Self::BASIC }
     }
 }
 
@@ -120,26 +120,41 @@ impl Chrome {
         let basic = format!("{UI}basic_interface\\");
         let image = |path: String| gpu.load_texture(grf, &path, false);
         let look = Look::of(grf.skin());
+        let is_glass = grf.skin().eq_ignore_ascii_case(GLASS_SKIN);
         VIGRID_LOOK.store(look == Look::VIGRID, std::sync::atomic::Ordering::Relaxed);
-        GLASS.store(grf.skin().eq_ignore_ascii_case(GLASS_SKIN), std::sync::atomic::Ordering::Relaxed);
+        GLASS.store(is_glass, std::sync::atomic::Ordering::Relaxed);
+        let (title, buttons, footers, scroll_arrows, scroll_track, scroll_thumb, text_buttons) = if is_glass {
+            let baked = crate::glass::bake_chrome(gpu);
+            (baked.title, baked.buttons, baked.footers, baked.scroll_arrows, baked.scroll_track, baked.scroll_thumb, baked.text_buttons)
+        } else {
+            (
+                ["left", "mid", "right"].map(|part| image(format!("{basic}titlebar_{part}.bmp"))),
+                ["base", "mini", "close"].map(|name| ["off", "on"].map(|state| image(format!("{basic}sys_{name}_{state}.bmp")))),
+                ["", "2"].map(|set| ["left", "mid", "right"].map(|part| image(format!("{basic}btnbar_{part}{set}.bmp")))),
+                ["up", "down"].map(|end| image(format!("{UI}scroll0{end}.bmp"))),
+                image(format!("{UI}scroll0mid.bmp")),
+                ["up", "mid", "down"].map(|part| image(format!("{UI}scroll0bar_{part}.bmp"))),
+                ["out", "over", "press", "disable"].map(|look| ["left", "mid", "right"].map(|part| image(format!("{basic}btn_{look}_{part}.bmp")))),
+            )
+        };
         Self {
-            title: ["left", "mid", "right"].map(|part| image(format!("{basic}titlebar_{part}.bmp"))),
-            buttons: ["base", "mini", "close"].map(|name| ["off", "on"].map(|state| image(format!("{basic}sys_{name}_{state}.bmp")))),
+            title,
+            buttons,
             white: gpu.solid([255; 4]),
             border: gpu.solid(look.frame),
             body: gpu.solid(look.body),
             look,
             caret: gpu.solid([0x40, 0x40, 0x40, 0xFF]),
             selection: gpu.solid([0xA8, 0xC8, 0xF0, 0xFF]),
-            footers: ["", "2"].map(|set| ["left", "mid", "right"].map(|part| image(format!("{basic}btnbar_{part}{set}.bmp")))),
+            footers,
             tooltip: gpu.solid(TOOLTIP),
             whole_fill: gpu.solid([0, 0, 0, 0x88]),
             balloon_border: gpu.solid([0x5C, 0x5C, 0x5C, 0xFF]),
             dimmed: gpu.solid([0x90, 0x90, 0x90, 0xB0]),
-            scroll_arrows: ["up", "down"].map(|end| image(format!("{UI}scroll0{end}.bmp"))),
-            scroll_track: image(format!("{UI}scroll0mid.bmp")),
-            scroll_thumb: ["up", "mid", "down"].map(|part| image(format!("{UI}scroll0bar_{part}.bmp"))),
-            text_buttons: ["out", "over", "press", "disable"].map(|look| ["left", "mid", "right"].map(|part| image(format!("{basic}btn_{look}_{part}.bmp")))),
+            scroll_arrows,
+            scroll_track,
+            scroll_thumb,
+            text_buttons,
         }
     }
 }
@@ -531,7 +546,11 @@ impl Frame {
     /// The title bar from one piece (`titlebar_fix.bmp`), the three buttons, and the title black at (16, 3) over white
     /// at (17, 4).
     pub fn draw_fixed_title<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, bar: &'a Texture, title: &str, cursor: [f32; 2]) {
-        layer.sprites.push((bar, self.at([0.0, 0.0]), bar.size));
+        if glass() {
+            chrome.draw_title_bar(layer, self.at([0.0, 0.0]), bar.size[0]);
+        } else {
+            layer.sprites.push((bar, self.at([0.0, 0.0]), bar.size));
+        }
         self.draw_buttons(layer, chrome, cursor);
         layer.texts.push((title.to_owned(), self.at([17.0, 4.0]), chrome.look.title_shadow));
         layer.texts.push((title.to_owned(), self.at([16.0, 3.0]), chrome.look.title));
@@ -996,6 +1015,7 @@ mod tests {
         assert_eq!(Look::of(""), Look::BASIC);
         assert_eq!(Look::of("Blue"), Look::BASIC);
         assert_eq!(Look::of("vigrid"), Look::VIGRID);
+        assert_eq!(Look::of("Glass"), Look::VIGRID);
         // Its titles are light on the navy bar, and the body stays light under the game's dark text.
         assert!(Look::VIGRID.title.iter().all(|&channel| channel > 0xA0));
         assert!(Look::VIGRID.body.iter().all(|&channel| channel > 0xE0));

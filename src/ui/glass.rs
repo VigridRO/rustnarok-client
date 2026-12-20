@@ -458,6 +458,195 @@ impl Assets {
     }
 }
 
+/// Procedural navy-and-gold window chrome shared by all stock windows under the Glass skin (matches `DESIGN.md` and
+/// `examples/vigrid_skin.rs`, baked directly to RGBA so an empty `Skin/Glass` folder needs no generated `.bmp` files).
+pub struct ChromeTextures {
+    pub title: [Texture; 3],
+    pub buttons: [[Texture; 2]; 3],
+    pub footers: [[Texture; 3]; 2],
+    pub scroll_arrows: [Texture; 2],
+    pub scroll_track: Texture,
+    pub scroll_thumb: [Texture; 3],
+    pub text_buttons: [[Texture; 3]; 4],
+}
+
+const C_INK: [u8; 4] = [0x05, 0x0B, 0x18, 0xFF];
+const C_PANEL: [u8; 4] = [0x0D, 0x1A, 0x2F, 0xFF];
+const C_LIT: [u8; 4] = [0x1C, 0x2E, 0x4F, 0xFF];
+const C_HOVER: [u8; 4] = [0x24, 0x39, 0x5F, 0xFF];
+const C_GOLD: [u8; 4] = [0xD7, 0xA9, 0x57, 0xFF];
+const C_GOLD_BRIGHT: [u8; 4] = [0xF7, 0xE3, 0xAE, 0xFF];
+const C_GOLD_DEEP: [u8; 4] = [0x8A, 0x62, 0x22, 0xFF];
+const C_MUTED: [u8; 4] = [0xA7, 0xB2, 0xC5, 0xFF];
+const C_DIM: [u8; 4] = [0x7F, 0x8D, 0xA6, 0xFF];
+const C_TEXT: [u8; 4] = [0xF3, 0xF5, 0xFA, 0xFF];
+const C_FOOTER: [u8; 4] = [0xE4, 0xE9, 0xF1, 0xFF];
+const C_TRACK: [u8; 4] = [0xE1, 0xE6, 0xEE, 0xFF];
+const C_RULE: [u8; 4] = [0xC6, 0xCF, 0xDD, 0xFF];
+const C_DISABLED: [u8; 4] = [0xE6, 0xE9, 0xEF, 0xFF];
+const C_WHITE: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
+const C_CLEAR: [u8; 4] = [0, 0, 0, 0];
+
+fn fill_rgba(w: u32, h: u32, colour: [u8; 4], draw: impl FnOnce(&mut RgbaImage)) -> RgbaImage {
+    let mut img = RgbaImage::from_pixel(w, h, Rgba(colour));
+    draw(&mut img);
+    img
+}
+
+fn fill_rect(img: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32, colour: [u8; 4]) {
+    for py in y..(y + h).min(img.height()) {
+        for px in x..(x + w).min(img.width()) {
+            img.put_pixel(px, py, Rgba(colour));
+        }
+    }
+}
+
+fn put(img: &mut RgbaImage, x: u32, y: u32, colour: [u8; 4]) {
+    if x < img.width() && y < img.height() {
+        img.put_pixel(x, y, Rgba(colour));
+    }
+}
+
+fn round_cut(img: &mut RgbaImage, left: bool, top: bool) {
+    let x = |dx: u32| if left { dx } else { img.width() - 1 - dx };
+    let y = |dy: u32| if top { dy } else { img.height() - 1 - dy };
+    for (px, py) in [(x(0), y(0)), (x(1), y(0)), (x(0), y(1))] {
+        img.put_pixel(px, py, Rgba(C_CLEAR));
+    }
+}
+
+fn chrome_title_piece(round_left: bool, round_right: bool) -> RgbaImage {
+    fill_rgba(12, 17, C_PANEL, |img| {
+        fill_rect(img, 0, 0, 12, 1, C_GOLD);
+        fill_rect(img, 0, 1, 12, 1, C_LIT);
+        fill_rect(img, 0, 16, 12, 1, C_INK);
+        if round_left {
+            round_cut(img, true, true);
+            put(img, 1, 1, C_GOLD);
+            put(img, 0, 2, C_GOLD_DEEP);
+        }
+        if round_right {
+            round_cut(img, false, true);
+            put(img, 10, 1, C_GOLD);
+            put(img, 11, 2, C_GOLD_DEEP);
+        }
+    })
+}
+
+fn chrome_title_button(kind: usize, hovered: bool) -> RgbaImage {
+    fill_rgba(11, 11, C_CLEAR, |img| {
+        if hovered {
+            fill_rect(img, 2, 1, 7, 9, C_HOVER);
+            fill_rect(img, 1, 2, 9, 7, C_HOVER);
+        }
+        let ink = if hovered { C_GOLD_BRIGHT } else { C_MUTED };
+        match kind {
+            0 => {
+                fill_rect(img, 3, 3, 5, 1, ink);
+                fill_rect(img, 3, 7, 5, 1, ink);
+                fill_rect(img, 3, 3, 1, 5, ink);
+                fill_rect(img, 7, 3, 1, 5, ink);
+            }
+            1 => fill_rect(img, 3, 6, 5, 2, ink),
+            _ => {
+                for step in 0..5 {
+                    put(img, 3 + step, 3 + step, ink);
+                    put(img, 7 - step, 3 + step, ink);
+                    put(img, 4 + step.min(3), 3 + step, ink);
+                    put(img, 6 - step.min(3), 3 + step, ink);
+                }
+            }
+        }
+    })
+}
+
+fn chrome_footer_piece(part: usize, height: u32) -> RgbaImage {
+    fill_rgba(21, height, C_FOOTER, |img| {
+        fill_rect(img, 0, 0, 21, 1, C_RULE);
+        fill_rect(img, 0, height - 1, 21, 1, C_PANEL);
+        if part == 0 {
+            fill_rect(img, 0, 0, 1, height, C_PANEL);
+            round_cut(img, true, false);
+            put(img, 1, height - 2, C_PANEL);
+        } else if part == 2 {
+            fill_rect(img, 20, 0, 1, height, C_PANEL);
+            round_cut(img, false, false);
+            put(img, 19, height - 2, C_PANEL);
+        }
+    })
+}
+
+fn chrome_scroll_arrow(up: bool) -> RgbaImage {
+    fill_rgba(13, 13, C_CLEAR, |img| {
+        fill_rect(img, 1, 1, 11, 11, C_PANEL);
+        for (l, t) in [(true, true), (false, true), (true, false), (false, false)] {
+            round_cut(img, l, t);
+        }
+        for row in 0..4 {
+            for thick in 0..2 {
+                let y = if up { 4 + row + thick } else { 8 - row - thick };
+                put(img, 6 - row, y, C_TEXT);
+                put(img, 6 + row, y, C_TEXT);
+            }
+        }
+    })
+}
+
+fn chrome_scroll_track() -> RgbaImage {
+    fill_rgba(13, 13, C_TRACK, |img| {
+        fill_rect(img, 0, 0, 1, 13, C_RULE);
+        fill_rect(img, 12, 0, 1, 13, C_RULE);
+    })
+}
+
+fn chrome_thumb_cap(top: bool) -> RgbaImage {
+    fill_rgba(13, 4, C_CLEAR, |img| {
+        for (row, (x, width)) in [(4, 5), (3, 7), (2, 9), (2, 9)].into_iter().enumerate() {
+            let y = if top { row as u32 } else { 3 - row as u32 };
+            fill_rect(img, x, y, width, 1, C_PANEL);
+        }
+        fill_rect(img, 5, if top { 1 } else { 2 }, 3, 1, C_GOLD);
+    })
+}
+
+fn chrome_text_button(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: Option<[u8; 4]>) -> RgbaImage {
+    fill_rgba(6, 20, fill_col, |img| {
+        fill_rect(img, 0, 0, 6, 1, edge);
+        fill_rect(img, 0, 19, 6, 1, edge);
+        if let Some(shade) = shade {
+            fill_rect(img, 0, 18, 6, 1, shade);
+        }
+        if part == 0 {
+            fill_rect(img, 0, 0, 1, 20, edge);
+            round_cut(img, true, true);
+            round_cut(img, true, false);
+            put(img, 1, 1, edge);
+            put(img, 1, 18, edge);
+        } else if part == 2 {
+            fill_rect(img, 5, 0, 1, 20, edge);
+            round_cut(img, false, true);
+            round_cut(img, false, false);
+            put(img, 4, 1, edge);
+            put(img, 4, 18, edge);
+        }
+    })
+}
+
+/// Bakes every shared window-chrome texture in Vigrid's navy-and-gold palette for the Glass skin.
+pub fn bake_chrome(gpu: &Gpu) -> ChromeTextures {
+    let tex = |img: RgbaImage| gpu.texture(&img, false);
+    let looks = [(C_WHITE, C_PANEL, Some(C_RULE)), (C_GOLD_BRIGHT, C_GOLD_DEEP, Some(C_GOLD)), (C_GOLD, C_GOLD_DEEP, None), (C_DISABLED, C_DIM, None)];
+    ChromeTextures {
+        title: [tex(chrome_title_piece(true, false)), tex(chrome_title_piece(false, false)), tex(chrome_title_piece(false, true))],
+        buttons: std::array::from_fn(|kind| [tex(chrome_title_button(kind, false)), tex(chrome_title_button(kind, true))]),
+        footers: [21, 29].map(|h| std::array::from_fn(|part| tex(chrome_footer_piece(part, h)))),
+        scroll_arrows: [tex(chrome_scroll_arrow(true)), tex(chrome_scroll_arrow(false))],
+        scroll_track: tex(chrome_scroll_track()),
+        scroll_thumb: [tex(chrome_thumb_cap(true)), tex(fill_rgba(13, 4, C_CLEAR, |img| fill_rect(img, 2, 0, 9, 4, C_PANEL))), tex(chrome_thumb_cap(false))],
+        text_buttons: looks.map(|(fill_col, edge, shade)| std::array::from_fn(|part| tex(chrome_text_button(part, fill_col, edge, shade)))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,5 +714,16 @@ mod tests {
         let bot = img.get_pixel(12, 23).0;
         let mid = img.get_pixel(12, 16).0;
         assert!(bot[2].abs_diff(mid[2]) < 15, "bottom edge should be seamless: bot={bot:?} mid={mid:?}");
+    }
+
+    #[test]
+    fn chrome_title_bar_has_gold_hairline_navy_body_and_rounded_caps() {
+        let left = chrome_title_piece(true, false);
+        assert_eq!(left.get_pixel(0, 0).0, C_CLEAR);
+        assert_eq!(left.get_pixel(1, 1).0, C_GOLD);
+        assert_eq!(left.get_pixel(6, 0).0, C_GOLD);
+        assert_eq!(left.get_pixel(6, 1).0, C_LIT);
+        assert_eq!(left.get_pixel(6, 8).0, C_PANEL);
+        assert_eq!(left.get_pixel(6, 16).0, C_INK);
     }
 }

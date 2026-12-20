@@ -653,8 +653,12 @@ impl Menu {
     ) {
         let corner = self.corner();
         let height = self.height(resurrect);
-        layer.sprites.push((&chrome.white, corner, [WIDTH, height]));
-        layer.sprites.push((&assets.title, corner, [WIDTH, assets.title.size[1]]));
+        if crate::window::glass() {
+            chrome.draw_body(layer, corner, [WIDTH, height]);
+        } else {
+            layer.sprites.push((&chrome.white, corner, [WIDTH, height]));
+            layer.sprites.push((&assets.title, corner, [WIDTH, assets.title.size[1]]));
+        }
         self.frame.draw_title(layer, chrome, &Self::title(messages.get(TITLE_MESSAGE).map_or("", String::as_str), character), pointer.0);
         let hovered = self.hit(pointer.0, resurrect).flatten();
         for (row, choice) in self.choices(resurrect).into_iter().enumerate() {
