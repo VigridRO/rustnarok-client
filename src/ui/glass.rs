@@ -194,6 +194,8 @@ pub struct Assets {
     pub header: NineSlice,
     /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
     pub status_hud: StatusHud,
+    /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
+    pub tech: TechWindow,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
     pub button: NineSlice,
     pub button_hover: NineSlice,
@@ -308,6 +310,7 @@ impl Assets {
                 },
             ),
             status_hud: StatusHud::load(gpu),
+            tech: TechWindow::load(gpu),
             button: NineSlice::bake(
                 gpu,
                 6,
@@ -892,6 +895,511 @@ impl StatusHud {
     }
 }
 
+/// Shared Vigrid 2026 tech-fantasy chamfered navy/gold window assets (`status.rs`, `skills.rs`, etc.).
+pub struct TechWindow {
+    /// Chamfered midnight-navy body with double gold/slate bevel and corner L-brackets (`cut = 16`).
+    pub panel: NineSlice,
+    /// Top-left shield crest + title banner `[left_crest (40×34), mid (4×34), right_point (22×34)]`.
+    pub banner: [Texture; 3],
+    /// Subtle top header backing gradient + ice-blue top highlight notch.
+    pub header_tint: Texture,
+    pub cyan_accent: Texture,
+    /// Horizontal section title bar (`ATTRIBUTES & COMBAT`, `TRAIT STATUS`, etc.).
+    pub section_bar: NineSlice,
+    /// Recessed dark-navy rounded stat/attribute row.
+    pub row_bar: NineSlice,
+    /// Luminous gold-rimmed badge pill (`Status Point: 33`, `T.Status Point: 1`, `Skill Points: 0`).
+    pub gold_pill: NineSlice,
+    /// Pointed hexagonal cost badge (`36×17`).
+    pub cost_pill: Texture,
+    /// Ice-blue glowing `+` raise buttons `[normal, hover]` (`16×16`).
+    pub plus_btn: [Texture; 2],
+    /// Ice-blue glowing `▲` trait raise buttons `[normal, hover]` (`16×16`).
+    pub up_btn: [Texture; 2],
+    /// Ornate cyan-gold centered diamond divider emblem (`28×12`) + flanking horizontal line.
+    pub diamond_emblem: Texture,
+    pub rule_line: Texture,
+    /// Crisp 12×12 header icons: crossed swords, triple up-chevrons, mini guild shield.
+    pub icon_swords: Texture,
+    pub icon_chevrons: Texture,
+    pub icon_guild: Texture,
+}
+
+/// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
+pub const TECH_HEADER_H: f32 = 36.0;
+/// Size of the `−` and `×` window control buttons in the top-right corner of a `TechWindow`.
+pub const TECH_BTN_SIZE: [f32; 2] = [15.0, 15.0];
+
+/// Returns `[minimize_rect, close_rect]` in window-local coordinates for a `TechWindow` of `width`.
+pub fn tech_title_buttons(width: f32) -> [[f32; 4]; 2] {
+    [[width - 45.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]], [width - 25.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]]]
+}
+
+/// Bakes a chamfered midnight-navy window surface (`48×48`, `cut = 16`) with double gold/slate bevel & corner brackets.
+fn bake_tech_panel_image() -> RgbaImage {
+    let (w, h) = (48u32, 48u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let c = 8.0;
+    let outer = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, c], [wf - 1.0, hf - c], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf - c], [1.0, c]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &outer);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEA], [0x08, 0x10, 0x1F, 0xF0], ty);
+
+        // Corner distance for thicker bright gold L-brackets in the 4 corners.
+        let near_corner = (px < 15.0 || px > wf - 15.0) && (py < 15.0 || py > hf - 15.0);
+        let rim_w = if near_corner { 2.4 } else { 1.5 };
+        if d > -rim_w {
+            let t = ((d + rim_w) / rim_w).clamp(0.0, 1.0);
+            let gold = if near_corner {
+                lerp_rgba([0xD7, 0xA9, 0x57, 0xFF], [0xFF, 0xEE, 0xBE, 0xFF], t)
+            } else {
+                lerp_rgba([0x9A, 0x76, 0x35, 0xFF], [0xE2, 0xB8, 0x66, 0xFF], 1.0 - ty * 0.5)
+            };
+            col = over(col, [gold[0], gold[1], gold[2], (255.0 * t).round() as u8]);
+        } else if d > -(rim_w + 1.4) {
+            col = over(col, [0x05, 0x0A, 0x16, 0xCC]);
+        } else if d > -(rim_w + 2.4) {
+            col = over(col, [0x6E, 0x9C, 0xCE, 0x5A]);
+        }
+
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes the top-left gold-beveled shield emblem + winged sword (`40×34`) for `TechWindow` banners.
+fn bake_banner_left() -> RgbaImage {
+    let (w, h) = (40u32, 34u32);
+    let (wf, hf) = (w as f32, h as f32);
+    // Right half seamlessly continues the banner bar (y = 5..30).
+    let shield = [[19.0, 1.0], [34.0, 6.0], [34.0, 23.0], [19.0, 33.0], [4.0, 23.0], [4.0, 6.0]];
+    let shield_in = [[19.0, 4.0], [31.0, 8.0], [31.0, 21.5], [19.0, 29.5], [7.0, 21.5], [7.0, 8.0]];
+    let sword = [
+        "........#........",
+        ".......###.......",
+        ".......###.......",
+        ".#....#####....#.",
+        "###...#####...###",
+        "####..#####..####",
+        ".####.#####.####.",
+        "..#############..",
+        "...###########...",
+        "....#########....",
+        "......#####......",
+        ".....#######.....",
+        ".......###.......",
+        ".......###.......",
+        "........#........",
+    ];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        // Banner bar continuation behind the right side of the shield.
+        let mut col = if px >= 20.0 && (5.0..=30.0).contains(&py) {
+            let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
+            let mut b = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
+            if !(6.8..=28.2).contains(&py) {
+                b = over(b, [0xE6, 0xBF, 0x70, 0xFF]);
+            }
+            b
+        } else {
+            [0, 0, 0, 0]
+        };
+
+        let ds = poly_sdf(px, py, &shield);
+        let cov = (0.5 - ds).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let di = poly_sdf(px, py, &shield_in);
+            let mut sc = if di <= 0.0 {
+                let dist = ((px - 19.0) / 13.0).hypot((py - 16.0) / 14.0).min(1.0);
+                lerp_rgba([0x1E, 0x37, 0x62, 0xFC], [0x0A, 0x14, 0x28, 0xFE], dist)
+            } else {
+                let light = (((19.0 - px) / wf + (16.0 - py) / hf) * 0.8 + 0.5).clamp(0.0, 1.0);
+                lerp_rgba([0x9A, 0x72, 0x2C, 0xFF], [0xFF, 0xF0, 0xC2, 0xFF], light)
+            };
+            // Winged sword emblem centered at (11..28, 9..24).
+            if (11..28).contains(&x) && (9..24).contains(&y) {
+                let ch = sword[(y - 9) as usize].as_bytes()[(x - 11) as usize];
+                if ch == b'#' {
+                    let is_blade = (18..=20).contains(&x);
+                    let ec = if is_blade { [0xFF, 0xF4, 0xD2, 0xFF] } else { [0xE5, 0xBB, 0x68, 0xFF] };
+                    sc = over(sc, ec);
+                }
+            }
+            sc[3] = (f32::from(sc[3]) * cov).round() as u8;
+            col = over(col, sc);
+        }
+        Rgba(col)
+    })
+}
+
+/// Bakes the middle repeatable slice (`4×34`) of the `TechWindow` title banner.
+fn bake_banner_mid() -> RgbaImage {
+    RgbaImage::from_fn(4, 34, |_, y| {
+        let py = y as f32 + 0.5;
+        if !(5.0..=30.0).contains(&py) {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
+        if py < 6.8 {
+            col = [0xF2, 0xD4, 0x8F, 0xFF];
+        } else if py < 8.0 {
+            col = over(col, [0x76, 0xC8, 0xF8, 0x55]);
+        } else if py > 28.2 {
+            col = [0xC4, 0x99, 0x4A, 0xFF];
+        }
+        Rgba(col)
+    })
+}
+
+/// Bakes the pointed-right gold-beveled cap (`22×34`) of the `TechWindow` title banner, with a diamond pip.
+fn bake_banner_right() -> RgbaImage {
+    let (w, h) = (22u32, 34u32);
+    let pts = [[0.0, 5.0], [9.0, 5.0], [21.0, 17.5], [9.0, 30.0], [0.0, 30.0]];
+    let pip = [[11.0, 15.0], [13.5, 17.5], [11.0, 20.0], [8.5, 17.5]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
+        if px > 1.5 && d > -1.8 {
+            let t = ((d + 1.8) / 1.8).clamp(0.0, 1.0);
+            let gold = if py < 17.5 { [0xF2, 0xD4, 0x8F, (255.0 * t).round() as u8] } else { [0xC4, 0x99, 0x4A, (255.0 * t).round() as u8] };
+            col = over(col, gold);
+        } else if py < 6.8 {
+            col = [0xF2, 0xD4, 0x8F, 0xFF];
+        } else if py > 28.2 {
+            col = [0xC4, 0x99, 0x4A, 0xFF];
+        }
+        let dp = poly_sdf(px, py, &pip);
+        if dp < 0.5 {
+            let pc = (0.5 - dp).clamp(0.0, 1.0);
+            col = over(col, [0xF8, 0xE2, 0xA8, (240.0 * pc).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round() as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a pointed hexagonal cost badge (`36×17`) with crisp gold-slate metallic rim.
+fn bake_cost_pill() -> RgbaImage {
+    let (w, h) = (36u32, 17u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let pts = [[6.0, 1.0], [wf - 6.0, 1.0], [wf - 1.0, hf * 0.5], [wf - 6.0, hf - 1.0], [6.0, hf - 1.0], [1.0, hf * 0.5]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let mut col = lerp_rgba([0x14, 0x22, 0x39, 0xEC], [0x09, 0x11, 0x20, 0xF2], (py / hf).clamp(0.0, 1.0));
+        let rim = (d + 1.3).clamp(0.0, 1.0);
+        if rim > 0.0 {
+            col = over(col, [0xB8, 0x9F, 0x6E, (215.0 * rim).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round() as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes an ice-blue glowing raise button (`16×16`) with either a `+` (`triangle == false`) or `▲` (`triangle == true`).
+fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
+    let (w, h) = (16u32, 16u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let (top, bot, rim) = if hovered {
+        ([0x5E, 0xB8, 0xF5, 0xFC], [0x26, 0x6D, 0xB2, 0xFC], [0xF7, 0xE3, 0xAE, 0xFF])
+    } else {
+        ([0x3F, 0x94, 0xD4, 0xF6], [0x1A, 0x4E, 0x86, 0xFA], [0x90, 0xD6, 0xFF, 0xEB])
+    };
+    let tri = [[8.0, 4.2], [12.2, 11.2], [3.8, 11.2]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = rounded_box_sdf(px, py, wf, hf, [3.5; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = lerp_rgba(top, bot, ty);
+        if ty < 0.45 {
+            col = over(col, [255, 255, 255, ((1.0 - ty / 0.45) * 65.0).round() as u8]);
+        }
+        let r = (d + 1.3).clamp(0.0, 1.0);
+        if r > 0.0 {
+            col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * r).round() as u8]);
+        }
+        // Crisp white glyph inside.
+        let glyph = if triangle {
+            (0.5 - poly_sdf(px, py, &tri)).clamp(0.0, 1.0)
+        } else {
+            let hbar = (py - 8.0).abs() <= 1.05 && (4.0..=12.0).contains(&px);
+            let vbar = (px - 8.0).abs() <= 1.05 && (4.0..=12.0).contains(&py);
+            if hbar || vbar { 1.0 } else { 0.0 }
+        };
+        if glyph > 0.0 {
+            col = over(col, [0xFA, 0xFC, 0xFF, (255.0 * glyph).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round() as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes the ornate glowing cyan-gold diamond emblem (`28×12`) for section dividers.
+fn bake_diamond_emblem() -> RgbaImage {
+    let (w, h) = (28u32, 12u32);
+    let center = [[14.0, 1.0], [20.0, 6.0], [14.0, 11.0], [8.0, 6.0]];
+    let core = [[14.0, 3.2], [17.4, 6.0], [14.0, 8.8], [10.6, 6.0]];
+    let left = [[4.0, 3.5], [7.0, 6.0], [4.0, 8.5], [1.0, 6.0]];
+    let right = [[24.0, 3.5], [27.0, 6.0], [24.0, 8.5], [21.0, 6.0]];
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let mut col = [0, 0, 0, 0];
+        for wing in [&left, &right] {
+            let dw = poly_sdf(px, py, wing);
+            let c = (0.5 - dw).clamp(0.0, 1.0);
+            if c > 0.0 {
+                col = over(col, [0xD7, 0xA9, 0x57, (220.0 * c).round() as u8]);
+            }
+        }
+        let dc = poly_sdf(px, py, &center);
+        let cc = (0.5 - dc).clamp(0.0, 1.0);
+        if cc > 0.0 {
+            let mut dcol = [0x11, 0x22, 0x3D, 0xF8];
+            let rim = (dc + 1.5).clamp(0.0, 1.0);
+            if rim > 0.0 {
+                dcol = over(dcol, [0xE6, 0xBF, 0x70, (255.0 * rim).round() as u8]);
+            }
+            let dk = poly_sdf(px, py, &core);
+            let kc = (0.5 - dk).clamp(0.0, 1.0);
+            if kc > 0.0 {
+                dcol = over(dcol, [0x82, 0xDC, 0xFF, (240.0 * kc).round() as u8]);
+            }
+            dcol[3] = (f32::from(dcol[3]) * cc).round() as u8;
+            col = over(col, dcol);
+        }
+        Rgba(col)
+    })
+}
+
+/// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
+fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
+    RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
+        b'#' => Rgba(primary),
+        b'+' => Rgba(highlight),
+        _ => Rgba([0, 0, 0, 0]),
+    })
+}
+
+impl TechWindow {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |img: RgbaImage| gpu.texture(&img, false);
+        let panel_img = bake_tech_panel_image();
+        let panel = NineSlice { cap: 16.0, parts: slice_nine(gpu, &panel_img, 16) };
+        Self {
+            panel,
+            banner: [tex(bake_banner_left()), tex(bake_banner_mid()), tex(bake_banner_right())],
+            header_tint: gpu.solid([0x18, 0x2D, 0x4E, 0x78]),
+            cyan_accent: gpu.solid([0x80, 0xD2, 0xFF, 0xCC]),
+            section_bar: NineSlice::bake(
+                gpu,
+                5,
+                SurfaceSpec {
+                    top_fill: [0x1A, 0x2F, 0x50, 0xD8],
+                    bot_fill: [0x11, 0x21, 0x3A, 0xDC],
+                    rim: [0x6E, 0x9C, 0xCE, 0x80],
+                    inner_top: [0xA8, 0xDC, 0xFF, 0x28],
+                    sheen_alpha: 16,
+                    radii: [3.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            row_bar: NineSlice::bake(
+                gpu,
+                5,
+                SurfaceSpec {
+                    top_fill: [0x09, 0x13, 0x24, 0xDC],
+                    bot_fill: [0x0D, 0x1A, 0x2E, 0xE2],
+                    rim: [0x4C, 0x6E, 0x9A, 0x86],
+                    inner_top: [0x00, 0x00, 0x00, 0x30],
+                    sheen_alpha: 0,
+                    radii: [4.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            gold_pill: NineSlice::bake(
+                gpu,
+                6,
+                SurfaceSpec {
+                    top_fill: [0x3D, 0x30, 0x1A, 0xE8],
+                    bot_fill: [0x22, 0x1A, 0x0E, 0xEE],
+                    rim: [0xEB, 0xC6, 0x76, 0xEE],
+                    inner_top: [0xFF, 0xEE, 0xBA, 0x3A],
+                    sheen_alpha: 20,
+                    radii: [4.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            cost_pill: tex(bake_cost_pill()),
+            plus_btn: [tex(bake_raise_button(false, false)), tex(bake_raise_button(false, true))],
+            up_btn: [tex(bake_raise_button(true, false)), tex(bake_raise_button(true, true))],
+            diamond_emblem: tex(bake_diamond_emblem()),
+            rule_line: gpu.solid([0x76, 0x9E, 0xC8, 0x64]),
+            icon_swords: tex(bake_pixel_icon(
+                [
+                    ".+........+.",
+                    ".+#......#+.",
+                    "..+#....#+..",
+                    "...+#..#+...",
+                    "....+##+....",
+                    ".....++.....",
+                    "....+##+....",
+                    "...+#..#+...",
+                    ".###....###.",
+                    "..#......#..",
+                    ".#........#.",
+                    "............",
+                ],
+                [0xD7, 0xA9, 0x57, 0xFF],
+                [0xFF, 0xF0, 0xC2, 0xFF],
+            )),
+            icon_chevrons: tex(bake_pixel_icon(
+                [
+                    ".....++.....",
+                    "....+##+....",
+                    "...##..##...",
+                    "............",
+                    ".....++.....",
+                    "....+##+....",
+                    "...##..##...",
+                    "............",
+                    ".....++.....",
+                    "....+##+....",
+                    "...##..##...",
+                    "............",
+                ],
+                [0x6A, 0xBE, 0xF2, 0xFF],
+                [0xB8, 0xEC, 0xFF, 0xFF],
+            )),
+            icon_guild: tex(bake_pixel_icon(
+                [
+                    "....++++....",
+                    "..++####++..",
+                    ".+#++++++#+.",
+                    ".+#+##+##+#.",
+                    ".+#++++++#+.",
+                    ".+##+##+##+.",
+                    "..+#++++#+..",
+                    "..+######+..",
+                    "...+#++#+...",
+                    "....+##+....",
+                    ".....++.....",
+                    "............",
+                ],
+                [0xD7, 0xA9, 0x57, 0xFF],
+                [0xFF, 0xEC, 0xB8, 0xFF],
+            )),
+        }
+    }
+
+    /// Draws the Vigrid chamfered navy/gold window frame, top-left shield banner with gold title, and `−` / `×` controls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_frame<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        glass: &'a Assets,
+        corner: [f32; 2],
+        [width, height]: [f32; 2],
+        title: &str,
+        title_width: f32,
+        minimized: bool,
+        cursor: [f32; 2],
+    ) {
+        let body_h = if minimized { TECH_HEADER_H - 6.0 } else { (height - 8.0).max(32.0) };
+        self.panel.draw(layer, offset(corner, [0.0, 8.0]), [width, body_h]);
+        layer.sprites.push((&self.header_tint, offset(corner, [8.0, 10.0]), [width - 16.0, 24.0]));
+        if !minimized {
+            layer.sprites.push((&self.rule_line, offset(corner, [10.0, 35.0]), [width - 20.0, 1.0]));
+        }
+
+        // Top-left gold shield crest + title banner (`STATUS`, `SKILL TREE`, etc.).
+        let mid_w = (title_width + 24.0).max(78.0);
+        let [left, mid, right] = &self.banner;
+        layer.sprites.push((left, corner, left.size));
+        layer.sprites.push((mid, offset(corner, [left.size[0], 0.0]), [mid_w, mid.size[1]]));
+        layer.sprites.push((right, offset(corner, [left.size[0] + mid_w, 0.0]), right.size));
+        // Subtle glowing cyan highlight along the top rim right of the banner.
+        let glow_x = left.size[0] + mid_w + right.size[0] - 4.0;
+        let glow_w = (width - glow_x - 64.0).clamp(0.0, 76.0);
+        if glow_w > 6.0 {
+            layer.sprites.push((&self.cyan_accent, offset(corner, [glow_x, 8.0]), [glow_w, 2.0]));
+        }
+        shadowed(layer, title.to_owned(), offset(corner, [45.0, 11.0]), GOLD_TEXT, true);
+
+        // `−` and `×` window buttons in the top-right header.
+        let [minimize, close] = tech_title_buttons(width);
+        let min_at = offset(corner, [minimize[0], minimize[1]]);
+        let min_hover = crate::contains(min_at, [minimize[2], minimize[3]], cursor);
+        (if min_hover { &glass.button_hover } else { &glass.button }).draw(layer, min_at, [minimize[2], minimize[3]]);
+        layer.sprites.push((&glass.arrow, offset(min_at, [4.0, (minimize[3] * 0.5).floor()]), [minimize[2] - 8.0, 1.0]));
+
+        let cls_at = offset(corner, [close[0], close[1]]);
+        let cls_hover = crate::contains(cls_at, [close[2], close[3]], cursor);
+        (if cls_hover { &glass.button_hover } else { &glass.button }).draw(layer, cls_at, [close[2], close[3]]);
+        let cx = (close[2] * 0.5).floor();
+        let cy = (close[3] * 0.5).floor();
+        for d in -3..=3 {
+            let df = d as f32;
+            layer.sprites.push((&glass.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
+            layer.sprites.push((&glass.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
+        }
+    }
+
+    /// Draws a horizontal section divider with the glowing cyan-gold diamond emblem centered at `y`.
+    pub fn draw_diamond_divider<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], width: f32) {
+        let cy = 6.0;
+        let em_w = self.diamond_emblem.size[0];
+        let mid_x = ((width - em_w) * 0.5).floor();
+        layer.sprites.push((&self.rule_line, offset(corner, [0.0, cy]), [(mid_x - 4.0).max(0.0), 1.0]));
+        layer.sprites.push((&self.rule_line, offset(corner, [mid_x + em_w + 4.0, cy]), [(width - mid_x - em_w - 4.0).max(0.0), 1.0]));
+        layer.sprites.push((&self.diamond_emblem, offset(corner, [mid_x, 0.0]), self.diamond_emblem.size));
+    }
+}
+
+/// Splits an image into the 9 textures of a `NineSlice` with border `cut`.
+fn slice_nine(gpu: &Gpu, img: &RgbaImage, cut: u32) -> [Texture; 9] {
+    let w = img.width();
+    let h = img.height();
+    let xs = [0, cut, w - cut];
+    let ws = [cut, w - cut * 2, cut];
+    let ys = [0, cut, h - cut];
+    let hs = [cut, h - cut * 2, cut];
+    std::array::from_fn(|i| {
+        let col = i % 3;
+        let row = i / 3;
+        gpu.texture(&crop(img, xs[col], ys[row], ws[col], hs[row]), false)
+    })
+}
+
 /// Procedural navy-and-gold window chrome shared by all stock windows under the Glass skin (matches `DESIGN.md` and
 /// `examples/vigrid_skin.rs`, baked directly to RGBA so an empty `Skin/Glass` folder needs no generated `.bmp` files).
 pub struct ChromeTextures {
@@ -1252,5 +1760,19 @@ mod tests {
         assert_eq!(plate.get_pixel(310, 4)[3], 0);
         // Interior navy stays rich and opaque enough over bright grass.
         assert!(plate.get_pixel(150, 90)[3] > 210);
+    }
+
+    #[test]
+    fn tech_window_frame_and_banner_have_chamfered_corners_and_gold_rim() {
+        let panel = bake_tech_panel_image();
+        assert_eq!(panel.get_pixel(0, 0)[3], 0);
+        assert_eq!(panel.get_pixel(47, 47)[3], 0);
+        assert!(panel.get_pixel(24, 24)[3] > 220);
+        let left = bake_banner_left();
+        assert_eq!(left.get_pixel(0, 0)[3], 0);
+        assert!(left.get_pixel(19, 16)[3] > 240);
+        let cost = bake_cost_pill();
+        assert_eq!(cost.get_pixel(0, 0)[3], 0);
+        assert!(cost.get_pixel(18, 8)[3] > 220);
     }
 }

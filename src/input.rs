@@ -3926,10 +3926,7 @@ impl App {
                 Panel::Party if game.party_window.hit(cursor, game.party.as_ref(), &game.friends) == Some(party::Hit::Resize) => {
                     game.party_window.start_resize(cursor)
                 }
-                Panel::Status
-                    if game.status_window.frame.local(cursor, game.status_height).and_then(|local| game.status_window.frame.title_hit(local))
-                        == Some(TitleHit::Title) =>
-                {
+                Panel::Status if game.status_window.hit(cursor, &game.status) == Some(status::Hit::Title(TitleHit::Title)) => {
                     game.status_window.frame.start_drag(cursor)
                 }
                 Panel::Guild if game.guild.as_ref().and_then(|guild| game.guild_window.hit(cursor, guild)) == Some(guild::Hit::Title(TitleHit::Title)) => {

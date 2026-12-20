@@ -2153,6 +2153,7 @@ impl App {
         if game.quest_window.tracker {
             quest_tracker::draw(&mut chat_layer, &quest_tracker::blocks(&game.quests, quest_texts, &game.quest_window.hidden, messages));
         }
+        game.status_window.sync_skin();
         game.status_height = game.status_window.height();
         // Our own HP in the party window comes from our status.
         let own_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|kind| game.status.get(&kind).copied().unwrap_or(0) as i32);
@@ -2316,7 +2317,18 @@ impl App {
                 }
                 Panel::Status => {
                     let guild = game.guild.as_ref().map_or("", |guild| guild.name.as_str());
-                    game.status_window.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.status, font, messages, &game.status, guild, pointer);
+                    game.status_window.draw(
+                        &mut layer,
+                        &mut tooltip,
+                        &assets.chrome,
+                        &assets.status,
+                        &assets.glass,
+                        font,
+                        messages,
+                        &game.status,
+                        guild,
+                        pointer,
+                    );
                 }
                 Panel::Guild => {
                     if let Some(guild) = &game.guild {
