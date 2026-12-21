@@ -1998,7 +1998,7 @@ impl App {
         game.chat.layout(&|text| font.width(text), &name_of);
         game.chat.measure_tabs(messages, &|text| font.width(text));
         game.chat.mode_icon = game.chat_mode.icon();
-        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, &name_of);
+        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, pointer.0, &name_of);
         let mut chat_lists = Layer::of(Top::Chat);
         game.chat.draw_lists(&mut chat_lists, &assets.chat, &assets.glass, messages);
         // Torn-off chat windows over it, each on its own layer to fade while held.

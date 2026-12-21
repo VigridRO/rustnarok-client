@@ -100,8 +100,39 @@ const TAB_DARK: [u8; 4] = [0, 0, 0, 0x99];
 const DARKER: [u8; 4] = [0, 0, 0, 0xBF];
 const TAB_BORDER: [u8; 4] = [0x95, 0x95, 0x95, 0xFF];
 
+/// Glass main Chat chrome metrics: chamfered top header strip + gold-corner log card + bottom input bar.
+const GLASS_TOP_H: f32 = 34.0;
+const GLASS_FOOT_H: f32 = 36.0;
+const GLASS_TAB_H: f32 = 24.0;
+const GLASS_TAB_GAP: f32 = 6.0;
+const GLASS_BTN_SIZE: [f32; 2] = [22.0, 20.0];
+const GLASS_BTN_GAP: f32 = 4.0;
+const GLASS_PILL_W: f32 = 68.0;
+
+/// Top-right chamfered icon buttons under Glass, left-to-right (`⚙`, `︾`, `+`, `−`, `🔒`, or `⚙`, `🔒` when locked).
+fn glass_top_buttons(locked: bool) -> Vec<(Hit, [f32; 4], &'static str)> {
+    let mut specs: Vec<(Hit, &'static str)> = vec![(Hit::Options, "chat_options")];
+    if !locked {
+        specs.push((Hit::Stick, "chat_stick"));
+        specs.push((Hit::AddTab, "chat_add_tab"));
+        specs.push((Hit::RemoveTab, "chat_remove_tab"));
+    }
+    specs.push((Hit::Lock, "chat_lock"));
+    let count = specs.len();
+    let total_w = count as f32 * GLASS_BTN_SIZE[0] + count.saturating_sub(1) as f32 * GLASS_BTN_GAP;
+    let start_x = WIDTH - 14.0 - total_w;
+    specs
+        .into_iter()
+        .enumerate()
+        .map(|(i, (hit, name))| (hit, [start_x + i as f32 * (GLASS_BTN_SIZE[0] + GLASS_BTN_GAP), 10.0, GLASS_BTN_SIZE[0], GLASS_BTN_SIZE[1]], name))
+        .collect()
+}
+
 /// The window's height at step `step`: the input bar alone at 0, else the tabs, the log and the bar.
 fn height(step: usize) -> f32 {
+    if crate::window::glass() {
+        return if step == 0 { GLASS_FOOT_H } else { GLASS_TOP_H + GLASS_FOOT_H + 10.0 + LINE * (step + 5) as f32 };
+    }
     if step == 0 { INPUT_HEIGHT } else { INPUT_HEIGHT + TAB_HEIGHT + LINE * (step + 3) as f32 }
 }
 
@@ -115,12 +146,21 @@ fn next_step(step: usize) -> usize {
 
 /// The step a window dragged to `height` gets: 0 under 72, else one per 14 px, at most 15.
 fn step_for(height: f32) -> usize {
+    if crate::window::glass() {
+        return if height < 96.0 { 0 } else { (((height - 96.0) / LINE) as usize + 1).min(MOST_STEP) };
+    }
     if height < 72.0 { 0 } else { (((height - 72.0) / 14.0) as usize + 1).min(MOST_STEP) }
 }
 
 /// The lines the log box shows at step `step`: those whose 14 rows fit in it.
 fn rows(step: usize) -> usize {
-    if step == 0 { 0 } else { ((height(step) - LOG_UNDER - LINE_TEXT[1]) / LINE) as usize }
+    if step == 0 {
+        0
+    } else if crate::window::glass() {
+        ((height(step) - GLASS_TOP_H - GLASS_FOOT_H - 8.0 - LINE_TEXT[1]) / LINE) as usize
+    } else {
+        ((height(step) - LOG_UNDER - LINE_TEXT[1]) / LINE) as usize
+    }
 }
 
 /// Where line `row` of the log box puts its text, window-local; the black copy goes one down and right.
@@ -480,20 +520,32 @@ impl Tab {
                 x += width;
             }
         }
-        if self.room(log) > 0 {
+        if crate::window::glass() {
+            let [x, y] = log.scrollbar();
+            let height = log.size[1];
+            let sb_x = x + 6.0;
+            let track_y = y + 11.0;
+            let track_h = (height - 22.0).max(8.0);
+            // Subtle 5×3 top `▲` / bottom `▼` chevrons inside the right edge of the log box.
+            for (i, half) in [(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)] {
+                layer.sprites.push((&glass.arrow, [sb_x + 1.0 - half, y + 4.0 + i], [1.0 + half * 2.0, 1.0]));
+                layer.sprites.push((&glass.arrow, [sb_x + 1.0 - half, y + height - 5.0 - i], [1.0 + half * 2.0, 1.0]));
+            }
+            layer.sprites.push((&glass.scroll_track, [sb_x, track_y], [3.0, track_h]));
+            if self.room(log) > 0 {
+                let (thumb_top, thumb_height) = self.thumb(log);
+                layer.sprites.push((&glass.scroll_thumb, [sb_x, thumb_top.clamp(track_y, track_y + track_h - 10.0)], [3.0, thumb_height.clamp(12.0, track_h)]));
+            } else {
+                layer.sprites.push((&glass.scroll_thumb, [sb_x, track_y], [3.0, (track_h * 0.78).round().max(12.0)]));
+            }
+        } else if self.room(log) > 0 {
             let [x, y] = log.scrollbar();
             let height = log.size[1];
             let (thumb_top, thumb_height) = self.thumb(log);
-            if crate::window::glass() {
-                let slim_x = x + 3.0;
-                layer.sprites.push((&glass.scroll_track, [slim_x, y + 2.0], [5.0, (height - 4.0).max(1.0)]));
-                layer.sprites.push((&glass.scroll_thumb, [slim_x, thumb_top], [5.0, thumb_height.max(10.0)]));
-            } else {
-                layer.sprites.push((&assets.track, [x, y + ARROW + 1.0], [ARROW, height - 2.0 * ARROW - 1.0]));
-                layer.sprites.push((&assets.thumb, [x, thumb_top], [ARROW, thumb_height]));
-                layer.sprites.push((&assets.arrows[0], [x, y], [ARROW; 2]));
-                layer.sprites.push((&assets.arrows[1], [x, y + height - ARROW - 1.0], [ARROW; 2]));
-            }
+            layer.sprites.push((&assets.track, [x, y + ARROW + 1.0], [ARROW, height - 2.0 * ARROW - 1.0]));
+            layer.sprites.push((&assets.thumb, [x, thumb_top], [ARROW, thumb_height]));
+            layer.sprites.push((&assets.arrows[0], [x, y], [ARROW; 2]));
+            layer.sprites.push((&assets.arrows[1], [x, y + height - ARROW - 1.0], [ARROW; 2]));
         }
     }
 }
@@ -1235,13 +1287,24 @@ impl Chat {
         self.corner = Some([x, top + height]).filter(|&[_, bottom]| bottom <= new[1]);
     }
 
-    /// Tab `tab`'s width: its label's and 10 (measured in `layout`).
+    /// Tab `tab`'s width: its label's and 10 (measured in `layout`), or chamfered pill width under Glass.
     fn tab_width(&self, tab: usize) -> f32 {
-        self.tab_widths.get(tab).copied().unwrap_or(UNMEASURED_TAB)
+        let base = self.tab_widths.get(tab).copied().unwrap_or(UNMEASURED_TAB);
+        if crate::window::glass() {
+            let max_total = WIDTH - 14.0 - 156.0;
+            let raw = (base + 28.0).max(78.0);
+            let max_each = ((max_total - self.tabs.len().saturating_sub(1) as f32 * GLASS_TAB_GAP) / self.tabs.len().max(1) as f32).max(48.0);
+            return raw.min(max_each).round();
+        }
+        base
     }
 
-    /// Tab `tab`'s top left corner, window-local: the tabs sit side by side from x 3.
+    /// Tab `tab`'s top left corner, window-local: the tabs sit side by side from x 3 (or 14 with 6 px gap under Glass).
     fn tab_corner(&self, tab: usize) -> [f32; 2] {
+        if crate::window::glass() {
+            let x = 14.0 + (0..tab).map(|i| self.tab_width(i) + GLASS_TAB_GAP).sum::<f32>();
+            return [x, 10.0];
+        }
         [STRIP_X + (0..tab).map(|tab| self.tab_width(tab)).sum::<f32>(), 0.0]
     }
 
@@ -1376,8 +1439,46 @@ impl Chat {
         }
         let top = self.at([0.0, 0.0]);
         let local = [cursor[0] - top[0], cursor[1] - top[1]];
-        let bar = self.height() - INPUT_HEIGHT;
         let on = |corner: [f32; 2], size: [f32; 2]| contains(corner, size, local);
+        if crate::window::glass() {
+            let h = self.height();
+            let bar_top = h - GLASS_FOOT_H;
+            if local[1] >= bar_top {
+                let pill_rect = [15.0, h - 28.0, GLASS_PILL_W, 18.0];
+                if on([pill_rect[0], pill_rect[1]], [pill_rect[2], pill_rect[3]]) {
+                    return Some(Hit::SendTo);
+                }
+                let line_open = self.mode_icon != Some(false);
+                let whisper_shown = line_open && (self.naming || !self.whisper.is_empty());
+                if whisper_shown && on([87.0, h - 28.0], [92.0, 18.0]) {
+                    return Some(Hit::Name);
+                }
+                let msg_x = if whisper_shown { 185.0 } else { 89.0 };
+                if on([msg_x, h - 28.0], [WIDTH - 16.0 - msg_x, 18.0]) {
+                    return Some(if line_open { Hit::Message } else { Hit::ModeIcon });
+                }
+                return Some(Hit::Strip);
+            }
+            if self.step() > 0 && on([12.0, 0.0], [WIDTH - 24.0, 8.0]) {
+                return Some(Hit::Resize);
+            }
+            if let Some(hit) = self.tabs[self.tab].log_hit(self.log_box(), cursor) {
+                return Some(hit);
+            }
+            if local[1] < GLASS_TOP_H {
+                if let Some(tab) = (0..self.tabs.len()).find(|&tab| on(self.tab_corner(tab), [self.tab_width(tab), GLASS_TAB_H])) {
+                    return Some(Hit::Tab(tab));
+                }
+                for (hit, rect, _) in glass_top_buttons(self.locked) {
+                    if on([rect[0], rect[1]], [rect[2], rect[3]]) {
+                        return Some(hit);
+                    }
+                }
+                return Some(Hit::Strip);
+            }
+            return Some(Hit::Strip);
+        }
+        let bar = self.height() - INPUT_HEIGHT;
         let in_bar = |offset: [f32; 2], size: [f32; 2]| on([offset[0], bar + offset[1]], size);
         if local[1] >= bar {
             // Battle mode's closed line takes the bar's boxes and buttons away: all of it is the bare window then.
@@ -1436,6 +1537,24 @@ impl Chat {
             let [x, y] = self.at(local);
             [x, y, size[0], size[1]]
         };
+        if crate::window::glass() {
+            let h = self.height();
+            let mut boxes = vec![("chat_send_to", area([15.0, h - 28.0], [GLASS_PILL_W, 18.0]))];
+            if self.step() > 0 {
+                boxes.extend(
+                    (0..self.tabs.len()).map(|tab| (TAB_NAMES[tab.min(TAB_NAMES.len() - 1)], area(self.tab_corner(tab), [self.tab_width(tab), GLASS_TAB_H]))),
+                );
+                boxes.extend([("chat_strip", area([2.0, 36.0], [8.0, 24.0])), ("chat_resize", area([250.0, 0.0], [100.0, 8.0]))]);
+                if let Some([up, down, thumb]) = self.tabs[self.tab].scrollbar_boxes(self.log_box()) {
+                    boxes.extend([("chat_scroll_up", up), ("chat_scroll_down", down), ("chat_thumb", thumb)]);
+                }
+                for (_, rect, name) in glass_top_buttons(self.locked) {
+                    boxes.push((name, area([rect[0], rect[1]], [rect[2], rect[3]])));
+                }
+            }
+            boxes.push(("chat_grip", area([0.0, h - 30.0], [12.0, 22.0])));
+            return boxes;
+        }
         let bar = self.height() - INPUT_HEIGHT;
         let mut boxes = vec![
             ("chat_send_to", area([SEND_TO_BUTTON[0], bar + SEND_TO_BUTTON[1]], BUTTON_SIZE)),
@@ -1465,8 +1584,14 @@ impl Chat {
     /// The tooltip for the input bar button under `cursor`, and its corner: 20 px over the button's.
     pub fn tooltip(&self, cursor: [f32; 2]) -> Option<(usize, [f32; 2])> {
         let (id, local) = match self.hit(cursor)? {
-            Hit::List => (TOOLTIPS[0], LIST_BUTTON),
-            Hit::SendTo => (TOOLTIPS[1], SEND_TO_BUTTON),
+            Hit::List if !self.list_open => (TOOLTIPS[0], LIST_BUTTON),
+            Hit::SendTo if !self.groups_open => {
+                if crate::window::glass() {
+                    let [x, y] = self.at([15.0, self.height() - 28.0]);
+                    return Some((TOOLTIPS[1], [x, y - 20.0]));
+                }
+                (TOOLTIPS[1], SEND_TO_BUTTON)
+            }
             Hit::Size => (TOOLTIPS[2], SIZE_BUTTON),
             _ => return None,
         };
@@ -1694,8 +1819,11 @@ impl Chat {
         self.scroll_by(if down { rows } else { -rows });
     }
 
-    /// The main window's log box on screen; its height is the window's less 44.
+    /// The main window's log box on screen; its height is the window's less 44 (or padded inside the gold card under Glass).
     fn log_box(&self) -> LogBox {
+        if crate::window::glass() {
+            return LogBox { corner: self.at([18.0, GLASS_TOP_H + 4.0]), size: [WIDTH - 36.0, (self.height() - GLASS_TOP_H - GLASS_FOOT_H - 8.0).max(0.0)] };
+        }
         LogBox { corner: self.at(LOG_BOX), size: [LOG_WIDTH, self.height() - LOG_UNDER] }
     }
 
@@ -1758,11 +1886,15 @@ impl Chat {
         self.list_row(cursor).is_some() || self.group_at(cursor).is_some()
     }
 
-    /// A row of the dropped send-to list: 112 wide at the window's right, its bottom one pixel over the input bar.
+    /// A row of the dropped send-to list: 112 wide at the window's right (or over the `[Public]` pill under Glass).
     // ponytail: the game's list is 48 tall and scrolls (it has Ally too); here its four rows all show.
     fn group_box(&self, row: usize) -> [f32; 4] {
         let height = SendTo::ALL.len() as f32 * LIST_ROW;
-        let [x, y] = self.at([WIDTH - LIST_WIDTH - 2.0, self.height() - INPUT_HEIGHT - height + 1.0]);
+        let [x, y] = if crate::window::glass() {
+            self.at([15.0, self.height() - GLASS_FOOT_H - height + 4.0])
+        } else {
+            self.at([WIDTH - LIST_WIDTH - 2.0, self.height() - INPUT_HEIGHT - height + 1.0])
+        };
         [x, y + row as f32 * LIST_ROW, LIST_WIDTH, LIST_ROW]
     }
 
@@ -2323,13 +2455,17 @@ impl Chat {
         messages: &[String],
         open: bool,
         caret: bool,
+        pointer: [f32; 2],
         name_of: &dyn Fn(&ItemLink) -> String,
     ) -> Vec<([f32; 4], Target)> {
         let mut link_boxes = Vec::new();
         if self.hidden {
             return link_boxes;
         }
-        let is_glass = crate::window::glass();
+        if crate::window::glass() {
+            return self.draw_glass(layer, assets, glass, font, messages, open, caret, pointer, name_of);
+        }
+        let is_glass = false;
         let at = |local: [f32; 2]| self.at(local);
         if self.step() > 0 {
             let height = self.height();
@@ -2471,6 +2607,183 @@ impl Chat {
         link_boxes
     }
 
+    /// Vigrid 2026 tech-fantasy Glass main Chat window: chamfered navy/gold frame with cyan top accent, open-bottom
+    /// chamfered tabs (`● PUBLIC`, `BATTLE`, …), 5 top-right chamfered icon buttons (`⚙`, `︾`, `+`, `−`, `🔒`),
+    /// recessed gold-corner log card with slim scrollbar, and bottom `[Public] Press Enter to chat...` bar.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        open: bool,
+        caret: bool,
+        pointer: [f32; 2],
+        name_of: &dyn Fn(&ItemLink) -> String,
+    ) -> Vec<([f32; 4], Target)> {
+        let mut link_boxes = Vec::new();
+        let at = |local: [f32; 2]| self.at(local);
+        let h = self.height();
+        let tech = &glass.tech;
+        let hovered = self.hit(pointer);
+
+        // Outer chamfered midnight-navy frame with antique gold L-bracket corners + top-center cyan glow accent.
+        tech.panel.draw(layer, at([0.0, 0.0]), [WIDTH, h]);
+        let glow_w = 78.0;
+        layer.sprites.push((&tech.cyan_accent, at([((WIDTH - glow_w) * 0.5).floor(), 1.0]), [glow_w, 2.0]));
+
+        if self.step() > 0 {
+            // Recessed gold-corner log card (drawn BEFORE active tab so active tab merges cleanly into the top border).
+            let log_card_h = (h - GLASS_TOP_H - GLASS_FOOT_H).max(20.0);
+            tech.tab_gold.draw(layer, at([12.0, GLASS_TOP_H]), [WIDTH - 24.0, log_card_h]);
+
+            // Tabs (`● PUBLIC`, `BATTLE`, ...).
+            for tab in 0..self.tabs.len() {
+                let shown = tab == self.tab;
+                let [lx, ly] = self.tab_corner(tab);
+                let tw = self.tab_width(tab);
+                let upper = self.tabs[tab].label.text(messages).to_uppercase();
+                let dot_space = if shown { 14.0 } else { 0.0 };
+                let label = crate::window::fit(font, &upper, (tw - 18.0 - dot_space).max(20.0));
+                if shown {
+                    tech.chat_tab[1].draw(layer, at([lx, ly - 1.0]), [tw, GLASS_TAB_H + 2.0]);
+                    let content_w = 10.0 + 4.0 + font.bold_width(&label);
+                    let start_x = lx + ((tw - content_w) * 0.5).floor().max(8.0);
+                    let dot_y = ly + ((GLASS_TAB_H - tech.dot_cyan.size[1]) * 0.5).floor();
+                    layer.sprites.push((&tech.dot_cyan, at([start_x, dot_y]), tech.dot_cyan.size));
+                    let ty = ly + ((GLASS_TAB_H - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, label, at([start_x + 14.0, ty]), [0xF8, 0xEA, 0xC4], true);
+                } else {
+                    tech.chat_tab[0].draw(layer, at([lx, ly + 1.0]), [tw, GLASS_TAB_H - 1.0]);
+                    let tx = lx + ((tw - font.width(&label)) * 0.5).floor();
+                    let ty = ly + 1.0 + ((GLASS_TAB_H - 1.0 - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, label, at([tx, ty]), [0x92, 0xA8, 0xC6], false);
+                }
+            }
+
+            // Top-right 5 chamfered icon buttons (`⚙`, `︾`, `+`, `−`, `🔒`).
+            for (hit, rect, _) in glass_top_buttons(self.locked) {
+                let active = (hit == Hit::Options && self.settings.is_some())
+                    || (hit == Hit::Stick && self.corner.is_none())
+                    || (hit == Hit::Lock && self.locked)
+                    || hovered == Some(hit);
+                tech.btn_secondary[usize::from(active)].draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+                let cx = rect[0] + (rect[2] * 0.5).floor();
+                let cy = rect[1] + (rect[3] * 0.5).floor();
+                match hit {
+                    Hit::Options => {
+                        let ic = &tech.icon_gear;
+                        layer.sprites.push((
+                            ic,
+                            at([rect[0] + ((rect[2] - ic.size[0]) * 0.5).floor(), rect[1] + ((rect[3] - ic.size[1]) * 0.5).floor()]),
+                            ic.size,
+                        ));
+                    }
+                    Hit::Stick => {
+                        let ic = &tech.icon_chevrons_down;
+                        layer.sprites.push((
+                            ic,
+                            at([rect[0] + ((rect[2] - ic.size[0]) * 0.5).floor(), rect[1] + ((rect[3] - ic.size[1]) * 0.5).floor()]),
+                            ic.size,
+                        ));
+                    }
+                    Hit::AddTab => {
+                        layer.sprites.push((&glass.arrow, at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
+                        layer.sprites.push((&glass.arrow, at([cx - 1.0, cy - 4.0]), [2.0, 8.0]));
+                    }
+                    Hit::RemoveTab => {
+                        layer.sprites.push((&glass.arrow, at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
+                    }
+                    Hit::Lock => {
+                        let ic = &tech.icon_lock[usize::from(self.locked)];
+                        layer.sprites.push((
+                            ic,
+                            at([rect[0] + ((rect[2] - ic.size[0]) * 0.5).floor(), rect[1] + ((rect[3] - ic.size[1]) * 0.5).floor()]),
+                            ic.size,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+
+            // Chat log lines + slim right scrollbar.
+            self.tabs[self.tab].draw(layer, assets, glass, font, self.log_box(), name_of, &mut link_boxes);
+            if self.rename.as_ref().is_some_and(|rename| matches!(rename.target, Renamed::Tab(_))) {
+                self.draw_rename(layer, assets, font, caret);
+            }
+        }
+
+        // Bottom recessed input bar (`[Public]` pill + optional whisper target + message input).
+        let bar_y = h - 30.0;
+        let bar_h = 22.0;
+        tech.row_bar.draw(layer, at([12.0, bar_y]), [WIDTH - 24.0, bar_h]);
+
+        let pill_rect = [15.0, bar_y + 2.0, GLASS_PILL_W, 18.0];
+        let pill_active = self.groups_open || hovered == Some(Hit::SendTo);
+        tech.btn_secondary[usize::from(pill_active)].draw(layer, at([pill_rect[0], pill_rect[1]]), [pill_rect[2], pill_rect[3]]);
+        let (chan_label, chan_col) = match self.send_to {
+            SendTo::Public => ("[Public]", [0x88, 0xD6, 0xFF]),
+            SendTo::Party => ("[Party]", [0xFF, 0xCA, 0x80]),
+            SendTo::Guild => ("[Guild]", [0x88, 0xF0, 0xAE]),
+            SendTo::Clan => ("[Clan]", [0xFF, 0xB4, 0xB4]),
+        };
+        let px = pill_rect[0] + ((pill_rect[2] - font.bold_width(chan_label)) * 0.5).floor();
+        let text_top = bar_y + ((bar_h - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, chan_label.to_owned(), at([px, text_top]), chan_col, true);
+
+        let whisper_shown = open && (self.naming || !self.whisper.is_empty());
+        let msg_x_local = if whisper_shown { 185.0 } else { 91.0 };
+        if whisper_shown {
+            (if self.naming { &glass.slot_cyan } else { &glass.input }).draw(layer, at([87.0, bar_y + 2.0]), [92.0, 18.0]);
+        }
+
+        let name_x = at([91.0, text_top])[0];
+        let message_x = at([msg_x_local, text_top])[0];
+        let text_y = at([0.0, text_top])[1];
+        if !open {
+            layer.texts.push(("Press Enter to chat...".to_owned(), [message_x, text_y], crate::glass::MUTED));
+            return link_boxes;
+        }
+
+        let (at_idx, selection) = self.box_caret();
+        let (focused, focused_x) = if self.naming { (&self.whisper, name_x) } else { (&self.input, message_x) };
+        let renaming = self.rename.is_some();
+        let preedit = if renaming { "" } else { self.preedit.as_str() };
+        let shown = format!("{}{preedit}{}", &focused[..at_idx], &focused[at_idx..]);
+        if let Some(range) = selection {
+            let left = focused_x + font.width(&focused[..range.start]);
+            layer.sprites.push((&glass.selection, [left, text_y], [font.width(&focused[range]), font.line_height()]));
+        }
+        let (name, typed) = if self.naming { (shown, self.input.clone()) } else { (self.whisper.clone(), shown) };
+        if whisper_shown {
+            crate::glass::shadowed(layer, crate::window::fit(font, &name, 84.0), [name_x, text_y], [0xF6, 0xDF, 0xA8], false);
+        }
+        let typed_col = match self.ink {
+            [0, 0, 0] => crate::glass::TEXT,
+            [128, 0, 128] => [0xFF, 0xC8, 0xFF],
+            [0, 128, 128] => [0x88, 0xF0, 0xC8],
+            other => other,
+        };
+        if typed.is_empty() && !self.naming {
+            layer.texts.push(("Press Enter to chat...".to_owned(), [message_x, text_y], crate::glass::MUTED));
+            if caret && !renaming {
+                let cx = message_x + font.width("Press Enter to chat... ") + 1.0;
+                layer.sprites.push((&glass.caret, [cx, text_y + 1.0], [1.0, font.line_height() - 2.0]));
+            }
+        } else {
+            let max_msg_w = (WIDTH - 20.0 - msg_x_local).max(40.0);
+            let shown_msg = crate::window::fit(font, &typed, max_msg_w);
+            crate::glass::shadowed(layer, shown_msg, [message_x, text_y], typed_col, false);
+            if caret && !renaming {
+                let x = focused_x + font.width(&format!("{}{preedit}", &focused[..at_idx])).min(max_msg_w);
+                layer.sprites.push((&glass.caret, [x + 1.0, text_y + 1.0], [1.0, font.line_height() - 2.0]));
+            }
+        }
+        link_boxes
+    }
+
     /// The dropped whisper-name and send-to lists, on their own layer over the window (a layer draws its texts after
     /// its sprites, so on the window's they'd sit under the log's lines).
     // ponytail: the lists' look (white rows, the picked one blue) is ours.
@@ -2480,17 +2793,25 @@ impl Chat {
         }
         let is_glass = crate::window::glass();
         if self.list_open {
-            for (row, name) in self.list_entries().into_iter().enumerate() {
+            let entries = self.list_entries();
+            if is_glass && !entries.is_empty() {
+                let first = self.row_box(0);
+                let total_h = entries.len() as f32 * LIST_ROW;
+                glass.tech.tab_gold.draw(layer, [first[0] - 2.0, first[1] - 2.0], [first[2] + 4.0, total_h + 4.0]);
+            }
+            for (row, name) in entries.into_iter().enumerate() {
                 let [x, y, w, h] = self.row_box(row);
                 let picked = !name.is_empty() && name == self.whisper;
                 if is_glass {
-                    (if picked { &glass.slot_hover } else { &glass.slot }).draw(layer, [x, y], [w, h]);
+                    if picked {
+                        glass.tech.btn_primary[0].draw(layer, [x, y], [w, h]);
+                    }
                     crate::glass::shadowed(
                         layer,
                         name.to_owned(),
-                        [x + 4.0, y + 2.0],
+                        [x + 6.0, y + 2.0],
                         if picked { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
-                        false,
+                        picked,
                     );
                 } else {
                     layer.sprites.push((if picked { &assets.picked } else { &assets.white }, [x, y], [w, h]));
@@ -2499,13 +2820,20 @@ impl Chat {
             }
         }
         if self.groups_open {
+            if is_glass {
+                let first = self.group_box(0);
+                let total_h = SendTo::ALL.len() as f32 * LIST_ROW;
+                glass.tech.tab_gold.draw(layer, [first[0] - 2.0, first[1] - 2.0], [first[2] + 4.0, total_h + 4.0]);
+            }
             for (row, group) in SendTo::ALL.into_iter().enumerate() {
                 let [x, y, w, h] = self.group_box(row);
                 let picked = group == self.send_to;
                 let label = messages.get(group.message()).cloned().unwrap_or_default();
                 if is_glass {
-                    (if picked { &glass.slot_hover } else { &glass.slot }).draw(layer, [x, y], [w, h]);
-                    crate::glass::shadowed(layer, label, [x + 4.0, y + 2.0], if picked { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, false);
+                    if picked {
+                        glass.tech.btn_primary[0].draw(layer, [x, y], [w, h]);
+                    }
+                    crate::glass::shadowed(layer, label, [x + 6.0, y + 2.0], if picked { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, picked);
                 } else {
                     layer.sprites.push((if picked { &assets.picked } else { &assets.white }, [x, y], [w, h]));
                     layer.texts.push((label, [x + 3.0, y + 2.0], [0, 0, 0]));
