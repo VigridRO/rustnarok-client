@@ -29,13 +29,13 @@ const ATTACH: [f32; 2] = [14.0, 9.0];
 const OPTIONS: [f32; 2] = [9.0, 9.0];
 const GRIP: f32 = 13.0;
 
-/// Glass split-chat chrome metrics (matches the main Glass Chat window).
-const GLASS_SIZE: [f32; 2] = [340.0, 132.0];
-const GLASS_LEAST: [f32; 2] = [280.0, 108.0];
+/// Minimalist PvP Glass split-chat metrics: slim top chamfered bar (`24 px`) + frameless smoky log below.
+const GLASS_SIZE: [f32; 2] = [340.0, 118.0];
+const GLASS_LEAST: [f32; 2] = [260.0, 96.0];
 const GLASS_MOST: [f32; 2] = [600.0, 420.0];
-const GLASS_TOP_H: f32 = 32.0;
-const GLASS_BTN: [f32; 2] = [22.0, 20.0];
-const GLASS_BTN_GAP: f32 = 4.0;
+const GLASS_TOP_H: f32 = 24.0;
+const GLASS_BTN: [f32; 2] = [18.0, 18.0];
+const GLASS_BTN_GAP: f32 = 2.0;
 
 pub struct Torn {
     pub tab: Tab,
@@ -104,15 +104,15 @@ impl Torn {
     pub fn log_box(&self) -> LogBox {
         let [w, h] = self.visual_size();
         if crate::window::glass() {
-            return LogBox { corner: self.at([16.0, GLASS_TOP_H + 4.0]), size: [w - 32.0, (h - GLASS_TOP_H - 18.0).max(16.0)] };
+            return LogBox { corner: self.at([14.0, GLASS_TOP_H + 6.0]), size: [w - 24.0, (h - GLASS_TOP_H - 12.0).max(16.0)] };
         }
         LogBox { corner: self.at(LOG_AT), size: [w - LOG_LESS[0], h - LOG_LESS[1]] }
     }
 
-    /// Width of the active top-left tab under Glass.
+    /// Width of the active top-left pill under Glass.
     fn glass_tab_width(&self) -> f32 {
         let [w, _] = self.visual_size();
-        (self.title_width + 28.0).clamp(80.0, (w - 108.0).max(60.0)).round()
+        (self.title_width + 14.0).clamp(58.0, (w - 92.0).max(50.0)).round()
     }
 
     /// Measures the name's tab: the label's width and 10, at least 25.
@@ -133,7 +133,7 @@ impl Torn {
             let count = hits.len();
             let total_w = count as f32 * GLASS_BTN[0] + count.saturating_sub(1) as f32 * GLASS_BTN_GAP;
             let start_x = w - 12.0 - total_w;
-            return hits.iter().enumerate().map(|(i, &hit)| (hit, [start_x + i as f32 * (GLASS_BTN[0] + GLASS_BTN_GAP), 8.0], GLASS_BTN)).collect();
+            return hits.iter().enumerate().map(|(i, &hit)| (hit, [start_x + i as f32 * (GLASS_BTN[0] + GLASS_BTN_GAP), 3.0], GLASS_BTN)).collect();
         }
         if locked {
             vec![(Hit::Options, [w - 11.0, BUTTON_Y], OPTIONS)]
@@ -169,7 +169,10 @@ impl Torn {
             return Some(hit);
         }
         if crate::window::glass() {
-            return Some(if contains([12.0, 8.0], [self.glass_tab_width(), 24.0], local) { Hit::Title } else { Hit::Strip });
+            if local[1] < GLASS_TOP_H {
+                return Some(if contains([10.0, 3.0], [self.glass_tab_width(), 18.0], local) { Hit::Title } else { Hit::Strip });
+            }
+            return Some(Hit::Log);
         }
         Some(if local[0] > 0.0 && local[0] < self.title_width && local[1] > 0.0 && local[1] < TITLE_HEIGHT { Hit::Title } else { Hit::Strip })
     }
@@ -248,7 +251,7 @@ impl Torn {
         };
         let mut boxes: Vec<_> = self.buttons(locked).into_iter().map(|(hit, at, size)| (format!("torn_{nth}_{}", name(hit)), boxed(at, size))).collect();
         if crate::window::glass() {
-            boxes.push((format!("torn_{nth}_title"), boxed([12.0, 8.0], [self.glass_tab_width(), 24.0])));
+            boxes.push((format!("torn_{nth}_title"), boxed([10.0, 3.0], [self.glass_tab_width(), 18.0])));
         } else {
             boxes.push((format!("torn_{nth}_title"), boxed([1.0, 1.0], [self.title_width - 2.0, TITLE_HEIGHT - 2.0])));
         }
@@ -281,29 +284,35 @@ impl Torn {
             let tech = &glass.tech;
             let hovered = self.hit(pointer, locked);
 
-            // Outer chamfered midnight-navy frame with antique gold L-bracket corners + subtle top cyan glow.
-            tech.panel.draw(layer, self.position, [w, h]);
-            let glow_w = (w * 0.2).clamp(32.0, 64.0).floor();
-            layer.sprites.push((&tech.cyan_accent, self.at([((w - glow_w) * 0.5).floor(), 1.0]), [glow_w, 2.0]));
+            // Frameless smoky translucent backdrop under the slim bar (passes clicks through to world in PvP).
+            layer.sprites.push((&tech.chat_smoke, self.at([0.0, GLASS_TOP_H - 2.0]), [w, (h - GLASS_TOP_H + 2.0).max(16.0)]));
 
-            // Recessed gold-corner log card (drawn before tab so the active tab merges seamlessly into its top border).
-            tech.tab_gold.draw(layer, self.at([10.0, GLASS_TOP_H]), [w - 20.0, (h - GLASS_TOP_H - 10.0).max(20.0)]);
+            // Delicate left antique-gold hairline with tiny diamond tips + lower cyan shimmer.
+            let line_top = GLASS_TOP_H + 8.0;
+            let line_bot = (h - 8.0).max(line_top + 6.0);
+            let line_h = line_bot - line_top;
+            layer.sprites.push((&tech.line_gold, self.at([6.0, line_top]), [1.0, line_h]));
+            let glow_h = (line_h * 0.34).clamp(6.0, 24.0);
+            layer.sprites.push((&tech.line_cyan, self.at([6.0, line_bot - glow_h]), [1.0, glow_h]));
+            for tip_y in [line_top - 1.0, line_bot] {
+                layer.sprites.push((&tech.line_gold, self.at([6.0, tip_y - 1.0]), [1.0, 3.0]));
+                layer.sprites.push((&tech.line_gold, self.at([5.0, tip_y]), [3.0, 1.0]));
+            }
 
-            // Active top-left tab (`● BATTLE`) merging into the log card.
+            // Slim single-row chamfered header bar with gold-rimmed capsule pill (`BATTLE`) + 3 compact icons.
+            tech.chat_bar.draw(layer, self.at([2.0, 0.0]), [w - 4.0, GLASS_TOP_H]);
             let tab_w = self.glass_tab_width();
-            tech.chat_tab[1].draw(layer, self.at([12.0, 8.0]), [tab_w, 25.0]);
+            tech.chat_pill[1].draw(layer, self.at([10.0, 3.0]), [tab_w, 18.0]);
             let upper = self.tab.label.text(messages).to_uppercase();
-            let label = crate::window::fit(font, &upper, (tab_w - 30.0).max(20.0));
-            let content_w = 10.0 + 4.0 + font.bold_width(&label);
-            let start_x = 12.0 + ((tab_w - content_w) * 0.5).floor().max(8.0);
-            let dot_y = 8.0 + ((24.0 - tech.dot_cyan.size[1]) * 0.5).floor();
-            layer.sprites.push((&tech.dot_cyan, self.at([start_x, dot_y]), tech.dot_cyan.size));
-            let text_y = 8.0 + ((24.0 - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, label, self.at([start_x + 14.0, text_y]), [0xF8, 0xEA, 0xC4], true);
+            let label = crate::window::fit(font, &upper, (tab_w - 14.0).max(16.0));
+            let lx = 10.0 + ((tab_w - font.bold_width(&label)) * 0.5).floor();
+            let ly = 3.0 + ((18.0 - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, label, self.at([lx, ly]), [0xF6, 0xEC, 0xCE], true);
 
-            // Top-right chamfered icon buttons (`⚙`, `︾`, `−`).
             for (hit, pos, size) in self.buttons(locked) {
-                tech.btn_secondary[usize::from(hovered == Some(hit))].draw(layer, self.at(pos), size);
+                if hovered == Some(hit) {
+                    tech.chat_pill[0].draw(layer, self.at(pos), size);
+                }
                 let cx = pos[0] + (size[0] * 0.5).floor();
                 let cy = pos[1] + (size[1] * 0.5).floor();
                 match hit {
@@ -332,7 +341,7 @@ impl Torn {
 
             self.tab.draw(layer, assets, glass, font, self.log_box(), name_of, link_boxes);
 
-            // Subtle gold/slate corner resize ticks when unlocked.
+            // Subtle gold corner resize ticks when unlocked.
             if !locked {
                 for step in 0..3 {
                     let len = (3 + step * 2) as f32;
@@ -391,8 +400,8 @@ impl Torn {
     /// A rename's box over the name's tab: (tab − 10) × 14 at (5, 2).
     pub fn rename_box(&self) -> [f32; 4] {
         if crate::window::glass() {
-            let [x, y] = self.at([18.0, 13.0]);
-            return [x, y, (self.glass_tab_width() - 12.0).max(ARROW), 14.0];
+            let [x, y] = self.at([14.0, 5.0]);
+            return [x, y, (self.glass_tab_width() - 8.0).max(ARROW), 14.0];
         }
         let [x, y] = self.at([5.0, 2.0]);
         [x, y, (self.title_width - TITLE_PADDING).max(ARROW), 14.0]
