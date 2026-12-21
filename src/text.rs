@@ -57,6 +57,7 @@ pub fn cluster_len(text: &str) -> usize {
 /// AppleGothic's Hangul alone is ~185 MB.
 pub struct Font {
     first: fontdue::Font,
+    bold: Option<fontdue::Font>,
     fallbacks: Vec<Fallback>,
     /// The choice it was loaded for (`choices`).
     name: String,
@@ -166,6 +167,44 @@ fn read(path: &str) -> Option<fontdue::Font> {
     fontdue::Font::from_bytes(std::fs::read(path).ok()?, fontdue::FontSettings::default()).ok()
 }
 
+/// Finds a real sibling SemiBold/Bold face beside `path` (e.g. `Barlow-Regular.ttf` -> `Barlow-SemiBold.ttf`,
+/// `DejaVuSans.ttf` -> `DejaVuSans-Bold.ttf`, `SCDream4.otf` -> `SCDream6.otf`) so UI bold text stays crisp
+/// instead of double-stamping the regular face.
+fn bold_sibling(path: &str) -> Option<fontdue::Font> {
+    let p = std::path::Path::new(path);
+    let dir = p.parent()?;
+    let stem = p.file_stem()?.to_str()?;
+    let ext = p.extension()?.to_str()?;
+    let lower = stem.to_lowercase();
+    if lower.contains("bold") || lower.contains("heavy") || lower.contains("black") {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    for (suffix, repls) in [
+        ("-Regular", &["-SemiBold", "-Bold"][..]),
+        ("_Regular", &["_SemiBold", "_Bold"][..]),
+        ("-Medium", &["-SemiBold", "-Bold"][..]),
+        ("_Medium", &["_SemiBold", "_Bold"][..]),
+    ] {
+        if let Some(base) = stem.strip_suffix(suffix) {
+            for repl in repls {
+                candidates.push(format!("{base}{repl}.{ext}"));
+            }
+        }
+    }
+    if let Some(base) = stem.strip_suffix('4') {
+        candidates.push(format!("{base}6.{ext}"));
+        candidates.push(format!("{base}7.{ext}"));
+    }
+    for suffix in ["-SemiBold", "-Bold", "Bold", "bd"] {
+        candidates.push(format!("{stem}{suffix}.{ext}"));
+    }
+    candidates.into_iter().find_map(|name| {
+        let candidate = dir.join(name);
+        (candidate != p).then(|| read(candidate.to_str()?)).flatten()
+    })
+}
+
 /// Tahoma, then a font for what it lacks (Tahoma has no Hangul), from the system's fonts.
 fn system_fonts() -> Vec<String> {
     if cfg!(target_os = "macos") {
@@ -203,8 +242,9 @@ impl Font {
     /// The first path that reads is the font; the paths after it are fallbacks, read when first needed.
     fn from_paths(paths: &[String]) -> Self {
         let (index, first) = paths.iter().enumerate().find_map(|(index, path)| Some((index, read(path)?))).unwrap_or_else(|| panic!("no font at {paths:?}"));
+        let bold = bold_sibling(&paths[index]);
         let fallbacks = paths[index + 1..].iter().map(|path| Fallback { path: path.clone(), font: std::sync::OnceLock::new() }).collect();
-        Self { first, fallbacks, name: String::new() }
+        Self { first, bold, fallbacks, name: String::new() }
     }
 
     /// The first font that has the character, else the font's own missing glyph.
@@ -217,6 +257,16 @@ impl Font {
             .filter_map(|fallback| fallback.font.get_or_init(|| read(&fallback.path)).as_ref())
             .find(|font| font.lookup_glyph_index(character) != 0)
             .unwrap_or(&self.first)
+    }
+
+    /// The sibling SemiBold/Bold face when loaded and able to draw `character`, else `face`.
+    fn bold_face(&self, character: char) -> &fontdue::Font {
+        if let Some(bold) = &self.bold
+            && bold.lookup_glyph_index(character) != 0
+        {
+            return bold;
+        }
+        self.face(character)
     }
 
     pub fn line_height(&self) -> f32 {
@@ -239,25 +289,35 @@ impl Font {
 
     /// One line at another pixel size (the client draws a few labels larger).
     pub fn render_sized(&self, text: &str, color: [u8; 3], size: f32) -> RgbaImage {
-        self.rasterize(text, color, size, 0)
+        self.rasterize(text, color, size, 0, false)
     }
 
     /// One line in bold, `size` px: each letter drawn again a pixel (at `SIZE`) to its right, a pixel further on, as
     /// the game's text drawing thickens a face that has no bold of its own.
-    // ponytail: thickened always, also where a bold face exists (the game draws that one: about a pixel narrower in
-    // ten letters); load the face beside the font's file if that ever matters.
     pub fn render_bold(&self, text: &str, color: [u8; 3], size: f32) -> RgbaImage {
-        self.rasterize(text, color, size, (size / SIZE).round().max(1.0) as i32)
+        self.rasterize(text, color, size, (size / SIZE).round().max(1.0) as i32, false)
+    }
+
+    /// Crisp UI bold: uses a real sibling SemiBold/Bold face when available instead of double-stamping, falling back
+    /// to `render_bold` when the active font has no bold weight beside it.
+    pub fn render_ui_bold(&self, text: &str, color: [u8; 3], size: f32) -> RgbaImage {
+        if self.bold.is_some() { self.rasterize(text, color, size, 0, true) } else { self.render_bold(text, color, size) }
     }
 
     /// A line `size` px, each letter drawn `bold` px wider (and that much further on).
-    fn rasterize(&self, text: &str, color: [u8; 3], size: f32, bold: i32) -> RgbaImage {
-        let line = self.first.horizontal_line_metrics(size);
+    fn rasterize(&self, text: &str, color: [u8; 3], size: f32, bold: i32, use_bold_face: bool) -> RgbaImage {
+        let primary = if use_bold_face { self.bold.as_ref().unwrap_or(&self.first) } else { &self.first };
+        let line = primary.horizontal_line_metrics(size);
         let ascent = line.map_or(size, |line| line.ascent).round() as i32;
         let widened = text.chars().filter(|&character| !is_thai_mark(character)).count() as i32 * bold;
-        let width = text.chars().map(|character| self.face(character).metrics(character, size).advance_width).sum::<f32>() + widened as f32;
+        let pick = |character: char| if use_bold_face { self.bold_face(character) } else { self.face(character) };
+        let width = text.chars().map(|character| pick(character).metrics(character, size).advance_width).sum::<f32>() + widened as f32;
         let height = line.map_or(size, |line| line.new_line_size.ceil());
         let mut image = RgbaImage::new(width.ceil().max(1.0) as u32, height as u32);
+        // Compensate linear-space sRGB alpha blending so bright text on dark UI loses its fuzzy grey fringe and dark
+        // text / drop shadows stay solid and crisp.
+        let luma = (0.299 * f32::from(color[0]) + 0.587 * f32::from(color[1]) + 0.114 * f32::from(color[2])) / 255.0;
+        let gamma = if luma >= 0.45 { 1.38 } else { 0.85 };
         let mut pen = 0.0f32;
         // Thai marks stack: a tone mark over an upper vowel (or over the ring of the vowel after it) goes up by that
         // vowel's height, and the marks over a letter with a tall stroke on its right move left of the stroke.
@@ -266,7 +326,7 @@ impl Font {
         let (mut over, mut tall) = (0i32, false);
         let mut rest = text.chars().peekable();
         while let Some(character) = rest.next() {
-            let (metrics, coverage) = self.face(character).rasterize(character, size);
+            let (metrics, coverage) = pick(character).rasterize(character, size);
             let upper = matches!(character, '\u{E31}' | '\u{E34}'..='\u{E37}' | '\u{E47}' | '\u{E4D}');
             let tone = matches!(character, '\u{E48}'..='\u{E4C}');
             let mut raise = 0;
@@ -283,7 +343,7 @@ impl Font {
             let top = (ascent - metrics.height as i32 - metrics.ymin - raise).max(0);
             for (index, &value) in coverage.iter().enumerate() {
                 let alpha = if ANTIALIAS {
-                    value
+                    if value == 0 { 0 } else { ((f32::from(value) / 255.0).powf(gamma) * 255.0).round().clamp(1.0, 255.0) as u8 }
                 } else if value >= 128 {
                     255
                 } else {

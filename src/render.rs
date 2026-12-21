@@ -346,7 +346,7 @@ impl Gpu {
             return texture.clone();
         }
         let scale = self.ui_scale();
-        let image = if bold { font.render_bold(line, color, size * scale) } else { font.render_sized(line, color, size * scale) };
+        let image = if bold { font.render_ui_bold(line, color, size * scale) } else { font.render_sized(line, color, size * scale) };
         let mut texture = self.texture(&image, scale != 1.0);
         texture.size = [image.width() as f32 / scale, image.height() as f32 / scale];
         texts.insert(key, (texture.clone(), frame));
@@ -649,7 +649,7 @@ impl Gpu {
         // ponytail: the pictures' own pixels then come out a target pixel wider or narrower than their neighbours; a
         // shader that blends only at their seams would even that out.
         let scale = width / screen()[0];
-        let snap = |at: f32| if scale.fract() == 0.0 { at } else { (at * scale).round() / scale };
+        let snap = |at: f32| (at * scale).round() / scale;
         let vertices: Vec<Vertex> = sprites
             .iter()
             .enumerate()
