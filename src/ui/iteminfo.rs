@@ -45,7 +45,7 @@ fn win_width() -> f32 {
 /// read distinctly at a glance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GlassCategory {
-    /// Uppercase subtitle badge beside the portrait (e.g. `ARMOR • GRADE A`, `MONSTER EGG`, `COSTUME`, `CONSUMABLE`).
+    /// Uppercase subtitle badge beside the portrait (e.g. `ARMOR • GRADE A`, `COSTUME • GARMENT`, `MONSTER EGG`).
     subtitle: String,
     /// Accent color for the subtitle badge.
     badge_color: [u8; 3],
@@ -53,6 +53,29 @@ struct GlassCategory {
     section_title: &'static str,
     /// True for actual combat equipment (uses the crossed-swords header icon).
     is_equipment: bool,
+    /// True for costume pieces (used to label enchanted costume strips as `COSTUME ENCHANTS`).
+    is_costume: bool,
+}
+
+/// Costume visual equip-position bitmask (`EQP_COSTUME_HEAD_TOP..=EQP_COSTUME_GARMENT`).
+const COSTUME_LOCATION_MASK: u32 = 0x3C00;
+
+/// Formats the costume slot suffix from `location` (`TOP`, `MID`, `LOW`, `GARMENT`, or combined like `TOP/MID`).
+fn costume_slot_label(location: u32) -> Option<String> {
+    let mut parts = Vec::new();
+    if location & 0x0400 != 0 {
+        parts.push("TOP");
+    }
+    if location & 0x0800 != 0 {
+        parts.push("MID");
+    }
+    if location & 0x1000 != 0 {
+        parts.push("LOW");
+    }
+    if location & 0x2000 != 0 {
+        parts.push("GARMENT");
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// Extracts the raw value after `Type:` / `Type :` from the item's description lines, if present.
@@ -88,6 +111,7 @@ fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -
             badge_color: SILVER,
             section_title: "ITEM DETAILS",
             is_equipment: false,
+            is_costume: false,
         };
     }
 
@@ -95,35 +119,39 @@ fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -
     let desc_l = desc_type.as_deref().unwrap_or("").to_ascii_lowercase();
     let is_pet_egg = shown.kind == net::ITEM_PET_EGG || shown.cards[0] == 0x0100 || desc_l.contains("monster egg") || desc_l.contains("pet egg");
     let is_pet_gear = shown.kind == net::ITEM_PET_ARMOR || desc_l.contains("pet equipment") || desc_l.contains("cute pet");
-    let is_costume = info.is_some_and(|i| i.costume) || desc_l.contains("costume");
+    let is_costume = info.is_some_and(|i| i.costume) || desc_l.contains("costume") || (shown.location & COSTUME_LOCATION_MASK) != 0;
 
-    let (base_label, badge_color, section_title, is_equipment) = if shown.card || shown.kind == net::ITEM_CARD || desc_l == "card" {
-        ("CARD".to_owned(), AMBER, "CARD EFFECTS", false)
+    let (base_label, badge_color, section_title, is_equipment, is_costume_cat) = if shown.card || shown.kind == net::ITEM_CARD || desc_l == "card" {
+        ("CARD".to_owned(), AMBER, "CARD EFFECTS", false, false)
     } else if is_pet_egg {
-        (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "PET EGG".to_owned()), MINT, "PET DETAILS", false)
+        (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "PET EGG".to_owned()), MINT, "PET DETAILS", false, false)
     } else if is_pet_gear {
-        ("PET GEAR".to_owned(), MINT, "PET GEAR DETAILS", false)
+        ("PET GEAR".to_owned(), MINT, "PET GEAR DETAILS", false, false)
     } else if is_costume {
-        ("COSTUME".to_owned(), VIOLET, "COSTUME DETAILS", false)
+        let lbl = match costume_slot_label(shown.location) {
+            Some(slot) => format!("COSTUME • {slot}"),
+            None => "COSTUME".to_owned(),
+        };
+        (lbl, VIOLET, "COSTUME DETAILS", false, true)
     } else {
         match shown.kind {
             net::ITEM_WEAPON => {
                 let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "WEAPON".to_owned());
-                (lbl, CYAN, "EQUIPMENT STATS", true)
+                (lbl, CYAN, "EQUIPMENT STATS", true, false)
             }
             net::ITEM_ARMOR => {
                 let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "ARMOR".to_owned());
-                (lbl, CYAN, "EQUIPMENT STATS", true)
+                (lbl, CYAN, "EQUIPMENT STATS", true, false)
             }
-            net::ITEM_SHADOW_GEAR => ("SHADOW GEAR".to_owned(), CYAN, "EQUIPMENT STATS", true),
+            net::ITEM_SHADOW_GEAR => ("SHADOW GEAR".to_owned(), CYAN, "EQUIPMENT STATS", true, false),
             net::ITEM_HEALING | net::ITEM_USABLE | net::ITEM_DELAY_CONSUME | net::ITEM_CASH => {
                 let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "CONSUMABLE".to_owned());
-                (lbl, GREEN, "ITEM EFFECTS", false)
+                (lbl, GREEN, "ITEM EFFECTS", false, false)
             }
-            net::ITEM_AMMO => (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "AMMUNITION".to_owned()), SILVER, "ITEM DETAILS", false),
+            net::ITEM_AMMO => (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "AMMUNITION".to_owned()), SILVER, "ITEM DETAILS", false, false),
             _ => {
                 let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "ITEM".to_owned());
-                (lbl, SILVER, "ITEM DETAILS", false)
+                (lbl, SILVER, "ITEM DETAILS", false, false)
             }
         }
     };
@@ -141,7 +169,7 @@ fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -
         (None, true) => format!("{base_label} • BROKEN"),
         (None, false) => base_label,
     };
-    GlassCategory { subtitle, badge_color, section_title, is_equipment }
+    GlassCategory { subtitle, badge_color, section_title, is_equipment, is_costume: is_costume_cat }
 }
 
 /// Checks whether a description line is a visual separator (`-------`, `=======`, `───────`).
@@ -679,7 +707,7 @@ pub fn option_text(texts: &HashMap<u16, String>, option: &ItemOption) -> Option<
 /// their rows sit level. Only two with card strips: an unidentified item's description has neither rows nor a strip.
 /// Call it after both windows' `set_rows`, which clears what it sets.
 pub fn pair(description: &mut ItemWindow, compare: &mut ItemWindow) {
-    if !(description.shown.has_strip() && compare.shown.has_strip()) {
+    if !(description.shows_strip() && compare.shows_strip()) {
         return;
     }
     let rows = description.rows.max(compare.rows);
@@ -840,6 +868,9 @@ pub struct ItemWindow {
     fitted: bool,
     /// Wrapped row count computed in Glass `draw()`, used so `scroll_by` scrolls the true pixel-wrapped rows.
     glass_lines: std::cell::Cell<usize>,
+    /// Active card/enchant cell indices (`0..4`) shown in the Glass bottom strip; empty hides the strip cleanly
+    /// for items with 0 card slots and 0 enchants.
+    glass_cells: Vec<usize>,
     /// The compare window: its own look, and its close button does nothing.
     pub compare: bool,
 }
@@ -862,8 +893,24 @@ impl ItemWindow {
             floor: 0.0,
             fitted: false,
             glass_lines: std::cell::Cell::new(0),
+            glass_cells: Vec::new(),
             compare: false,
         }
+    }
+
+    /// Whether the bottom card/enchant strip is shown. In Glass mode, items with 0 slots and 0 enchants omit the
+    /// strip instead of drawing four empty boxes.
+    fn shows_strip(&self) -> bool {
+        if crate::window::glass() { self.shown.has_strip() && !self.glass_cells.is_empty() } else { self.shown.has_strip() }
+    }
+
+    /// Computes which of the 4 card/enchant slots are actually available or filled for this item.
+    fn active_cells(&self, items: &HashMap<u32, ItemInfo>) -> Vec<usize> {
+        if !self.shown.has_strip() || self.shown.forged() {
+            return Vec::new();
+        }
+        let slots = self.slots(items);
+        (0..CELLS).filter(|&cell| cell < slots || self.card_in(cell, items).is_some()).collect()
     }
 
     /// The card or enchant in the strip cell under the pointer, and whether it's an enchant (past the slots).
@@ -878,6 +925,7 @@ impl ItemWindow {
         self.scroll = 0;
         self.fitted = false;
         self.glass_lines.set(0);
+        self.glass_cells.clear();
     }
 
     /// Its text and option rows for this frame: fitted once, the rows each time.
@@ -897,6 +945,7 @@ impl ItemWindow {
                 self.shown.kind = net::ITEM_PET_ARMOR;
             }
         }
+        self.glass_cells = self.active_cells(items);
         self.fit(lines.len());
         let options = self.shown.option_lines(texts);
         self.set_rows(options.len());
@@ -909,7 +958,7 @@ impl ItemWindow {
             if crate::window::glass() {
                 let body_paras = lines.saturating_sub(2);
                 let est_rows = if body_paras <= 3 { body_paras.max(2) } else { body_paras.saturating_mul(2) };
-                let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
+                let strip = if self.shows_strip() { GLASS_STRIP } else { 0.0 };
                 let desired = GLASS_STATS_TEXT_Y + 22.0 + est_rows as f32 * GLASS_LINE + strip;
                 self.height = desired.clamp(GLASS_MIN_HEIGHT + strip, GLASS_MOST_HEIGHT);
             } else {
@@ -953,7 +1002,7 @@ impl ItemWindow {
     /// How tall the window is above its option rows and strip.
     fn upper(&self) -> f32 {
         let strip = if crate::window::glass() { GLASS_STRIP } else { STRIP };
-        self.total() - self.rows as f32 * ROW - if self.shown.has_strip() { strip } else { 0.0 }
+        self.total() - self.rows as f32 * ROW - if self.shows_strip() { strip } else { 0.0 }
     }
 
     /// How many text lines show.
@@ -998,9 +1047,9 @@ impl ItemWindow {
         })
     }
 
-    /// The strip's cell under `local`: below the strip's top + 3, every 25 px from x 3 (or 34×34 cells in Glass).
+    /// The strip's cell under `local`: below the strip's top + 3, every 25 px from x 3 (or active 34×34 cells in Glass).
     fn cell_at(&self, local: [f32; 2]) -> Option<usize> {
-        if !self.shown.has_strip() {
+        if !self.shows_strip() {
             return None;
         }
         if crate::window::glass() {
@@ -1008,8 +1057,8 @@ impl ItemWindow {
             if local[1] < y0 || local[1] > y0 + GLASS_CELL {
                 return None;
             }
-            for cell in 0..CELLS {
-                let x0 = GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP;
+            for (pos, &cell) in self.glass_cells.iter().enumerate() {
+                let x0 = GLASS_CELL_X + pos as f32 * GLASS_CELL_STEP;
                 if local[0] >= x0 && local[0] <= x0 + GLASS_CELL {
                     return Some(cell);
                 }
@@ -1051,13 +1100,20 @@ impl ItemWindow {
             let corner = offset(self.position, self.view_at());
             boxes.push(("card_picture".into(), [corner[0], corner[1], VIEW_SIZE[0], VIEW_SIZE[1]]));
         }
-        if self.shown.has_strip() {
-            let (cx, step, up, sz) =
-                if crate::window::glass() { (GLASS_CELL_X, GLASS_CELL_STEP, GLASS_CELL_UP, GLASS_CELL) } else { (CELL_X, CELL_STEP, CELL_UP, CELL) };
-            for cell in 0..CELLS {
-                if let Some(card) = self.card_in(cell, items) {
-                    let corner = offset(self.position, [cx + cell as f32 * step, self.total() - up]);
-                    boxes.push((format!("card:{card}"), [corner[0], corner[1], sz, sz]));
+        if self.shows_strip() {
+            if crate::window::glass() {
+                for (pos, &cell) in self.glass_cells.iter().enumerate() {
+                    if let Some(card) = self.card_in(cell, items) {
+                        let corner = offset(self.position, [GLASS_CELL_X + pos as f32 * GLASS_CELL_STEP, self.total() - GLASS_CELL_UP]);
+                        boxes.push((format!("card:{card}"), [corner[0], corner[1], GLASS_CELL, GLASS_CELL]));
+                    }
+                }
+            } else {
+                for cell in 0..CELLS {
+                    if let Some(card) = self.card_in(cell, items) {
+                        let corner = offset(self.position, [CELL_X + cell as f32 * CELL_STEP, self.total() - CELL_UP]);
+                        boxes.push((format!("card:{card}"), [corner[0], corner[1], CELL, CELL]));
+                    }
                 }
             }
         }
@@ -1082,7 +1138,7 @@ impl ItemWindow {
         }
         if let Some((from, height)) = self.resizing {
             let (least, most) = if crate::window::glass() {
-                let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
+                let strip = if self.shows_strip() { GLASS_STRIP } else { 0.0 };
                 (GLASS_MIN_HEIGHT + strip, GLASS_MOST_HEIGHT)
             } else {
                 (if self.shown.has_strip() { LEAST_WITH_STRIP } else { BASE_HEIGHT }, MOST_HEIGHT)
@@ -1346,16 +1402,26 @@ impl ItemWindow {
                 }
             }
 
-            // 6. Bottom `SOCKETS & ENCHANTS` section.
-            if !self.shown.has_strip() {
+            // 6. Bottom active sockets / enchants section (omitted cleanly when an item has 0 slots and 0 enchants).
+            if !self.shows_strip() {
                 return boxes;
             }
+            let slots = self.slots(items);
+            let has_slots = slots > 0;
+            let has_enchants = self.glass_cells.iter().any(|&c| c >= slots);
+            let strip_title = match (has_slots, has_enchants, category.is_costume) {
+                (true, true, _) => "SOCKETS & ENCHANTS",
+                (true, false, _) => "SOCKETS",
+                (false, true, true) => "COSTUME ENCHANTS",
+                (false, true, false) => "ENCHANTS",
+                (false, false, _) => "SOCKETS & ENCHANTS",
+            };
             let strip_top = total_h - GLASS_STRIP;
             layer.sprites.push((&glass.tech.rule_line, at([16.0, strip_top + 2.0]), [w - 32.0, 1.0]));
-            crate::glass::shadowed(layer, "SOCKETS & ENCHANTS".to_owned(), at([GLASS_CELL_X, strip_top + 8.0]), crate::glass::GOLD_TEXT, true);
+            crate::glass::shadowed(layer, strip_title.to_owned(), at([GLASS_CELL_X, strip_top + 8.0]), crate::glass::GOLD_TEXT, true);
             let hovered = self.cell_at(offset(pointer, self.position.map(|value| -value)));
-            for cell in 0..CELLS {
-                let corner = at([GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP]);
+            for (pos, &cell) in self.glass_cells.iter().enumerate() {
+                let corner = at([GLASS_CELL_X + pos as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP]);
                 match self.cell(cell, items) {
                     Some(Cell::Card(card, color)) => {
                         let tile = if hovered == Some(cell) { &glass.slot_hover } else { &glass.slot_cyan };
@@ -1365,7 +1431,7 @@ impl ItemWindow {
                         }
                         if hovered == Some(cell) {
                             let cname = items.get(&card).map_or("", |info| info.name.as_str());
-                            let place = at([GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP - 22.0]);
+                            let place = at([GLASS_CELL_X + pos as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP - 22.0]);
                             crate::window::tooltip(tooltip, chrome, font, cname, place, color);
                         }
                     }
@@ -1377,10 +1443,7 @@ impl ItemWindow {
                         let dy = corner[1] + ((GLASS_CELL - font.line_height()) * 0.5).floor();
                         crate::glass::shadowed(layer, dot.to_owned(), [dx, dy], crate::glass::GOLD_TEXT, false);
                     }
-                    Some(Cell::Closed) => {
-                        glass.slot.draw(layer, corner, [GLASS_CELL, GLASS_CELL]);
-                    }
-                    None => {}
+                    Some(Cell::Closed) | None => {}
                 }
             }
             return boxes;
@@ -1994,11 +2057,39 @@ mod tests {
         assert_eq!(armor_cat.section_title, "EQUIPMENT STATS");
         assert!(armor_cat.is_equipment);
 
-        // A costume uses ItemInfo.costume to distinguish itself visually from regular armor.
+        // A costume uses ItemInfo.costume or costume equip location (0x0400..=0x2000) to distinguish itself.
         let costume_info = ItemInfo { costume: true, ..Default::default() };
         let costume_cat = glass_category(&armor_win.shown, Some(&costume_info), &LinkedLines::new());
         assert_eq!(costume_cat.subtitle, "COSTUME • GRADE A");
         assert_eq!(costume_cat.section_title, "COSTUME DETAILS");
         assert!(!costume_cat.is_equipment);
+        assert!(costume_cat.is_costume);
+
+        // Costume garment detected purely by location bitmask (0x2000) with 1 enchant stone in slot 3.
+        let garment_inv = InventoryItem { id: 20500, identified: true, kind: net::ITEM_ARMOR, location: 0x2000, cards: [0, 0, 0, 4700], ..Default::default() };
+        let db = HashMap::from([
+            (20500, ItemInfo { name: "Costume Wing".into(), slots: 0, ..Default::default() }),
+            (2301, ItemInfo { name: "Cotton Shirt".into(), slots: 0, ..Default::default() }),
+            (1201, ItemInfo { name: "Knife".into(), slots: 2, ..Default::default() }),
+            (4700, ItemInfo { name: "Garment Stone".into(), slots: 0, ..Default::default() }),
+        ]);
+        let mut garment_win = ItemWindow::new(Shown::of(&garment_inv));
+        let (g_lines, _) = garment_win.layout(&db, &[], 0, &HashMap::new());
+        let g_cat = glass_category(&garment_win.shown, db.get(&20500), &g_lines);
+        assert_eq!(g_cat.subtitle, "COSTUME • GARMENT");
+        assert!(g_cat.is_costume);
+        // Only the 1 active enchant slot (index 3) is shown — no 3 empty boxes!
+        assert_eq!(garment_win.glass_cells, [3]);
+
+        // Unslotted armor with 0 enchants hides the Glass bottom strip completely.
+        let mut plain_shirt =
+            ItemWindow::new(Shown::of(&InventoryItem { id: 2301, identified: true, kind: net::ITEM_ARMOR, location: 16, ..Default::default() }));
+        plain_shirt.layout(&db, &[], 0, &HashMap::new());
+        assert!(plain_shirt.glass_cells.is_empty());
+
+        // A 2-slot weapon with 0 enchants shows only its 2 open sockets (no 2 dead boxes).
+        let mut knife = ItemWindow::new(Shown::of(&InventoryItem { id: 1201, identified: true, kind: net::ITEM_WEAPON, location: 2, ..Default::default() }));
+        knife.layout(&db, &[], 0, &HashMap::new());
+        assert_eq!(knife.glass_cells, [0, 1]);
     }
 }
