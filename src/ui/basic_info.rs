@@ -1120,7 +1120,7 @@ impl BasicInfo {
         layer.sprites.push((&hud.hex_full, at([0.0, 0.0]), hud.hex_full.size));
         if let Some(icon) = info.job_icon {
             let [iw, ih] = icon.size;
-            let target = if iw.max(ih) <= 24.0 { 32.0 } else { GLASS_HEX_ICON_MAX };
+            let target = if iw.max(ih) <= 24.0 { 34.0 } else { GLASS_HEX_ICON_MAX };
             let scale = target / iw.max(ih).max(1.0);
             let size = [(iw * scale).round(), (ih * scale).round()];
             let place = [((hud.hex_full.size[0] - size[0]) * 0.5).floor(), ((hud.hex_full.size[1] - size[1]) * 0.5).floor() - 2.0];

@@ -917,9 +917,9 @@ pub fn load_icons(icons: &mut HashMap<String, Option<Texture>>, gpu: &Gpu, grf: 
     for member in party.map_or(&[][..], |party| &party.members) {
         let path = job_icon(member.info.job, member.dead);
         if member.info.online {
-            icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
+            icons.entry(path.clone()).or_insert_with(|| gpu.try_load_job_icon(grf, &path, false));
         } else {
-            icons.entry(format!("{path}|grey")).or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&greyed(image), false)));
+            icons.entry(format!("{path}|grey")).or_insert_with(|| gpu.try_load_job_icon(grf, &path, true));
         }
     }
 }
