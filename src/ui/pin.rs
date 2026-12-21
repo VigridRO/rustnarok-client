@@ -383,12 +383,78 @@ impl PinPad {
         None
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, font: &Font, messages: &[String], pointer: ([f32; 2], bool)) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
+        font: &Font,
+        messages: &[String],
+        pointer: ([f32; 2], bool),
+    ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let (cursor, down) = pointer;
         let look = |hovered: bool| usize::from(hovered) + usize::from(hovered && down);
         let hit = self.hit(cursor);
         let corner = Self::origin();
+
+        if let Some(glass) = glass {
+            let w = assets.background.size[0].max(SIZE[0]);
+            let h = assets.background.size[1].max(SIZE[1]);
+            let title = message(TITLE_MESSAGE);
+            let heading = if title.is_empty() { "PIN CODE" } else { title };
+            glass.tech.draw_panel_frame(layer, [corner[0] - 8.0, corner[1] - 18.0], [w + 16.0, h + 26.0], heading, font.width(heading));
+            let mut row = 0usize;
+            for id in [self.prompt_message(), MOUSE_HINT_MESSAGE, LOCKOUT_WARNING_MESSAGE] {
+                for line in window::wrap(font, message(id), PROMPT_AREA.1, 2) {
+                    if !line.is_empty() && row < 5 {
+                        crate::glass::shadowed(layer, line, Self::at([PROMPT_AREA.0[0], PROMPT_AREA.0[1] + row as f32 * LINE_STEP]), crate::glass::TEXT, false);
+                        row += 1;
+                    }
+                }
+            }
+            let box_corner = Self::at(INPUT_BOX.0);
+            glass.slot_cyan.draw(layer, offset(box_corner, [-2.0, -2.0]), [INPUT_BOX.1[0] + 4.0, INPUT_BOX.1[1] + 4.0]);
+            let stars = "•".repeat(self.input.len());
+            let stars_pos =
+                [box_corner[0] + ((INPUT_BOX.1[0] - font.width(&stars)) / 2.0).floor(), box_corner[1] + ((INPUT_BOX.1[1] - font.line_height()) / 2.0).floor()];
+            crate::glass::shadowed(layer, stars, stars_pos, crate::glass::GOLD_TEXT, true);
+            if self.step == PinStep::Ask {
+                let change_corner = Self::at(CHANGE_BUTTON.0);
+                let hov = hit == Some(PinButton::Change);
+                glass.tech.btn_secondary[usize::from(hov)].draw(layer, change_corner, CHANGE_BUTTON.1);
+                let label = "Change";
+                let label_pos = [
+                    change_corner[0] + ((CHANGE_BUTTON.1[0] - font.width(label)) / 2.0).floor(),
+                    change_corner[1] + ((CHANGE_BUTTON.1[1] - font.line_height()) / 2.0).floor(),
+                ];
+                crate::glass::shadowed(layer, label.to_owned(), label_pos, crate::glass::TEXT, false);
+            }
+            let tab = self.table();
+            for index in 0..10u8 {
+                let shown_digit = tab[usize::from(index)];
+                let size = assets.digits[0][0].size;
+                let at = Self::digit_place(index);
+                let hov = hit == Some(PinButton::Digit(index));
+                let bg = if hov { &glass.button_hover } else { &glass.button };
+                bg.draw(layer, at, size);
+                let dstr = shown_digit.to_string();
+                let pos = [at[0] + ((size[0] - font.width(&dstr)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
+                crate::glass::shadowed(layer, dstr, pos, crate::glass::TEXT, true);
+            }
+            let draw_btn = |layer: &mut Layer<'a>, at: [f32; 2], size: [f32; 2], label: &str, primary: bool, hov: bool| {
+                let bg = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                bg.draw(layer, at, size);
+                let pos = [at[0] + ((size[0] - font.width(label)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
+                crate::glass::shadowed(layer, label.to_owned(), pos, if primary { [0xFF; 3] } else { crate::glass::TEXT }, primary);
+            };
+            draw_btn(layer, Self::clear_place(), assets.clear[0].size, "CLR", false, hit == Some(PinButton::Clear));
+            draw_btn(layer, Self::at(OK_BUTTON), assets.ok[0].size, "OK", true, hit == Some(PinButton::Ok));
+            draw_btn(layer, Self::at(CANCEL_BUTTON), assets.cancel[0].size, "CANCEL", false, hit == Some(PinButton::Cancel));
+            return;
+        }
 
         layer.sprites.push((&assets.background, corner, assets.background.size));
         let mut frame = Frame::new(corner, assets.background.size[0].max(SIZE[0]));

@@ -2663,6 +2663,27 @@ impl TechWindow {
         }
     }
 
+    /// Draws the Vigrid chamfered navy/gold panel and top-left gold shield title banner without in-game `−`/`×` buttons
+    /// (for pre-game cards, dialogs, and custom-control windows).
+    pub fn draw_panel_frame<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2], title: &str, title_width: f32) {
+        let body_h = (height - 8.0).max(32.0);
+        self.panel.draw(layer, offset(corner, [0.0, 8.0]), [width, body_h]);
+        layer.sprites.push((&self.header_tint, offset(corner, [8.0, 10.0]), [width - 16.0, 24.0]));
+        layer.sprites.push((&self.rule_line, offset(corner, [10.0, 35.0]), [width - 20.0, 1.0]));
+
+        let mid_w = (title_width + 24.0).max(78.0).min((width - 84.0).max(40.0));
+        let [left, mid, right] = &self.banner;
+        layer.sprites.push((left, corner, left.size));
+        layer.sprites.push((mid, offset(corner, [left.size[0], 0.0]), [mid_w, mid.size[1]]));
+        layer.sprites.push((right, offset(corner, [left.size[0] + mid_w, 0.0]), right.size));
+        let glow_x = left.size[0] + mid_w + right.size[0] - 4.0;
+        let glow_w = (width - glow_x - 24.0).clamp(0.0, 76.0);
+        if glow_w > 6.0 {
+            layer.sprites.push((&self.cyan_accent, offset(corner, [glow_x, 8.0]), [glow_w, 2.0]));
+        }
+        shadowed(layer, title.to_owned(), offset(corner, [45.0, 11.0]), GOLD_TEXT, true);
+    }
+
     /// Draws the Vigrid chamfered navy/gold window frame, top-left shield banner with gold title, and `−` / `×` controls.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_frame<'a>(

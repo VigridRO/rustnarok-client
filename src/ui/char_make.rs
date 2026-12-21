@@ -297,10 +297,12 @@ impl Make {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &'a self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         font: &Font,
         messages: &[String],
         pointer: ([f32; 2], bool),
@@ -314,6 +316,125 @@ impl Make {
             let hovered = hit == Some(target);
             usize::from(hovered) + usize::from(hovered && down)
         };
+        let figure_sprites = |index: usize, feet: [f32; 2]| {
+            let figure = self.figures[index].as_ref();
+            poses[index].iter().flatten().filter_map(move |(key, position, size, _)| Some((figure?.texture(*key), offset(feet, *position), *size)))
+        };
+
+        if let Some(glass) = glass {
+            let origin = Self::at([0.0; 2]);
+            let title = message(TITLE_MESSAGE);
+            let heading = if title.is_empty() { "CREATE CHARACTER" } else { title };
+            glass.tech.draw_panel_frame(layer, [origin[0] - 8.0, origin[1] - 24.0], [WINDOW[0] + 16.0, WINDOW[1] + 32.0], heading, font.width(heading));
+            for race in 0..2 {
+                let active = self.doram == (race == 1);
+                let at = Self::at(RACES[race]);
+                if active {
+                    glass.slot_hover.draw(layer, at, [RACE_SIZE[0], RACE_SIZE[1] - 6.0]);
+                } else {
+                    glass.slot.draw(layer, at, [RACE_SIZE[0], RACE_SIZE[1] - 6.0]);
+                }
+                crate::glass::shadowed(
+                    layer,
+                    message(RACE_MESSAGES[race]).to_owned(),
+                    Self::at(offset(RACES[race], RACE_TITLE)),
+                    if active { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
+                    true,
+                );
+                let lines = crate::window::wrap(font, message(RACE_DESCRIPTIONS[race]), RACE_TEXT_WIDTH, 4);
+                for (row, line) in lines.into_iter().enumerate() {
+                    crate::glass::shadowed(
+                        layer,
+                        line.trim_start().to_owned(),
+                        Self::at(offset(RACES[race], [RACE_TEXT[0], RACE_TEXT[1] + row as f32 * 15.0])),
+                        [0xB4, 0xCA, 0xE6],
+                        false,
+                    );
+                }
+            }
+            layer.sprites.extend(figure_sprites(0, Self::at(offset(RACES[0], RACE_FEET))));
+            layer.sprites.extend(figure_sprites(1, Self::at(offset(RACES[1], RACE_FEET))));
+
+            // Spotlight pedestal behind central turning preview character.
+            layer.sprites.push((&glass.pedestal, Self::at([422.0, 96.0]), [156.0, 162.0]));
+            for (gender, (&pos, images)) in GENDERS.iter().zip(&assets.genders).enumerate() {
+                let chosen = self.male == (gender == 0);
+                let at = Self::at(pos);
+                let size = images[0].size;
+                let hov = hit == Some(Hit::Gender(gender));
+                let bg = if chosen { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                bg.draw(layer, at, size);
+                let label = if gender == 0 { "Male" } else { "Female" };
+                let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+                let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if chosen { [0xFF; 3] } else { crate::glass::TEXT }, chosen);
+            }
+            layer.sprites.extend(figure_sprites(2, Self::at(MODEL_FEET)));
+            for (turn, step) in [(0, 1), (1, -1)] {
+                let at = Self::at(TURNS[turn]);
+                let size = assets.turns[turn][0].size;
+                let bg = if hit == Some(Hit::Turn(step)) { &glass.button_hover } else { &glass.button };
+                bg.draw(layer, at, size);
+                let glyph = if turn == 0 { "◀" } else { "▶" };
+                let tx = at[0] + ((size[0] - font.width(glyph)) * 0.5).floor();
+                let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, glyph.to_owned(), [tx, ty], crate::glass::GOLD_TEXT, false);
+            }
+            glass.slot_cyan.draw(layer, Self::at([NAME_FIELD[0] - 2.0, NAME_FIELD[1] - 2.0]), [NAME_SIZE[0] + 4.0, NAME_SIZE[1] + 4.0]);
+            let text_top = NAME_FIELD[1] + ((NAME_SIZE[1] - font.line_height()) / 2.0).floor();
+            let name_place = Self::at([NAME_FIELD[0] + 5.0, text_top]);
+            let typed = format!("{}{}", self.name, self.preedit);
+            if typed.is_empty() {
+                crate::glass::shadowed(layer, "Character Name...".to_owned(), name_place, [0x76, 0x8E, 0xAE], false);
+            } else {
+                crate::glass::shadowed(layer, typed.clone(), name_place, crate::glass::TEXT, false);
+            }
+            if caret {
+                layer.sprites.push((&glass.caret, [name_place[0] + font.width(&typed).round(), name_place[1] + 1.0], [1.0, font.line_height() - 2.0]));
+            }
+
+            glass.slot.draw(layer, Self::at([598.0, 36.0]), [176.0, 332.0]);
+            crate::glass::shadowed(layer, message(HAIR_MESSAGE).to_owned(), Self::at(HAIR_TITLE), crate::glass::GOLD_TEXT, true);
+            let pictures = &assets.hairstyles[usize::from(self.doram) * 2 + usize::from(!self.male)];
+            for (style, picture) in pictures.iter().enumerate() {
+                let cell = Self::hair_cell(style);
+                let active = usize::from(self.hair) == style + 1;
+                let hov = hit == Some(Hit::Hair(style));
+                if active {
+                    glass.slot_hover.draw(layer, cell, HAIR_CELL);
+                } else if hov {
+                    glass.slot_cyan.draw(layer, cell, HAIR_CELL);
+                } else {
+                    glass.slot.draw(layer, cell, HAIR_CELL);
+                }
+                layer.sprites.push((picture, cell, picture.size));
+            }
+            crate::glass::shadowed(layer, message(COLOR_MESSAGE).to_owned(), Self::at(COLOR_TITLE), crate::glass::GOLD_TEXT, true);
+            for (color, images) in assets.colors.iter().enumerate() {
+                let state = if usize::from(self.color) == color { 1 } else { [0, 2, 3][look(Hit::Color(color))] };
+                layer.sprites.push((&images[state], Self::color_cell(color), images[state].size));
+            }
+
+            let draw_btn = |layer: &mut Layer<'a>, at: [f32; 2], label: &str, primary: bool, hov: bool| {
+                let size = assets.button[0].size;
+                let bg = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                bg.draw(layer, at, size);
+                let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+                let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { crate::glass::TEXT }, primary);
+            };
+            draw_btn(layer, Self::at(BACK), message(BACK_MESSAGE), false, hit == Some(Hit::Back));
+            draw_btn(layer, Self::at(MAKE), message(MAKE_MESSAGE), true, hit == Some(Hit::Make));
+            let close_at = Self::at(CLOSE);
+            let close_size = assets.close[0].size;
+            let cbg = if hit == Some(Hit::Close) { &glass.button_hover } else { &glass.button };
+            cbg.draw(layer, close_at, close_size);
+            let cx = close_at[0] + ((close_size[0] - font.width("×")) * 0.5).floor();
+            let cy = close_at[1] + ((close_size[1] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], crate::glass::GOLD_TEXT, true);
+            return;
+        }
+
         let backdrop = [((screen()[0] - BACKDROP[0]) / 2.0).floor(), ((screen()[1] - BACKDROP[1]) / 2.0).floor()];
         layer.sprites.push((&assets.backdrop, backdrop, assets.backdrop.size));
         layer.sprites.push((&assets.window, Self::at([0.0; 2]), assets.window.size));
@@ -329,10 +450,6 @@ impl Make {
                 layer.texts.push((line.trim_start().to_owned(), Self::at(offset(RACES[race], [RACE_TEXT[0], RACE_TEXT[1] + row as f32 * 15.0])), DESCRIPTION));
             }
         }
-        let figure_sprites = |index: usize, feet: [f32; 2]| {
-            let figure = self.figures[index].as_ref();
-            poses[index].iter().flatten().filter_map(move |(key, position, size, _)| Some((figure?.texture(*key), offset(feet, *position), *size)))
-        };
         layer.sprites.extend(figure_sprites(0, Self::at(offset(RACES[0], RACE_FEET))));
         layer.sprites.extend(figure_sprites(1, Self::at(offset(RACES[1], RACE_FEET))));
 
