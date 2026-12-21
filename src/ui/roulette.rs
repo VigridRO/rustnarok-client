@@ -366,10 +366,12 @@ impl Roulette {
 }
 
 /// The icon that opens the window, with its name on hover.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_icon<'a>(
     layer: &mut Layer<'a>,
     tooltip: &mut Layer<'a>,
     chrome: &'a Chrome,
+    glass: Option<&'a crate::glass::Assets>,
     assets: &'a Assets,
     font: &Font,
     messages: &[String],
@@ -379,8 +381,15 @@ pub fn draw_icon<'a>(
         return;
     }
     let at = icon_at(screen());
-    layer.sprites.push((&assets.icon, at, ICON_SIZE));
-    if icon_hit(cursor) {
+    let hovered = icon_hit(cursor);
+    if let Some(glass) = glass {
+        let tile = if hovered { &glass.slot_hover } else { &glass.slot };
+        tile.draw(layer, [at[0] - 2.0, at[1] - 2.0], [ICON_SIZE[0] + 4.0, ICON_SIZE[1] + 4.0]);
+        layer.sprites.push((&assets.icon, [at[0] + 2.0, at[1] + 2.0], [ICON_SIZE[0] - 4.0, ICON_SIZE[1] - 4.0]));
+    } else {
+        layer.sprites.push((&assets.icon, at, ICON_SIZE));
+    }
+    if hovered {
         window::tooltip(tooltip, chrome, font, messages.get(TITLE).map_or("", String::as_str), offset(at, [0.0, -20.0]), [255; 3]);
     }
 }

@@ -242,6 +242,18 @@ pub struct Assets {
     pub arrow: Texture,
     pub caret: Texture,
     pub selection: Texture,
+    /// Sleek Glass under-feet unit gauges (`[border, bg, hp_ok, hp_low, sp, hunger, ap]`).
+    pub unit_bars: [Texture; 7],
+    /// Sleek Glass monster HP bar (`[border, bg, hp_ok, hp_low]`).
+    pub monster_bars: [Texture; 4],
+    /// Luminous ice-cyan cast bar fill and warm gold combo bar fill.
+    pub cast_fill: Texture,
+    pub combo_fill: Texture,
+    /// Subtle translucent midnight-navy pill behind unit/NPC nameplates for readability on bright maps.
+    pub nameplate: NineSlice,
+    /// Status buff bottom progress strip (ice-cyan normal, warm coral-red in final 60s).
+    pub buff_bar_ok: Texture,
+    pub buff_bar_low: Texture,
 }
 
 impl Assets {
@@ -391,7 +403,70 @@ impl Assets {
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
             selection: gpu.solid([0x58, 0x9E, 0xE0, 0x99]),
+            unit_bars: [
+                gpu.solid([0x28, 0x39, 0x56, 0xEE]),
+                gpu.solid([0x06, 0x0B, 0x16, 0xE0]),
+                gpu.solid([0x3C, 0xD6, 0x82, 0xFF]),
+                gpu.solid([0xEB, 0x4E, 0x56, 0xFF]),
+                gpu.solid([0x3E, 0xB8, 0xFA, 0xFF]),
+                gpu.solid([0xF2, 0xB8, 0x4B, 0xFF]),
+                gpu.solid([0xA6, 0x70, 0xF5, 0xFF]),
+            ],
+            monster_bars: [
+                gpu.solid([0x3D, 0x26, 0x30, 0xEE]),
+                gpu.solid([0x0A, 0x08, 0x12, 0xE0]),
+                gpu.solid([0xF0, 0x6E, 0x48, 0xFF]),
+                gpu.solid([0xEB, 0x36, 0x48, 0xFF]),
+            ],
+            cast_fill: gpu.solid([0x5E, 0xDC, 0xFF, 0xFF]),
+            combo_fill: gpu.solid([0xF5, 0xC8, 0x5B, 0xFF]),
+            nameplate: NineSlice::bake(
+                gpu,
+                5,
+                SurfaceSpec {
+                    top_fill: [0x08, 0x10, 0x1E, 0x8E],
+                    bot_fill: [0x05, 0x0A, 0x14, 0xA6],
+                    rim: [0x92, 0xBA, 0xEA, 0x48],
+                    inner_top: [0xFF, 0xFF, 0xFF, 0x12],
+                    sheen_alpha: 0,
+                    radii: [4.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
+            buff_bar_low: gpu.solid([0xFF, 0x66, 0x4A, 0xFF]),
         }
+    }
+}
+
+/// Truncates `text` with `"..."` so its rendered width fits inside `max_width` pixels.
+pub fn fit_text(text: &str, max_width: f32, font: &rustnarok_client::text::Font) -> String {
+    if font.width(text) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "...";
+    let budget = (max_width - font.width(ellipsis)).max(0.0);
+    let mut out = String::new();
+    for ch in text.chars() {
+        out.push(ch);
+        if font.width(&out) > budget {
+            out.pop();
+            break;
+        }
+    }
+    out.push_str(ellipsis);
+    out
+}
+
+/// Compact remaining-time badge text for a timed status buff icon (e.g. `"2h"`, `"5m"`, `"42s"`).
+pub fn format_buff_left(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{}h", seconds / 3600)
+    } else if seconds >= 60 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
     }
 }
 

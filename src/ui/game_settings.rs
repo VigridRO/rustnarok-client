@@ -1063,7 +1063,7 @@ mod tests {
         let mut window = GameSettings::new([1024.0, 768.0], false);
         window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
         let (mut sound, mut graphics) = (Settings::default(), GraphicsSettings::default());
-        assert_eq!(graphics.skin, "", "the basic look at first");
+        assert_eq!(graphics.skin, crate::window::GLASS_SKIN, "Vigrid Glass look at first");
         let corner = window.frame.position;
         let at = |local: [f32; 2]| [corner[0] + local[0], corner[1] + local[1]];
         let [x, y] = [COMBO[0] + DROP[0] + 5.0, PAGE_TOP + COMBO[1] + 5.0];
@@ -1096,7 +1096,7 @@ mod tests {
         assert_eq!(graphics.skin, "", "the basic look again");
         graphics.skin = "skin 1".into();
         reset(&mut sound, &mut graphics);
-        assert_eq!(graphics.skin, "");
+        assert_eq!(graphics.skin, crate::window::GLASS_SKIN);
         // Only on Basic.
         window.click(Hit::Tab(EFFECT), &mut sound, &mut graphics);
         assert_eq!(window.hit(at([x, y])), Some(Hit::Window));

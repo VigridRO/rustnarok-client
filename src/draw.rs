@@ -1826,6 +1826,9 @@ impl App {
             labels.push((messages::fill(message(messages::ITEM_AMOUNT), &[&name, &item.amount]), game.world.cell_position(item.cell), ITEM_NAME_COLOR));
         }
 
+        let is_glass = self.graphics.skin == "Glass";
+        let glass_ref = is_glass.then_some(&assets.glass);
+
         // In-world overlays: under the feet (in sprite pixels, the way sprites are drawn) HP bars and names under them;
         // over the head cast bars and what's said.
         let sprite_point = |feet: [f32; 3], y: f32| view.sprite_rect(feet, [0.0, y], [0.0, y]).map(|[x, y, ..]| [x * screen()[0], y * screen()[1]]);
@@ -1833,8 +1836,16 @@ impl App {
         for (name, feet, color) in &labels {
             let name = crate::actor::shown_name(name);
             if let Some(point) = sprite_point(*feet, overhead::NAME_BELOW) {
-                let [x, y] = overhead::label_corner(point, name_width(name), font.line_height(), screen());
-                base.outlined_in_style(name, [x, y + overhead::NAME_TEXT_TOP], *color, bold);
+                let w = name_width(name);
+                let lh = font.line_height();
+                let [x, y] = overhead::label_corner(point, w, lh, screen());
+                if is_glass {
+                    let ty = y + overhead::NAME_TEXT_TOP;
+                    assets.glass.nameplate.draw(&mut base, [x - 5.0, ty - 1.0], [w + 10.0, lh + 2.0]);
+                    glass::shadowed(&mut base, name.to_owned(), [x, ty], glass::adapt_text_color(*color), bold);
+                } else {
+                    base.outlined_in_style(name, [x, y + overhead::NAME_TEXT_TOP], *color, bold);
+                }
             }
         }
         // The hovered player's block: the emblem (and on siege maps its frame) at the left, centred on the lines, the
@@ -1849,8 +1860,19 @@ impl App {
             let text_width = lines.iter().map(|line| name_width(line)).fold(0.0, f32::max);
             let height = overhead::NAME_TEXT_TOP + overhead::NAME_LINE * lines.len() as f32;
             let [left, top] = overhead::label_corner(point, layout.text_x + text_width, height, screen());
+            if is_glass {
+                let bx = (left + layout.text_x - 6.0).max(0.0);
+                let by = top + overhead::NAME_TEXT_TOP - 2.0;
+                let bh = overhead::NAME_LINE * lines.len() as f32 + 3.0;
+                assets.glass.nameplate.draw(&mut base, [bx, by], [text_width + 12.0, bh]);
+            }
             for (row, line) in lines.iter().enumerate() {
-                base.outlined_in_style(line, [left + layout.text_x, top + overhead::NAME_TEXT_TOP + overhead::NAME_LINE * row as f32], *color, bold);
+                let at = [left + layout.text_x, top + overhead::NAME_TEXT_TOP + overhead::NAME_LINE * row as f32];
+                if is_glass {
+                    glass::shadowed(&mut base, line.clone(), at, glass::adapt_text_color(*color), bold || row == 0);
+                } else {
+                    base.outlined_in_style(line, at, *color, bold);
+                }
             }
             if let Some(frame_x) = layout.frame_x {
                 base.sprites.push((frame, [left + frame_x, top + overhead::centred_on_lines(lines.len(), frame.size[1])], frame.size));
@@ -1900,7 +1922,7 @@ impl App {
             }
         }
         let status = |id| game.status.get(&id).copied().unwrap_or(0);
-        let [border, background, green, red, blue, hunger, third] = &assets.bars;
+        let [border, background, green, red, blue, hunger, third] = if is_glass { &assets.glass.unit_bars } else { &assets.bars };
         // Each bar: whose, where, its rows (value, maximum, color, low color), its border and background.
         let mut bars = Vec::new();
         if game.show_bars {
@@ -1951,7 +1973,11 @@ impl App {
             if monster && !game.monster_bars {
                 return None;
             }
-            let [border, background, fill, low] = if monster { assets.monster_bars.each_ref() } else { [border, background, green, red] };
+            let [border, background, fill, low] = if monster {
+                if is_glass { assets.glass.monster_bars.each_ref() } else { assets.monster_bars.each_ref() }
+            } else {
+                [border, background, green, red]
+            };
             let filled: overhead::Fill = if monster { overhead::bar_fill } else { overhead::party_fill };
             let owner = if monster { overhead::BarOwner::Monster(*id) } else { overhead::BarOwner::Character(*id) };
             Some((owner, id.to_string(), *feet_of.get(id)?, vec![(i64::from(hp), i64::from(max), fill, low)], [border, background], filled))
@@ -1995,7 +2021,9 @@ impl App {
             };
             sprite_point(feet, -overhead::HEAD).map(|point| point.map(f32::round))
         };
-        let [border, background, ..] = &assets.bars;
+        let [border, background, ..] = if is_glass { &assets.glass.unit_bars } else { &assets.bars };
+        let cast_fill = if is_glass { &assets.glass.cast_fill } else { &assets.cast_fill };
+        let combo_fill = if is_glass { &assets.glass.combo_fill } else { &assets.combo_fill };
         for (unit, (start, length)) in &game.casts {
             let feet = match unit {
                 None => player_feet,
@@ -2009,7 +2037,7 @@ impl App {
             let done = now.duration_since(*start).as_secs_f32() / length.as_secs_f32();
             base.sprites.push((border, [left, y], [width, height]));
             base.sprites.push((background, [left + 1.0, y + 1.0], [width - 2.0, height - 2.0]));
-            base.sprites.push((&assets.cast_fill, [left + 1.0, y + 1.0], [overhead::cast_fill(done), height - 2.0]));
+            base.sprites.push((cast_fill, [left + 1.0, y + 1.0], [overhead::cast_fill(done), height - 2.0]));
         }
         // Combo windows: a bar under the cast bar's place, emptying as the window runs out.
         // ponytail: how the official client shows a combo window isn't knowable from rathena.
@@ -2020,7 +2048,7 @@ impl App {
             base.sprites.push((border, [left, top], overhead::CAST_BAR));
             base.sprites.push((background, [left + 1.0, top + 1.0], [overhead::CAST_BAR[0] - 2.0, overhead::CAST_BAR[1] - 2.0]));
             base.sprites.push((
-                &assets.combo_fill,
+                combo_fill,
                 [left + 1.0, top + 1.0],
                 [((overhead::CAST_BAR[0] - 2.0) * share_left(start, length, now)).round(), overhead::CAST_BAR[1] - 2.0],
             ));
@@ -2187,8 +2215,6 @@ impl App {
                 });
             }
         }
-        let is_glass = self.graphics.skin == "Glass";
-        let glass_ref = is_glass.then_some(&assets.glass);
         // NPC windows: a window like the others (`front`).
         let mut overlay = Layer::of(Top::NpcDialog);
         let mut dialog_links = Vec::new();
@@ -2445,7 +2471,21 @@ impl App {
         };
         if game.minimap_shown() {
             let pointed = minimap::Pointer { at: pointer.0, down: pointer.1 };
-            minimap::draw(&mut chat_layer, &assets.minimap, &assets.glass, overview, size, game.minimap_zoom, &markers, pointed, game.minimap_buttons);
+            let map_key = navigation::map_key(&game.map);
+            let map_display = map_names.get(&map_key).map_or(map_key.as_str(), String::as_str);
+            minimap::draw(
+                &mut chat_layer,
+                &assets.minimap,
+                &assets.glass,
+                font,
+                map_display,
+                overview,
+                size,
+                game.minimap_zoom,
+                &markers,
+                pointed,
+                game.minimap_buttons,
+            );
         }
         if game.minimap_buttons
             && !game.minimap_window.covers(pointer.0)
@@ -2498,22 +2538,48 @@ impl App {
                 }
                 game.status_tip = Some(lines.into_iter().map(|(line, _)| line).collect());
             }
-            let scale = (STATUS_ICON / icon.size[0].max(icon.size[1])).min(1.0);
-            let size = icon.size.map(|value| value * scale);
             let (draw_icon, draw_clock) = status_tip::icon_sprites(*end, game.blind.showing());
-            if draw_icon {
-                chat_layer.sprites.push((icon, offset(corner, [(STATUS_ICON - size[0]) / 2.0, (STATUS_ICON - size[1]) / 2.0]), size));
-            }
-            if draw_clock {
-                let end = end.unwrap();
-                let left = end.saturating_duration_since(now).as_secs_f32();
-                let (color, share) = if left < 60.0 {
-                    (1, 1.0 - left / 60.0)
-                } else {
-                    (0, now.duration_since(*start).as_secs_f32() / (end.duration_since(*start).as_secs_f32() - 60.0).max(1.0))
-                };
-                let step = ((share.clamp(0.0, 1.0) * CLOCK_STEPS as f32) as usize).min(CLOCK_STEPS);
-                chat_layer.sprites.push((&assets.clocks[color][step], corner, [STATUS_ICON; 2]));
+            if is_glass {
+                let hovered = game.state_info && status_tip::on_icon(corner, pointer.0);
+                let tile = if hovered { &assets.glass.slot_hover } else { &assets.glass.slot };
+                tile.draw(&mut chat_layer, [corner[0] - 2.0, corner[1] - 2.0], [STATUS_ICON + 4.0, STATUS_ICON + 4.0]);
+                if draw_icon {
+                    let inner = STATUS_ICON - 4.0;
+                    let s = (inner / icon.size[0].max(icon.size[1])).min(1.0);
+                    let sz = icon.size.map(|value| value * s);
+                    chat_layer.sprites.push((icon, offset(corner, [(STATUS_ICON - sz[0]) / 2.0, (STATUS_ICON - sz[1]) / 2.0]), sz));
+                }
+                if draw_clock {
+                    let end = end.unwrap();
+                    let left = end.saturating_duration_since(now).as_secs_f32();
+                    let total = end.saturating_duration_since(*start).as_secs_f32().max(1.0);
+                    let frac = (left / total).clamp(0.0, 1.0);
+                    let bar = if left < 60.0 { &assets.glass.buff_bar_low } else { &assets.glass.buff_bar_ok };
+                    let bw = ((STATUS_ICON - 2.0) * frac).round().max(2.0);
+                    chat_layer.sprites.push((bar, [corner[0] + 1.0, corner[1] + STATUS_ICON - 2.0], [bw, 2.0]));
+                    let badge = glass::format_buff_left(left.ceil() as u64);
+                    let bx = corner[0] + STATUS_ICON - font.width(&badge) - 1.0;
+                    let by = corner[1] + STATUS_ICON - font.line_height() - 1.0;
+                    let color = if left < 60.0 { [0xFF, 0x9C, 0x86] } else { glass::TEXT };
+                    glass::shadowed(&mut chat_layer, badge, [bx, by], color, true);
+                }
+            } else {
+                let scale = (STATUS_ICON / icon.size[0].max(icon.size[1])).min(1.0);
+                let size = icon.size.map(|value| value * scale);
+                if draw_icon {
+                    chat_layer.sprites.push((icon, offset(corner, [(STATUS_ICON - size[0]) / 2.0, (STATUS_ICON - size[1]) / 2.0]), size));
+                }
+                if draw_clock {
+                    let end = end.unwrap();
+                    let left = end.saturating_duration_since(now).as_secs_f32();
+                    let (color, share) = if left < 60.0 {
+                        (1, 1.0 - left / 60.0)
+                    } else {
+                        (0, now.duration_since(*start).as_secs_f32() / (end.duration_since(*start).as_secs_f32() - 60.0).max(1.0))
+                    };
+                    let step = ((share.clamp(0.0, 1.0) * CLOCK_STEPS as f32) as usize).min(CLOCK_STEPS);
+                    chat_layer.sprites.push((&assets.clocks[color][step], corner, [STATUS_ICON; 2]));
+                }
             }
         }
         // The quest tracker, under the minimap.
@@ -2545,7 +2611,7 @@ impl App {
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
         game.level_ups.draw(&mut announce_layer, &assets.level_up, pointer);
-        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, &assets.glass, game.vigrid.as_ref());
+        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, &assets.glass, game.vigrid.as_ref(), pointer.0);
         if game.top_at(pointer.0, assets.message.size) == Some(Top::VigridQuick)
             && let Some(button) = game.vigrid_quick.hit(pointer.0)
         {
@@ -3027,9 +3093,9 @@ impl App {
         );
         // ponytail: the roulette's icon stands left of the minimap; where the real client puts it isn't known.
         if game.cashshop_button().is_some() {
-            cashshop::draw_button(shop_layer.window_of(Top::CashShopButton), &assets.cashshop);
+            cashshop::draw_button(shop_layer.window_of(Top::CashShopButton), &assets.cashshop, glass_ref, pointer.0);
         }
-        roulette::draw_icon(shop_layer.window_of(Top::RouletteIcon), &mut tooltip, &assets.chrome, &assets.roulette, font, messages, pointer.0);
+        roulette::draw_icon(shop_layer.window_of(Top::RouletteIcon), &mut tooltip, &assets.chrome, glass_ref, &assets.roulette, font, messages, pointer.0);
         if let Some(window) = &game.gold_pc {
             window.draw(shop_layer.window_of(Top::GoldPc), &mut tooltip, &assets.chrome, &assets.gold_pc, font, messages, pointer.0, control::now());
         }
@@ -3052,6 +3118,7 @@ impl App {
             shop_layer.esc(W::Mailbox),
             &mut tooltip,
             &assets.chrome,
+            glass_ref,
             &assets.mail,
             icons,
             items,

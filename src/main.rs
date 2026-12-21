@@ -5546,7 +5546,8 @@ impl ApplicationHandler<NetEvent> for App {
         }
         place.maximized |= self.window_place.on() && self.graphics.start_maximized;
         let [width, height] = window_place::MIN_SIZE;
-        let attributes = Window::default_attributes().with_title("Ragnarok").with_min_inner_size(LogicalSize::new(width, height));
+        let attributes =
+            Window::default_attributes().with_title("Vigrid RO").with_window_icon(window_icon()).with_min_inner_size(LogicalSize::new(width, height));
         let attributes = place.apply(attributes, event_loop.available_monitors(), self.graphics.fullscreen);
         #[cfg(target_os = "macos")]
         set_dock_icon();
@@ -5949,6 +5950,13 @@ impl ApplicationHandler<NetEvent> for App {
             _ => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
+}
+
+/// Decodes `assets/icon.png` for the Windows/Linux window & taskbar icon.
+fn window_icon() -> Option<winit::window::Icon> {
+    let image = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
 /// The README's logo as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a

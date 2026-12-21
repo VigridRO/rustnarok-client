@@ -183,15 +183,41 @@ impl QuickBar {
             .collect()
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, bridge: Option<&Bridge>) {
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, bridge: Option<&Bridge>, cursor: [f32; 2]) {
         let Some(bridge) = bridge.filter(|_| self.frame.open) else { return };
         let running = bridge.value("running").is_some_and(|v| v != 0);
         let start_stop = &assets.start_stop[icon(bridge.value("running"), bridge.value("mapok"))];
+        let is_glass = crate::window::glass();
+        if is_glass {
+            let total_w = if self.with_db { WIDTH_DB } else { WIDTH };
+            let [fx, fy] = self.frame.position;
+            glass.panel.draw(layer, [fx - 5.0, fy - 5.0], [total_w + 10.0, BUTTON + 10.0]);
+            layer.sprites.push((&glass.tech.cyan_accent, [fx + 14.0, fy - 5.0], [(total_w - 28.0).max(16.0), 2.0]));
+            let hovered = self.hit(cursor);
+            let draw_btn = |layer: &mut Layer<'a>, btn: Button, tex: &'a Texture, active: bool| {
+                let at = self.corner(btn);
+                let tile = if hovered == Some(btn) {
+                    &glass.slot_hover
+                } else if active {
+                    &glass.slot_cyan
+                } else {
+                    &glass.slot
+                };
+                tile.draw(layer, [at[0] - 1.0, at[1] - 1.0], [BUTTON + 2.0, BUTTON + 2.0]);
+                layer.sprites.push((tex, [at[0] + 2.0, at[1] + 2.0], [BUTTON - 4.0, BUTTON - 4.0]));
+                if active {
+                    layer.sprites.push((&glass.dot_ice, [at[0] + 6.0, at[1] + BUTTON - 2.0], [BUTTON - 12.0, 2.0]));
+                }
+            };
+            draw_btn(layer, Button::StartStop, start_stop, running);
+            draw_btn(layer, Button::Config, &assets.config, false);
+            if self.with_db {
+                draw_btn(layer, Button::Database, &assets.database, false);
+            }
+            return;
+        }
         let at = self.corner(Button::StartStop);
         layer.sprites.push((start_stop, at, [BUTTON; 2]));
-        if crate::window::glass() && running {
-            layer.sprites.push((&glass.dot_ice, [at[0] + 6.0, at[1] + BUTTON + 1.0], [BUTTON - 12.0, 2.0]));
-        }
         layer.sprites.push((&assets.config, self.corner(Button::Config), [BUTTON; 2]));
         if self.with_db {
             layer.sprites.push((&assets.database, self.corner(Button::Database), [BUTTON; 2]));

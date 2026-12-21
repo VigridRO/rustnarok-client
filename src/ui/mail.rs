@@ -816,6 +816,7 @@ impl Mail {
         layer: &mut Layer<'a>,
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
+        glass: Option<&'a crate::glass::Assets>,
         assets: &'a Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
@@ -829,7 +830,14 @@ impl Mail {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let hit = self.hit(pointer.0);
         if self.unread && !self.list.frame.open {
-            layer.sprites.push((&assets.notice, notice(), assets.notice.size));
+            let at = notice();
+            if let Some(glass) = glass {
+                let tile = if hit == Some(Hit::Notice) { &glass.slot_hover } else { &glass.slot };
+                tile.draw(layer, [at[0] - 2.0, at[1] - 2.0], [NOTICE_SIZE[0] + 4.0, NOTICE_SIZE[1] + 4.0]);
+                layer.sprites.push((&assets.notice, [at[0] + 2.0, at[1] + 2.0], [NOTICE_SIZE[0] - 4.0, NOTICE_SIZE[1] - 4.0]));
+            } else {
+                layer.sprites.push((&assets.notice, at, assets.notice.size));
+            }
         }
         if self.list.frame.open {
             self.draw_list(layer, tooltip, chrome, assets, font, messages, hit, pointer, caret);

@@ -182,11 +182,18 @@ pub fn button_box(screen: [f32; 2]) -> [f32; 4] {
     [screen[0] - BUTTON_FROM_RIGHT, BUTTON_TOP, BUTTON_SIZE[0], BUTTON_SIZE[1]]
 }
 
-/// The cash shop button; it looks the same pointed at or pressed.
-pub fn draw_button<'a>(layer: &mut Layer<'a>, assets: &'a Assets) {
+/// The cash shop button; framed in a chamfered Glass dock tile under the Glass skin.
+pub fn draw_button<'a>(layer: &mut Layer<'a>, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>, cursor: [f32; 2]) {
     if let Some(picture) = &assets.call {
-        let [x, y, ..] = button_box(crate::screen());
-        layer.sprites.push((picture, [x, y], BUTTON_SIZE));
+        let [x, y, w, h] = button_box(crate::screen());
+        if let Some(glass) = glass {
+            let hovered = contains([x, y], [w, h], cursor);
+            let tile = if hovered { &glass.slot_hover } else { &glass.slot };
+            tile.draw(layer, [x - 2.0, y - 2.0], [w + 4.0, h + 4.0]);
+            layer.sprites.push((picture, [x + 2.0, y + 2.0], [w - 4.0, h - 4.0]));
+        } else {
+            layer.sprites.push((picture, [x, y], BUTTON_SIZE));
+        }
     }
 }
 
