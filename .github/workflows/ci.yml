@@ -1,11 +1,17 @@
 # Build, test and lint on Linux. Game data never goes in the repository, so the tests that read data.grf skip
 # themselves here (Grf::for_tests). macOS is checked locally (verify.sh); Windows was checked once, in PR #128, to save
 # Actions minutes (Windows counts double, macOS tenfold): add `strategy.matrix.os` again to check them on every PR.
+# Also on pushes to the Vigrid branches (the fork's own work, stacked PRs included). A push and its PR share one
+# concurrency group, so a branch with an open PR is built once, and a newer push cancels the older run.
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, vigrid, vigrid-skin, "feat/**", "perf/**", "fix/**"]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   build:
