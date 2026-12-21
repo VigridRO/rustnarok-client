@@ -1836,16 +1836,8 @@ impl App {
         for (name, feet, color) in &labels {
             let name = crate::actor::shown_name(name);
             if let Some(point) = sprite_point(*feet, overhead::NAME_BELOW) {
-                let w = name_width(name);
-                let lh = font.line_height();
-                let [x, y] = overhead::label_corner(point, w, lh, screen());
-                if is_glass {
-                    let ty = y + overhead::NAME_TEXT_TOP;
-                    assets.glass.nameplate.draw(&mut base, [x - 5.0, ty - 1.0], [w + 10.0, lh + 2.0]);
-                    glass::shadowed(&mut base, name.to_owned(), [x, ty], glass::adapt_text_color(*color), bold);
-                } else {
-                    base.outlined_in_style(name, [x, y + overhead::NAME_TEXT_TOP], *color, bold);
-                }
+                let [x, y] = overhead::label_corner(point, name_width(name), font.line_height(), screen());
+                base.outlined_in_style(name, [x, y + overhead::NAME_TEXT_TOP], *color, bold);
             }
         }
         // The hovered player's block: the emblem (and on siege maps its frame) at the left, centred on the lines, the
@@ -1860,19 +1852,8 @@ impl App {
             let text_width = lines.iter().map(|line| name_width(line)).fold(0.0, f32::max);
             let height = overhead::NAME_TEXT_TOP + overhead::NAME_LINE * lines.len() as f32;
             let [left, top] = overhead::label_corner(point, layout.text_x + text_width, height, screen());
-            if is_glass {
-                let bx = (left + layout.text_x - 6.0).max(0.0);
-                let by = top + overhead::NAME_TEXT_TOP - 2.0;
-                let bh = overhead::NAME_LINE * lines.len() as f32 + 3.0;
-                assets.glass.nameplate.draw(&mut base, [bx, by], [text_width + 12.0, bh]);
-            }
             for (row, line) in lines.iter().enumerate() {
-                let at = [left + layout.text_x, top + overhead::NAME_TEXT_TOP + overhead::NAME_LINE * row as f32];
-                if is_glass {
-                    glass::shadowed(&mut base, line.clone(), at, glass::adapt_text_color(*color), bold || row == 0);
-                } else {
-                    base.outlined_in_style(line, at, *color, bold);
-                }
+                base.outlined_in_style(line, [left + layout.text_x, top + overhead::NAME_TEXT_TOP + overhead::NAME_LINE * row as f32], *color, bold);
             }
             if let Some(frame_x) = layout.frame_x {
                 base.sprites.push((frame, [left + frame_x, top + overhead::centred_on_lines(lines.len(), frame.size[1])], frame.size));
@@ -2616,7 +2597,7 @@ impl App {
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
         game.level_ups.draw(&mut announce_layer, &assets.level_up, pointer);
-        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, &assets.glass, game.vigrid.as_ref(), pointer.0);
+        game.vigrid_quick.draw(&mut announce_layer, &assets.vigrid_quick, &assets.glass, game.vigrid.as_ref());
         if game.top_at(pointer.0, assets.message.size) == Some(Top::VigridQuick)
             && let Some(button) = game.vigrid_quick.hit(pointer.0)
         {
@@ -3098,9 +3079,9 @@ impl App {
         );
         // ponytail: the roulette's icon stands left of the minimap; where the real client puts it isn't known.
         if game.cashshop_button().is_some() {
-            cashshop::draw_button(shop_layer.window_of(Top::CashShopButton), &assets.cashshop, glass_ref, pointer.0);
+            cashshop::draw_button(shop_layer.window_of(Top::CashShopButton), &assets.cashshop);
         }
-        roulette::draw_icon(shop_layer.window_of(Top::RouletteIcon), &mut tooltip, &assets.chrome, glass_ref, &assets.roulette, font, messages, pointer.0);
+        roulette::draw_icon(shop_layer.window_of(Top::RouletteIcon), &mut tooltip, &assets.chrome, &assets.roulette, font, messages, pointer.0);
         if let Some(window) = &game.gold_pc {
             window.draw(shop_layer.window_of(Top::GoldPc), &mut tooltip, &assets.chrome, &assets.gold_pc, font, messages, pointer.0, control::now());
         }
@@ -3123,7 +3104,6 @@ impl App {
             shop_layer.esc(W::Mailbox),
             &mut tooltip,
             &assets.chrome,
-            glass_ref,
             &assets.mail,
             icons,
             items,

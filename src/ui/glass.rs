@@ -249,8 +249,6 @@ pub struct Assets {
     /// Luminous ice-cyan cast bar fill and warm gold combo bar fill.
     pub cast_fill: Texture,
     pub combo_fill: Texture,
-    /// Subtle translucent midnight-navy pill behind unit/NPC nameplates for readability on bright maps.
-    pub nameplate: NineSlice,
     /// Status buff bottom progress strip (ice-cyan normal, warm coral-red in final 60s).
     pub buff_bar_ok: Texture,
     pub buff_bar_low: Texture,
@@ -420,20 +418,6 @@ impl Assets {
             ],
             cast_fill: gpu.solid([0x5E, 0xDC, 0xFF, 0xFF]),
             combo_fill: gpu.solid([0xF5, 0xC8, 0x5B, 0xFF]),
-            nameplate: NineSlice::bake(
-                gpu,
-                5,
-                SurfaceSpec {
-                    top_fill: [0x08, 0x10, 0x1E, 0x8E],
-                    bot_fill: [0x05, 0x0A, 0x14, 0xA6],
-                    rim: [0x92, 0xBA, 0xEA, 0x48],
-                    inner_top: [0xFF, 0xFF, 0xFF, 0x12],
-                    sheen_alpha: 0,
-                    radii: [4.0; 4],
-                    border_bottom: true,
-                    border_top: true,
-                },
-            ),
             buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
             buff_bar_low: gpu.solid([0xFF, 0x66, 0x4A, 0xFF]),
         }

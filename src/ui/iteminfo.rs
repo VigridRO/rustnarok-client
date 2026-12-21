@@ -15,6 +15,100 @@ use crate::window::{self, Chrome};
 use crate::{Layer, UI, contains, offset, pickup};
 
 const WIDTH: f32 = 280.0;
+/// Glass 2026 Item Info card geometry (banner header, hero portrait + lore, diamond divider, recessed stats card, sockets).
+const GLASS_WIDTH: f32 = 344.0;
+const GLASS_HEADER_H: f32 = 34.0;
+const GLASS_PIC_BOX: [f32; 2] = [16.0, 44.0];
+const GLASS_PIC_SIZE: [f32; 2] = [84.0, 104.0];
+const GLASS_LORE_X: f32 = 112.0;
+const GLASS_LORE_Y: f32 = 46.0;
+const GLASS_LORE_LINES: usize = 4;
+const GLASS_DIVIDER_Y: f32 = 156.0;
+const GLASS_STATS_Y: f32 = 172.0;
+const GLASS_STATS_TEXT_Y: f32 = 200.0;
+const GLASS_LINE: f32 = 17.0;
+const GLASS_LINE_COLUMNS: usize = 36;
+const GLASS_BASE_HEIGHT: f32 = 340.0;
+const GLASS_MOST_HEIGHT: f32 = 520.0;
+const GLASS_STRIP: f32 = 66.0;
+const GLASS_CELL: f32 = 34.0;
+const GLASS_CELL_STEP: f32 = 42.0;
+const GLASS_CELL_X: f32 = 18.0;
+const GLASS_CELL_UP: f32 = 42.0;
+const GLASS_CLOSE: [f32; 2] = [GLASS_WIDTH - 28.0, 7.0];
+
+fn win_width() -> f32 {
+    if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
+}
+
+/// Uppercase Glass subtitle badge (`ARMOR • GRADE A`, `WEAPON`, `CONSUMABLE`, `CARD`, etc.).
+fn glass_subtitle(shown: &Shown) -> String {
+    let kind = if !shown.identified {
+        "UNIDENTIFIED"
+    } else if shown.card {
+        "CARD"
+    } else {
+        match shown.kind {
+            net::ITEM_WEAPON => "WEAPON",
+            net::ITEM_ARMOR => "ARMOR",
+            net::ITEM_SHADOW_GEAR => "SHADOW GEAR",
+            net::ITEM_HEALING | net::ITEM_USABLE | net::ITEM_DELAY_CONSUME => "CONSUMABLE",
+            net::ITEM_AMMO => "AMMUNITION",
+            net::ITEM_CARD => "CARD",
+            net::ITEM_PET_EGG => "PET EGG",
+            net::ITEM_PET_ARMOR => "PET GEAR",
+            _ => "ITEM",
+        }
+    };
+    let grade = match shown.grade {
+        1 => Some("D"),
+        2 => Some("C"),
+        3 => Some("B"),
+        4 => Some("A"),
+        _ => None,
+    };
+    match (grade, shown.broken) {
+        (Some(g), true) => format!("{kind} • GRADE {g} • BROKEN"),
+        (Some(g), false) => format!("{kind} • GRADE {g}"),
+        (None, true) => format!("{kind} • BROKEN"),
+        (None, false) => kind.to_owned(),
+    }
+}
+
+/// Checks whether a description line is a visual separator (`-------`, `=======`, `───────`).
+fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> bool {
+    let joined: String = pieces.iter().map(|(_, s, _)| s.as_str()).collect();
+    let t = joined.trim();
+    t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '=' | '_' | '─' | '━' | '—' | '–' | ' '))
+}
+
+type LinkedLine = Vec<([u8; 3], String, Option<links::Target>)>;
+
+/// Splits description lines into `(lore_lines, stat_lines)` for the Glass hero layout: lines before the first
+/// separator (`---`) populate the lore block beside the portrait (up to 4 lines); everything after populates the
+/// recessed stats card (with separator lines stripped cleanly).
+fn split_glass_sections(lines: &LinkedLines) -> (&[LinkedLine], Vec<&LinkedLine>) {
+    let sep = lines.iter().position(|line| is_separator_line(line));
+    let (lore_end, stats_start) = match sep {
+        Some(idx) if idx <= 6 => (idx.min(GLASS_LORE_LINES), idx + 1),
+        _ => {
+            // No explicit separator: take up to 3 short opening lines that don't look like `Key : Value` stats.
+            let mut take = 0;
+            for line in lines.iter().take(3) {
+                let text: String = line.iter().map(|(_, s, _)| s.as_str()).collect();
+                let t = text.trim();
+                if t.is_empty() || t.contains(':') || t.contains('+') || t.contains('%') {
+                    break;
+                }
+                take += 1;
+            }
+            (take, take)
+        }
+    };
+    let lore = &lines[..lore_end];
+    let stats: Vec<_> = lines[stats_start..].iter().filter(|line| !is_separator_line(line)).collect();
+    (lore, stats)
+}
 const PICTURE: [f32; 2] = [10.0, 11.0];
 /// The title: one line cut to 180 px.
 const TITLE: [f32; 2] = [90.0, 10.0];
@@ -260,7 +354,7 @@ pub fn restored_card_place(saved: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
 
 /// The compare window's place: flush left of the description's.
 pub fn compare_place(description: [f32; 2]) -> [f32; 2] {
-    [description[0] - WIDTH, description[1]]
+    [description[0] - win_width(), description[1]]
 }
 
 /// "Time Left: %d hours %d minutes".
@@ -432,7 +526,14 @@ impl ItemWindow {
     /// Sets the height from the text, once for the item shown.
     pub fn fit(&mut self, lines: usize) {
         if !self.fitted {
-            self.height = fitted_height(lines, self.shown.has_strip());
+            if crate::window::glass() {
+                let stat_lines = lines.saturating_sub(3).max(4);
+                let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
+                let desired = GLASS_STATS_TEXT_Y + 14.0 + stat_lines as f32 * GLASS_LINE + strip;
+                self.height = desired.clamp(GLASS_BASE_HEIGHT + strip, GLASS_MOST_HEIGHT);
+            } else {
+                self.height = fitted_height(lines, self.shown.has_strip());
+            }
             self.fitted = true;
         }
     }
@@ -455,7 +556,7 @@ impl ItemWindow {
 
     /// Where it is and how big, for the test driver.
     pub fn area(&self) -> [f32; 4] {
-        [self.position[0], self.position[1], WIDTH, self.total()]
+        [self.position[0], self.position[1], win_width(), self.total()]
     }
 
     /// Held by its top band.
@@ -470,43 +571,71 @@ impl ItemWindow {
 
     /// How tall the window is above its option rows and strip.
     fn upper(&self) -> f32 {
-        self.total() - self.rows as f32 * ROW - if self.shown.has_strip() { STRIP } else { 0.0 }
+        let strip = if crate::window::glass() { GLASS_STRIP } else { STRIP };
+        self.total() - self.rows as f32 * ROW - if self.shown.has_strip() { strip } else { 0.0 }
     }
 
     /// How many text lines show.
     fn shown_lines(&self) -> usize {
-        ((self.upper() - TEXT_LESS) / LINE).max(1.0) as usize
+        if crate::window::glass() {
+            ((self.upper() - GLASS_STATS_TEXT_Y - 12.0) / GLASS_LINE).max(1.0) as usize
+        } else {
+            ((self.upper() - TEXT_LESS) / LINE).max(1.0) as usize
+        }
     }
 
     fn grip_at(&self) -> [f32; 2] {
-        [WIDTH - GRIP_IN, self.upper() - GRIP_IN]
+        [win_width() - GRIP_IN, self.upper() - GRIP_IN]
     }
 
     fn view_at(&self) -> [f32; 2] {
-        VIEW
+        if crate::window::glass() {
+            [GLASS_PIC_BOX[0] + (GLASS_PIC_SIZE[0] - VIEW_SIZE[0]) * 0.5, GLASS_PIC_BOX[1] + GLASS_PIC_SIZE[1] - VIEW_SIZE[1] - 4.0]
+        } else {
+            VIEW
+        }
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        let w = win_width();
         let local = offset(cursor, self.position.map(|value| -value));
-        if !contains([0.0; 2], [WIDTH, self.total()], local) {
+        if !contains([0.0; 2], [w, self.total()], local) {
             return None;
         }
-        Some(if contains(CLOSE, [11.0, 11.0], local) {
+        let close_hit = if crate::window::glass() { contains(GLASS_CLOSE, [20.0, 20.0], local) } else { contains(CLOSE, [11.0, 11.0], local) };
+        let grip_drag = if crate::window::glass() { local[1] < GLASS_HEADER_H } else { local[1] < DRAG_BAND[1] && local[0] > DRAG_BAND[0] };
+        Some(if close_hit {
             Hit::Close
         } else if contains(self.grip_at(), [GRIP_SIZE; 2], local) {
             Hit::Resize
         } else if self.shown.card && contains(self.view_at(), VIEW_SIZE, local) {
             Hit::View
-        } else if local[1] < DRAG_BAND[1] && local[0] > DRAG_BAND[0] {
+        } else if grip_drag {
             Hit::Grip
         } else {
             Hit::Window
         })
     }
 
-    /// The strip's cell under `local`: below the strip's top + 3, every 25 px from x 3.
+    /// The strip's cell under `local`: below the strip's top + 3, every 25 px from x 3 (or 34×34 cells in Glass).
     fn cell_at(&self, local: [f32; 2]) -> Option<usize> {
-        if !self.shown.has_strip() || local[1] <= self.total() - (CELL_UP - 1.0) {
+        if !self.shown.has_strip() {
+            return None;
+        }
+        if crate::window::glass() {
+            let y0 = self.total() - GLASS_CELL_UP;
+            if local[1] < y0 || local[1] > y0 + GLASS_CELL {
+                return None;
+            }
+            for cell in 0..CELLS {
+                let x0 = GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP;
+                if local[0] >= x0 && local[0] <= x0 + GLASS_CELL {
+                    return Some(cell);
+                }
+            }
+            return None;
+        }
+        if local[1] <= self.total() - (CELL_UP - 1.0) {
             return None;
         }
         let cell = ((local[0] - 3.0) / CELL_STEP).floor();
@@ -542,10 +671,12 @@ impl ItemWindow {
             boxes.push(("card_picture".into(), [corner[0], corner[1], VIEW_SIZE[0], VIEW_SIZE[1]]));
         }
         if self.shown.has_strip() {
+            let (cx, step, up, sz) =
+                if crate::window::glass() { (GLASS_CELL_X, GLASS_CELL_STEP, GLASS_CELL_UP, GLASS_CELL) } else { (CELL_X, CELL_STEP, CELL_UP, CELL) };
             for cell in 0..CELLS {
                 if let Some(card) = self.card_in(cell, items) {
-                    let corner = offset(self.position, [CELL_X + cell as f32 * CELL_STEP, self.total() - CELL_UP]);
-                    boxes.push((format!("card:{card}"), [corner[0], corner[1], CELL, CELL]));
+                    let corner = offset(self.position, [cx + cell as f32 * step, self.total() - up]);
+                    boxes.push((format!("card:{card}"), [corner[0], corner[1], sz, sz]));
                 }
             }
         }
@@ -563,15 +694,19 @@ impl ItemWindow {
         self.resizing = Some((cursor[1], self.height));
     }
 
-    /// Follows the pointer: the window by its top band (`window::dragged_to`), or its height by the grip (the width
-    /// stays 280).
+    /// Follows the pointer: the window by its top band (`window::dragged_to`), or its height by the grip.
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
         if let Some(grab) = self.drag {
-            self.position = window::dragged_to(offset(cursor, grab.map(|value| -value)), [WIDTH, self.total()]);
+            self.position = window::dragged_to(offset(cursor, grab.map(|value| -value)), [win_width(), self.total()]);
         }
         if let Some((from, height)) = self.resizing {
-            let least = if self.shown.has_strip() { LEAST_WITH_STRIP } else { BASE_HEIGHT };
-            self.height = (height + cursor[1] - from).clamp(least, MOST_HEIGHT);
+            let (least, most) = if crate::window::glass() {
+                let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
+                (GLASS_BASE_HEIGHT + strip, GLASS_MOST_HEIGHT)
+            } else {
+                (if self.shown.has_strip() { LEAST_WITH_STRIP } else { BASE_HEIGHT }, MOST_HEIGHT)
+            };
+            self.height = (height + cursor[1] - from).clamp(least, most);
             self.fitted = true;
         }
     }
@@ -590,14 +725,15 @@ impl ItemWindow {
     /// `<NAVI>`, `<ITEM>` and other link tags become links, as in NPC text.
     pub fn lines(&self, items: &HashMap<u32, ItemInfo>, messages: &[String], now: u64) -> LinkedLines {
         let Some(info) = items.get(&self.shown.item) else { return Vec::new() };
+        let cols = if crate::window::glass() { GLASS_LINE_COLUMNS } else { LINE_COLUMNS };
         let mut color = [0, 0, 0];
         let mut lines = LinkedLines::new();
         let name_of = |item: &links::ItemLink| inventory::item_name(items, item.id, true, item.refine);
         if let Some(rental) = rental_line(messages.get(TIME_LEFT).map_or("", String::as_str), self.shown.expires, now) {
-            lines.extend(cut(&rental, RENTAL_COLUMNS, &mut color));
+            lines.extend(cut(&rental, RENTAL_COLUMNS.max(cols), &mut color));
         }
         for line in info.description(self.shown.identified) {
-            lines.extend(cut(&links::mark(line, &name_of), LINE_COLUMNS, &mut color));
+            lines.extend(cut(&links::mark(line, &name_of), cols, &mut color));
         }
         lines
     }
@@ -633,34 +769,63 @@ impl ItemWindow {
         let fitted = crate::window::fit(font, &name, TITLE_WIDTH);
 
         if let Some(glass) = glass {
-            // 2× HD Vigrid Glass Item Info card: chamfered navy/gold frame (gold highlight on graded gear, cyan on compare).
             let total_h = self.total();
+            let w = GLASS_WIDTH;
+            // 1. Chamfered midnight-navy + antique-gold main frame with subtle cyan top-left accent.
+            glass.tech.panel.draw(layer, [x, y], [w, total_h]);
+            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [w - 12.0, GLASS_HEADER_H - 4.0]));
             if self.compare {
-                glass.slot_cyan.draw(layer, [x, y], [WIDTH, total_h]);
-            } else if self.shown.grade > 0 {
-                glass.slot_hover.draw(layer, [x, y], [WIDTH, total_h]);
-            } else {
-                glass.tech.panel.draw(layer, [x, y], [WIDTH, total_h]);
-            }
-            // Subtle header tint & gold divider under item title.
-            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [WIDTH - 12.0, 22.0]));
-            layer.sprites.push((&glass.loading.rule, at([TITLE[0], 26.0]), [WIDTH - TITLE[0] - 10.0, 1.0]));
-
-            // Recessed dark glass showcase card for the item's collection illustration.
-            let pic_box = [PICTURE[0] - 2.0, PICTURE[1] - 2.0];
-            glass.slot.draw(layer, at(pic_box), [79.0, 104.0]);
-            if let Some(Some(picture)) = info.and_then(|info| images.get(&picture_path(info, self.shown.identified))) {
-                layer.sprites.push((picture, at(PICTURE), picture.size));
+                layer.sprites.push((&glass.tech.cyan_accent, at([20.0, 0.0]), [w - 40.0, 2.0]));
             }
 
-            // Bold luminous item title (brightened cleanly for dark navy glass).
-            let mut left = TITLE[0];
-            for (piece, color, _) in title_pieces(&fitted, maker, &item, items) {
-                let col = if color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::glass::adapt_text_color(color) };
-                crate::glass::shadowed(layer, piece.clone(), at([left, TITLE[1] - 1.0]), col, true);
+            // 2. Top-left winged shield crest + pointed gold-rimmed title banner.
+            let title_max = w - 92.0;
+            let glass_title = crate::window::fit(font, &name, title_max);
+            let title_w = font.width(&glass_title).max(80.0);
+            let [b_left, b_mid, b_right] = &glass.tech.banner;
+            let mid_w = (title_w - 6.0).clamp(40.0, w - 98.0);
+            layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
+            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+            layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
+
+            let mut left = 40.0;
+            let title_y = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+            for (piece, color, _) in title_pieces(&glass_title, maker, &item, items) {
+                let col = if color == [0, 0, 0] {
+                    if self.shown.grade > 0 { [0x90, 0xDF, 0xFF] } else { crate::glass::GOLD_TEXT }
+                } else {
+                    crate::glass::adapt_text_color(color)
+                };
+                crate::glass::shadowed(layer, piece.clone(), at([left, title_y]), col, true);
                 left += font.width(&piece);
             }
 
+            // Crisp top-right `×` close button.
+            if !self.compare {
+                let close_hov = self.hit(pointer) == Some(Hit::Close);
+                let cat = at(GLASS_CLOSE);
+                if close_hov {
+                    glass.button_hover.draw(layer, cat, [20.0, 20.0]);
+                }
+                let cx = cat[0] + ((20.0 - font.width("×")) * 0.5).floor();
+                let cy = cat[1] + ((20.0 - font.line_height()) * 0.5).floor();
+                let xcol = if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
+                crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], xcol, true);
+            }
+
+            // 3. Hero Showcase Row: chamfered gold-rimmed portrait box (left) + category/grade + lore (right).
+            let frame_slot = if self.shown.grade > 0 { &glass.tech.node_gold } else { &glass.slot_hover };
+            frame_slot.draw(layer, at(GLASS_PIC_BOX), GLASS_PIC_SIZE);
+            glass.slot.draw(layer, at([GLASS_PIC_BOX[0] + 3.0, GLASS_PIC_BOX[1] + 3.0]), [GLASS_PIC_SIZE[0] - 6.0, GLASS_PIC_SIZE[1] - 6.0]);
+            if let Some(Some(picture)) = info.and_then(|info| images.get(&picture_path(info, self.shown.identified))) {
+                let max_w = GLASS_PIC_SIZE[0] - 10.0;
+                let max_h = GLASS_PIC_SIZE[1] - 10.0;
+                let s = (max_w / picture.size[0].max(1.0)).min(max_h / picture.size[1].max(1.0)).min(1.0);
+                let sz = [picture.size[0] * s, picture.size[1] * s];
+                let px = GLASS_PIC_BOX[0] + ((GLASS_PIC_SIZE[0] - sz[0]) * 0.5).floor();
+                let py = GLASS_PIC_BOX[1] + ((GLASS_PIC_SIZE[1] - sz[1]) * 0.5).floor();
+                layer.sprites.push((picture, at([px, py]), sz));
+            }
             if self.shown.card {
                 let hov = self.hit(pointer) == Some(Hit::View);
                 let vat = at(self.view_at());
@@ -671,30 +836,97 @@ impl ItemWindow {
                 crate::glass::shadowed(layer, lbl.to_owned(), [lx, ly], crate::glass::GOLD_TEXT, true);
             }
 
-            // Crisp Glass close `×` button.
-            let close_hov = self.hit(pointer) == Some(Hit::Close);
-            let cat = at(CLOSE);
-            (if close_hov { &glass.button_hover } else { &glass.button }).draw(layer, [cat[0] - 2.0, cat[1]], [13.0, 13.0]);
-            let cx = cat[0] - 2.0 + ((13.0 - font.width("×")) * 0.5).floor();
-            let cy = cat[1] + ((13.0 - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], crate::glass::GOLD_TEXT, true);
+            let (lore, stats) = split_glass_sections(lines);
+            let subtitle = if self.compare { format!("EQUIPPED • {}", glass_subtitle(&self.shown)) } else { glass_subtitle(&self.shown) };
+            crate::glass::shadowed(layer, subtitle, at([GLASS_LORE_X, GLASS_LORE_Y]), [0x82, 0xD4, 0xFA], true);
 
-            // Colored description lines adapted for dark navy readability + glowing cyan links.
             let mut boxes = Vec::new();
-            for (row, pieces) in lines.iter().skip(self.scroll).take(self.shown_lines()).enumerate() {
-                let mut lx = TEXT[0];
-                let ly = TEXT[1] + row as f32 * LINE;
+            let lore_max_w = w - GLASS_LORE_X - 16.0;
+            for (row, pieces) in lore.iter().take(GLASS_LORE_LINES).enumerate() {
+                let mut lx = GLASS_LORE_X;
+                let ly = GLASS_LORE_Y + 20.0 + row as f32 * 16.0;
                 for (color, piece, link) in pieces {
-                    let width = font.width(piece);
-                    let fg = if link.is_some() { [0x76, 0xD8, 0xFF] } else { crate::glass::adapt_text_color(*color) };
-                    crate::glass::shadowed(layer, piece.clone(), at([lx, ly]), fg, false);
+                    let text = crate::glass::fit_text(piece, (lore_max_w - (lx - GLASS_LORE_X)).max(0.0), font);
+                    let pw = font.width(&text);
+                    let fg = if link.is_some() {
+                        [0x76, 0xD8, 0xFF]
+                    } else if *color == [0, 0, 0] {
+                        crate::glass::MUTED
+                    } else {
+                        crate::glass::adapt_text_color(*color)
+                    };
+                    crate::glass::shadowed(layer, text, at([lx, ly]), fg, false);
                     if let Some(link) = link {
-                        layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [width, 1.0]));
+                        layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [pw, 1.0]));
                         let [left, top] = at([lx, ly]);
-                        boxes.push(([left, top, width, font.line_height()], link.clone()));
+                        boxes.push(([left, top, pw, font.line_height()], link.clone()));
                     }
-                    lx += width;
+                    lx += pw;
                 }
+            }
+
+            // 4. Ornate centered cyan-gold diamond divider.
+            let emb = &glass.tech.diamond_emblem;
+            let ex = ((w - emb.size[0]) * 0.5).floor();
+            let rule_y = GLASS_DIVIDER_Y + (emb.size[1] * 0.5).floor();
+            layer.sprites.push((&glass.tech.rule_line, at([18.0, rule_y]), [(ex - 22.0).max(0.0), 1.0]));
+            layer.sprites.push((&glass.tech.rule_line, at([ex + emb.size[0] + 4.0, rule_y]), [(w - ex - emb.size[0] - 22.0).max(0.0), 1.0]));
+            layer.sprites.push((emb, at([ex, GLASS_DIVIDER_Y]), emb.size));
+
+            // 5. Recessed midnight-navy Equipment Stats / Item Details card.
+            let card_h = (self.upper() - GLASS_STATS_Y - 8.0).max(60.0);
+            glass.slot.draw(layer, at([16.0, GLASS_STATS_Y]), [w - 32.0, card_h]);
+            let sec_icon = if self.shown.has_strip() { &glass.tech.icon_swords } else { &glass.tech.icon_guild };
+            layer.sprites.push((sec_icon, at([24.0, GLASS_STATS_Y + 8.0]), [12.0, 12.0]));
+            let sec_title = if self.shown.has_strip() { "EQUIPMENT STATS" } else { "ITEM DETAILS" };
+            crate::glass::shadowed(layer, sec_title.to_owned(), at([40.0, GLASS_STATS_Y + 7.0]), crate::glass::GOLD_TEXT, true);
+            layer.sprites.push((&glass.divider, at([24.0, GLASS_STATS_Y + 24.0]), [w - 48.0, 1.0]));
+
+            let visible = self.shown_lines();
+            let max_scroll = stats.len().saturating_sub(visible);
+            let scroll = self.scroll.min(max_scroll);
+            let stats_max_w = w - 62.0;
+            for (row, pieces) in stats.iter().skip(scroll).take(visible).enumerate() {
+                let ly = GLASS_STATS_TEXT_Y + row as f32 * GLASS_LINE;
+                let has_text = pieces.iter().any(|(_, s, _)| !s.trim().is_empty());
+                if has_text {
+                    crate::glass::shadowed(layer, "◆".to_owned(), at([24.0, ly]), [0x6E, 0xCE, 0xF8], false);
+                }
+                let mut lx = 36.0;
+                for (color, piece, link) in *pieces {
+                    let avail = (stats_max_w - (lx - 36.0)).max(0.0);
+                    if avail <= 4.0 {
+                        break;
+                    }
+                    let text = crate::glass::fit_text(piece, avail, font);
+                    let pw = font.width(&text);
+                    let fg = if link.is_some() {
+                        [0x76, 0xD8, 0xFF]
+                    } else if *color == [0, 0, 0] {
+                        crate::glass::TEXT
+                    } else {
+                        crate::glass::adapt_text_color(*color)
+                    };
+                    crate::glass::shadowed(layer, text, at([lx, ly]), fg, false);
+                    if let Some(link) = link {
+                        layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [pw, 1.0]));
+                        let [left, top] = at([lx, ly]);
+                        boxes.push(([left, top, pw, font.line_height()], link.clone()));
+                    }
+                    lx += pw;
+                }
+            }
+
+            // Sleek slim Glass scrollbar thumb inside the stats card when overflowing.
+            if stats.len() > visible {
+                let track_x = w - 24.0;
+                let track_y = GLASS_STATS_TEXT_Y;
+                let track_h = (card_h - (GLASS_STATS_TEXT_Y - GLASS_STATS_Y) - 10.0).max(20.0);
+                layer.sprites.push((&glass.scroll_track, at([track_x, track_y]), [4.0, track_h]));
+                let thumb_h = (track_h * (visible as f32 / stats.len() as f32)).clamp(16.0, track_h);
+                let frac = if max_scroll > 0 { scroll as f32 / max_scroll as f32 } else { 0.0 };
+                let thumb_y = track_y + (track_h - thumb_h) * frac;
+                layer.sprites.push((&glass.scroll_thumb, at([track_x, thumb_y]), [4.0, thumb_h]));
             }
 
             // Subtle gold corner resize indicator.
@@ -707,41 +939,45 @@ impl ItemWindow {
             // Random option rows in sleek dark-glass strips.
             for row in 0..self.rows {
                 let ry = self.row_at(row);
-                glass.tech.row_bar.draw(layer, at([6.0, ry + 1.0]), [WIDTH - 12.0, ROW - 2.0]);
+                glass.tech.row_bar.draw(layer, at([16.0, ry + 1.0]), [w - 32.0, ROW - 2.0]);
                 if let Some(text) = options.get(row) {
-                    crate::glass::shadowed(layer, text.clone(), at(offset([4.0, ry], ROW_TEXT)), [0x9E, 0xDC, 0xFF], false);
+                    crate::glass::shadowed(layer, text.clone(), at([24.0, ry + 3.0]), [0x9E, 0xDC, 0xFF], false);
                 }
             }
 
+            // 6. Bottom `SOCKETS & ENCHANTS` section.
             if !self.shown.has_strip() {
                 return boxes;
             }
-            let height = self.total();
-            layer.sprites.push((&glass.tech.rule_line, at([8.0, height - STRIP]), [WIDTH - 16.0, 1.0]));
+            let strip_top = total_h - GLASS_STRIP;
+            layer.sprites.push((&glass.tech.rule_line, at([16.0, strip_top + 2.0]), [w - 32.0, 1.0]));
+            crate::glass::shadowed(layer, "SOCKETS & ENCHANTS".to_owned(), at([GLASS_CELL_X, strip_top + 8.0]), crate::glass::GOLD_TEXT, true);
             let hovered = self.cell_at(offset(pointer, self.position.map(|value| -value)));
             for cell in 0..CELLS {
-                let corner = at([CELL_X + cell as f32 * CELL_STEP, height - CELL_UP]);
+                let corner = at([GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP]);
                 match self.cell(cell, items) {
                     Some(Cell::Card(card, color)) => {
-                        glass.slot_cyan.draw(layer, corner, [CELL, CELL]);
+                        let tile = if hovered == Some(cell) { &glass.slot_hover } else { &glass.slot_cyan };
+                        tile.draw(layer, corner, [GLASS_CELL, GLASS_CELL]);
                         if let Some(Some(icon)) = items.get(&card).and_then(|info| images.get(&inventory::icon_path(info, true))) {
-                            layer.sprites.push((icon, corner, [CELL, CELL]));
+                            layer.sprites.push((icon, [corner[0] + 5.0, corner[1] + 5.0], [GLASS_CELL - 10.0, GLASS_CELL - 10.0]));
                         }
                         if hovered == Some(cell) {
                             let cname = items.get(&card).map_or("", |info| info.name.as_str());
-                            let place = at([CELL_X + cell as f32 * CELL_STEP, height - CELL_NAME_UP]);
+                            let place = at([GLASS_CELL_X + cell as f32 * GLASS_CELL_STEP, total_h - GLASS_CELL_UP - 22.0]);
                             crate::window::tooltip(tooltip, chrome, font, cname, place, color);
                         }
                     }
                     Some(Cell::Open) => {
-                        glass.slot_hover.draw(layer, corner, [CELL, CELL]);
+                        let tile = if hovered == Some(cell) { &glass.slot_hover } else { &glass.slot };
+                        tile.draw(layer, corner, [GLASS_CELL, GLASS_CELL]);
                         let dot = "◇";
-                        let dx = corner[0] + ((CELL - font.width(dot)) * 0.5).floor();
-                        let dy = corner[1] + ((CELL - font.line_height()) * 0.5).floor();
+                        let dx = corner[0] + ((GLASS_CELL - font.width(dot)) * 0.5).floor();
+                        let dy = corner[1] + ((GLASS_CELL - font.line_height()) * 0.5).floor();
                         crate::glass::shadowed(layer, dot.to_owned(), [dx, dy], crate::glass::GOLD_TEXT, false);
                     }
                     Some(Cell::Closed) => {
-                        glass.slot.draw(layer, corner, [CELL, CELL]);
+                        glass.slot.draw(layer, corner, [GLASS_CELL, GLASS_CELL]);
                     }
                     None => {}
                 }
