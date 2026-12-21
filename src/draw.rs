@@ -2006,7 +2006,7 @@ impl App {
         let mut torn_layers = Vec::new();
         for (index, window) in game.chat.torn.iter().enumerate() {
             let mut layer = Layer { faded: window.faded(), ..Layer::of(Top::Chat) };
-            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, &assets.glass, font, messages, caret_blink, &name_of);
+            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, &assets.glass, font, messages, caret_blink, pointer.0, &name_of);
             game.chat_links.extend(links);
             torn_layers.push(layer);
         }

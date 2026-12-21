@@ -29,6 +29,14 @@ const ATTACH: [f32; 2] = [14.0, 9.0];
 const OPTIONS: [f32; 2] = [9.0, 9.0];
 const GRIP: f32 = 13.0;
 
+/// Glass split-chat chrome metrics (matches the main Glass Chat window).
+const GLASS_SIZE: [f32; 2] = [340.0, 132.0];
+const GLASS_LEAST: [f32; 2] = [280.0, 108.0];
+const GLASS_MOST: [f32; 2] = [600.0, 420.0];
+const GLASS_TOP_H: f32 = 32.0;
+const GLASS_BTN: [f32; 2] = [22.0, 20.0];
+const GLASS_BTN_GAP: f32 = 4.0;
+
 pub struct Torn {
     pub tab: Tab,
     /// Its top left on screen, and its size.
@@ -57,11 +65,13 @@ impl Torn {
     }
 
     pub fn new(tab: Tab, nth: usize, rect: Option<[f32; 4]>) -> Self {
-        let [x, y, w, h] = rect.unwrap_or([FIRST_AT[0] + STAGGER[0] * nth as f32, FIRST_AT[1] + STAGGER[1] * nth as f32, SIZE[0], SIZE[1]]);
+        let default = if crate::window::glass() { GLASS_SIZE } else { SIZE };
+        let [x, y, w, h] = rect.unwrap_or([FIRST_AT[0] + STAGGER[0] * nth as f32, FIRST_AT[1] + STAGGER[1] * nth as f32, default[0], default[1]]);
+        let size = if crate::window::glass() { [w.max(GLASS_LEAST[0]), h.max(GLASS_LEAST[1])] } else { [w, h] };
         Self {
             tab,
             position: [x, y],
-            size: [w, h],
+            size,
             name_width: 0.0,
             title_width: TITLE_LEAST,
             drag: None,
@@ -73,8 +83,14 @@ impl Torn {
         }
     }
 
+    /// Rendered window size: enforces `GLASS_LEAST` under Glass so older saved split-chat sizes stay roomy.
+    fn visual_size(&self) -> [f32; 2] {
+        if crate::window::glass() { [self.size[0].max(GLASS_LEAST[0]), self.size[1].max(GLASS_LEAST[1])] } else { self.size }
+    }
+
     pub fn rect(&self) -> [f32; 4] {
-        [self.position[0], self.position[1], self.size[0], self.size[1]]
+        let [w, h] = self.visual_size();
+        [self.position[0], self.position[1], w, h]
     }
 
     fn at(&self, local: [f32; 2]) -> [f32; 2] {
@@ -82,11 +98,21 @@ impl Torn {
     }
 
     pub fn contains(&self, cursor: [f32; 2]) -> bool {
-        contains(self.position, self.size, cursor)
+        contains(self.position, self.visual_size(), cursor)
     }
 
     pub fn log_box(&self) -> LogBox {
-        LogBox { corner: self.at(LOG_AT), size: [self.size[0] - LOG_LESS[0], self.size[1] - LOG_LESS[1]] }
+        let [w, h] = self.visual_size();
+        if crate::window::glass() {
+            return LogBox { corner: self.at([16.0, GLASS_TOP_H + 4.0]), size: [w - 32.0, (h - GLASS_TOP_H - 18.0).max(16.0)] };
+        }
+        LogBox { corner: self.at(LOG_AT), size: [w - LOG_LESS[0], h - LOG_LESS[1]] }
+    }
+
+    /// Width of the active top-left tab under Glass.
+    fn glass_tab_width(&self) -> f32 {
+        let [w, _] = self.visual_size();
+        (self.title_width + 28.0).clamp(80.0, (w - 108.0).max(60.0)).round()
     }
 
     /// Measures the name's tab: the label's width and 10, at least 25.
@@ -99,9 +125,16 @@ impl Torn {
         self.name_width
     }
 
-    /// The buttons, right to left at y 4: unlocked close, put back and settings; locked only settings.
+    /// The buttons, right to left at y 4 (or chamfered 22×20 top-right buttons under Glass).
     fn buttons(&self, locked: bool) -> Vec<(Hit, [f32; 2], [f32; 2])> {
-        let w = self.size[0];
+        let w = self.visual_size()[0];
+        if crate::window::glass() {
+            let hits: &[Hit] = if locked { &[Hit::Options] } else { &[Hit::Options, Hit::Attach, Hit::RemoveTab] };
+            let count = hits.len();
+            let total_w = count as f32 * GLASS_BTN[0] + count.saturating_sub(1) as f32 * GLASS_BTN_GAP;
+            let start_x = w - 12.0 - total_w;
+            return hits.iter().enumerate().map(|(i, &hit)| (hit, [start_x + i as f32 * (GLASS_BTN[0] + GLASS_BTN_GAP), 8.0], GLASS_BTN)).collect();
+        }
         if locked {
             vec![(Hit::Options, [w - 11.0, BUTTON_Y], OPTIONS)]
         } else {
@@ -110,7 +143,8 @@ impl Torn {
     }
 
     fn grip_at(&self) -> [f32; 2] {
-        [self.size[0] - 15.0, self.size[1] - 15.0]
+        let [w, h] = self.visual_size();
+        [w - 15.0, h - 15.0]
     }
 
     /// What `cursor` is on: a button, the grip (unlocked), the log or its scrollbar, the name's tab (`Hit::Title`), or
@@ -134,6 +168,9 @@ impl Torn {
         if let Some(hit) = self.tab.log_hit(self.log_box(), cursor) {
             return Some(hit);
         }
+        if crate::window::glass() {
+            return Some(if contains([12.0, 8.0], [self.glass_tab_width(), 24.0], local) { Hit::Title } else { Hit::Strip });
+        }
         Some(if local[0] > 0.0 && local[0] < self.title_width && local[1] > 0.0 && local[1] < TITLE_HEIGHT { Hit::Title } else { Hit::Strip })
     }
 
@@ -142,7 +179,7 @@ impl Torn {
     pub fn press(&mut self, cursor: [f32; 2], locked: bool) {
         match self.hit(cursor, locked) {
             Some(Hit::Strip | Hit::Title) if !locked => self.grab(cursor),
-            Some(Hit::Resize) => self.grip = Some((cursor, self.size)),
+            Some(Hit::Resize) => self.grip = Some((cursor, self.visual_size())),
             Some(Hit::Thumb) => self.thumb_drag = Some((cursor[1], self.tab.scroll)),
             _ => {}
         }
@@ -163,12 +200,13 @@ impl Torn {
     /// asks, kept between 280×74 and 512×384 in 32-px steps; by the thumb the log scrolls.
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
         if let Some(grab) = self.drag {
-            let position = crate::window::dragged_to([cursor[0] - grab[0], cursor[1] - grab[1]], self.size);
+            let position = crate::window::dragged_to([cursor[0] - grab[0], cursor[1] - grab[1]], self.visual_size());
             self.moved |= position != self.position;
             self.position = position;
         }
         if let Some((from, size)) = self.grip {
-            self.size = [0, 1].map(|axis| sized(size[axis] + cursor[axis] - from[axis], LEAST[axis], MOST[axis]));
+            let (least, most) = if crate::window::glass() { (GLASS_LEAST, GLASS_MOST) } else { (LEAST, MOST) };
+            self.size = [0, 1].map(|axis| sized(size[axis] + cursor[axis] - from[axis], least[axis], most[axis]));
         }
         if let Some(held) = self.thumb_drag {
             let log = self.log_box();
@@ -193,7 +231,7 @@ impl Torn {
 
     /// Its bottom left corner, where dropping it onto the chat window puts it back.
     pub fn bottom_left(&self) -> [f32; 2] {
-        [self.position[0], self.position[1] + self.size[1]]
+        [self.position[0], self.position[1] + self.visual_size()[1]]
     }
 
     /// The buttons and the grip on screen, for the test driver: "torn_<n>_close", "_attach", "_options", "_grip",
@@ -209,7 +247,11 @@ impl Torn {
             _ => "options",
         };
         let mut boxes: Vec<_> = self.buttons(locked).into_iter().map(|(hit, at, size)| (format!("torn_{nth}_{}", name(hit)), boxed(at, size))).collect();
-        boxes.push((format!("torn_{nth}_title"), boxed([1.0, 1.0], [self.title_width - 2.0, TITLE_HEIGHT - 2.0])));
+        if crate::window::glass() {
+            boxes.push((format!("torn_{nth}_title"), boxed([12.0, 8.0], [self.glass_tab_width(), 24.0])));
+        } else {
+            boxes.push((format!("torn_{nth}_title"), boxed([1.0, 1.0], [self.title_width - 2.0, TITLE_HEIGHT - 2.0])));
+        }
         if !locked {
             boxes.push((format!("torn_{nth}_grip"), boxed(self.grip_at(), [GRIP; 2])));
         }
@@ -230,49 +272,108 @@ impl Torn {
         font: &Font,
         messages: &[String],
         locked: bool,
+        pointer: [f32; 2],
         name_of: &dyn Fn(&ItemLink) -> String,
         link_boxes: &mut Vec<([f32; 4], Target)>,
     ) {
+        if crate::window::glass() {
+            let [w, h] = self.visual_size();
+            let tech = &glass.tech;
+            let hovered = self.hit(pointer, locked);
+
+            // Outer chamfered midnight-navy frame with antique gold L-bracket corners + subtle top cyan glow.
+            tech.panel.draw(layer, self.position, [w, h]);
+            let glow_w = (w * 0.2).clamp(32.0, 64.0).floor();
+            layer.sprites.push((&tech.cyan_accent, self.at([((w - glow_w) * 0.5).floor(), 1.0]), [glow_w, 2.0]));
+
+            // Recessed gold-corner log card (drawn before tab so the active tab merges seamlessly into its top border).
+            tech.tab_gold.draw(layer, self.at([10.0, GLASS_TOP_H]), [w - 20.0, (h - GLASS_TOP_H - 10.0).max(20.0)]);
+
+            // Active top-left tab (`● BATTLE`) merging into the log card.
+            let tab_w = self.glass_tab_width();
+            tech.chat_tab[1].draw(layer, self.at([12.0, 8.0]), [tab_w, 25.0]);
+            let upper = self.tab.label.text(messages).to_uppercase();
+            let label = crate::window::fit(font, &upper, (tab_w - 30.0).max(20.0));
+            let content_w = 10.0 + 4.0 + font.bold_width(&label);
+            let start_x = 12.0 + ((tab_w - content_w) * 0.5).floor().max(8.0);
+            let dot_y = 8.0 + ((24.0 - tech.dot_cyan.size[1]) * 0.5).floor();
+            layer.sprites.push((&tech.dot_cyan, self.at([start_x, dot_y]), tech.dot_cyan.size));
+            let text_y = 8.0 + ((24.0 - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, label, self.at([start_x + 14.0, text_y]), [0xF8, 0xEA, 0xC4], true);
+
+            // Top-right chamfered icon buttons (`⚙`, `︾`, `−`).
+            for (hit, pos, size) in self.buttons(locked) {
+                tech.btn_secondary[usize::from(hovered == Some(hit))].draw(layer, self.at(pos), size);
+                let cx = pos[0] + (size[0] * 0.5).floor();
+                let cy = pos[1] + (size[1] * 0.5).floor();
+                match hit {
+                    Hit::Options => {
+                        let ic = &tech.icon_gear;
+                        layer.sprites.push((
+                            ic,
+                            self.at([pos[0] + ((size[0] - ic.size[0]) * 0.5).floor(), pos[1] + ((size[1] - ic.size[1]) * 0.5).floor()]),
+                            ic.size,
+                        ));
+                    }
+                    Hit::Attach => {
+                        let ic = &tech.icon_chevrons_down;
+                        layer.sprites.push((
+                            ic,
+                            self.at([pos[0] + ((size[0] - ic.size[0]) * 0.5).floor(), pos[1] + ((size[1] - ic.size[1]) * 0.5).floor()]),
+                            ic.size,
+                        ));
+                    }
+                    Hit::RemoveTab => {
+                        layer.sprites.push((&glass.arrow, self.at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
+                    }
+                    _ => {}
+                }
+            }
+
+            self.tab.draw(layer, assets, glass, font, self.log_box(), name_of, link_boxes);
+
+            // Subtle gold/slate corner resize ticks when unlocked.
+            if !locked {
+                for step in 0..3 {
+                    let len = (3 + step * 2) as f32;
+                    let off = 4.0 + step as f32 * 3.0;
+                    for d in 0..(len as i32) {
+                        let df = d as f32;
+                        layer.sprites.push((&tech.line_gold, self.at([w - off - df, h - 4.0 - (len - 1.0 - df)]), [1.0, 1.0]));
+                    }
+                }
+            }
+            return;
+        }
         let [w, h] = self.size;
         let tab = self.title_width;
-        let is_glass = crate::window::glass();
-        if is_glass {
-            glass.tab_active.draw(layer, self.at([0.0, 0.0]), [tab, TITLE_HEIGHT + 1.0]);
-            glass.panel.draw(layer, self.at([0.0, 16.0]), [w, h - 16.0]);
-        } else {
-            let line =
-                |layer: &mut Layer<'a>, texture: &'a crate::render::Texture, at: [f32; 2], size: [f32; 2]| layer.sprites.push((texture, self.at(at), size));
-            line(layer, &assets.dark, [1.0, 1.0], [tab - 2.0, TITLE_HEIGHT]);
-            line(layer, &assets.dark, [1.0, 17.0], [w - 2.0, h - 18.0]);
-            // White: the name's tab's top, its corner, the left edge, the body's top right of the tab.
-            let white = &assets.white;
-            line(layer, white, [2.0, 0.0], [tab - 6.0, 1.0]);
-            line(layer, white, [1.0, 1.0], [1.0, 1.0]);
-            line(layer, white, [0.0, 2.0], [1.0, h - 4.0]);
-            line(layer, white, [tab, 16.0], [w - 4.0 - tab, 1.0]);
-            // Grey: the tab's right corner and edge, the body's right corner and edge, the bottom.
-            let grey = &assets.frame_line;
-            for (at, size) in [
-                ([tab - 3.0, 0.0], [1.0, 1.0]),
-                ([tab - 2.0, 1.0], [1.0, 1.0]),
-                ([tab - 1.0, 2.0], [1.0, 15.0]),
-                ([w - 3.0, 16.0], [1.0, 1.0]),
-                ([w - 2.0, 17.0], [1.0, 1.0]),
-                ([w - 1.0, 18.0], [1.0, h - 20.0]),
-                ([1.0, h - 2.0], [1.0, 1.0]),
-                ([w - 2.0, h - 2.0], [1.0, 1.0]),
-                ([2.0, h - 1.0], [w - 4.0, 1.0]),
-            ] {
-                line(layer, grey, at, size);
-            }
+        let line = |layer: &mut Layer<'a>, texture: &'a crate::render::Texture, at: [f32; 2], size: [f32; 2]| layer.sprites.push((texture, self.at(at), size));
+        line(layer, &assets.dark, [1.0, 1.0], [tab - 2.0, TITLE_HEIGHT]);
+        line(layer, &assets.dark, [1.0, 17.0], [w - 2.0, h - 18.0]);
+        // White: the name's tab's top, its corner, the left edge, the body's top right of the tab.
+        let white = &assets.white;
+        line(layer, white, [2.0, 0.0], [tab - 6.0, 1.0]);
+        line(layer, white, [1.0, 1.0], [1.0, 1.0]);
+        line(layer, white, [0.0, 2.0], [1.0, h - 4.0]);
+        line(layer, white, [tab, 16.0], [w - 4.0 - tab, 1.0]);
+        // Grey: the tab's right corner and edge, the body's right corner and edge, the bottom.
+        let grey = &assets.frame_line;
+        for (at, size) in [
+            ([tab - 3.0, 0.0], [1.0, 1.0]),
+            ([tab - 2.0, 1.0], [1.0, 1.0]),
+            ([tab - 1.0, 2.0], [1.0, 15.0]),
+            ([w - 3.0, 16.0], [1.0, 1.0]),
+            ([w - 2.0, 17.0], [1.0, 1.0]),
+            ([w - 1.0, 18.0], [1.0, h - 20.0]),
+            ([1.0, h - 2.0], [1.0, 1.0]),
+            ([w - 2.0, h - 2.0], [1.0, 1.0]),
+            ([2.0, h - 1.0], [w - 4.0, 1.0]),
+        ] {
+            line(layer, grey, at, size);
         }
         let name = self.tab.label.text(messages);
-        if is_glass {
-            crate::glass::shadowed(layer, name.to_owned(), self.at([5.0, 2.0]), crate::glass::TEXT, true);
-        } else {
-            layer.texts.push((name.to_owned(), self.at([5.0, 4.0]), [0, 0, 0]));
-            layer.texts.push((name.to_owned(), self.at([4.0, 3.0]), [255; 3]));
-        }
+        layer.texts.push((name.to_owned(), self.at([5.0, 4.0]), [0, 0, 0]));
+        layer.texts.push((name.to_owned(), self.at([4.0, 3.0]), [255; 3]));
         self.tab.draw(layer, assets, glass, font, self.log_box(), name_of, link_boxes);
         for (hit, at, _) in self.buttons(locked) {
             let image = match hit {
@@ -289,6 +390,10 @@ impl Torn {
 
     /// A rename's box over the name's tab: (tab − 10) × 14 at (5, 2).
     pub fn rename_box(&self) -> [f32; 4] {
+        if crate::window::glass() {
+            let [x, y] = self.at([18.0, 13.0]);
+            return [x, y, (self.glass_tab_width() - 12.0).max(ARROW), 14.0];
+        }
         let [x, y] = self.at([5.0, 2.0]);
         [x, y, (self.title_width - TITLE_PADDING).max(ARROW), 14.0]
     }

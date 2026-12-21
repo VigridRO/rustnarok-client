@@ -2853,10 +2853,11 @@ impl Chat {
         font: &Font,
         messages: &[String],
         caret: bool,
+        pointer: [f32; 2],
         name_of: &dyn Fn(&ItemLink) -> String,
     ) -> Vec<([f32; 4], Target)> {
         let mut link_boxes = Vec::new();
-        self.torn[index].draw(layer, assets, glass, font, messages, self.locked, name_of, &mut link_boxes);
+        self.torn[index].draw(layer, assets, glass, font, messages, self.locked, pointer, name_of, &mut link_boxes);
         if self.rename.as_ref().is_some_and(|rename| rename.target == Renamed::Torn(index)) {
             self.draw_rename(layer, assets, font, caret);
         }
