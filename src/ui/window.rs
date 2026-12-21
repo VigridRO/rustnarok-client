@@ -990,18 +990,64 @@ impl<T> Amount<T> {
         contains(corner, message_box, cursor).then_some(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &self,
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
+        glass: Option<&'a crate::glass::Assets>,
         message_box: &'a Texture,
         ok_cancel: [&'a [Texture; 3]; 2],
         messages: &[String],
+        font: &Font,
         pointer: ([f32; 2], bool),
+        caret: bool,
     ) {
         let corner = Self::corner(message_box.size);
-        layer.sprites.push((message_box, corner, message_box.size));
         let hit = self.hit(pointer.0, message_box.size, ok_cancel[0][0].size);
+        if let Some(glass) = glass {
+            let [w, h] = message_box.size;
+            let title = if self.max_digits == 8 {
+                "SET PRICE"
+            } else if self.max_digits > 0 {
+                "QUANTITY"
+            } else {
+                "INPUT"
+            };
+            glass.tech.panel.draw(layer, corner, [w, h]);
+            layer.sprites.push((&glass.tech.header_tint, offset(corner, [6.0, 4.0]), [w - 12.0, 22.0]));
+            layer.sprites.push((&glass.tech.cyan_accent, offset(corner, [20.0, 0.0]), [w - 40.0, 2.0]));
+            crate::glass::shadowed(layer, title.to_owned(), offset(corner, [14.0, 7.0]), crate::glass::GOLD_TEXT, true);
+            layer.sprites.push((&glass.divider, offset(corner, [12.0, 26.0]), [w - 24.0, 1.0]));
+
+            let text = self.label(messages);
+            let fitted = fit(font, text, w - 40.0);
+            crate::glass::shadowed(layer, fitted, offset(corner, [20.0, 33.0]), crate::glass::TEXT, true);
+
+            let field = offset(corner, [20.0, 54.0]);
+            glass.slot_cyan.draw(layer, field, [240.0, 24.0]);
+            let ty = field[1] + ((24.0 - font.line_height()) * 0.5).floor();
+            let tx = field[0] + 8.0;
+            let tw = font.width(&self.typed);
+            crate::glass::shadowed(layer, self.typed.clone(), [tx, ty], crate::glass::TEXT, true);
+            if caret {
+                layer.sprites.push((&glass.tech.line_cyan, [tx + tw + 1.0, field[1] + 5.0], [1.5, 14.0]));
+            }
+
+            let btn_size = ok_cancel[0][0].size;
+            for (place, ok) in self.buttons() {
+                let hov = hit == Some(Some(ok));
+                let btn = if ok { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                let at = offset(corner, place);
+                btn.draw(layer, at, btn_size);
+                let label = if ok { "OK" } else { "CANCEL" };
+                let lx = at[0] + ((btn_size[0] - font.width(label)) * 0.5).floor();
+                let ly = at[1] + ((btn_size[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), [lx, ly], crate::glass::TEXT, true);
+            }
+            return;
+        }
+        layer.sprites.push((message_box, corner, message_box.size));
         for (place, ok) in self.buttons() {
             let images = &ok_cancel[usize::from(!ok)];
             let look = if hit == Some(Some(ok)) { 1 + usize::from(pointer.1) } else { 0 };

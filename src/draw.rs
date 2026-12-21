@@ -3495,16 +3495,28 @@ impl App {
         // A party invites us: its name and the question, OK or cancel.
         if let Some((_, name)) = &game.party_invite {
             let dialog = party::invitation_at(screen());
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
             let question = party::invitation_text(name, message(PARTY_INVITED));
-            for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+            if is_glass {
+                let win = shop_layer.window();
+                let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];
+                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+                assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PARTY INVITE", font.width("PARTY INVITE"));
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                    glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
+                }
+            } else {
+                shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
+                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                    shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                }
             }
         }
         if let Some(amount) = &game.amount {
-            amount.draw(shop_layer.window(), &assets.chrome, &assets.message, [&assets.ok, &assets.cancel], messages, pointer);
+            amount.draw(shop_layer.window(), &assets.chrome, glass_ref, &assets.message, [&assets.ok, &assets.cancel], messages, font, pointer, caret);
         }
         let mut item_links = Vec::new();
         // The description and the worn piece beside it, their option rows level.
