@@ -113,12 +113,45 @@ pub type Sprite<'a> = (&'a Texture, [f32; 2], [f32; 2]);
 /// How opaque a sprite is drawn (0 to 1), and the rectangle on screen it is cut to, if any.
 pub type Shade = (f32, Option<[f32; 4]>);
 
+/// A grow-only GPU vertex buffer reused across frames via `queue.write_buffer`, avoiding per-frame allocations.
+#[derive(Default)]
+pub struct ScratchBuffer {
+    buffer: RefCell<Option<(wgpu::Buffer, u64)>>,
+}
+
+impl ScratchBuffer {
+    pub fn upload(&self, gpu: &Gpu, label: &'static str, bytes: &[u8]) -> Option<wgpu::Buffer> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let needed = bytes.len() as u64;
+        let mut slot = self.buffer.borrow_mut();
+        if slot.as_ref().is_none_or(|(_, cap)| *cap < needed) {
+            let cap = needed.next_power_of_two().max(4096);
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            *slot = Some((buffer, cap));
+        }
+        let (buffer, _) = slot.as_ref().unwrap();
+        gpu.queue.write_buffer(buffer, 0, bytes);
+        Some(buffer.clone())
+    }
+}
+
 pub struct Gpu {
     pub window: Arc<Window>,
     surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Maximum safe anisotropic clamp for world samplers (4 when supported, 1 on GLES adapters without anisotropy).
+    pub max_anisotropy: u16,
+    /// Mesa D3D12 OpenGL ES (WSL2) fails to clear depth to 1.0 via `glClearDepthf(1.0)`; reset depth with a quad.
+    pub clear_depth_via_quad: bool,
     pipeline: wgpu::RenderPipeline,
     screen_buffer: wgpu::Buffer,
     screen_bind_group: wgpu::BindGroup,
@@ -126,6 +159,10 @@ pub struct Gpu {
     pub texture_layout: wgpu::BindGroupLayout,
     pixel_sampler: wgpu::Sampler,
     smooth_sampler: wgpu::Sampler,
+    /// Reusable dynamic vertex buffer for 2D UI quads.
+    ui_vb: ScratchBuffer,
+    /// Reusable CPU staging vector for 2D UI quads.
+    ui_verts: RefCell<Vec<Vertex>>,
     /// The window was fully covered at the last draw, so nothing was presented and nothing waits for the display; and
     /// when that draw began. `request_frame` paces frames by them.
     occluded: bool,
@@ -168,10 +205,40 @@ pub struct Started {
     opened: Option<(wgpu::Adapter, wgpu::Device, wgpu::Queue)>,
 }
 
-/// Opens the graphics API and the GPU it picks, for `Gpu::new`.
+/// Ranks adapters so real hardware GPUs always beat software CPU renderers (e.g. Mesa `llvmpipe` Vulkan vs
+/// hardware D3D12 OpenGL on WSL2), while preferring native modern backends within the same hardware tier.
+fn adapter_rank(device_type: wgpu::DeviceType, backend: wgpu::Backend) -> (u8, u8) {
+    let hardware = match device_type {
+        wgpu::DeviceType::DiscreteGpu => 4,
+        wgpu::DeviceType::IntegratedGpu => 3,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 1,
+        wgpu::DeviceType::Cpu => 0,
+    };
+    let api = match backend {
+        wgpu::Backend::Metal | wgpu::Backend::Dx12 | wgpu::Backend::Vulkan => 2,
+        wgpu::Backend::Gl => 1,
+        _ => 0,
+    };
+    (hardware, api)
+}
+
+fn pick_adapter(instance: &wgpu::Instance, surface: Option<&wgpu::Surface<'_>>) -> Option<wgpu::Adapter> {
+    pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+        .into_iter()
+        .filter(|adapter| surface.is_none_or(|surface| adapter.is_surface_supported(surface)))
+        .max_by_key(|adapter| {
+            let info = adapter.get_info();
+            adapter_rank(info.device_type, info.backend)
+        })
+}
+
+/// Opens the graphics API and a hardware GPU if one is available without a window, for `Gpu::new`.
+/// Software CPU adapters (like Vulkan `llvmpipe` on WSL2) are skipped here so `Gpu::new` can try display-backed
+/// EGL/GL hardware acceleration once the window exists.
 pub fn start() -> Started {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let opened = pollster::block_on(instance.request_adapter(&Default::default())).ok().and_then(|adapter| {
+    let opened = pick_adapter(&instance, None).filter(|adapter| adapter.get_info().device_type != wgpu::DeviceType::Cpu).and_then(|adapter| {
         let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor(&adapter))).ok()?;
         Some((adapter, device, queue))
     });
@@ -184,17 +251,32 @@ fn device_descriptor(adapter: &wgpu::Adapter) -> wgpu::DeviceDescriptor<'static>
 
 impl Gpu {
     pub fn new(window: Arc<Window>, Started { instance, opened }: Started) -> Self {
-        let surface = instance.create_surface(window.clone()).expect("create surface");
-        let (adapter, device, queue) = match opened {
-            Some((adapter, device, queue)) if adapter.is_surface_supported(&surface) => (adapter, device, queue),
-            // None opened, or one that can't draw into this window (another GPU drives its display): one that can.
+        let preopened_surface = opened.as_ref().and_then(|_| instance.create_surface(window.clone()).ok());
+        let (surface, adapter, device, queue) = match (opened, preopened_surface) {
+            (Some((adapter, device, queue)), Some(surface)) if adapter.is_surface_supported(&surface) => (surface, adapter, device, queue),
+            // None opened, software-only headless probe, or another GPU drives this display: create a display-backed
+            // instance so EGL/OpenGL (e.g. WSL2 D3D12 hardware acceleration) can bind the window surface too.
             _ => {
-                let options = wgpu::RequestAdapterOptions { compatible_surface: Some(&surface), ..Default::default() };
-                let adapter = pollster::block_on(instance.request_adapter(&options)).expect("no GPU adapter");
+                let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone())));
+                let surface = instance.create_surface(window.clone()).expect("create surface");
+                let adapter = pick_adapter(&instance, Some(&surface))
+                    .or_else(|| {
+                        let options = wgpu::RequestAdapterOptions {
+                            power_preference: wgpu::PowerPreference::HighPerformance,
+                            compatible_surface: Some(&surface),
+                            ..Default::default()
+                        };
+                        pollster::block_on(instance.request_adapter(&options)).ok()
+                    })
+                    .expect("no GPU adapter");
                 let (device, queue) = pollster::block_on(adapter.request_device(&device_descriptor(&adapter))).expect("request device");
-                (adapter, device, queue)
+                (surface, adapter, device, queue)
             }
         };
+        let info = adapter.get_info();
+        eprintln!("gpu: {} ({:?}, {:?})", info.name, info.backend, info.device_type);
+        let max_anisotropy = if adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING) { 4 } else { 1 };
+        let clear_depth_via_quad = info.backend == wgpu::Backend::Gl && info.name.contains("D3D12");
 
         let size = window.inner_size();
         let mut config = surface.get_default_config(&adapter, size.width, size.height).expect("surface unsupported");
@@ -203,8 +285,14 @@ impl Gpu {
         if cfg!(target_os = "macos") {
             config.desired_maximum_frame_latency = 1;
         }
-        // Original assets are sRGB; keep them unchanged on screen.
-        config.format = config.format.add_srgb_suffix();
+        // Original assets are sRGB; keep them unchanged on screen when the surface supports an sRGB format.
+        let caps = surface.get_capabilities(&adapter);
+        let srgb = config.format.add_srgb_suffix();
+        if caps.formats.contains(&srgb) {
+            config.format = srgb;
+        } else if let Some(&format) = caps.formats.iter().find(|format| format.is_srgb()) {
+            config.format = format;
+        }
         surface.configure(&device, &config);
         crate::fit_screen([config.width, config.height], window.scale_factor());
 
@@ -300,12 +388,16 @@ impl Gpu {
             config,
             device,
             queue,
+            max_anisotropy,
+            clear_depth_via_quad,
             pipeline,
             screen_buffer,
             screen_bind_group,
             texture_layout,
             pixel_sampler,
             smooth_sampler,
+            ui_vb: ScratchBuffer::default(),
+            ui_verts: RefCell::new(Vec::new()),
             occluded: false,
             drawn_at: Instant::now(),
             waited: Duration::ZERO,
@@ -727,20 +819,16 @@ impl Gpu {
         // shader that blends only at their seams would even that out.
         let scale = width / screen()[0];
         let snap = |at: f32| (at * scale).round() / scale;
-        let vertices: Vec<Vertex> = sprites
-            .iter()
-            .enumerate()
-            .flat_map(|(index, &(texture, [x, y], [w, h]))| {
-                let alpha = alphas.get(index).map_or(1.0, |shade| shade.0);
-                let corner = |dx: f32, dy: f32| Vertex { pixel: [snap(x + dx * w), snap(y + dy * h)], uv: texture.uv([dx, dy]), alpha };
-                [corner(0., 0.), corner(1., 0.), corner(0., 1.), corner(0., 1.), corner(1., 0.), corner(1., 1.)]
-            })
-            .collect();
-        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: None,
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let mut vertices = self.ui_verts.borrow_mut();
+        vertices.clear();
+        vertices.reserve(sprites.len() * 6);
+        for (index, &(texture, [x, y], [w, h])) in sprites.iter().enumerate() {
+            let alpha = alphas.get(index).map_or(1.0, |shade| shade.0);
+            let corner = |dx: f32, dy: f32| Vertex { pixel: [snap(x + dx * w), snap(y + dy * h)], uv: texture.uv([dx, dy]), alpha };
+            vertices.extend_from_slice(&[corner(0., 0.), corner(1., 0.), corner(0., 1.), corner(0., 1.), corner(1., 0.), corner(1., 1.)]);
+        }
+        let vertex_buffer = self.ui_vb.upload(self, "ui", bytemuck::cast_slice(&vertices));
+        drop(vertices);
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         if let Some(world) = world {
@@ -767,7 +855,7 @@ impl Gpu {
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.screen_bind_group, &[]);
             // No sprites (the black frame a new window gets) leave an empty buffer, which can't be bound.
-            if !vertices.is_empty() {
+            if let Some(vertex_buffer) = &vertex_buffer {
                 pass.set_vertex_buffer(0, vertex_buffer.slice(..));
             }
             // A cut sprite draws only inside its rectangle, in the target's pixels.
@@ -1079,6 +1167,15 @@ mod tests {
         assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
         assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
         assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
+    }
+
+    #[test]
+    fn hardware_gpu_outranks_software_cpu_across_backends() {
+        use wgpu::{Backend, DeviceType};
+        assert!(super::adapter_rank(DeviceType::IntegratedGpu, Backend::Gl) > super::adapter_rank(DeviceType::Cpu, Backend::Vulkan));
+        assert!(super::adapter_rank(DeviceType::VirtualGpu, Backend::Gl) > super::adapter_rank(DeviceType::Cpu, Backend::Vulkan));
+        assert!(super::adapter_rank(DeviceType::DiscreteGpu, Backend::Vulkan) > super::adapter_rank(DeviceType::IntegratedGpu, Backend::Vulkan));
+        assert!(super::adapter_rank(DeviceType::IntegratedGpu, Backend::Vulkan) > super::adapter_rank(DeviceType::IntegratedGpu, Backend::Gl));
     }
 
     #[test]
