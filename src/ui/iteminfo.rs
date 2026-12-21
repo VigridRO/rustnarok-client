@@ -16,20 +16,20 @@ use crate::{Layer, UI, contains, offset, pickup};
 
 const WIDTH: f32 = 280.0;
 /// Glass 2026 Item Info card geometry (banner header, hero portrait + lore, diamond divider, recessed stats card, sockets).
-const GLASS_WIDTH: f32 = 344.0;
+const GLASS_WIDTH: f32 = 356.0;
 const GLASS_HEADER_H: f32 = 34.0;
 const GLASS_PIC_BOX: [f32; 2] = [16.0, 44.0];
 const GLASS_PIC_SIZE: [f32; 2] = [84.0, 104.0];
 const GLASS_LORE_X: f32 = 112.0;
 const GLASS_LORE_Y: f32 = 46.0;
-const GLASS_LORE_LINES: usize = 4;
+const GLASS_LORE_LINES: usize = 5;
+const GLASS_LORE_STEP: f32 = 15.5;
 const GLASS_DIVIDER_Y: f32 = 156.0;
 const GLASS_STATS_Y: f32 = 172.0;
-const GLASS_STATS_TEXT_Y: f32 = 200.0;
-const GLASS_LINE: f32 = 17.0;
-const GLASS_LINE_COLUMNS: usize = 36;
-const GLASS_BASE_HEIGHT: f32 = 340.0;
-const GLASS_MOST_HEIGHT: f32 = 520.0;
+const GLASS_STATS_TEXT_Y: f32 = 202.0;
+const GLASS_LINE: f32 = 18.0;
+const GLASS_BASE_HEIGHT: f32 = 348.0;
+const GLASS_MOST_HEIGHT: f32 = 540.0;
 const GLASS_STRIP: f32 = 66.0;
 const GLASS_CELL: f32 = 34.0;
 const GLASS_CELL_STEP: f32 = 42.0;
@@ -82,17 +82,247 @@ fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> boo
     t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '=' | '_' | '─' | '━' | '—' | '–' | ' '))
 }
 
-type LinkedLine = Vec<([u8; 3], String, Option<links::Target>)>;
+type LinkedPiece = ([u8; 3], String, Option<links::Target>);
+type LinkedLine = Vec<LinkedPiece>;
 
-/// Splits description lines into `(lore_lines, stat_lines)` for the Glass hero layout: lines before the first
-/// separator (`---`) populate the lore block beside the portrait (up to 4 lines); everything after populates the
-/// recessed stats card (with separator lines stripped cleanly).
-fn split_glass_sections(lines: &LinkedLines) -> (&[LinkedLine], Vec<&LinkedLine>) {
+/// One rendered row inside the Glass stats/details card.
+#[derive(Debug, PartialEq)]
+enum StatRow {
+    Divider,
+    Line { bullet: bool, meta: bool, pieces: LinkedLine },
+}
+
+/// Pushes a styled piece onto a line, coalescing adjacent pieces that share color and link.
+fn push_piece(line: &mut LinkedLine, color: [u8; 3], text: &str, link: &Option<links::Target>) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some((last_col, last_text, last_link)) = line.last_mut()
+        && *last_col == color
+        && last_link == link
+    {
+        last_text.push_str(text);
+        return;
+    }
+    line.push((color, text.to_owned(), link.clone()));
+}
+
+/// Word-boundary wraps a styled `LinkedLine` to `max_width` using `measure`, preserving `^RRGGBB` colors and
+/// `<ITEM>`/`<NAVI>` links. Never chops mid-word unless a single word itself exceeds `max_width`.
+fn wrap_linked_line(pieces: &LinkedLine, max_width: f32, measure: &impl Fn(&str) -> f32) -> Vec<LinkedLine> {
+    enum Atom {
+        Space(LinkedLine),
+        Word(LinkedLine),
+    }
+
+    let mut atoms: Vec<Atom> = Vec::new();
+    for (color, text, link) in pieces {
+        let mut start = 0;
+        let mut iter = text.char_indices().peekable();
+        while let Some(&(idx, ch)) = iter.peek() {
+            let ws = ch.is_whitespace();
+            start = idx;
+            while let Some(&(_, next_ch)) = iter.peek() {
+                if next_ch.is_whitespace() != ws {
+                    break;
+                }
+                iter.next();
+            }
+            let end = iter.peek().map_or(text.len(), |&(i, _)| i);
+            let slice = &text[start..end];
+            if ws {
+                match atoms.last_mut() {
+                    Some(Atom::Space(segs)) => push_piece(segs, *color, slice, link),
+                    _ => atoms.push(Atom::Space(vec![(*color, slice.to_owned(), link.clone())])),
+                }
+            } else {
+                match atoms.last_mut() {
+                    Some(Atom::Word(segs)) => push_piece(segs, *color, slice, link),
+                    _ => atoms.push(Atom::Word(vec![(*color, slice.to_owned(), link.clone())])),
+                }
+            }
+        }
+        let _ = start;
+    }
+
+    if atoms.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let segs_width = |segs: &LinkedLine| -> f32 { segs.iter().map(|(_, s, _)| measure(s)).sum() };
+    let mut out: Vec<LinkedLine> = Vec::new();
+    let mut current: LinkedLine = Vec::new();
+    let mut current_w = 0.0f32;
+    let mut pending_space: LinkedLine = Vec::new();
+
+    for atom in atoms {
+        match atom {
+            Atom::Space(segs) => {
+                if !current.is_empty() {
+                    for (c, s, l) in segs {
+                        push_piece(&mut pending_space, c, &s, &l);
+                    }
+                }
+            }
+            Atom::Word(segs) => {
+                let word_w = segs_width(&segs);
+                let space_w = if current.is_empty() { 0.0 } else { segs_width(&pending_space) };
+                if !current.is_empty() && current_w + space_w + word_w > max_width {
+                    out.push(std::mem::take(&mut current));
+                    current_w = 0.0;
+                    pending_space.clear();
+                } else if !pending_space.is_empty() {
+                    for (c, s, l) in pending_space.drain(..) {
+                        push_piece(&mut current, c, &s, &l);
+                    }
+                    current_w += space_w;
+                }
+
+                if word_w <= max_width || current.is_empty() && word_w <= max_width + 0.5 {
+                    for (c, s, l) in segs {
+                        push_piece(&mut current, c, &s, &l);
+                    }
+                    current_w += word_w;
+                } else {
+                    // Single token (e.g. long CJK run without spaces or long URL) exceeds line width: break by char.
+                    for (c, s, l) in segs {
+                        for ch in s.chars() {
+                            let mut buf = [0u8; 4];
+                            let cs = ch.encode_utf8(&mut buf);
+                            let cw = measure(cs);
+                            if !current.is_empty() && current_w + cw > max_width {
+                                out.push(std::mem::take(&mut current));
+                                current_w = 0.0;
+                            }
+                            push_piece(&mut current, c, cs, &l);
+                            current_w += cw;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !current.is_empty() || out.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+/// Checks whether a stat line is a base-item metadata specification (`Type : Armor`, `Def : 75`, `Weight : 10`, etc.).
+fn is_metadata_line(pieces: &LinkedLine) -> bool {
+    let joined: String = pieces.iter().map(|(_, s, _)| s.as_str()).collect();
+    let trimmed = joined.trim();
+    let Some((key, val)) = trimmed.split_once(':') else { return false };
+    let key_l = key.trim().to_ascii_lowercase();
+    if val.trim().is_empty() || key_l.len() > 22 {
+        return false;
+    }
+    matches!(
+        key_l.as_str(),
+        "type"
+            | "class"
+            | "defense"
+            | "def"
+            | "mdef"
+            | "attack"
+            | "atk"
+            | "matk"
+            | "weight"
+            | "weapon level"
+            | "armor level"
+            | "required level"
+            | "req. level"
+            | "jobs"
+            | "job"
+            | "applicable job"
+            | "location"
+            | "position"
+            | "property"
+            | "element"
+            | "compound on"
+            | "prefix/suffix"
+            | "slot"
+            | "slots"
+    )
+}
+
+/// Highlights numeric bonus values (`+30`, `+ 15%`, `-5%`, `3%`) inside default-colored `[0, 0, 0]` stat runs in
+/// ice-cyan `[0x7E, 0xDC, 0xFF]`, leaving explicit `^RRGGBB` colors and links untouched.
+fn highlight_stat_bonuses(pieces: LinkedLine) -> LinkedLine {
+    const BONUS_CYAN: [u8; 3] = [0x7E, 0xDC, 0xFF];
+    let mut out = LinkedLine::new();
+    for (color, text, link) in pieces {
+        if color != [0, 0, 0] || link.is_some() {
+            push_piece(&mut out, color, &text, &link);
+            continue;
+        }
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        let mut plain_start = 0;
+        while i < bytes.len() {
+            let mut end = None;
+            if matches!(bytes[i], b'+' | b'-') {
+                let mut j = i + 1;
+                if j < bytes.len() && bytes[j] == b' ' {
+                    j += 1;
+                }
+                let digits_start = j;
+                while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
+                    j += 1;
+                }
+                if j > digits_start {
+                    if j < bytes.len() && bytes[j] == b'%' {
+                        j += 1;
+                    }
+                    end = Some(j);
+                }
+            } else if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+                let mut j = i;
+                while j < bytes.len() && (bytes[j].is_ascii_digit() || bytes[j] == b'.') {
+                    j += 1;
+                }
+                if j < bytes.len() && bytes[j] == b'%' {
+                    end = Some(j + 1);
+                }
+            }
+            if let Some(hi_end) = end {
+                if i > plain_start {
+                    push_piece(&mut out, [0, 0, 0], &text[plain_start..i], &None);
+                }
+                push_piece(&mut out, BONUS_CYAN, &text[i..hi_end], &None);
+                i = hi_end;
+                plain_start = hi_end;
+            } else {
+                // Advance one UTF-8 character safely.
+                let ch_len = text[i..].chars().next().map_or(1, char::len_utf8);
+                i += ch_len;
+            }
+        }
+        if plain_start < text.len() {
+            push_piece(&mut out, [0, 0, 0], &text[plain_start..], &None);
+        }
+    }
+    out
+}
+
+/// Builds word-wrapped `(lore_lines, stat_rows)` for the Glass Item Info card.
+/// - Lines before the first `---` separator fill the hero lore block beside the portrait (overflow spills cleanly
+///   into the top of the stats card without bullets).
+/// - Remaining paragraphs wrap cleanly on word boundaries, putting a cyan diamond bullet ONLY on the first wrapped
+///   line of each real stat effect, rendering `---` separators as clean hairlines, and formatting base specs
+///   (`Type`, `Def`, `Weight`, `Required Level`, `Class`, etc.) without noisy bullets.
+fn build_glass_layout(
+    lines: &LinkedLines,
+    lore_max_w: f32,
+    stats_max_w: f32,
+    meta_max_w: f32,
+    measure: &impl Fn(&str) -> f32,
+) -> (Vec<LinkedLine>, Vec<StatRow>) {
     let sep = lines.iter().position(|line| is_separator_line(line));
     let (lore_end, stats_start) = match sep {
-        Some(idx) if idx <= 6 => (idx.min(GLASS_LORE_LINES), idx + 1),
+        Some(idx) if idx <= 6 => (idx, idx + 1),
         _ => {
-            // No explicit separator: take up to 3 short opening lines that don't look like `Key : Value` stats.
             let mut take = 0;
             for line in lines.iter().take(3) {
                 let text: String = line.iter().map(|(_, s, _)| s.as_str()).collect();
@@ -105,9 +335,53 @@ fn split_glass_sections(lines: &LinkedLines) -> (&[LinkedLine], Vec<&LinkedLine>
             (take, take)
         }
     };
-    let lore = &lines[..lore_end];
-    let stats: Vec<_> = lines[stats_start..].iter().filter(|line| !is_separator_line(line)).collect();
-    (lore, stats)
+
+    let mut lore_wrapped: Vec<LinkedLine> = Vec::new();
+    for para in &lines[..lore_end] {
+        let has_text = para.iter().any(|(_, s, _)| !s.trim().is_empty());
+        if !has_text {
+            continue;
+        }
+        lore_wrapped.extend(wrap_linked_line(para, lore_max_w, measure));
+    }
+
+    let mut stat_rows: Vec<StatRow> = Vec::new();
+    if lore_wrapped.len() > GLASS_LORE_LINES {
+        for overflow in lore_wrapped.drain(GLASS_LORE_LINES..) {
+            stat_rows.push(StatRow::Line { bullet: false, meta: false, pieces: overflow });
+        }
+        stat_rows.push(StatRow::Divider);
+    }
+
+    let mut in_meta_block = false;
+    for para in &lines[stats_start..] {
+        if is_separator_line(para) {
+            if !stat_rows.is_empty() && !matches!(stat_rows.last(), Some(StatRow::Divider)) {
+                stat_rows.push(StatRow::Divider);
+            }
+            continue;
+        }
+        let has_text = para.iter().any(|(_, s, _)| !s.trim().is_empty());
+        if !has_text {
+            continue;
+        }
+        let meta = is_metadata_line(para);
+        if meta && !in_meta_block && !stat_rows.is_empty() && !matches!(stat_rows.last(), Some(StatRow::Divider)) {
+            stat_rows.push(StatRow::Divider);
+        }
+        in_meta_block = meta;
+        let width = if meta { meta_max_w } else { stats_max_w };
+        let wrapped = wrap_linked_line(para, width, measure);
+        for (i, line) in wrapped.into_iter().enumerate() {
+            let pieces = if meta { line } else { highlight_stat_bonuses(line) };
+            stat_rows.push(StatRow::Line { bullet: !meta && i == 0, meta, pieces });
+        }
+    }
+    if matches!(stat_rows.last(), Some(StatRow::Divider)) {
+        stat_rows.pop();
+    }
+
+    (lore_wrapped, stat_rows)
 }
 const PICTURE: [f32; 2] = [10.0, 11.0];
 /// The title: one line cut to 180 px.
@@ -487,6 +761,8 @@ pub struct ItemWindow {
     floor: f32,
     /// The height has been set from the text (each time an item is shown).
     fitted: bool,
+    /// Wrapped row count computed in Glass `draw()`, used so `scroll_by` scrolls the true pixel-wrapped rows.
+    glass_lines: std::cell::Cell<usize>,
     /// The compare window: its own look, and its close button does nothing.
     pub compare: bool,
 }
@@ -498,7 +774,19 @@ pub fn picture_path(info: &ItemInfo, identified: bool) -> String {
 
 impl ItemWindow {
     pub fn new(shown: Shown) -> Self {
-        Self { shown, position: DEFAULT_PLACE, scroll: 0, drag: None, resizing: None, height: BASE_HEIGHT, rows: 0, floor: 0.0, fitted: false, compare: false }
+        Self {
+            shown,
+            position: DEFAULT_PLACE,
+            scroll: 0,
+            drag: None,
+            resizing: None,
+            height: BASE_HEIGHT,
+            rows: 0,
+            floor: 0.0,
+            fitted: false,
+            glass_lines: std::cell::Cell::new(0),
+            compare: false,
+        }
     }
 
     /// The card or enchant in the strip cell under the pointer, and whether it's an enchant (past the slots).
@@ -512,6 +800,7 @@ impl ItemWindow {
         self.shown = shown;
         self.scroll = 0;
         self.fitted = false;
+        self.glass_lines.set(0);
     }
 
     /// Its text and option rows for this frame: fitted once, the rows each time.
@@ -527,9 +816,9 @@ impl ItemWindow {
     pub fn fit(&mut self, lines: usize) {
         if !self.fitted {
             if crate::window::glass() {
-                let stat_lines = lines.saturating_sub(3).max(4);
+                let stat_lines = lines.saturating_sub(2).saturating_mul(2).max(6);
                 let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
-                let desired = GLASS_STATS_TEXT_Y + 14.0 + stat_lines as f32 * GLASS_LINE + strip;
+                let desired = GLASS_STATS_TEXT_Y + 16.0 + stat_lines as f32 * GLASS_LINE + strip;
                 self.height = desired.clamp(GLASS_BASE_HEIGHT + strip, GLASS_MOST_HEIGHT);
             } else {
                 self.height = fitted_height(lines, self.shown.has_strip());
@@ -585,7 +874,7 @@ impl ItemWindow {
     }
 
     fn grip_at(&self) -> [f32; 2] {
-        [win_width() - GRIP_IN, self.upper() - GRIP_IN]
+        if crate::window::glass() { [GLASS_WIDTH - GRIP_IN, self.total() - GRIP_IN] } else { [WIDTH - GRIP_IN, self.upper() - GRIP_IN] }
     }
 
     fn view_at(&self) -> [f32; 2] {
@@ -717,15 +1006,17 @@ impl ItemWindow {
 
     /// The wheel: 3 lines a notch, while the text is longer than the window shows.
     pub fn scroll_by(&mut self, notches: i32, lines: usize) {
-        let last = lines.saturating_sub(self.shown_lines());
+        let total = if crate::window::glass() && self.glass_lines.get() > 0 { self.glass_lines.get() } else { lines };
+        let last = total.saturating_sub(self.shown_lines());
         self.scroll = (self.scroll as i32 + notches * WHEEL_LINES).clamp(0, last as i32) as usize;
     }
 
     /// The description's lines, cut to their characters: a rental's time left (by `now`, Unix seconds) first. Its
-    /// `<NAVI>`, `<ITEM>` and other link tags become links, as in NPC text.
+    /// `<NAVI>`, `<ITEM>` and other link tags become links, as in NPC text. In Glass mode, lines stay as whole
+    /// paragraphs here and wrap cleanly on word boundaries using actual font metrics in `draw()`.
     pub fn lines(&self, items: &HashMap<u32, ItemInfo>, messages: &[String], now: u64) -> LinkedLines {
         let Some(info) = items.get(&self.shown.item) else { return Vec::new() };
-        let cols = if crate::window::glass() { GLASS_LINE_COLUMNS } else { LINE_COLUMNS };
+        let cols = if crate::window::glass() { usize::MAX } else { LINE_COLUMNS };
         let mut color = [0, 0, 0];
         let mut lines = LinkedLines::new();
         let name_of = |item: &links::ItemLink| inventory::item_name(items, item.id, true, item.refine);
@@ -779,16 +1070,17 @@ impl ItemWindow {
             }
 
             // 2. Top-left winged shield crest + pointed gold-rimmed title banner.
-            let title_max = w - 92.0;
-            let glass_title = crate::window::fit(font, &name, title_max);
-            let title_w = font.width(&glass_title).max(80.0);
             let [b_left, b_mid, b_right] = &glass.tech.banner;
-            let mid_w = (title_w - 6.0).clamp(40.0, w - 98.0);
+            let title_max = w - b_left.size[0] - b_right.size[0] - 34.0;
+            let glass_title = crate::window::fit(font, &name, title_max);
+            let title_w = font.ui_bold_width(&glass_title).max(64.0);
+            let max_mid = (w - b_left.size[0] - b_right.size[0] - 28.0).max(48.0);
+            let mid_w = (title_w + 10.0).clamp(48.0, max_mid);
             layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
             layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
             layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
 
-            let mut left = 40.0;
+            let mut left = b_left.size[0] + 2.0;
             let title_y = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
             for (piece, color, _) in title_pieces(&glass_title, maker, &item, items) {
                 let col = if color == [0, 0, 0] {
@@ -797,7 +1089,7 @@ impl ItemWindow {
                     crate::glass::adapt_text_color(color)
                 };
                 crate::glass::shadowed(layer, piece.clone(), at([left, title_y]), col, true);
-                left += font.width(&piece);
+                left += font.ui_bold_width(&piece);
             }
 
             // Crisp top-right `×` close button.
@@ -836,26 +1128,30 @@ impl ItemWindow {
                 crate::glass::shadowed(layer, lbl.to_owned(), [lx, ly], crate::glass::GOLD_TEXT, true);
             }
 
-            let (lore, stats) = split_glass_sections(lines);
+            let lore_max_w = w - GLASS_LORE_X - 18.0;
+            let stats_max_w = w - 37.0 - 30.0;
+            let meta_max_w = w - 26.0 - 30.0;
+            let measure = |s: &str| font.width(s);
+            let (lore, stat_rows) = build_glass_layout(lines, lore_max_w, stats_max_w, meta_max_w, &measure);
+            self.glass_lines.set(stat_rows.len());
+
             let subtitle = if self.compare { format!("EQUIPPED • {}", glass_subtitle(&self.shown)) } else { glass_subtitle(&self.shown) };
             crate::glass::shadowed(layer, subtitle, at([GLASS_LORE_X, GLASS_LORE_Y]), [0x82, 0xD4, 0xFA], true);
 
             let mut boxes = Vec::new();
-            let lore_max_w = w - GLASS_LORE_X - 16.0;
             for (row, pieces) in lore.iter().take(GLASS_LORE_LINES).enumerate() {
                 let mut lx = GLASS_LORE_X;
-                let ly = GLASS_LORE_Y + 20.0 + row as f32 * 16.0;
+                let ly = GLASS_LORE_Y + 20.0 + row as f32 * GLASS_LORE_STEP;
                 for (color, piece, link) in pieces {
-                    let text = crate::glass::fit_text(piece, (lore_max_w - (lx - GLASS_LORE_X)).max(0.0), font);
-                    let pw = font.width(&text);
+                    let pw = font.width(piece);
                     let fg = if link.is_some() {
                         [0x76, 0xD8, 0xFF]
                     } else if *color == [0, 0, 0] {
-                        crate::glass::MUTED
+                        [0xC6, 0xD4, 0xE6]
                     } else {
                         crate::glass::adapt_text_color(*color)
                     };
-                    crate::glass::shadowed(layer, text, at([lx, ly]), fg, false);
+                    crate::glass::shadowed(layer, piece.clone(), at([lx, ly]), fg, false);
                     if let Some(link) = link {
                         layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [pw, 1.0]));
                         let [left, top] = at([lx, ly]);
@@ -883,47 +1179,60 @@ impl ItemWindow {
             layer.sprites.push((&glass.divider, at([24.0, GLASS_STATS_Y + 24.0]), [w - 48.0, 1.0]));
 
             let visible = self.shown_lines();
-            let max_scroll = stats.len().saturating_sub(visible);
+            let max_scroll = stat_rows.len().saturating_sub(visible);
             let scroll = self.scroll.min(max_scroll);
-            let stats_max_w = w - 62.0;
-            for (row, pieces) in stats.iter().skip(scroll).take(visible).enumerate() {
+            let bullet_dy = ((font.line_height() - glass.tech.bullet_diamond.size[1]) * 0.5).floor();
+            for (row, entry) in stat_rows.iter().skip(scroll).take(visible).enumerate() {
                 let ly = GLASS_STATS_TEXT_Y + row as f32 * GLASS_LINE;
-                let has_text = pieces.iter().any(|(_, s, _)| !s.trim().is_empty());
-                if has_text {
-                    crate::glass::shadowed(layer, "◆".to_owned(), at([24.0, ly]), [0x6E, 0xCE, 0xF8], false);
-                }
-                let mut lx = 36.0;
-                for (color, piece, link) in *pieces {
-                    let avail = (stats_max_w - (lx - 36.0)).max(0.0);
-                    if avail <= 4.0 {
-                        break;
+                match entry {
+                    StatRow::Divider => {
+                        let dy = ly + (GLASS_LINE * 0.5).floor();
+                        layer.sprites.push((&glass.divider, at([24.0, dy]), [w - 54.0, 1.0]));
                     }
-                    let text = crate::glass::fit_text(piece, avail, font);
-                    let pw = font.width(&text);
-                    let fg = if link.is_some() {
-                        [0x76, 0xD8, 0xFF]
-                    } else if *color == [0, 0, 0] {
-                        crate::glass::TEXT
-                    } else {
-                        crate::glass::adapt_text_color(*color)
-                    };
-                    crate::glass::shadowed(layer, text, at([lx, ly]), fg, false);
-                    if let Some(link) = link {
-                        layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [pw, 1.0]));
-                        let [left, top] = at([lx, ly]);
-                        boxes.push(([left, top, pw, font.line_height()], link.clone()));
+                    StatRow::Line { bullet, meta, pieces } => {
+                        if *bullet {
+                            layer.sprites.push((&glass.tech.bullet_diamond, at([24.0, ly + bullet_dy]), glass.tech.bullet_diamond.size));
+                        }
+                        let mut lx = if *meta { 26.0 } else { 37.0 };
+                        for (color, piece, link) in pieces {
+                            let pw = font.width(piece);
+                            let fg = if link.is_some() {
+                                [0x76, 0xD8, 0xFF]
+                            } else if *meta {
+                                if *color == [0, 0, 0] {
+                                    crate::glass::MUTED
+                                } else if color[0] == color[1] && color[1] == color[2] && color[0] <= 0x90 {
+                                    // RO iteminfo.lua paints spec values in ^777777 grey; lift them to crisp white.
+                                    crate::glass::TEXT
+                                } else {
+                                    crate::glass::adapt_text_color(*color)
+                                }
+                            } else if *color == [0, 0, 0] {
+                                crate::glass::TEXT
+                            } else if *color == [0x7E, 0xDC, 0xFF] {
+                                *color
+                            } else {
+                                crate::glass::adapt_text_color(*color)
+                            };
+                            crate::glass::shadowed(layer, piece.clone(), at([lx, ly]), fg, false);
+                            if let Some(link) = link {
+                                layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [pw, 1.0]));
+                                let [left, top] = at([lx, ly]);
+                                boxes.push(([left, top, pw, font.line_height()], link.clone()));
+                            }
+                            lx += pw;
+                        }
                     }
-                    lx += pw;
                 }
             }
 
             // Sleek slim Glass scrollbar thumb inside the stats card when overflowing.
-            if stats.len() > visible {
+            if stat_rows.len() > visible {
                 let track_x = w - 24.0;
                 let track_y = GLASS_STATS_TEXT_Y;
                 let track_h = (card_h - (GLASS_STATS_TEXT_Y - GLASS_STATS_Y) - 10.0).max(20.0);
                 layer.sprites.push((&glass.scroll_track, at([track_x, track_y]), [4.0, track_h]));
-                let thumb_h = (track_h * (visible as f32 / stats.len() as f32)).clamp(16.0, track_h);
+                let thumb_h = (track_h * (visible as f32 / stat_rows.len() as f32)).clamp(16.0, track_h);
                 let frac = if max_scroll > 0 { scroll as f32 / max_scroll as f32 } else { 0.0 };
                 let thumb_y = track_y + (track_h - thumb_h) * frac;
                 layer.sprites.push((&glass.scroll_thumb, at([track_x, thumb_y]), [4.0, thumb_h]));
@@ -1499,5 +1808,54 @@ mod tests {
         assert_eq!(table.name(4002), Some("fabre_card"));
         assert!(table.name(9).is_none());
         assert_eq!(cardbmp_path("poring_card"), format!("{UI}cardbmp\\poring_card.bmp"));
+    }
+
+    #[test]
+    fn glass_wraps_on_word_boundaries_with_paragraph_bullets() {
+        // Fixed 7px per char so wrapping points are deterministic without loading a system font.
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let mut color = [0, 0, 0];
+        let raw = [
+            "A magic suit said to be made by the legendary Varmundt himself.",
+            "It is designed to amplify the wearer's abilities in battle.",
+            "------------------------",
+            "^0000FF[Grade B]^000000 ATK, MATK + 12%, melee, long-range physical, all property magic damage + 5%.",
+            "Type : ^777777Armor^000000",
+            "Def : ^77777775^000000",
+        ];
+        let mut lines = LinkedLines::new();
+        for line in raw {
+            lines.extend(cut(line, usize::MAX, &mut color));
+        }
+
+        let (lore, rows) = build_glass_layout(&lines, 224.0, 280.0, 294.0, &measure);
+        let join = |line: &LinkedLine| line.iter().map(|(_, s, _)| s.as_str()).collect::<String>();
+        let lore_text: Vec<String> = lore.iter().map(join).collect();
+        // No mid-word breaks like "wearer" / "'s abilities".
+        assert!(lore_text.iter().any(|l| l.contains("wearer's")));
+        assert!(lore_text.iter().all(|l| !l.starts_with(' ') && !l.starts_with("'s")));
+
+        // Stat paragraph wraps across multiple lines, with ONLY the first wrapped line getting a bullet.
+        let stat_lines: Vec<(bool, bool, String)> = rows
+            .iter()
+            .filter_map(|r| match r {
+                StatRow::Line { bullet, meta, pieces } => Some((*bullet, *meta, join(pieces))),
+                StatRow::Divider => None,
+            })
+            .collect();
+        assert!(stat_lines.len() >= 4);
+        assert_eq!((stat_lines[0].0, stat_lines[0].1), (true, false));
+        assert!(stat_lines[0].2.starts_with("[Grade B]"));
+        // Continuation line(s) of the Grade B paragraph have NO bullet and never split "long-range" or "magic".
+        assert_eq!((stat_lines[1].0, stat_lines[1].1), (false, false));
+        let all_stats = stat_lines.iter().map(|(_, _, s)| s.as_str()).collect::<Vec<_>>().join(" ");
+        assert!(all_stats.contains("long-range"));
+        assert!(all_stats.contains("magic"));
+
+        // A clean Divider separates combat effects from base item metadata (`Type : Armor`, `Def : 75`).
+        assert!(rows.iter().any(|r| matches!(r, StatRow::Divider)));
+        let meta_lines: Vec<_> = stat_lines.iter().filter(|(_, meta, _)| *meta).collect();
+        assert_eq!(meta_lines.len(), 2);
+        assert!(meta_lines.iter().all(|(bullet, _, _)| !bullet));
     }
 }

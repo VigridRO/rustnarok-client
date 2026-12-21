@@ -1276,8 +1276,9 @@ pub struct TechWindow {
     pub plus_btn: [Texture; 2],
     /// Ice-blue glowing `▲` trait raise buttons `[normal, hover]` (`16×16`).
     pub up_btn: [Texture; 2],
-    /// Ornate cyan-gold centered diamond divider emblem (`28×12`) + flanking horizontal line.
+    /// Ornate cyan-gold centered diamond divider emblem (`28×12`), flanking horizontal line, and crisp `7×7` bullet diamond.
     pub diamond_emblem: Texture,
+    pub bullet_diamond: Texture,
     pub rule_line: Texture,
     /// Crisp 12×12 header icons: crossed swords, triple up-chevrons, mini guild shield.
     pub icon_swords: Texture,
@@ -1544,6 +1545,24 @@ fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
             col = over(col, [0xFA, 0xFC, 0xFF, (255.0 * glyph).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a crisp 2× HD `7×7` glowing ice-blue diamond bullet for Glass item info & tooltip stat lists.
+fn bake_bullet_diamond() -> RgbaImage {
+    let outer = [[3.5, 0.7], [6.3, 3.5], [3.5, 6.3], [0.7, 3.5]];
+    let inner = [[3.5, 1.9], [5.1, 3.5], [3.5, 5.1], [1.9, 3.5]];
+    ssaa_image(7, 7, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        let cov_out = (0.5 - poly_sdf(px, py, &outer)).clamp(0.0, 1.0);
+        if cov_out > 0.0 {
+            col = over(col, [0x50, 0xBE, 0xF5, (235.0 * cov_out).round() as u8]);
+        }
+        let cov_in = (0.5 - poly_sdf(px, py, &inner)).clamp(0.0, 1.0);
+        if cov_in > 0.0 {
+            col = over(col, [0xC6, 0xF2, 0xFF, (255.0 * cov_in).round() as u8]);
+        }
         col
     })
 }
@@ -2251,6 +2270,7 @@ impl TechWindow {
             plus_btn: [tex(bake_raise_button(false, false)), tex(bake_raise_button(false, true))],
             up_btn: [tex(bake_raise_button(true, false)), tex(bake_raise_button(true, true))],
             diamond_emblem: tex(bake_diamond_emblem()),
+            bullet_diamond: tex(bake_bullet_diamond()),
             rule_line: gpu.solid([0x76, 0x9E, 0xC8, 0x64]),
             icon_swords: tex(bake_pixel_icon(
                 [
