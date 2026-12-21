@@ -76,6 +76,7 @@ pub struct Chrome {
     /// The footer strip's pieces, rounded ends around a middle to stretch: the 21 px set and the 29 px one.
     footers: [[Texture; 3]; 2],
     tooltip: Texture,
+    tooltip_rim: Option<Texture>,
     /// A cut text's whole-words balloon: the speech balloon's border, a darker fill.
     whole_fill: Texture,
     balloon_border: Texture,
@@ -147,7 +148,8 @@ impl Chrome {
             caret: gpu.solid([0x40, 0x40, 0x40, 0xFF]),
             selection: gpu.solid([0xA8, 0xC8, 0xF0, 0xFF]),
             footers,
-            tooltip: gpu.solid(TOOLTIP),
+            tooltip: gpu.solid(if is_glass { [0x09, 0x13, 0x26, 0xEC] } else { TOOLTIP }),
+            tooltip_rim: is_glass.then(|| gpu.solid([0xD7, 0xA9, 0x57, 0xB8])),
             whole_fill: gpu.solid([0, 0, 0, 0x88]),
             balloon_border: gpu.solid([0x5C, 0x5C, 0x5C, 0xFF]),
             dimmed: gpu.solid([0x90, 0x90, 0x90, 0xB0]),
@@ -619,13 +621,17 @@ pub fn tooltip_corner([x, y]: [f32; 2], [width, height]: [f32; 2], [screen_width
     [x.min(screen_width - width + 3.0).max(-3.0), y.min(screen_height - height + 3.0).max(-3.0)]
 }
 
-/// The client's tooltip: white text with a black shadow on a translucent black box.
+/// The client's tooltip: white text with a black shadow on a translucent box (gold-rimmed midnight navy in Glass).
 pub fn tooltip<'a>(layer: &mut Layer<'a>, chrome: &'a Chrome, font: &Font, text: &str, corner: [f32; 2], color: [u8; 3]) {
     let size = [font.width(text).ceil() + 8.0, 23.0];
     let corner = tooltip_corner(corner, size, screen());
+    if let Some(rim) = &chrome.tooltip_rim {
+        layer.sprites.push((rim, offset(corner, [-1.0, -1.0]), [size[0] + 2.0, size[1] + 2.0]));
+    }
     layer.sprites.push((&chrome.tooltip, corner, size));
+    let fg = if chrome.tooltip_rim.is_some() { crate::glass::adapt_text_color(color) } else { color };
     layer.texts.push((text.to_owned(), offset(corner, [5.0, 5.0]), [0, 0, 0]));
-    layer.texts.push((text.to_owned(), offset(corner, [4.0, 4.0]), color));
+    layer.texts.push((text.to_owned(), offset(corner, [4.0, 4.0]), fg));
 }
 
 /// The tooltip box with lines of coloured pieces, each line a line height under the last.
@@ -633,13 +639,17 @@ pub fn tooltip_lines<'a>(layer: &mut Layer<'a>, chrome: &'a Chrome, font: &Font,
     let width = lines.iter().map(|line| line.iter().map(|(_, piece)| font.width(piece)).sum::<f32>()).fold(0.0, f32::max);
     let size = [width.ceil() + 8.0, 8.0 + lines.len() as f32 * font.line_height()];
     let corner = tooltip_corner(corner, size, screen());
+    if let Some(rim) = &chrome.tooltip_rim {
+        layer.sprites.push((rim, offset(corner, [-1.0, -1.0]), [size[0] + 2.0, size[1] + 2.0]));
+    }
     layer.sprites.push((&chrome.tooltip, corner, size));
     for (row, line) in lines.iter().enumerate() {
         let mut x = 4.0;
         for (color, piece) in line {
             let place = offset(corner, [x, 4.0 + row as f32 * font.line_height()]);
+            let fg = if chrome.tooltip_rim.is_some() { crate::glass::adapt_text_color(*color) } else { *color };
             layer.texts.push((piece.clone(), offset(place, [1.0, 1.0]), [0, 0, 0]));
-            layer.texts.push((piece.clone(), place, *color));
+            layer.texts.push((piece.clone(), place, fg));
             x += font.width(piece);
         }
     }

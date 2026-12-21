@@ -889,9 +889,9 @@ impl Select {
     }
 
     /// The card's menu, over the screen.
-    pub fn draw_menu<'a>(&self, layer: &mut Layer<'a>, assets: &'a menu::Assets, font: &Font, pointer: [f32; 2]) {
+    pub fn draw_menu<'a>(&self, layer: &mut Layer<'a>, assets: &'a menu::Assets, glass: Option<&'a crate::glass::Assets>, font: &Font, pointer: [f32; 2]) {
         if let Some(menu) = &self.menu {
-            menu.draw_outlined(layer, assets, font, pointer);
+            menu.draw_outlined(layer, assets, glass, font, pointer);
         }
     }
 

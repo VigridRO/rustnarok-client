@@ -243,14 +243,48 @@ impl Menu {
 
     /// The frame, the list, the selected row's band and the items at `corner`; the buttons are the caller's. A
     /// `^RRGGBB` in one item colours the rows after it too; a long item is cut at the list's edge.
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets, corner: [f32; 2], font: &Font) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        frame: &'a pickup::Assets,
+        assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
+        corner: [f32; 2],
+        font: &Font,
+    ) {
         let [width, height] = self.size();
+        let [lx, ly, list_width, list_height] = list_box(self.sized());
+        let [x, y] = [corner[0] + lx, corner[1] + ly];
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, corner, [width, height]);
+            if let Some((heading, _)) = &self.warp {
+                crate::glass::shadowed(layer, heading.clone(), [corner[0] + HEADING_AT[0], corner[1] + HEADING_AT[1]], crate::glass::GOLD_TEXT, true);
+            }
+            glass.slot.draw(layer, [x - 2.0, y - 2.0], [list_width + 4.0, list_height + 4.0]);
+            for (index, line) in item_lines(&self.items, font, list_width - TEXT_X - self.bar_width()).into_iter().enumerate() {
+                let Some(row) = index.checked_sub(self.first).filter(|&row| row < rows(self.sized())) else { continue };
+                let top = y + row as f32 * ROW;
+                let is_sel = index == self.selected;
+                if is_sel {
+                    glass.slot_cyan.draw(layer, [x, top - 1.0], [list_width, BAND + 1.0]);
+                }
+                let mut left = x + TEXT_X;
+                for (color, piece) in line {
+                    let width = font.width(&piece);
+                    let fg = if is_sel && color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::glass::adapt_text_color(color) };
+                    crate::glass::shadowed(layer, piece, [left, top], fg, is_sel);
+                    left += width;
+                }
+            }
+            self.bar(corner).draw(layer, chrome);
+            return;
+        }
         pickup::draw_sysbox(layer, chrome, frame, [corner[0], corner[1], width, height]);
         if let Some((heading, _)) = &self.warp {
             layer.texts.push((heading.clone(), [corner[0] + HEADING_AT[0], corner[1] + HEADING_AT[1]], [0, 0, 0]));
         }
-        let [x, y, list_width, list_height] = list_box(self.sized());
-        let [x, y] = [corner[0] + x, corner[1] + y];
         layer.sprites.push((&assets.list, [x, y], [list_width, list_height]));
         // With the bar up an item's text is cut that much sooner.
         for (index, line) in item_lines(&self.items, font, list_width - TEXT_X - self.bar_width()).into_iter().enumerate() {

@@ -82,16 +82,45 @@ impl<T: Copy + PartialEq> Menu<T> {
     }
 
     /// `draw` inside a 1px grey line, for menus over white (the character select's cards).
-    pub fn draw_outlined<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, font: &Font, pointer: [f32; 2]) {
-        let [width, height] = self.size();
-        layer.sprites.push((&assets.line, offset(self.corner, [-1.0, -1.0]), [width + 2.0, height + 2.0]));
-        self.draw(layer, assets, font, pointer);
+    pub fn draw_outlined<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>, font: &Font, pointer: [f32; 2]) {
+        if glass.is_none() {
+            let [width, height] = self.size();
+            layer.sprites.push((&assets.line, offset(self.corner, [-1.0, -1.0]), [width + 2.0, height + 2.0]));
+        }
+        self.draw(layer, assets, glass, font, pointer);
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, font: &Font, pointer: [f32; 2]) {
-        layer.sprites.push((&assets.white, self.corner, self.size()));
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>, font: &Font, pointer: [f32; 2]) {
         let hovered = self.hit(pointer).flatten();
         let mut top = self.corner[1] + PADDING;
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, offset(self.corner, [-2.0, -2.0]), [self.size()[0] + 4.0, self.size()[1] + 4.0]);
+            for entry in &self.entries {
+                match entry {
+                    Some((text, choice)) => {
+                        let is_hov = hovered == Some(*choice);
+                        if is_hov {
+                            glass.slot_cyan.draw(layer, [self.corner[0] + PADDING, top], [self.width - 2.0 * PADDING, ROW]);
+                        }
+                        let col = if is_hov { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
+                        crate::glass::shadowed(
+                            layer,
+                            text.clone(),
+                            offset([self.corner[0], top], [PADDING + 2.0, ((ROW - font.line_height()) / 2.0).floor()]),
+                            col,
+                            is_hov,
+                        );
+                        top += ROW;
+                    }
+                    None => {
+                        layer.sprites.push((&glass.tech.rule_line, [self.corner[0] + PADDING, top + 2.0], [self.width - 2.0 * PADDING, 1.0]));
+                        top += LINE;
+                    }
+                }
+            }
+            return;
+        }
+        layer.sprites.push((&assets.white, self.corner, self.size()));
         for entry in &self.entries {
             match entry {
                 Some((text, choice)) => {

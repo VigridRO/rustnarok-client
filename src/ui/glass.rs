@@ -24,6 +24,32 @@ pub fn shadowed(layer: &mut Layer<'_>, text: String, place: [f32; 2], colour: [u
     }
 }
 
+/// Adapts classic RO `^RRGGBB` text colours (authored for white backgrounds) so they stay vibrant and effortlessly
+/// legible on dark midnight-navy Glass surfaces: black becomes crisp Glass white, dark greys become luminous silver,
+/// and dark saturated hues (like `^0000FF` or `^006600`) lift to clear bright tones while preserving hue.
+pub fn adapt_text_color([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    if max < 36 {
+        return TEXT;
+    }
+    let luma = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)).round() as u8;
+    if max - min < 26 {
+        // Neutral grey: map dark/mid greys to cool ice-silver (`#A8BED8`..`#ECF2FA`).
+        if luma < 172 {
+            let t = f32::from(luma) / 172.0;
+            return [lerp_u8(0x9C, 0xD8, t), lerp_u8(0xB2, 0xE4, t), lerp_u8(0xCE, 0xF4, t)];
+        }
+        return [r, g, b];
+    }
+    if luma >= 150 {
+        return [r, g, b];
+    }
+    // Lift dark saturated colours cleanly toward bright pastel/neon legibility while keeping their hue unmistakable.
+    let lift = ((165.0 - f32::from(luma)) / 165.0).clamp(0.0, 0.72);
+    [lerp_u8(r, 255, lift * 0.72), lerp_u8(g, 255, lift * 0.72), lerp_u8(b, 255, lift * 0.72)]
+}
+
 /// Linear interpolation between two u8 channels at `t` in `0.0..=1.0`.
 fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
     let t = t.clamp(0.0, 1.0);
@@ -2785,7 +2811,6 @@ const C_GOLD_BRIGHT: [u8; 4] = [0xF7, 0xE3, 0xAE, 0xFF];
 const C_GOLD_DEEP: [u8; 4] = [0x8A, 0x62, 0x22, 0xFF];
 const C_MUTED: [u8; 4] = [0xA7, 0xB2, 0xC5, 0xFF];
 const C_DIM: [u8; 4] = [0x7F, 0x8D, 0xA6, 0xFF];
-const C_TEXT: [u8; 4] = [0xF3, 0xF5, 0xFA, 0xFF];
 const C_FOOTER: [u8; 4] = [0xE4, 0xE9, 0xF1, 0xFF];
 const C_TRACK: [u8; 4] = [0xE1, 0xE6, 0xEE, 0xFF];
 const C_RULE: [u8; 4] = [0xC6, 0xCF, 0xDD, 0xFF];
@@ -2839,33 +2864,6 @@ fn chrome_title_piece(round_left: bool, round_right: bool) -> RgbaImage {
     })
 }
 
-fn chrome_title_button(kind: usize, hovered: bool) -> RgbaImage {
-    fill_rgba(11, 11, C_CLEAR, |img| {
-        if hovered {
-            fill_rect(img, 2, 1, 7, 9, C_HOVER);
-            fill_rect(img, 1, 2, 9, 7, C_HOVER);
-        }
-        let ink = if hovered { C_GOLD_BRIGHT } else { C_MUTED };
-        match kind {
-            0 => {
-                fill_rect(img, 3, 3, 5, 1, ink);
-                fill_rect(img, 3, 7, 5, 1, ink);
-                fill_rect(img, 3, 3, 1, 5, ink);
-                fill_rect(img, 7, 3, 1, 5, ink);
-            }
-            1 => fill_rect(img, 3, 6, 5, 2, ink),
-            _ => {
-                for step in 0..5 {
-                    put(img, 3 + step, 3 + step, ink);
-                    put(img, 7 - step, 3 + step, ink);
-                    put(img, 4 + step.min(3), 3 + step, ink);
-                    put(img, 6 - step.min(3), 3 + step, ink);
-                }
-            }
-        }
-    })
-}
-
 fn chrome_footer_piece(part: usize, height: u32) -> RgbaImage {
     fill_rgba(21, height, C_FOOTER, |img| {
         fill_rect(img, 0, 0, 21, 1, C_RULE);
@@ -2882,59 +2880,10 @@ fn chrome_footer_piece(part: usize, height: u32) -> RgbaImage {
     })
 }
 
-fn chrome_scroll_arrow(up: bool) -> RgbaImage {
-    fill_rgba(13, 13, C_CLEAR, |img| {
-        fill_rect(img, 1, 1, 11, 11, C_PANEL);
-        for (l, t) in [(true, true), (false, true), (true, false), (false, false)] {
-            round_cut(img, l, t);
-        }
-        for row in 0..4 {
-            for thick in 0..2 {
-                let y = if up { 4 + row + thick } else { 8 - row - thick };
-                put(img, 6 - row, y, C_TEXT);
-                put(img, 6 + row, y, C_TEXT);
-            }
-        }
-    })
-}
-
 fn chrome_scroll_track() -> RgbaImage {
     fill_rgba(13, 13, C_TRACK, |img| {
         fill_rect(img, 0, 0, 1, 13, C_RULE);
         fill_rect(img, 12, 0, 1, 13, C_RULE);
-    })
-}
-
-fn chrome_thumb_cap(top: bool) -> RgbaImage {
-    fill_rgba(13, 4, C_CLEAR, |img| {
-        for (row, (x, width)) in [(4, 5), (3, 7), (2, 9), (2, 9)].into_iter().enumerate() {
-            let y = if top { row as u32 } else { 3 - row as u32 };
-            fill_rect(img, x, y, width, 1, C_PANEL);
-        }
-        fill_rect(img, 5, if top { 1 } else { 2 }, 3, 1, C_GOLD);
-    })
-}
-
-fn chrome_text_button(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: Option<[u8; 4]>) -> RgbaImage {
-    fill_rgba(6, 20, fill_col, |img| {
-        fill_rect(img, 0, 0, 6, 1, edge);
-        fill_rect(img, 0, 19, 6, 1, edge);
-        if let Some(shade) = shade {
-            fill_rect(img, 0, 18, 6, 1, shade);
-        }
-        if part == 0 {
-            fill_rect(img, 0, 0, 1, 20, edge);
-            round_cut(img, true, true);
-            round_cut(img, true, false);
-            put(img, 1, 1, edge);
-            put(img, 1, 18, edge);
-        } else if part == 2 {
-            fill_rect(img, 5, 0, 1, 20, edge);
-            round_cut(img, false, true);
-            round_cut(img, false, false);
-            put(img, 4, 1, edge);
-            put(img, 4, 18, edge);
-        }
     })
 }
 
@@ -3042,19 +2991,115 @@ fn bake_switch(on: bool) -> RgbaImage {
     })
 }
 
-/// Bakes every shared window-chrome texture in Vigrid's navy-and-gold palette for the Glass skin.
+/// Bakes every shared window-chrome texture in Vigrid's navy-and-gold palette for the Glass skin, using 2× HD
+/// supersampled vector buttons, scrollbars, and sleek navy-gold title/footer accents so every classic window also
+/// gets crisp HiDPI chrome.
 pub fn bake_chrome(gpu: &Gpu) -> ChromeTextures {
-    let tex = |img: RgbaImage| gpu.texture(&img, false);
+    let tex_px = |img: RgbaImage| gpu.texture(&img, false);
+    let tex_hd = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
     let looks = [(C_WHITE, C_PANEL, Some(C_RULE)), (C_GOLD_BRIGHT, C_GOLD_DEEP, Some(C_GOLD)), (C_GOLD, C_GOLD_DEEP, None), (C_DISABLED, C_DIM, None)];
     ChromeTextures {
-        title: [tex(chrome_title_piece(true, false)), tex(chrome_title_piece(false, false)), tex(chrome_title_piece(false, true))],
-        buttons: std::array::from_fn(|kind| [tex(chrome_title_button(kind, false)), tex(chrome_title_button(kind, true))]),
-        footers: [21, 29].map(|h| std::array::from_fn(|part| tex(chrome_footer_piece(part, h)))),
-        scroll_arrows: [tex(chrome_scroll_arrow(true)), tex(chrome_scroll_arrow(false))],
-        scroll_track: tex(chrome_scroll_track()),
-        scroll_thumb: [tex(chrome_thumb_cap(true)), tex(fill_rgba(13, 4, C_CLEAR, |img| fill_rect(img, 2, 0, 9, 4, C_PANEL))), tex(chrome_thumb_cap(false))],
-        text_buttons: looks.map(|(fill_col, edge, shade)| std::array::from_fn(|part| tex(chrome_text_button(part, fill_col, edge, shade)))),
+        title: [tex_px(chrome_title_piece(true, false)), tex_px(chrome_title_piece(false, false)), tex_px(chrome_title_piece(false, true))],
+        buttons: std::array::from_fn(|kind| [tex_hd(chrome_title_button_hd(kind, false)), tex_hd(chrome_title_button_hd(kind, true))]),
+        footers: [21, 29].map(|h| std::array::from_fn(|part| tex_px(chrome_footer_piece(part, h)))),
+        scroll_arrows: [tex_hd(chrome_scroll_arrow_hd(true)), tex_hd(chrome_scroll_arrow_hd(false))],
+        scroll_track: tex_px(chrome_scroll_track()),
+        scroll_thumb: [
+            tex_hd(chrome_thumb_cap_hd(true)),
+            tex_px(fill_rgba(13, 4, C_CLEAR, |img| fill_rect(img, 2, 0, 9, 4, C_PANEL))),
+            tex_hd(chrome_thumb_cap_hd(false)),
+        ],
+        text_buttons: looks.map(|(fill_col, edge, shade)| std::array::from_fn(|part| tex_hd(chrome_text_button_hd(part, fill_col, edge, shade)))),
     }
+}
+
+fn chrome_title_button_hd(kind: usize, hovered: bool) -> RgbaImage {
+    ssaa_image(11, 11, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        if hovered {
+            let d = rounded_box_sdf(px, py, 11.0, 11.0, [2.5; 4]);
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                col = over(col, [C_HOVER[0], C_HOVER[1], C_HOVER[2], (230.0 * cov).round() as u8]);
+            }
+        }
+        let ink = if hovered { C_GOLD_BRIGHT } else { C_MUTED };
+        let d = match kind {
+            0 => (rounded_box_sdf(px - 2.5, py - 2.5, 6.0, 6.0, [0.5; 4])).abs() - 0.55,
+            1 => seg_dist(px, py, [2.8, 6.8], [8.2, 6.8]) - 0.72,
+            _ => seg_dist(px, py, [2.8, 2.8], [8.2, 8.2]).min(seg_dist(px, py, [8.2, 2.8], [2.8, 8.2])) - 0.72,
+        };
+        let icov = (0.5 - d).clamp(0.0, 1.0);
+        if icov > 0.0 {
+            col = over(col, [ink[0], ink[1], ink[2], (255.0 * icov).round() as u8]);
+        }
+        col
+    })
+}
+
+fn chrome_scroll_arrow_hd(up: bool) -> RgbaImage {
+    ssaa_image(13, 13, |px, py| {
+        let d = rounded_box_sdf(px - 1.0, py - 1.0, 11.0, 11.0, [2.5; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = lerp_rgba([0x16, 0x28, 0x44, 0xFF], C_PANEL, (py / 13.0).clamp(0.0, 1.0));
+        if d > -1.0 {
+            col = over(col, [0xD7, 0xA9, 0x57, 0x90]);
+        }
+        let (y0, y1) = if up { (8.0, 4.5) } else { (5.0, 8.5) };
+        let ad = seg_dist(px, py, [3.6, y0], [6.5, y1]).min(seg_dist(px, py, [6.5, y1], [9.4, y0])) - 0.65;
+        let acov = (0.5 - ad).clamp(0.0, 1.0);
+        if acov > 0.0 {
+            col = over(col, [C_GOLD_BRIGHT[0], C_GOLD_BRIGHT[1], C_GOLD_BRIGHT[2], (245.0 * acov).round() as u8]);
+        }
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+fn chrome_thumb_cap_hd(top: bool) -> RgbaImage {
+    ssaa_image(13, 4, |px, py| {
+        let y = if top { py } else { 4.0 - py };
+        let d = rounded_box_sdf(px - 2.0, y, 9.0, 8.0, [3.0, 3.0, 0.0, 0.0]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = C_PANEL;
+        if (1.2..=2.2).contains(&y) && (4.2..=8.8).contains(&px) {
+            col = over(col, C_GOLD);
+        }
+        [col[0], col[1], col[2], (255.0 * cov).round() as u8]
+    })
+}
+
+fn chrome_text_button_hd(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: Option<[u8; 4]>) -> RgbaImage {
+    let r = match part {
+        0 => [3.5, 0.0, 0.0, 3.5],
+        2 => [0.0, 3.5, 3.5, 0.0],
+        _ => [0.0; 4],
+    };
+    ssaa_image(6, 20, |px, py| {
+        let (x_adj, w_adj) = match part {
+            0 => (px, 12.0),
+            2 => (px + 6.0, 12.0),
+            _ => (px + 6.0, 18.0),
+        };
+        let d = rounded_box_sdf(x_adj, py, w_adj, 20.0, r);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / 20.0).clamp(0.0, 1.0);
+        let mut col = if let Some(sh) = shade { lerp_rgba(fill_col, sh, (ty * ty * 0.55).clamp(0.0, 1.0)) } else { fill_col };
+        if d > -1.05 {
+            col = over(col, edge);
+        }
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
 }
 
 #[cfg(test)]
@@ -3159,5 +3204,15 @@ mod tests {
         let cost = bake_cost_pill();
         assert_eq!(cost.get_pixel(0, 0)[3], 0);
         assert!(cost.get_pixel(18 * HD, 8 * HD)[3] > 220);
+    }
+
+    #[test]
+    fn adapt_text_color_brightens_dark_colors_for_dark_glass() {
+        assert_eq!(adapt_text_color([0, 0, 0]), TEXT);
+        let grey = adapt_text_color([0x66, 0x66, 0x66]);
+        assert!(grey[0] >= 0xA0 && grey[2] >= 0xC0, "dark grey lifts to cool silver: {grey:?}");
+        let blue = adapt_text_color([0x00, 0x00, 0xFF]);
+        assert!(blue[2] == 255 && blue[1] > 100, "dark blue lifts to readable sky blue: {blue:?}");
+        assert_eq!(adapt_text_color(GOLD_TEXT), GOLD_TEXT, "already bright gold stays unchanged");
     }
 }

@@ -646,6 +646,8 @@ impl Menu {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
+        font: &rustnarok_client::text::Font,
         messages: &[String],
         character: u32,
         pointer: ([f32; 2], bool),
@@ -653,14 +655,41 @@ impl Menu {
     ) {
         let corner = self.corner();
         let height = self.height(resurrect);
-        if crate::window::glass() {
-            chrome.draw_body(layer, corner, [WIDTH, height]);
-        } else {
-            layer.sprites.push((&chrome.white, corner, [WIDTH, height]));
-            layer.sprites.push((&assets.title, corner, [WIDTH, assets.title.size[1]]));
-        }
-        self.frame.draw_title(layer, chrome, &Self::title(messages.get(TITLE_MESSAGE).map_or("", String::as_str), character), pointer.0);
         let hovered = self.hit(pointer.0, resurrect).flatten();
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, corner, [WIDTH, height]);
+            self.frame.draw_title(layer, chrome, &Self::title(messages.get(TITLE_MESSAGE).map_or("Game Options", String::as_str), character), pointer.0);
+            for (row, choice) in self.choices(resurrect).into_iter().enumerate() {
+                let at = self.button_corner(row);
+                let is_hov = hovered == Some(choice);
+                let is_exit = matches!(choice, Choice::Exit);
+                let is_return = matches!(choice, Choice::Return | Choice::Resurrect);
+                let skin = if is_exit {
+                    &glass.tech.btn_danger[usize::from(is_hov)]
+                } else if is_return {
+                    &glass.tech.btn_primary[usize::from(is_hov)]
+                } else {
+                    &glass.tech.btn_secondary[usize::from(is_hov)]
+                };
+                skin.draw(layer, at, BUTTON);
+                let label = match choice {
+                    Choice::CharSelect => "Character Select",
+                    Choice::GameSettings => "Game Settings",
+                    Choice::Shortcuts => "Shortcut Settings",
+                    Choice::Exit => "Exit to Windows",
+                    Choice::Return => "Return to Game",
+                    Choice::SavePoint => "Return to Save Point",
+                    Choice::Resurrect => "Resurrect Here",
+                };
+                let tx = at[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
+                let ty = at[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if is_return { [0xFF; 3] } else { crate::glass::TEXT }, is_return || is_exit);
+            }
+            return;
+        }
+        layer.sprites.push((&chrome.white, corner, [WIDTH, height]));
+        layer.sprites.push((&assets.title, corner, [WIDTH, assets.title.size[1]]));
+        self.frame.draw_title(layer, chrome, &Self::title(messages.get(TITLE_MESSAGE).map_or("", String::as_str), character), pointer.0);
         for (row, choice) in self.choices(resurrect).into_iter().enumerate() {
             let images = &assets.buttons.iter().find(|(which, _)| *which == choice).unwrap().1;
             let look = if hovered == Some(choice) { 1 + usize::from(pointer.1) } else { 0 };
