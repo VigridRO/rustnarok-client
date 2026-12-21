@@ -3791,6 +3791,8 @@ impl Game {
             mail::Action::Write(to) => self.session.start_mail(&to),
             mail::Action::Claim { kind, id, zeny } => self.session.claim_mail(kind, id, zeny),
             mail::Action::Delete(kind, id) => self.session.delete_mail(kind, id),
+            mail::Action::ClaimAll(claims) => claims.into_iter().try_for_each(|(kind, id, zeny)| self.session.claim_mail(kind, id, zeny)),
+            mail::Action::DeleteAll(mails) => mails.into_iter().try_for_each(|(kind, id)| self.session.delete_mail(kind, id)),
             mail::Action::Check(name) => self.session.check_receiver(&name),
             mail::Action::Detach(index, amount) => self.session.attach_to_mail(index, amount, false),
             // Sending closes the window written in at once, which tells the server writing is over.

@@ -47,6 +47,9 @@ const GLASS_ROW_H: f32 = 44.0;
 const GLASS_ROW_STEP: f32 = 48.0;
 const GLASS_PREV_BTN: [f32; 4] = [166.0, 408.0, 24.0, 24.0];
 const GLASS_NEXT_BTN: [f32; 4] = [246.0, 408.0, 24.0, 24.0];
+/// The footer's GET ALL ITEMS and DELETE ALL buttons, either side of the page arrows.
+const GLASS_GET_ALL_BTN: [f32; 4] = [18.0, 406.0, 128.0, 28.0];
+const GLASS_DELETE_ALL_BTN: [f32; 4] = [GLASS_LIST_SIZE[0] - 18.0 - 128.0, 406.0, 128.0, 28.0];
 // Glass Read/Compose letter rects.
 const GLASS_TEXT_BOX: [f32; 4] = [16.0, 96.0, 312.0, 184.0];
 const GLASS_SLOT_X0: f32 = 18.0;
@@ -289,6 +292,10 @@ pub enum ListHit {
     Row(usize),
     Prev,
     Next,
+    /// Take the items and zeny of every mail the tab shows.
+    GetAll,
+    /// Delete every read, emptied mail the tab shows.
+    DeleteAll,
     Window,
 }
 
@@ -345,6 +352,10 @@ pub enum Action {
         zeny: bool,
     },
     Delete(u8, u64),
+    /// Take attachments from many mails: (kind, id, zeny or items), one request each.
+    ClaimAll(Vec<(u8, u64, bool)>),
+    /// Delete many mails: (kind, id).
+    DeleteAll(Vec<(u8, u64)>),
     /// Ask whose that name is.
     Check(String),
     /// Take an attached item (index, amount) back out.
@@ -432,6 +443,8 @@ impl MailBox {
                 (GLASS_CHECK_SENDER, ListHit::SearchBy(true)),
                 (GLASS_PREV_BTN, ListHit::Prev),
                 (GLASS_NEXT_BTN, ListHit::Next),
+                (GLASS_GET_ALL_BTN, ListHit::GetAll),
+                (GLASS_DELETE_ALL_BTN, ListHit::DeleteAll),
             ];
             if let Some((_, hit)) = checks.into_iter().find(|&(rect, _)| field_hit(rect, local)) {
                 return Some(hit);
@@ -698,6 +711,8 @@ impl Mail {
                 );
                 boxes.push(("mail_prev".to_owned(), rect(list, GLASS_PREV_BTN)));
                 boxes.push(("mail_next".to_owned(), rect(list, GLASS_NEXT_BTN)));
+                boxes.push(("mail_get_all".to_owned(), rect(list, GLASS_GET_ALL_BTN)));
+                boxes.push(("mail_delete_all".to_owned(), rect(list, GLASS_DELETE_ALL_BTN)));
                 boxes.push(("mail_close".to_owned(), rect(list, GLASS_LIST_CLOSE)));
             }
             if let Some(compose) = self.compose.as_ref().filter(|compose| !compose.frame.minimized) {
@@ -749,6 +764,11 @@ impl Mail {
     pub fn toggle(&mut self) -> Action {
         self.list.frame.toggle();
         if self.list.frame.open {
+            // Glass: a box the player never moved opens in the middle of the screen, clear of the status panel.
+            if crate::window::glass() && self.list.frame.position == LIST_POSITION {
+                let [sw, sh] = crate::screen();
+                self.list.frame.position = [((sw - GLASS_LIST_SIZE[0]) * 0.5).max(0.0).floor(), ((sh - GLASS_LIST_SIZE[1]) * 0.5).max(0.0).floor()];
+            }
             self.list.opened = true;
             Action::Open
         } else {
@@ -838,6 +858,25 @@ impl Mail {
             }
             ListHit::Prev => list.page = list.page.saturating_sub(1),
             ListHit::Next => list.page = (list.page + 1).min(list.pages() - 1),
+            ListHit::GetAll => {
+                let claims: Vec<(u8, u64, bool)> = list
+                    .shown()
+                    .into_iter()
+                    .flat_map(|mail| {
+                        [(MAIL_ITEM, false), (MAIL_ZENY, true)]
+                            .into_iter()
+                            .filter(|&(flag, _)| mail.flags & flag != 0)
+                            .map(|(_, zeny)| (mail.kind, mail.id, zeny))
+                    })
+                    .collect();
+                return (!claims.is_empty()).then_some(Action::ClaimAll(claims));
+            }
+            // Unread mail stays, and so does mail still holding items or zeny (the server refuses to delete it anyway).
+            ListHit::DeleteAll => {
+                let doomed: Vec<(u8, u64)> =
+                    list.shown().into_iter().filter(|mail| mail.read && mail.flags & (MAIL_ITEM | MAIL_ZENY) == 0).map(|mail| (mail.kind, mail.id)).collect();
+                return (!doomed.is_empty()).then_some(Action::DeleteAll(doomed));
+            }
             ListHit::Title(_) | ListHit::Write | ListHit::SearchField | ListHit::Window => {}
         }
         None
@@ -1307,14 +1346,18 @@ impl Mail {
 
             // Shield crest + gold RODEX banner + RO DELIVERY EXPRESS subtitle.
             let [b_left, b_mid, b_right] = &glass.tech.banner;
-            let mid_w = 152.0;
+            // One line: the client has one font size, and two lines don't fit inside the banner's gold border.
+            let lh = font.line_height();
+            let banner_h = b_mid.size[1];
+            let subtitle = "RO DELIVERY EXPRESS";
+            let sub_x = b_left.size[0] + 4.0 + font.ui_bold_width("RODEX") + 10.0;
+            let mid_w = (sub_x - b_left.size[0] + font.width(subtitle) + 6.0).ceil();
             layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
-            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, banner_h]));
             layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
-            let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+            let ty = ((banner_h - lh) * 0.5).floor();
             crate::glass::shadowed(layer, "RODEX".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
-            crate::glass::shadowed(layer, "RO DELIVERY".to_owned(), at([b_left.size[0] + 58.0, 5.0]), [0xB4, 0xC6, 0xDC], false);
-            crate::glass::shadowed(layer, "EXPRESS".to_owned(), at([b_left.size[0] + 58.0, 17.0]), [0x90, 0xA6, 0xC2], false);
+            crate::glass::shadowed(layer, subtitle.to_owned(), at([sub_x, ty]), [0xB4, 0xC6, 0xDC], false);
 
             // Minimize & Close header controls.
             for (rect, glyph, target) in [(GLASS_LIST_MIN, "—", ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, "×", ListHit::Title(TitleHit::Close))]
@@ -1478,6 +1521,16 @@ impl Mail {
                 let px = ((w - font.ui_bold_width(&page)) * 0.5).floor();
                 let py = GLASS_PREV_BTN[1] + ((GLASS_PREV_BTN[3] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, page, at([px, py]), crate::glass::TEXT, true);
+
+                // GET ALL ITEMS / DELETE ALL.
+                for (rect, target, label) in [(GLASS_GET_ALL_BTN, ListHit::GetAll, "GET ALL ITEMS"), (GLASS_DELETE_ALL_BTN, ListHit::DeleteAll, "DELETE ALL")] {
+                    let hov = hovered(target);
+                    glass.tech.btn_secondary[usize::from(hov)].draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+                    let fitted = window::fit(font, label, rect[2] - 10.0);
+                    let lx = rect[0] + ((rect[2] - font.ui_bold_width(&fitted)) * 0.5).floor();
+                    let ly = rect[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, fitted, at([lx, ly]), if hov { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
+                }
             }
         }
 
@@ -1754,6 +1807,32 @@ mod tests {
         mail.event(MapEvent::MailDeleted { id: 7 });
         assert!(mail.letter.is_none() && mail.list.mails.is_empty());
         assert_eq!(mail.toggle(), Action::Close);
+    }
+
+    #[test]
+    fn gets_all_and_deletes_all_on_the_open_tab() {
+        let read = |mut header: MailHeader| {
+            header.read = true;
+            header
+        };
+        let mut mail = Mail::default();
+        mail.toggle();
+        mail.event(MapEvent::MailList(vec![
+            self::mail(1, 0, MAIL_ITEM | MAIL_ZENY, "Both"),
+            read(self::mail(2, 0, 0, "Read, empty")),
+            self::mail(3, 0, 0, "Unread, empty"),
+            read(self::mail(4, 0, MAIL_ITEM, "Read, items")),
+            self::mail(5, 0, MAIL_NPC | MAIL_ITEM, "A notice: another tab"),
+        ]));
+        mail.list.tab = 1;
+        // Each attachment is its own request: items and zeny of mail 1, items of mail 4. The notice isn't on this tab.
+        assert_eq!(mail.click(Hit::List(ListHit::GetAll)), Some(Action::ClaimAll(vec![(0, 1, false), (0, 1, true), (0, 4, false)])));
+        // Only read mail with nothing left in it goes.
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::DeleteAll(vec![(0, 2)])));
+        // Nothing to take or delete: no request.
+        mail.list.tab = 2;
+        assert_eq!(mail.click(Hit::List(ListHit::GetAll)), None);
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), None);
     }
 
     #[test]
