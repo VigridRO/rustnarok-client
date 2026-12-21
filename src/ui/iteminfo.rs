@@ -28,7 +28,7 @@ const GLASS_DIVIDER_Y: f32 = 156.0;
 const GLASS_STATS_Y: f32 = 172.0;
 const GLASS_STATS_TEXT_Y: f32 = 202.0;
 const GLASS_LINE: f32 = 18.0;
-const GLASS_BASE_HEIGHT: f32 = 348.0;
+const GLASS_MIN_HEIGHT: f32 = 258.0;
 const GLASS_MOST_HEIGHT: f32 = 540.0;
 const GLASS_STRIP: f32 = 66.0;
 const GLASS_CELL: f32 = 34.0;
@@ -41,25 +41,93 @@ fn win_width() -> f32 {
     if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
 }
 
-/// Uppercase Glass subtitle badge (`ARMOR • GRADE A`, `WEAPON`, `CONSUMABLE`, `CARD`, etc.).
-fn glass_subtitle(shown: &Shown) -> String {
-    let kind = if !shown.identified {
-        "UNIDENTIFIED"
-    } else if shown.card {
-        "CARD"
+/// Visual category for the Glass Item Info card so equipment, costumes, pet eggs, consumables, cards, and etc items
+/// read distinctly at a glance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GlassCategory {
+    /// Uppercase subtitle badge beside the portrait (e.g. `ARMOR • GRADE A`, `MONSTER EGG`, `COSTUME`, `CONSUMABLE`).
+    subtitle: String,
+    /// Accent color for the subtitle badge.
+    badge_color: [u8; 3],
+    /// Recessed card section header (`EQUIPMENT STATS`, `PET DETAILS`, `COSTUME DETAILS`, `CARD EFFECTS`, etc.).
+    section_title: &'static str,
+    /// True for actual combat equipment (uses the crossed-swords header icon).
+    is_equipment: bool,
+}
+
+/// Extracts the raw value after `Type:` / `Type :` from the item's description lines, if present.
+fn description_type(lines: &LinkedLines) -> Option<String> {
+    for line in lines {
+        let joined: String = line.iter().map(|(_, s, _)| s.as_str()).collect();
+        let trimmed = joined.trim();
+        if let Some((key, val)) = trimmed.split_once(':')
+            && key.trim().eq_ignore_ascii_case("type")
+        {
+            let v = val.trim();
+            if !v.is_empty() {
+                return Some(v.to_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Classifies an item for the Glass Item Info header, badge color, and section title using packet `kind`, pet-egg
+/// markers, `iteminfo.lua`'s `costume` flag, and the `Type:` line from the description.
+fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -> GlassCategory {
+    const CYAN: [u8; 3] = [0x82, 0xD4, 0xFA];
+    const VIOLET: [u8; 3] = [0xD4, 0xA8, 0xFF];
+    const MINT: [u8; 3] = [0x78, 0xE6, 0xB8];
+    const GREEN: [u8; 3] = [0x88, 0xE6, 0x9C];
+    const AMBER: [u8; 3] = [0xF6, 0xCE, 0x72];
+    const SILVER: [u8; 3] = [0xB8, 0xC8, 0xDC];
+
+    if !shown.identified {
+        return GlassCategory {
+            subtitle: if shown.broken { "UNIDENTIFIED • BROKEN".to_owned() } else { "UNIDENTIFIED".to_owned() },
+            badge_color: SILVER,
+            section_title: "ITEM DETAILS",
+            is_equipment: false,
+        };
+    }
+
+    let desc_type = description_type(lines);
+    let desc_l = desc_type.as_deref().unwrap_or("").to_ascii_lowercase();
+    let is_pet_egg = shown.kind == net::ITEM_PET_EGG || shown.cards[0] == 0x0100 || desc_l.contains("monster egg") || desc_l.contains("pet egg");
+    let is_pet_gear = shown.kind == net::ITEM_PET_ARMOR || desc_l.contains("pet equipment") || desc_l.contains("cute pet");
+    let is_costume = info.is_some_and(|i| i.costume) || desc_l.contains("costume");
+
+    let (base_label, badge_color, section_title, is_equipment) = if shown.card || shown.kind == net::ITEM_CARD || desc_l == "card" {
+        ("CARD".to_owned(), AMBER, "CARD EFFECTS", false)
+    } else if is_pet_egg {
+        (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "PET EGG".to_owned()), MINT, "PET DETAILS", false)
+    } else if is_pet_gear {
+        ("PET GEAR".to_owned(), MINT, "PET GEAR DETAILS", false)
+    } else if is_costume {
+        ("COSTUME".to_owned(), VIOLET, "COSTUME DETAILS", false)
     } else {
         match shown.kind {
-            net::ITEM_WEAPON => "WEAPON",
-            net::ITEM_ARMOR => "ARMOR",
-            net::ITEM_SHADOW_GEAR => "SHADOW GEAR",
-            net::ITEM_HEALING | net::ITEM_USABLE | net::ITEM_DELAY_CONSUME => "CONSUMABLE",
-            net::ITEM_AMMO => "AMMUNITION",
-            net::ITEM_CARD => "CARD",
-            net::ITEM_PET_EGG => "PET EGG",
-            net::ITEM_PET_ARMOR => "PET GEAR",
-            _ => "ITEM",
+            net::ITEM_WEAPON => {
+                let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "WEAPON".to_owned());
+                (lbl, CYAN, "EQUIPMENT STATS", true)
+            }
+            net::ITEM_ARMOR => {
+                let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "ARMOR".to_owned());
+                (lbl, CYAN, "EQUIPMENT STATS", true)
+            }
+            net::ITEM_SHADOW_GEAR => ("SHADOW GEAR".to_owned(), CYAN, "EQUIPMENT STATS", true),
+            net::ITEM_HEALING | net::ITEM_USABLE | net::ITEM_DELAY_CONSUME | net::ITEM_CASH => {
+                let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "CONSUMABLE".to_owned());
+                (lbl, GREEN, "ITEM EFFECTS", false)
+            }
+            net::ITEM_AMMO => (desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "AMMUNITION".to_owned()), SILVER, "ITEM DETAILS", false),
+            _ => {
+                let lbl = desc_type.map(|t| t.to_ascii_uppercase()).unwrap_or_else(|| "ITEM".to_owned());
+                (lbl, SILVER, "ITEM DETAILS", false)
+            }
         }
     };
+
     let grade = match shown.grade {
         1 => Some("D"),
         2 => Some("C"),
@@ -67,12 +135,13 @@ fn glass_subtitle(shown: &Shown) -> String {
         4 => Some("A"),
         _ => None,
     };
-    match (grade, shown.broken) {
-        (Some(g), true) => format!("{kind} • GRADE {g} • BROKEN"),
-        (Some(g), false) => format!("{kind} • GRADE {g}"),
-        (None, true) => format!("{kind} • BROKEN"),
-        (None, false) => kind.to_owned(),
-    }
+    let subtitle = match (grade, shown.broken) {
+        (Some(g), true) => format!("{base_label} • GRADE {g} • BROKEN"),
+        (Some(g), false) => format!("{base_label} • GRADE {g}"),
+        (None, true) => format!("{base_label} • BROKEN"),
+        (None, false) => base_label,
+    };
+    GlassCategory { subtitle, badge_color, section_title, is_equipment }
 }
 
 /// Checks whether a description line is a visual separator (`-------`, `=======`, `───────`).
@@ -244,6 +313,10 @@ fn is_metadata_line(pieces: &LinkedLine) -> bool {
             | "prefix/suffix"
             | "slot"
             | "slots"
+            | "diet"
+            | "food"
+            | "intimacy"
+            | "hunger"
     )
 }
 
@@ -502,16 +575,20 @@ pub struct Shown {
 
 impl Shown {
     pub fn of(item: &InventoryItem) -> Self {
+        // Hatched/owned pet eggs carry CARD0_PET (`0x0100`) even when rAthena sends `ITEM_ARMOR`.
+        // Unhatched eggs (which have `location == 0` and `Type: Monster Egg`) are normalized in `ItemWindow::layout`
+        // so NPC shop armor (which also has `location == 0`) stays armor.
+        let kind = if item.cards[0] == 0x0100 { net::ITEM_PET_EGG } else { item.kind };
         Self {
             item: item.id,
             identified: item.identified,
             refine: item.refine,
             cards: item.cards,
-            kind: item.kind,
+            kind,
             grade: item.grade,
             broken: item.broken,
             expires: item.expires,
-            card: item.kind == net::ITEM_CARD,
+            card: kind == net::ITEM_CARD,
             location: item.location,
             worn: item.worn != 0,
             options: item.options.clone(),
@@ -584,7 +661,7 @@ impl Shown {
 
     /// Identified equipment that isn't a pet egg or accessory: its cards show in a strip along the bottom.
     fn has_strip(&self) -> bool {
-        self.identified && matches!(self.kind, net::ITEM_WEAPON | net::ITEM_ARMOR | net::ITEM_SHADOW_GEAR)
+        self.identified && self.cards[0] != 0x0100 && matches!(self.kind, net::ITEM_WEAPON | net::ITEM_ARMOR | net::ITEM_SHADOW_GEAR)
     }
 
     /// Forged or brewed: the strip keeps its place but shows nothing.
@@ -806,6 +883,20 @@ impl ItemWindow {
     /// Its text and option rows for this frame: fitted once, the rows each time.
     pub fn layout(&mut self, items: &HashMap<u32, ItemInfo>, messages: &[String], now: u64, texts: &HashMap<u16, String>) -> (LinkedLines, Vec<String>) {
         let lines = self.lines(items, messages, now);
+        // rAthena sends unhatched pet eggs and pet gear in the equipment packet with `kind == ITEM_ARMOR` and
+        // `location == 0`. Distinguish them from shop armor via their `Type:` description line before fitting height.
+        if self.shown.identified
+            && self.shown.kind == net::ITEM_ARMOR
+            && self.shown.location == 0
+            && let Some(desc_type) = description_type(&lines)
+        {
+            let lower = desc_type.to_ascii_lowercase();
+            if lower.contains("monster egg") || lower.contains("pet egg") {
+                self.shown.kind = net::ITEM_PET_EGG;
+            } else if lower.contains("pet equipment") || lower.contains("cute pet") {
+                self.shown.kind = net::ITEM_PET_ARMOR;
+            }
+        }
         self.fit(lines.len());
         let options = self.shown.option_lines(texts);
         self.set_rows(options.len());
@@ -816,10 +907,11 @@ impl ItemWindow {
     pub fn fit(&mut self, lines: usize) {
         if !self.fitted {
             if crate::window::glass() {
-                let stat_lines = lines.saturating_sub(2).saturating_mul(2).max(6);
+                let body_paras = lines.saturating_sub(2);
+                let est_rows = if body_paras <= 3 { body_paras.max(2) } else { body_paras.saturating_mul(2) };
                 let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
-                let desired = GLASS_STATS_TEXT_Y + 16.0 + stat_lines as f32 * GLASS_LINE + strip;
-                self.height = desired.clamp(GLASS_BASE_HEIGHT + strip, GLASS_MOST_HEIGHT);
+                let desired = GLASS_STATS_TEXT_Y + 22.0 + est_rows as f32 * GLASS_LINE + strip;
+                self.height = desired.clamp(GLASS_MIN_HEIGHT + strip, GLASS_MOST_HEIGHT);
             } else {
                 self.height = fitted_height(lines, self.shown.has_strip());
             }
@@ -991,7 +1083,7 @@ impl ItemWindow {
         if let Some((from, height)) = self.resizing {
             let (least, most) = if crate::window::glass() {
                 let strip = if self.shown.has_strip() { GLASS_STRIP } else { 0.0 };
-                (GLASS_BASE_HEIGHT + strip, GLASS_MOST_HEIGHT)
+                (GLASS_MIN_HEIGHT + strip, GLASS_MOST_HEIGHT)
             } else {
                 (if self.shown.has_strip() { LEAST_WITH_STRIP } else { BASE_HEIGHT }, MOST_HEIGHT)
             };
@@ -1135,8 +1227,9 @@ impl ItemWindow {
             let (lore, stat_rows) = build_glass_layout(lines, lore_max_w, stats_max_w, meta_max_w, &measure);
             self.glass_lines.set(stat_rows.len());
 
-            let subtitle = if self.compare { format!("EQUIPPED • {}", glass_subtitle(&self.shown)) } else { glass_subtitle(&self.shown) };
-            crate::glass::shadowed(layer, subtitle, at([GLASS_LORE_X, GLASS_LORE_Y]), [0x82, 0xD4, 0xFA], true);
+            let category = glass_category(&self.shown, info, lines);
+            let subtitle = if self.compare { format!("EQUIPPED • {}", category.subtitle) } else { category.subtitle };
+            crate::glass::shadowed(layer, subtitle, at([GLASS_LORE_X, GLASS_LORE_Y]), category.badge_color, true);
 
             let mut boxes = Vec::new();
             for (row, pieces) in lore.iter().take(GLASS_LORE_LINES).enumerate() {
@@ -1172,10 +1265,9 @@ impl ItemWindow {
             // 5. Recessed midnight-navy Equipment Stats / Item Details card.
             let card_h = (self.upper() - GLASS_STATS_Y - 8.0).max(60.0);
             glass.slot.draw(layer, at([16.0, GLASS_STATS_Y]), [w - 32.0, card_h]);
-            let sec_icon = if self.shown.has_strip() { &glass.tech.icon_swords } else { &glass.tech.icon_guild };
+            let sec_icon = if category.is_equipment { &glass.tech.icon_swords } else { &glass.tech.icon_guild };
             layer.sprites.push((sec_icon, at([24.0, GLASS_STATS_Y + 8.0]), [12.0, 12.0]));
-            let sec_title = if self.shown.has_strip() { "EQUIPMENT STATS" } else { "ITEM DETAILS" };
-            crate::glass::shadowed(layer, sec_title.to_owned(), at([40.0, GLASS_STATS_Y + 7.0]), crate::glass::GOLD_TEXT, true);
+            crate::glass::shadowed(layer, category.section_title.to_owned(), at([40.0, GLASS_STATS_Y + 7.0]), crate::glass::GOLD_TEXT, true);
             layer.sprites.push((&glass.divider, at([24.0, GLASS_STATS_Y + 24.0]), [w - 48.0, 1.0]));
 
             let visible = self.shown_lines();
@@ -1857,5 +1949,56 @@ mod tests {
         let meta_lines: Vec<_> = stat_lines.iter().filter(|(_, meta, _)| *meta).collect();
         assert_eq!(meta_lines.len(), 2);
         assert!(meta_lines.iter().all(|(bullet, _, _)| !bullet));
+    }
+
+    #[test]
+    fn distinguishes_pet_eggs_and_costumes_from_equipment() {
+        // rAthena sends unhatched pet eggs as ITEM_ARMOR with location == 0; layout() normalizes via Type: Monster Egg.
+        let egg_inv = InventoryItem { id: 9066, identified: true, kind: net::ITEM_ARMOR, location: 0, ..Default::default() };
+        let items = HashMap::from([(
+            9066,
+            ItemInfo {
+                name: "Taini Egg".into(),
+                description: "An egg in which a Tiny Pet rests.\n------------------------\nType: Monster Egg\nDiet: Apple".into(),
+                ..Default::default()
+            },
+        )]);
+        let mut egg_win = ItemWindow::new(Shown::of(&egg_inv));
+        let (egg_lines, _) = egg_win.layout(&items, &[], 0, &HashMap::new());
+        assert_eq!(egg_win.shown.kind, net::ITEM_PET_EGG);
+        assert!(!egg_win.shown.has_strip());
+
+        let cat = glass_category(&egg_win.shown, items.get(&9066), &egg_lines);
+        assert_eq!(cat.subtitle, "MONSTER EGG");
+        assert_eq!(cat.section_title, "PET DETAILS");
+        assert!(!cat.is_equipment);
+
+        // Hatched pet egg with CARD0_PET (0x0100) is recognized immediately in Shown::of.
+        let hatched = Shown::of(&InventoryItem { id: 9066, identified: true, kind: net::ITEM_ARMOR, cards: [0x0100, 1, 0, 0], ..Default::default() });
+        assert_eq!(hatched.kind, net::ITEM_PET_EGG);
+        assert!(!hatched.has_strip());
+
+        // Both Type and Diet are treated as clean metadata rows without bullets.
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let (_, rows) = build_glass_layout(&egg_lines, 224.0, 280.0, 294.0, &measure);
+        assert!(rows.iter().all(|r| matches!(r, StatRow::Line { bullet: false, meta: true, .. })));
+
+        // An NPC shop armor (location == 0, Type: Armor) stays armor and keeps its sockets strip.
+        let shop_armor = InventoryItem { id: 2301, identified: true, kind: net::ITEM_ARMOR, location: 0, grade: 4, ..Default::default() };
+        let armor_items = HashMap::from([(2301, ItemInfo { name: "Suit".into(), description: "Type : Armor".into(), ..Default::default() })]);
+        let mut armor_win = ItemWindow::new(Shown::of(&shop_armor));
+        let (armor_lines, _) = armor_win.layout(&armor_items, &[], 0, &HashMap::new());
+        assert!(armor_win.shown.has_strip());
+        let armor_cat = glass_category(&armor_win.shown, armor_items.get(&2301), &armor_lines);
+        assert_eq!(armor_cat.subtitle, "ARMOR • GRADE A");
+        assert_eq!(armor_cat.section_title, "EQUIPMENT STATS");
+        assert!(armor_cat.is_equipment);
+
+        // A costume uses ItemInfo.costume to distinguish itself visually from regular armor.
+        let costume_info = ItemInfo { costume: true, ..Default::default() };
+        let costume_cat = glass_category(&armor_win.shown, Some(&costume_info), &LinkedLines::new());
+        assert_eq!(costume_cat.subtitle, "COSTUME • GRADE A");
+        assert_eq!(costume_cat.section_title, "COSTUME DETAILS");
+        assert!(!costume_cat.is_equipment);
     }
 }
