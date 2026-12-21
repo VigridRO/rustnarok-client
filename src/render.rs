@@ -376,6 +376,13 @@ impl Gpu {
         self.texture_with_sampler(image, if smooth { &self.smooth_sampler } else { &self.pixel_sampler })
     }
 
+    /// Uploads a high-DPI (`scale`×) RGBA image with smooth linear filtering while reporting its logical size (`w/scale, h/scale`).
+    pub fn texture_hd(&self, image: &RgbaImage, scale: f32) -> Texture {
+        let mut tex = self.texture(image, true);
+        tex.size = [image.width() as f32 / scale, image.height() as f32 / scale];
+        tex
+    }
+
     /// A picture painted anew each frame (a window drawn on the CPU): `old`'s texture rewritten in place when it is the
     /// same size, else a new one. Saves a texture and a bind group a frame.
     pub fn canvas(&self, old: Option<Canvas>, image: &RgbaImage) -> Canvas {
