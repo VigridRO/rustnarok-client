@@ -34,6 +34,9 @@ impl App {
             if let Some(bank) = &mut game.bank {
                 bank.typing = false;
             }
+            if let Some(shop) = &mut game.shop {
+                shop.typing = false;
+            }
             // A click on the chat makes it the window keys go to; one on another window takes that away.
             game.chat.keyed = match top {
                 Some(Top::Chat) => true,
@@ -1437,7 +1440,9 @@ impl App {
                 }
             }
             Scene::Game(game) if on(Esc(W::Shop)) => {
+                let zeny = game.status.get(&net::STATUS_ZENY).copied().unwrap_or(0).max(0) as u64;
                 let shop = game.shop.as_mut().unwrap();
+                shop.zeny = zeny;
                 let hit = shop.hit(cursor).unwrap();
                 match shop.click(hit) {
                     // A vendor's deal asks "Confirm Deal" first, its windows closed.
@@ -1455,15 +1460,35 @@ impl App {
                         }
                     }
                     Some(shop::Action::Close) => game.close_shop(),
-                    Some(shop::Action::Ask(row, _)) => {
+                    Some(shop::Action::Ask(row, fill)) => {
+                        let amount = (fill > 0).then_some(fill);
                         game.amount = if shop.plain()
                             && let Some(offer) = shop.offers.get(row)
                         {
                             let name = offer.name(&self.items, (&self.card_names, &game.char_names), &self.messages);
-                            Some(window::Amount::shop(Asked::Shop(row), name, None))
+                            Some(window::Amount::shop(Asked::Shop(row), name, amount))
                         } else {
-                            Some(window::Amount::new(Asked::Shop(row), None))
+                            Some(window::Amount::new(Asked::Shop(row), amount))
                         };
+                    }
+                    Some(shop::Action::AskOut(row, fill)) => {
+                        let amount = (fill > 0).then_some(fill);
+                        game.amount = if shop.plain()
+                            && let Some(offer) = shop.offer_at(1, row)
+                        {
+                            let name = offer.name(&self.items, (&self.card_names, &game.char_names), &self.messages);
+                            Some(window::Amount::shop(Asked::ShopOut(row), name, amount))
+                        } else {
+                            Some(window::Amount::new(Asked::ShopOut(row), amount))
+                        };
+                    }
+                    Some(shop::Action::Say(message_id, arg)) => {
+                        let text = self.messages.get(message_id).map_or("", String::as_str);
+                        let line = match arg {
+                            Some(value) => rustnarok_client::messages::fill(text, &[&value]),
+                            None => text.to_owned(),
+                        };
+                        game.chat_line(line, CHAT_WHITE);
                     }
                     // "Toggle Item Amount." is kept for the next shop.
                     None if hit == shop::Hit::Whole => {
@@ -1472,7 +1497,7 @@ impl App {
                             shop::keep_whole(&path, shop.whole);
                         }
                     }
-                    Some(shop::Action::AskOut(..) | shop::Action::Say(..)) | None => {}
+                    None => {}
                 }
             }
             // The chat tab settings: a kind of line on or off for the tab. It's drawn over the panels, so it takes the
@@ -4871,6 +4896,16 @@ impl App {
                 Key::Named(NamedKey::Backspace) => game.vigrid_db.backspace(),
                 _ => game.vigrid_db.type_text(event.text.as_deref().unwrap_or_default()),
             },
+            // Glass NPC Shop search box: live-filters offers as you type; Enter and Esc leave it.
+            Scene::Game(game) if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
+                let naming = (&self.card_names, &game.char_names);
+                let shop = game.shop.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Escape) => shop.typing = false,
+                    Key::Named(NamedKey::Backspace) => shop.backspace(&self.items, naming, &self.messages),
+                    _ => shop.type_text(event.text.as_deref().unwrap_or_default(), &self.items, naming, &self.messages),
+                }
+            }
             // The pet's name box: Enter keeps what's typed, Esc puts the name back.
             Scene::Game(game) if game.pet_window.typing => match key {
                 Key::Named(NamedKey::Enter) => game.pet_window.typing = false,

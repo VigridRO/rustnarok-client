@@ -2995,18 +2995,55 @@ impl App {
             forge.draw(shop_layer.window_of(Top::MakingMaterial), &assets.chrome, &assets.forge, icons, items, messages, font, pointer);
         }
         if let Some(shop) = &game.shop {
-            shop.draw(shop_layer.esc(W::Shop), &assets.chrome, &assets.shop, icons, items, (card_names, &game.char_names), messages, font, pointer);
+            shop.draw(
+                shop_layer.esc(W::Shop),
+                &assets.chrome,
+                &assets.shop,
+                glass_ref,
+                icons,
+                items,
+                (card_names, &game.char_names),
+                messages,
+                font,
+                pointer,
+                caret,
+            );
         }
         if let Some(confirm) = &game.deal_confirm {
-            confirm.draw(shop_layer.window_of(Top::ConfirmDeal), &assets.chrome, &assets.shop, messages, pointer);
+            confirm.draw(shop_layer.window_of(Top::ConfirmDeal), &assets.chrome, &assets.shop, glass_ref, messages, font, pointer);
         }
         if game.deal_choice.is_some() {
             let dialog = game.deal_frame.position;
-            shop_layer.esc(W::DealChoice).sprites.push((&assets.message, dialog, assets.message.size));
-            for (images, place) in assets.shop_buttons().into_iter().zip(DEAL_BUTTONS) {
-                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, place), images));
+            let dst = shop_layer.esc(W::DealChoice);
+            if let Some(glass) = glass_ref {
+                let [dw, dh] = shop::DEAL_SIZE;
+                glass.tech.panel.draw(dst, dialog, [dw, dh]);
+                dst.sprites.push((&glass.tech.header_tint, offset(dialog, [6.0, 4.0]), [dw - 12.0, 24.0]));
+                crate::glass::shadowed(dst, "NPC SHOP".to_owned(), offset(dialog, [14.0, 8.0]), crate::glass::GOLD_TEXT, true);
+                dst.sprites.push((&glass.divider, offset(dialog, [12.0, 28.0]), [dw - 24.0, 1.0]));
+                let prompt = message(DEAL_MESSAGE);
+                let prompt = if prompt.is_empty() { "Select deal type." } else { prompt };
+                crate::glass::shadowed(dst, prompt.to_owned(), offset(dialog, [16.0, 46.0]), crate::glass::TEXT, false);
+                let hit = shop::deal_hit(dialog, pointer.0);
+                for (kind, place, label, primary) in [
+                    (shop::DealHit::Buy, DEAL_BUTTONS[0], "Buy", true),
+                    (shop::DealHit::Sell, DEAL_BUTTONS[1], "Sell", false),
+                    (shop::DealHit::Cancel, DEAL_BUTTONS[2], "Cancel", false),
+                ] {
+                    let hov = hit == Some(kind);
+                    let btn = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                    btn.draw(dst, offset(dialog, place), shop::BUTTON);
+                    let lx = place[0] + ((shop::BUTTON[0] - font.width(label)) * 0.5).floor();
+                    let ly = place[1] + ((shop::BUTTON[1] - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(dst, label.to_owned(), offset(dialog, [lx, ly]), crate::glass::TEXT, true);
+                }
+            } else {
+                dst.sprites.push((&assets.message, dialog, assets.message.size));
+                for (images, place) in assets.shop_buttons().into_iter().zip(DEAL_BUTTONS) {
+                    dst.sprites.push(button_sprite(pointer, offset(dialog, place), images));
+                }
+                dst.texts.push((message(DEAL_MESSAGE).to_owned(), offset(dialog, MESSAGE_TEXT), TEXT_COLOR));
             }
-            shop_layer.texts.push((message(DEAL_MESSAGE).to_owned(), offset(dialog, MESSAGE_TEXT), TEXT_COLOR));
         }
         if let Some(room) = &game.room {
             room.draw(shop_layer.esc(W::ChatRoom), &assets.chrome, &assets.chatroom, &assets.glass, &assets.vend.resize, font, messages, pointer.0, caret);

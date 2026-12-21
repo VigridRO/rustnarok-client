@@ -3462,6 +3462,7 @@ impl Game {
             || self.room_password.is_some()
             || self.room.is_some()
             || self.cashshop.as_ref().is_some_and(|shop| shop.typing)
+            || self.shop.as_ref().is_some_and(|shop| shop.typing)
             || self.bank.as_ref().is_some_and(|bank| bank.typing)
             || self.trade.as_ref().is_some_and(|trade| trade.typing)
             || self.booking.as_ref().is_some_and(|window| window.focus.is_some())

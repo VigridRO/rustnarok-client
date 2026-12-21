@@ -5249,6 +5249,10 @@ impl App {
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
+                None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
+                    let naming = (&self.card_names, &game.char_names);
+                    game.shop.as_mut().unwrap().type_text(text, &self.items, naming, &self.messages);
+                }
                 None if game.vigrid_auto.typing() => game.vigrid_auto.type_text(text),
                 None if game.booking.as_ref().is_some_and(|window| window.focus.is_some()) => game.booking.as_mut().unwrap().type_text(text),
                 None if game.guild_window.typing.is_some() => {
