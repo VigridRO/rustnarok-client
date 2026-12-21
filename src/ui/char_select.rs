@@ -292,6 +292,8 @@ pub struct Select {
     /// When each reserved deletion (by character ID) can be completed, in Unix seconds.
     deletable_at: HashMap<u32, i64>,
     clicks: Clicks,
+    /// When the screen opened, for looping character and costume animations.
+    opened: Instant,
     /// When the selection last changed, for its animations.
     since: Instant,
     pub pin_verified: bool,
@@ -320,6 +322,7 @@ impl Select {
             selected,
             deletable_at,
             clicks: Clicks::default(),
+            opened: now,
             since: now,
             pin_verified: false,
             pin_pad: None,
@@ -545,7 +548,11 @@ impl Select {
             .filter(|(_, character)| usize::from(character.slot) / PER_PAGE == page)
             .map(|(index, character)| (index, pose_of(self.deletion(character.id))))
             .collect();
-        poses.into_iter().filter_map(|(index, action)| Some((index, self.figures[index].as_mut()?.flat_frame(gpu, action, 0, 0, Timing::Loop(0.0))))).collect()
+        let elapsed_ms = self.opened.elapsed().as_secs_f32() * 1000.0;
+        poses
+            .into_iter()
+            .filter_map(|(index, action)| Some((index, self.figures[index].as_mut()?.flat_frame(gpu, action, 0, 0, Timing::Loop(elapsed_ms)))))
+            .collect()
     }
 
     /// The job icons the page shows, to load before drawing.

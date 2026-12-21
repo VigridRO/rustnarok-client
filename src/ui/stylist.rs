@@ -410,9 +410,9 @@ impl Window {
         }
     }
 
-    pub fn pose(&mut self, gpu: &Gpu) -> Vec<Placed> {
+    pub fn pose(&mut self, gpu: &Gpu, elapsed_ms: f32) -> Vec<Placed> {
         let direction = self.direction;
-        self.figure.as_mut().map(|sprites| sprites.flat_frame(gpu, crate::actor::IDLE, direction, 0, Timing::Loop(0.0))).unwrap_or_default()
+        self.figure.as_mut().map(|sprites| sprites.flat_frame(gpu, crate::actor::IDLE, direction, 0, Timing::Loop(elapsed_ms))).unwrap_or_default()
     }
 
     /// The pointer is over the window.

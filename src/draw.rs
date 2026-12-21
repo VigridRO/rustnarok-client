@@ -868,7 +868,7 @@ impl App {
             (Some(_), Some(sprites)) => sprites.flat_frame(gpu, actor::IDLE, 0, 0, Timing::Loop(preview_ms)),
             _ => Vec::new(),
         };
-        let stylist_placements = game.stylist.as_mut().map(|window| window.pose(gpu)).unwrap_or_default();
+        let stylist_placements = game.stylist.as_mut().map(|window| window.pose(gpu, preview_ms)).unwrap_or_default();
         let mut labels = Vec::new();
         // Whose names show grey (ours) and against what level monsters' are judged.
         let own_level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
