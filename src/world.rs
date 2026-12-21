@@ -836,27 +836,36 @@ pub struct World {
 }
 
 impl World {
-    pub fn load(gpu: &Gpu, grf: &Grf, map: &str) -> io::Result<Self> {
+    /// Loads a map while reporting real loading progress (`0.0..=1.0`) and stage label so the loading screen can
+    /// animate smoothly at 60 FPS without freezing.
+    pub fn load_with_progress(gpu: &mut Gpu, grf: &Grf, map: &str, mut on_progress: impl FnMut(&mut Gpu, f32, &'static str)) -> io::Result<Self> {
+        on_progress(gpu, 0.04, "Reading map geometry...");
         let map = map.trim_end_matches(".gat").trim_end_matches(".rsw");
         let rsw = Rsw::parse(&grf.read(&format!("data\\{map}.rsw"))?)?;
         let gnd = Gnd::parse(&grf.read(&format!("data\\{}", rsw.ground_file))?)?;
         let gat = Gat::parse(&grf.read(&format!("data\\{}", rsw.altitude_file))?)?;
+        on_progress(gpu, 0.12, "Loading terrain textures...");
 
         let clamp = |filter| gpu.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: filter, min_filter: filter, ..Default::default() });
         let smooth = clamp(wgpu::FilterMode::Linear);
+        let tex_total = gnd.textures.len().max(1);
         let textures = gnd
             .textures
             .iter()
-            .map(|name| {
+            .enumerate()
+            .map(|(i, name)| {
                 let image = grf
                     .read(&format!("data\\texture\\{name}"))
                     .ok()
                     .and_then(|bytes| crate::render::decode_image(name, &bytes).ok())
                     .map(|image| image.to_rgba8())
                     .unwrap_or_else(|| RgbaImage::from_pixel(1, 1, Rgba([128, 128, 128, 255])));
-                gpu.texture_with_sampler(&key_out_magenta(image), &smooth)
+                let tex = gpu.texture_with_sampler(&key_out_magenta(image), &smooth);
+                on_progress(gpu, 0.12 + 0.26 * ((i + 1) as f32 / tex_total as f32), "Loading terrain textures...");
+                tex
             })
             .collect();
+        on_progress(gpu, 0.40, "Building terrain & lighting...");
         let (atlas, columns) = lightmap_atlas(&gnd);
         let lightmap = gpu.texture_with_sampler(&atlas, &smooth);
 
@@ -870,11 +879,13 @@ impl World {
                 usage: wgpu::BufferUsages::VERTEX,
             })
         });
+        on_progress(gpu, 0.50, "Loading 3D models & props...");
 
         // Each model texture decoded once: its image keyed, and whether it has an alpha channel of its own.
         let mut images: HashMap<String, (RgbaImage, bool)> = HashMap::new();
         let mut alpha_of = |name: &str| images.entry(name.to_owned()).or_insert_with(|| model_image(grf, name)).1;
-        let (model_vertices, model_draws, model_texture_names, rsm_2_models, mut animated, translucent) = model_mesh(grf, &rsw, &gnd, &mut alpha_of);
+        let (model_vertices, model_draws, model_texture_names, rsm_2_models, mut animated, translucent) =
+            model_mesh(grf, &rsw, &gnd, &mut alpha_of, &mut |frac| on_progress(gpu, 0.50 + 0.34 * frac, "Loading 3D models & props..."));
         // The moving models' buffer: each instance's triangles in their order, its draws by texture.
         let mut moving = 0u32;
         for instance in &mut animated {
@@ -896,13 +907,18 @@ impl World {
             })
         });
         let model_translucent: Vec<bool> = model_texture_names.iter().map(|name| images.get(name).is_some_and(|(_, alpha)| *alpha)).collect();
+        let mtex_total = model_texture_names.len().max(1);
         let model_textures = model_texture_names
             .iter()
-            .map(|name| {
+            .enumerate()
+            .map(|(i, name)| {
                 let (image, _) = images.remove(name).unwrap_or_else(|| model_image(grf, name));
-                gpu.texture_with_sampler(&image, &smooth)
+                let tex = gpu.texture_with_sampler(&image, &smooth);
+                on_progress(gpu, 0.84 + 0.12 * ((i + 1) as f32 / mtex_total as f32), "Uploading model textures...");
+                tex
             })
             .collect();
+        on_progress(gpu, 0.97, "Finalizing world shaders...");
         // The translucent batches in one buffer, each with the place of its first vertex for sorting.
         let mut translucent_vertices = Vec::new();
         let translucent_batches: Vec<TranslucentBatch> = translucent
@@ -2426,7 +2442,7 @@ fn placed_vertices(placement: &model::Matrix, colors: [[f32; 4]; 3], triangle: &
     corners.map(|corner| GroundVertex { position: positions[corner], normal, uv: triangle.uvs[corner], lightmap_uv: [0.0; 2], color: colors[corner] })
 }
 
-fn model_mesh(grf: &Grf, rsw: &Rsw, gnd: &Gnd, alpha_of: &mut impl FnMut(&str) -> bool) -> ModelMesh {
+fn model_mesh(grf: &Grf, rsw: &Rsw, gnd: &Gnd, alpha_of: &mut impl FnMut(&str) -> bool, on_progress: &mut impl FnMut(f32)) -> ModelMesh {
     let mut texture_index: HashMap<String, usize> = HashMap::new();
     // Per texture, its one-sided and its two-sided faces' vertices.
     let mut per_texture: Vec<[Vec<GroundVertex>; 2]> = Vec::new();
@@ -2437,8 +2453,12 @@ fn model_mesh(grf: &Grf, rsw: &Rsw, gnd: &Gnd, alpha_of: &mut impl FnMut(&str) -
     let mut rsm_2 = 0;
     let mut animated = Vec::new();
     let mut translucent: Vec<Translucent> = Vec::new();
+    let total = rsw.models.len().max(1);
 
-    for instance in &rsw.models {
+    for (index, instance) in rsw.models.iter().enumerate() {
+        if index % 8 == 0 || index + 1 == total {
+            on_progress((index + 1) as f32 / total as f32);
+        }
         let entry = models.entry(instance.file.as_str()).or_insert_with(|| {
             let rsm = Rsm::parse(&grf.read(&format!("data\\model\\{}", instance.file)).ok()?).ok()?;
             let triangles = rsm.triangles();

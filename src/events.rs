@@ -258,14 +258,28 @@ impl App {
         })
     }
 
-    pub(crate) fn enter_map(&mut self, position: [u16; 2], direction: u8) {
-        let (Some((mut session, map)), Some(me), Some(account), Some(gpu)) = (self.entering.take(), self.playing.clone(), &self.account, &self.gpu) else {
+    pub(crate) fn enter_map(&mut self, position: [u16; 2], direction: u8, loading: &mut Loading) {
+        let tick = self.client_tick();
+        let (Some((mut session, map)), Some(me), Some(account), Some(gpu)) = (self.entering.take(), self.playing.clone(), &self.account, &mut self.gpu) else {
             return;
         };
-        match World::load(gpu, &self.grf, &map) {
+        let assets = self.assets.as_ref();
+        let font = &self.font;
+        let is_glass = self.graphics.skin == "Glass";
+        let loaded = World::load_with_progress(gpu, &self.grf, &map, |gpu, progress, stage| {
+            if let Some(assets) = assets {
+                crate::draw::update_loading_progress(gpu, assets, font, is_glass, loading, progress, stage);
+            }
+        });
+        if let Some(assets) = assets
+            && loaded.is_ok()
+        {
+            crate::draw::update_loading_progress(gpu, assets, font, is_glass, loading, 1.0, "Entering world...");
+        }
+        match loaded {
             Ok(world) => {
                 let sky = sky::for_map(&self.grf, &map, &world, position);
-                let _ = session.loaded(self.client_tick());
+                let _ = session.loaded(tick);
                 let look = character_look(&me);
                 let dress_lists = lua::dress_lists(&self.grf, me.sex);
                 let sprites = SpriteSet::player(&self.grf, &look, &self.look_tables);
@@ -781,21 +795,66 @@ impl App {
 
     /// Shows a loading screen; the map loads once it's on screen.
     pub(crate) fn show_loading(&mut self, target: LoadTarget) {
+        const TIPS: [&str; 6] = [
+            "Tip: Press Alt+Q for Equipment, Alt+E for Inventory, or Alt+S for Skills.",
+            "Tip: Type @db in chat to open the Vigrid Database for items, monsters, and maps.",
+            "Tip: Click the lock icon on the chat bar to enable click-through mode during PvP.",
+            "Tip: Open Game Settings -> Extras to customize UI Scale and fonts.",
+            "Tip: Drag any chat tab out of the bar to split it into a separate floating window.",
+            "Tip: Press F12 to toggle the Hotbar rows and keep your key skills ready.",
+        ];
         let Some(gpu) = &self.gpu else { return };
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
         let image = (!self.loading_images.is_empty()).then(|| {
-            let pick =
-                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize % self.loading_images.len();
+            let pick = seed % self.loading_images.len();
             gpu.try_load_texture(&self.grf, &self.loading_images[pick], true).ok()
         });
-        self.loading = Some(Loading { image: image.flatten(), shown: false, target });
+        let raw_map = match &target {
+            LoadTarget::Enter { .. } => self.entering.as_ref().map(|(_, map)| map.as_str()).unwrap_or(""),
+            LoadTarget::Change { map, .. } => map.as_str(),
+        };
+        let map_id = map_key(raw_map);
+        let title = self
+            .map_names
+            .get(&map_id)
+            .filter(|name| !name.is_empty())
+            .cloned()
+            .unwrap_or_else(|| if map_id.is_empty() { "Loading...".to_owned() } else { map_id.clone() });
+        let now = Instant::now();
+        let preview = std::env::var("RUSTNAROK_CLIENT_SHOT_LOADING_PROGRESS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 1.0);
+        self.loading = Some(Loading {
+            image: image.flatten(),
+            title,
+            map_id,
+            tip: TIPS[seed % TIPS.len()],
+            progress: preview,
+            stage: if preview > 0.0 { "Loading 3D models & props..." } else { "Preparing map..." },
+            started: now,
+            last_draw: now,
+            shown: false,
+            target,
+        });
         gpu.window.request_redraw();
     }
 
     /// Loads another map on the same map server.
-    pub(crate) fn change_map(&mut self, map: String, position: [u16; 2]) {
+    pub(crate) fn change_map(&mut self, map: String, position: [u16; 2], loading: &mut Loading) {
         let tick = self.client_tick();
-        let (Scene::Game(game), Some(gpu)) = (&mut self.scene, &self.gpu) else { return };
-        match World::load(gpu, &self.grf, &map) {
+        let (Scene::Game(game), Some(gpu)) = (&mut self.scene, &mut self.gpu) else { return };
+        let assets = self.assets.as_ref();
+        let font = &self.font;
+        let is_glass = self.graphics.skin == "Glass";
+        let loaded = World::load_with_progress(gpu, &self.grf, &map, |gpu, progress, stage| {
+            if let Some(assets) = assets {
+                crate::draw::update_loading_progress(gpu, assets, font, is_glass, loading, progress, stage);
+            }
+        });
+        if let Some(assets) = assets
+            && loaded.is_ok()
+        {
+            crate::draw::update_loading_progress(gpu, assets, font, is_glass, loading, 1.0, "Entering world...");
+        }
+        match loaded {
             Ok(world) => {
                 let indoor = self.indoor.contains(&map_key(&map));
                 game.camera_goal = CameraGoal::arrive(

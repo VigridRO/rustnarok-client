@@ -2646,6 +2646,16 @@ enum LoadTarget {
 
 struct Loading {
     image: Option<Texture>,
+    /// Map display title (e.g. "Prontera Field") and raw map id (e.g. "prt_fild08").
+    title: String,
+    map_id: String,
+    /// Tip line shown below the progress bar.
+    tip: &'static str,
+    /// Real map-loading progress (`0.0..=1.0`) and stage label.
+    progress: f32,
+    stage: &'static str,
+    started: Instant,
+    last_draw: Instant,
     /// Drawn once: now the map can load.
     shown: bool,
     target: LoadTarget,
@@ -4911,6 +4921,8 @@ struct App {
     /// The client's loading pictures, and the loading screen while it's up.
     loading_images: Vec<String>,
     loading: Option<Loading>,
+    /// Smooth arrival fade-out right after a map finishes loading (`Glass` skin).
+    map_fade: Option<Instant>,
     font: Font,
     proxy: EventLoopProxy<NetEvent>,
     /// The GPU being opened on a thread of its own from the start (`render::start`), until the window opens.
@@ -5694,15 +5706,19 @@ impl ApplicationHandler<NetEvent> for App {
             self.window_changed();
         }
         self.window_place.settle(Instant::now());
-        // A loading screen is up: load now.
+        // A loading screen is up: load now with live 60 FPS progress redraws.
         if self.loading.as_ref().is_some_and(|loading| loading.shown) {
-            match self.loading.take().unwrap().target {
-                LoadTarget::Enter { position, direction } => self.enter_map(position, direction),
-                LoadTarget::Change { map, position } => self.change_map(map, position),
+            let mut loading = self.loading.take().unwrap();
+            match std::mem::replace(&mut loading.target, LoadTarget::Enter { position: [0, 0], direction: 0 }) {
+                LoadTarget::Enter { position, direction } => self.enter_map(position, direction, &mut loading),
+                LoadTarget::Change { map, position } => self.change_map(map, position, &mut loading),
             }
             if let Scene::Game(game) = &self.scene {
                 let map = game.map.clone();
                 self.play_music(Some(&map));
+                if self.graphics.skin == "Glass" {
+                    self.map_fade = Some(Instant::now());
+                }
             }
             if let Some(gpu) = &self.gpu {
                 gpu.window.request_redraw();
@@ -6227,6 +6243,7 @@ fn main() {
         cursor_look,
         loading_images,
         loading: None,
+        map_fade: None,
         font,
         proxy: event_loop.create_proxy(),
         gpu_start,
