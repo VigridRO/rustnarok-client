@@ -333,7 +333,11 @@ impl Torn {
                         ));
                     }
                     Hit::RemoveTab => {
-                        layer.sprites.push((&glass.arrow, self.at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
+                        for d in -3..=3 {
+                            let df = d as f32;
+                            layer.sprites.push((&glass.arrow, self.at([cx + df, cy + df]), [1.0, 1.0]));
+                            layer.sprites.push((&glass.arrow, self.at([cx + df, cy - df]), [1.0, 1.0]));
+                        }
                     }
                     _ => {}
                 }

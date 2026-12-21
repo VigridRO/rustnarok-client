@@ -1293,11 +1293,21 @@ impl Chat {
         base
     }
 
-    /// X coordinate where the inline Glass tab pills start inside the bottom bar (just left of the 3 right-hand icons).
+    /// X coordinate where the inline Glass tab pills start inside the bottom bar (just left of the right-hand controls).
     fn glass_tabs_start(&self) -> f32 {
-        let icons_left = glass_bar_icons(self.height())[0].1[0];
+        let right_edge = if self.locked { glass_bar_icons(self.height())[0].1[0] - 8.0 } else { glass_bar_icons(self.height())[0].1[0] - 26.0 };
         let total: f32 = (0..self.tabs.len()).map(|i| self.tab_width(i)).sum::<f32>() + self.tabs.len().saturating_sub(1) as f32 * GLASS_TAB_GAP;
-        (icons_left - 8.0 - total).max(180.0)
+        (right_edge - total).max(168.0)
+    }
+
+    /// Subtle `+` button rect right after the last inline tab pill under Glass (when unlocked).
+    fn glass_add_tab_rect(&self) -> Option<[f32; 4]> {
+        if self.locked {
+            return None;
+        }
+        let x = glass_bar_icons(self.height())[0].1[0] - 22.0;
+        let y = self.height() - GLASS_FOOT_H + 4.0;
+        Some([x, y, 16.0, GLASS_TAB_H])
     }
 
     /// Tab `tab`'s top left corner, window-local: side by side at the top in classic, or inline inside the bottom bar under Glass.
@@ -1450,6 +1460,11 @@ impl Chat {
                         return Some(hit);
                     }
                 }
+                if let Some(rect) = self.glass_add_tab_rect()
+                    && on([rect[0], rect[1]], [rect[2], rect[3]])
+                {
+                    return Some(Hit::AddTab);
+                }
                 if let Some(tab) = (0..self.tabs.len()).find(|&tab| on(self.tab_corner(tab), [self.tab_width(tab), GLASS_TAB_H])) {
                     return Some(Hit::Tab(tab));
                 }
@@ -1544,6 +1559,9 @@ impl Chat {
             boxes.extend(
                 (0..self.tabs.len()).map(|tab| (TAB_NAMES[tab.min(TAB_NAMES.len() - 1)], area(self.tab_corner(tab), [self.tab_width(tab), GLASS_TAB_H]))),
             );
+            if let Some(rect) = self.glass_add_tab_rect() {
+                boxes.push(("chat_add_tab", area([rect[0], rect[1]], [rect[2], rect[3]])));
+            }
             for (_, rect, name) in glass_bar_icons(h) {
                 boxes.push((name, area([rect[0], rect[1]], [rect[2], rect[3]])));
             }
@@ -2082,7 +2100,7 @@ impl Chat {
     /// Puts torn-off window `index`'s tab back at the end of the strip, shown (unlocked). Refused without a word when
     /// the strip has no room for another tab, and with "Failed to add..." when its name is too wide for one more.
     pub fn attach(&mut self, index: usize) -> Option<Said> {
-        let strip = self.tab_corner(self.tabs.len())[0] - STRIP_X;
+        let strip: f32 = (0..self.tabs.len()).map(|tab| self.tab_width(tab)).sum();
         if self.locked || strip + self.average_tab() > WIDTH - STRIP_ROOM {
             return None;
         }
@@ -2693,6 +2711,17 @@ impl Chat {
             let lx = tx + ((tw - lw) * 0.5).floor();
             let ly = ty + ((GLASS_TAB_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, label, at([lx, ly]), if shown { [0xF6, 0xEC, 0xCE] } else { [0x92, 0xA8, 0xC6] }, shown);
+        }
+
+        // Subtle `+` tab button right beside the inline pills when unlocked.
+        if let Some(rect) = self.glass_add_tab_rect() {
+            if hovered == Some(Hit::AddTab) {
+                tech.chat_pill[0].draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+            }
+            let cx = rect[0] + (rect[2] * 0.5).floor();
+            let cy = rect[1] + (rect[3] * 0.5).floor();
+            layer.sprites.push((&glass.arrow, at([cx - 3.0, cy - 1.0]), [7.0, 1.0]));
+            layer.sprites.push((&glass.arrow, at([cx, cy - 4.0]), [1.0, 7.0]));
         }
 
         // Three compact right-side icons (`⚙` settings, `🔒` lock, `⤢` expand/cycle height).
