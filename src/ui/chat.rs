@@ -1262,9 +1262,13 @@ impl Chat {
         height(self.step())
     }
 
-    /// The window's bottom left corner.
+    /// The window's bottom left corner (never below the screen's bottom edge).
     fn corner(&self) -> [f32; 2] {
-        self.corner.unwrap_or([0.0, screen()[1]])
+        let s = screen();
+        match self.corner {
+            Some([x, bottom]) => [x, bottom.min(s[1])],
+            None => [0.0, s[1]],
+        }
     }
 
     /// Where the window's bottom left corner was moved to (None: the screen's bottom left).
@@ -1272,13 +1276,27 @@ impl Chat {
         self.corner
     }
 
-    /// The screen turned from `old` to `new` (the Extras' UI scale): a moved window keeps its gaps to the edges it was
-    /// nearer (`window::refitted`, by its top left corner), or goes back to the bottom left when it no longer fits.
+    /// The screen turned from `old` to `new` (OS window resize or UI scale change): a moved chat window keeps its gap
+    /// to the screen edge it was nearer (bottom-anchored when sitting near the bottom), and torn-off tabs stay on-screen.
     pub fn refit(&mut self, old: [f32; 2], new: [f32; 2]) {
-        let Some([x, bottom]) = self.corner else { return };
-        let height = self.height();
-        let [x, top] = crate::window::refitted([x, bottom - height], WIDTH, old, new);
-        self.corner = Some([x, top + height]).filter(|&[_, bottom]| bottom <= new[1]);
+        if let Some([x, bottom]) = self.corner {
+            let height = self.height();
+            let near_bottom = bottom >= old[1] - 24.0 || (bottom - height * 0.5) > old[1] * 0.5;
+            let raw_bottom = if near_bottom { bottom + new[1] - old[1] } else { bottom };
+            let new_bottom = raw_bottom.clamp(height.min(new[1]), new[1]);
+            let near_right = x + WIDTH * 0.5 > old[0] * 0.5;
+            let raw_x = if near_right { x + new[0] - old[0] } else { x };
+            let new_x = raw_x.clamp(0.0, (new[0] - WIDTH).max(0.0));
+            if new_x <= 0.5 && (new[1] - new_bottom).abs() <= 0.5 {
+                self.corner = None;
+            } else {
+                self.corner = Some([new_x, new_bottom]);
+            }
+        }
+        for window in &mut self.torn {
+            let pos = crate::window::refitted(window.position, window.size[0], old, new);
+            window.position = [pos[0], pos[1].min((new[1] - window.size[1]).max(0.0))];
+        }
     }
 
     /// Tab `tab`'s width: its label's and 10 (measured in `layout`), or compact inline capsule width under Glass.
@@ -4735,5 +4753,30 @@ mod tests {
         assert_eq!(rest("/cl", "/cl"), None);
         assert_eq!(rest("/cl ", "/cl"), None);
         assert_eq!(rest("/clan x", "/cl"), None);
+    }
+
+    #[test]
+    fn refit_keeps_chat_anchored_on_resize() {
+        // Saved at the bottom-left of a tall screen (1920x1009), then resized down to 1280x720:
+        // stays docked to bottom-left (`corner == None`) so it tracks all further resizes too.
+        let mut chat = Chat { corner: Some([0.0, 1009.0]), ..Default::default() };
+        chat.refit([1920.0, 1009.0], [1280.0, 720.0]);
+        assert_eq!(chat.corner_moved(), None);
+
+        // Moved slightly right along the bottom edge (x=200, bottom=1009): keeps its bottom dock & x offset.
+        chat.corner = Some([200.0, 1009.0]);
+        chat.refit([1920.0, 1009.0], [1280.0, 720.0]);
+        assert_eq!(chat.corner_moved(), Some([200.0, 720.0]));
+
+        // Resized back up to 1920x1080: stays anchored to the bottom edge (1080).
+        chat.refit([1280.0, 720.0], [1920.0, 1080.0]);
+        assert_eq!(chat.corner_moved(), Some([200.0, 1080.0]));
+
+        // A torn-off chat window also stays within the resized screen bounds.
+        let tab = chat.tabs[0].clone();
+        chat.torn.push(Torn::new(tab, 0, Some([1400.0, 800.0, 300.0, 150.0])));
+        chat.refit([1920.0, 1080.0], [1280.0, 720.0]);
+        assert!(chat.torn[0].position[0] + chat.torn[0].size[0] <= 1280.0);
+        assert!(chat.torn[0].position[1] + chat.torn[0].size[1] <= 720.0);
     }
 }

@@ -3440,6 +3440,13 @@ impl App {
             game.vigrid_auto.frame.start_drag(cursor);
             return;
         }
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::CashShop))
+            && game.cashshop.as_ref().is_some_and(|shop| shop.hit(cursor) == Some(cashshop::Hit::Title(TitleHit::Title)))
+        {
+            game.cashshop.as_mut().unwrap().frame.start_drag(cursor);
+            return;
+        }
         // The Gacha machine: a press on its reels skips to the prizes; off its controls it grabs the window.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::VigridGacha))

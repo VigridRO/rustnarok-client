@@ -3142,6 +3142,7 @@ impl App {
             &mut tooltip,
             &assets.chrome,
             &assets.mail,
+            glass_ref,
             icons,
             items,
             (card_names, &game.char_names),
@@ -3162,7 +3163,7 @@ impl App {
             bank.draw(shop_layer.esc(W::Bank), &mut tooltip, &assets.chrome, &assets.bank, messages, font, pointer, caret, carried);
         }
         if let Some(shop) = &game.cashshop {
-            shop.draw(shop_layer.esc(W::CashShop), &mut tooltip, &assets.chrome, &assets.cashshop, icons, items, messages, font, pointer, caret);
+            shop.draw(shop_layer.esc(W::CashShop), &mut tooltip, &assets.chrome, &assets.cashshop, glass_ref, icons, items, messages, font, pointer, caret);
         }
         if let Some(viewed) = &game.viewing {
             let window = &viewed.window;
@@ -3307,13 +3308,25 @@ impl App {
             && let Some(shop) = &game.cashshop
         {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
             let cash = shop.cart_total().saturating_sub(shop.free_to_spend);
             let question = messages::fill(message(1312), &[&cash, &shop.free_to_spend]);
-            for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+            if is_glass {
+                let win = shop_layer.window();
+                let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];
+                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+                assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PURCHASE", font.width("PURCHASE"));
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                    glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
+                }
+            } else {
+                shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
+                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                    shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                }
             }
         }
         // A guild invites us, asks for an alliance, or the player is about to leave.

@@ -24,6 +24,90 @@ const COMPOSE_POSITION: [f32; 2] = [490.0, 140.0];
 /// The backgrounds' sizes (bg_rodex_list.bmp, bg_rodex_read.bmp) and the new-mail icon's.
 pub const LIST_SIZE: [f32; 2] = [309.0, 416.0];
 pub const LETTER_SIZE: [f32; 2] = [300.0, 400.0];
+/// Glass 2026 HD RODEX geometry (Mailbox list + Read/Compose letter).
+const GLASS_LIST_SIZE: [f32; 2] = [436.0, 444.0];
+const GLASS_LETTER_SIZE: [f32; 2] = [344.0, 424.0];
+const GLASS_HEADER_H: f32 = 34.0;
+const GLASS_LIST_MIN: [f32; 4] = [GLASS_LIST_SIZE[0] - 50.0, 7.0, 20.0, 20.0];
+const GLASS_LIST_CLOSE: [f32; 4] = [GLASS_LIST_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
+const GLASS_LETTER_CLOSE: [f32; 4] = [GLASS_LETTER_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
+const GLASS_CHECK_TITLE: [f32; 4] = [18.0, 46.0, 58.0, 22.0];
+const GLASS_CHECK_SENDER: [f32; 4] = [80.0, 46.0, 68.0, 22.0];
+const GLASS_SEARCH_FIELD: [f32; 4] = [152.0, 45.0, 174.0, 24.0];
+const GLASS_SEARCH_BTN: [f32; 4] = [326.0, 45.0, 24.0, 24.0];
+const GLASS_REFRESH_BTN: [f32; 4] = [358.0, 45.0, 28.0, 24.0];
+const GLASS_WRITE_BTN: [f32; 4] = [390.0, 45.0, 28.0, 24.0];
+const GLASS_TABS_AT: [f32; 2] = [18.0, 78.0];
+const GLASS_TAB_SIZE: [f32; 2] = [97.0, 26.0];
+const GLASS_TAB_STEP: f32 = 101.0;
+const GLASS_ROW_X: f32 = 18.0;
+const GLASS_ROW_W: f32 = 400.0;
+const GLASS_ROW_TOP: f32 = 112.0;
+const GLASS_ROW_H: f32 = 44.0;
+const GLASS_ROW_STEP: f32 = 48.0;
+const GLASS_PREV_BTN: [f32; 4] = [166.0, 408.0, 24.0, 24.0];
+const GLASS_NEXT_BTN: [f32; 4] = [246.0, 408.0, 24.0, 24.0];
+// Glass Read/Compose letter rects.
+const GLASS_TEXT_BOX: [f32; 4] = [16.0, 96.0, 312.0, 184.0];
+const GLASS_SLOT_X0: f32 = 18.0;
+const GLASS_SLOT_Y: f32 = 290.0;
+const GLASS_SLOT_SZ: f32 = 36.0;
+const GLASS_SLOT_STEP: f32 = 42.0;
+const GLASS_CLAIM_ITEMS: [f32; 4] = [246.0, 294.0, 82.0, 28.0];
+const GLASS_ZENY_BOX: [f32; 4] = [16.0, 336.0, 312.0, 30.0];
+const GLASS_CLAIM_ZENY: [f32; 4] = [246.0, 339.0, 80.0, 24.0];
+const GLASS_REPLY_BTN: [f32; 4] = [66.0, 380.0, 100.0, 28.0];
+const GLASS_DELETE_BTN: [f32; 4] = [178.0, 380.0, 100.0, 28.0];
+const GLASS_SEND_BTN: [f32; 4] = [112.0, 380.0, 120.0, 28.0];
+const GLASS_TO_FIELD: [f32; 4] = [62.0, 42.0, 184.0, 22.0];
+const GLASS_VALIDATE_BTN: [f32; 4] = [252.0, 42.0, 76.0, 22.0];
+const GLASS_TITLE_FIELD: [f32; 4] = [62.0, 68.0, 266.0, 22.0];
+
+pub fn list_size() -> [f32; 2] {
+    if crate::window::glass() { GLASS_LIST_SIZE } else { LIST_SIZE }
+}
+
+pub fn letter_size() -> [f32; 2] {
+    if crate::window::glass() { GLASS_LETTER_SIZE } else { LETTER_SIZE }
+}
+
+/// Resolves rAthena RODEX `<MSG>id</MSG>` / `<MSG>id,arg1,...</MSG>` tags against `msgstringtable` (`messages`),
+/// falling back to the raw tag if the message ID is absent.
+fn resolve_msg_tags(text: &str, messages: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("<MSG>") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 5..];
+        let Some(end) = after.find("</MSG>") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let body = &after[..end];
+        let mut parts = body.split(',');
+        let resolved =
+            parts.next().and_then(|id| id.trim().parse::<usize>().ok()).and_then(|id| messages.get(id)).filter(|tmpl| !tmpl.is_empty()).map(|tmpl| {
+                let args: Vec<&str> = parts.map(str::trim).collect();
+                if args.is_empty() {
+                    tmpl.clone()
+                } else {
+                    let refs: Vec<&dyn std::fmt::Display> = args.iter().map(|a| a as &dyn std::fmt::Display).collect();
+                    fill(tmpl, &refs)
+                }
+            });
+        match resolved {
+            Some(s) => out.push_str(&s),
+            None => {
+                out.push_str("<MSG>");
+                out.push_str(body);
+                out.push_str("</MSG>");
+            }
+        }
+        rest = &after[end + 6..];
+    }
+    out.push_str(rest);
+    out
+}
 const NOTICE_SIZE: [f32; 2] = [43.0, 43.0];
 const ROWS: usize = 6;
 const ROW_TOP: f32 = 113.0;
@@ -318,6 +402,56 @@ impl MailBox {
     }
 
     fn hit(&self, cursor: [f32; 2]) -> Option<ListHit> {
+        if crate::window::glass() {
+            if !self.frame.open {
+                return None;
+            }
+            let h = if self.frame.minimized { GLASS_HEADER_H } else { GLASS_LIST_SIZE[1] };
+            let local = offset(cursor, self.frame.position.map(|v| -v));
+            if !contains([0.0, 0.0], [GLASS_LIST_SIZE[0], h], local) {
+                return None;
+            }
+            if field_hit(GLASS_LIST_CLOSE, local) {
+                return Some(ListHit::Title(TitleHit::Close));
+            }
+            if field_hit(GLASS_LIST_MIN, local) {
+                return Some(ListHit::Title(TitleHit::Minimize));
+            }
+            if local[1] < GLASS_HEADER_H {
+                return Some(ListHit::Title(TitleHit::Title));
+            }
+            if self.frame.minimized {
+                return Some(ListHit::Window);
+            }
+            let checks = [
+                (GLASS_REFRESH_BTN, ListHit::Refresh),
+                (GLASS_WRITE_BTN, ListHit::Write),
+                (GLASS_SEARCH_BTN, ListHit::Search),
+                (GLASS_SEARCH_FIELD, ListHit::SearchField),
+                (GLASS_CHECK_TITLE, ListHit::SearchBy(false)),
+                (GLASS_CHECK_SENDER, ListHit::SearchBy(true)),
+                (GLASS_PREV_BTN, ListHit::Prev),
+                (GLASS_NEXT_BTN, ListHit::Next),
+            ];
+            if let Some((_, hit)) = checks.into_iter().find(|&(rect, _)| field_hit(rect, local)) {
+                return Some(hit);
+            }
+            if let Some(tab) = (0..TABS.len()).find(|&tab| inside([GLASS_TABS_AT[0] + tab as f32 * GLASS_TAB_STEP, GLASS_TABS_AT[1]], GLASS_TAB_SIZE, local)) {
+                return Some(ListHit::Tab(tab));
+            }
+            let shown = self.shown().len();
+            if local[0] >= GLASS_ROW_X && local[0] <= GLASS_ROW_X + GLASS_ROW_W && local[1] >= GLASS_ROW_TOP {
+                let rel_y = local[1] - GLASS_ROW_TOP;
+                let row = (rel_y / GLASS_ROW_STEP) as usize;
+                if row < ROWS && (rel_y - row as f32 * GLASS_ROW_STEP) <= GLASS_ROW_H {
+                    let place = self.page * ROWS + row;
+                    if place < shown {
+                        return Some(ListHit::Row(place));
+                    }
+                }
+            }
+            return Some(ListHit::Window);
+        }
         let local = self.frame.local(cursor, LIST_SIZE[1])?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(ListHit::Title(hit));
@@ -357,6 +491,39 @@ pub struct Letter {
 
 impl Letter {
     fn hit(&self, cursor: [f32; 2]) -> Option<LetterHit> {
+        if crate::window::glass() {
+            if !self.frame.open {
+                return None;
+            }
+            let local = offset(cursor, self.frame.position.map(|v| -v));
+            if !contains([0.0, 0.0], GLASS_LETTER_SIZE, local) {
+                return None;
+            }
+            if field_hit(GLASS_LETTER_CLOSE, local) {
+                return Some(LetterHit::Title(TitleHit::Close));
+            }
+            if local[1] < GLASS_HEADER_H {
+                return Some(LetterHit::Title(TitleHit::Title));
+            }
+            if !self.items.is_empty() && field_hit(GLASS_CLAIM_ITEMS, local) {
+                return Some(LetterHit::ClaimItems);
+            }
+            if self.zeny > 0 && field_hit(GLASS_CLAIM_ZENY, local) {
+                return Some(LetterHit::ClaimZeny);
+            }
+            if field_hit(GLASS_REPLY_BTN, local) {
+                return Some(LetterHit::Reply);
+            }
+            if field_hit(GLASS_DELETE_BTN, local) {
+                return Some(LetterHit::Delete);
+            }
+            if let Some(slot) = (0..self.items.len().min(MAX_ITEMS))
+                .find(|&slot| inside([GLASS_SLOT_X0 + slot as f32 * GLASS_SLOT_STEP, GLASS_SLOT_Y], [GLASS_SLOT_SZ; 2], local))
+            {
+                return Some(LetterHit::Item(slot));
+            }
+            return Some(LetterHit::Window);
+        }
         let local = self.frame.local(cursor, LETTER_SIZE[1])?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(LetterHit::Title(hit));
@@ -435,6 +602,45 @@ impl Compose {
     }
 
     fn hit(&self, cursor: [f32; 2]) -> Option<ComposeHit> {
+        if crate::window::glass() {
+            if !self.frame.open {
+                return None;
+            }
+            let local = offset(cursor, self.frame.position.map(|v| -v));
+            if !contains([0.0, 0.0], GLASS_LETTER_SIZE, local) {
+                return None;
+            }
+            if field_hit(GLASS_LETTER_CLOSE, local) {
+                return Some(ComposeHit::Title(TitleHit::Close));
+            }
+            if local[1] < GLASS_HEADER_H {
+                return Some(ComposeHit::Title(TitleHit::Title));
+            }
+            if field_hit(GLASS_VALIDATE_BTN, local) {
+                return Some(ComposeHit::Validate);
+            }
+            if field_hit(GLASS_SEND_BTN, local) {
+                return Some(ComposeHit::Send);
+            }
+            if field_hit(GLASS_TO_FIELD, local) {
+                return Some(ComposeHit::Field(Field::To));
+            }
+            if field_hit(GLASS_TITLE_FIELD, local) {
+                return Some(ComposeHit::Field(Field::Title));
+            }
+            if field_hit(GLASS_TEXT_BOX, local) {
+                return Some(ComposeHit::Field(Field::Text));
+            }
+            if field_hit(GLASS_ZENY_BOX, local) {
+                return Some(ComposeHit::Field(Field::Zeny));
+            }
+            if let Some(slot) = (0..self.items.len().min(MAX_ITEMS))
+                .find(|&slot| inside([GLASS_SLOT_X0 + slot as f32 * GLASS_SLOT_STEP, GLASS_SLOT_Y], [GLASS_SLOT_SZ; 2], local))
+            {
+                return Some(ComposeHit::Item(slot));
+            }
+            return Some(ComposeHit::Window);
+        }
         let local = self.frame.local(cursor, LETTER_SIZE[1])?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(ComposeHit::Title(hit));
@@ -479,6 +685,31 @@ impl Mail {
         };
         let mut boxes = Vec::new();
         let list = &self.list.frame;
+        if crate::window::glass() {
+            let rect = |frame: &Frame, [x, y, w, h]: [f32; 4]| place(frame, [x, y], [w, h]);
+            if list.open && !list.minimized {
+                boxes.push(("mail_refresh".to_owned(), rect(list, GLASS_REFRESH_BTN)));
+                boxes.push(("mail_write".to_owned(), rect(list, GLASS_WRITE_BTN)));
+                boxes.push(("mail_search".to_owned(), rect(list, GLASS_SEARCH_BTN)));
+                boxes.extend(
+                    (0..TABS.len()).map(|tab| {
+                        (format!("mail_tab:{tab}"), place(list, [GLASS_TABS_AT[0] + tab as f32 * GLASS_TAB_STEP, GLASS_TABS_AT[1]], GLASS_TAB_SIZE))
+                    }),
+                );
+                boxes.push(("mail_prev".to_owned(), rect(list, GLASS_PREV_BTN)));
+                boxes.push(("mail_next".to_owned(), rect(list, GLASS_NEXT_BTN)));
+                boxes.push(("mail_close".to_owned(), rect(list, GLASS_LIST_CLOSE)));
+            }
+            if let Some(compose) = self.compose.as_ref().filter(|compose| !compose.frame.minimized) {
+                let frame = &compose.frame;
+                boxes.push(("compose_to".to_owned(), rect(frame, GLASS_TO_FIELD)));
+                boxes.push(("compose_title".to_owned(), rect(frame, GLASS_TITLE_FIELD)));
+                boxes.push(("compose_validate".to_owned(), rect(frame, GLASS_VALIDATE_BTN)));
+                boxes.push(("compose_send".to_owned(), rect(frame, GLASS_SEND_BTN)));
+                boxes.push(("compose_close".to_owned(), rect(frame, GLASS_LETTER_CLOSE)));
+            }
+            return boxes;
+        }
         if list.open && !list.minimized {
             boxes.push(("mail_refresh".to_owned(), place(list, REFRESH, ICON_BUTTON)));
             boxes.push(("mail_write".to_owned(), place(list, WRITE, ICON_BUTTON)));
@@ -577,6 +808,7 @@ impl Mail {
         let list = &mut self.list;
         match hit {
             ListHit::Title(TitleHit::Close) => return Some(self.toggle()),
+            ListHit::Title(TitleHit::Minimize) => list.frame.minimized = !list.frame.minimized,
             ListHit::Refresh => return Some(Action::Refresh),
             ListHit::Write if self.compose.is_none() => return Some(Action::Write(String::new())),
             ListHit::Search => {
@@ -591,7 +823,15 @@ impl Mail {
             ListHit::Row(place) => {
                 let mail = (*list.shown().get(place)?).clone();
                 let action = Action::Read(mail.kind, mail.id);
-                let mut frame = Frame::new(self.letter.as_ref().map_or(LETTER_POSITION, |letter| letter.frame.position), LETTER_SIZE[0]);
+                let mut frame = Frame::new(
+                    self.letter.as_ref().map_or_else(
+                        || {
+                            if crate::window::glass() { [list.frame.position[0] + GLASS_LIST_SIZE[0] + 10.0, list.frame.position[1]] } else { LETTER_POSITION }
+                        },
+                        |letter| letter.frame.position,
+                    ),
+                    letter_size()[0],
+                );
                 frame.open = true;
                 self.letter = Some(Letter { frame, mail, text: String::new(), zeny: 0, items: Vec::new() });
                 return Some(action);
@@ -791,9 +1031,14 @@ impl Mail {
     }
 
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
-        self.list.frame.drag_to(cursor, LIST_SIZE[1]);
+        let ls = list_size();
+        self.list.frame.set_width(ls[0]);
+        let lh = if crate::window::glass() && self.list.frame.minimized { GLASS_HEADER_H } else { ls[1] };
+        self.list.frame.drag_to(cursor, lh);
+        let lets = letter_size();
         for frame in self.letter.iter_mut().map(|letter| &mut letter.frame).chain(self.compose.iter_mut().map(|compose| &mut compose.frame)) {
-            frame.drag_to(cursor, LETTER_SIZE[1]);
+            frame.set_width(lets[0]);
+            frame.drag_to(cursor, lets[1]);
         }
     }
 
@@ -817,6 +1062,7 @@ impl Mail {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         (cards, makers): inventory::Naming,
@@ -830,6 +1076,10 @@ impl Mail {
         let hit = self.hit(pointer.0);
         if self.unread && !self.list.frame.open {
             layer.sprites.push((&assets.notice, notice(), assets.notice.size));
+        }
+        if let Some(glass) = glass {
+            self.draw_glass(layer, tooltip, chrome, assets, glass, icons, items, (cards, makers), font, messages, job_names, hit, caret);
+            return;
         }
         if self.list.frame.open {
             self.draw_list(layer, tooltip, chrome, assets, font, messages, hit, pointer, caret);
@@ -1022,6 +1272,426 @@ impl Mail {
         let page = format!("{} / {}", list.page + 1, list.pages());
         layer.texts.push((page.clone(), at([(PREV[0] + PAGE_BUTTON[0] + NEXT[0]) / 2.0 - (font.width(&page) / 2.0).floor(), PREV[1] + 5.0]), TEXT));
     }
+
+    /// Renders the redesigned Glass 2026 HD RODEX mailbox, read-mail, and compose-mail windows.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        (cards, makers): inventory::Naming,
+        font: &Font,
+        messages: &[String],
+        job_names: &HashMap<u16, String>,
+        hit: Option<Hit>,
+        caret: bool,
+    ) {
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+
+        // 1. RODEX Mailbox List window.
+        if self.list.frame.open {
+            let list = &self.list;
+            let at = |local: [f32; 2]| list.frame.at(local);
+            let hovered = |target: ListHit| hit == Some(Hit::List(target));
+            let [w, full_h] = GLASS_LIST_SIZE;
+            let h = if list.frame.minimized { GLASS_HEADER_H } else { full_h };
+
+            glass.tech.panel.draw(layer, list.frame.position, [w, h]);
+            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [w - 12.0, GLASS_HEADER_H - 4.0]));
+            layer.sprites.push((&glass.tech.cyan_accent, at([170.0, 0.0]), [100.0, 2.0]));
+
+            // Shield crest + gold RODEX banner + RO DELIVERY EXPRESS subtitle.
+            let [b_left, b_mid, b_right] = &glass.tech.banner;
+            let mid_w = 152.0;
+            layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
+            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+            layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
+            let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "RODEX".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
+            crate::glass::shadowed(layer, "RO DELIVERY".to_owned(), at([b_left.size[0] + 58.0, 5.0]), [0xB4, 0xC6, 0xDC], false);
+            crate::glass::shadowed(layer, "EXPRESS".to_owned(), at([b_left.size[0] + 58.0, 17.0]), [0x90, 0xA6, 0xC2], false);
+
+            // Minimize & Close header controls.
+            for (rect, glyph, target) in [(GLASS_LIST_MIN, "—", ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, "×", ListHit::Title(TitleHit::Close))]
+            {
+                let hov = hovered(target);
+                let pos = at([rect[0], rect[1]]);
+                if hov {
+                    glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
+                }
+                let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
+                let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            }
+
+            if !list.frame.minimized {
+                // Toolbar: Title / Sender checkboxes, Search input + icon button, Refresh + Write buttons.
+                for (by_sender, rect, label_id, fallback) in
+                    [(false, GLASS_CHECK_TITLE, TITLE_LABEL, "Title"), (true, GLASS_CHECK_SENDER, SENDER_LABEL, "Sender")]
+                {
+                    let active = list.by_sender == by_sender;
+                    let box_at = [rect[0], rect[1] + 4.0];
+                    (if active { &glass.slot_cyan } else { &glass.slot }).draw(layer, at(box_at), [14.0, 14.0]);
+                    if active {
+                        crate::glass::shadowed(layer, "✓".to_owned(), at([box_at[0] + 2.0, box_at[1] - 1.0]), [0x82, 0xE6, 0xFF], true);
+                    }
+                    let raw = message(label_id);
+                    let lbl = if raw.is_empty() { fallback } else { raw };
+                    crate::glass::shadowed(
+                        layer,
+                        lbl.to_owned(),
+                        at([rect[0] + 19.0, rect[1] + ((rect[3] - font.line_height()) * 0.5).floor()]),
+                        if active { crate::glass::TEXT } else { crate::glass::MUTED },
+                        active,
+                    );
+                }
+
+                // Search input field + attached search button.
+                (if list.typing { &glass.slot_cyan } else { &glass.slot }).draw(
+                    layer,
+                    at([GLASS_SEARCH_FIELD[0], GLASS_SEARCH_FIELD[1]]),
+                    [GLASS_SEARCH_FIELD[2], GLASS_SEARCH_FIELD[3]],
+                );
+                let sy = GLASS_SEARCH_FIELD[1] + ((GLASS_SEARCH_FIELD[3] - font.line_height()) * 0.5).floor();
+                if list.search.is_empty() && !list.typing {
+                    crate::glass::shadowed(layer, "Search mail...".to_owned(), at([GLASS_SEARCH_FIELD[0] + 8.0, sy]), crate::glass::MUTED, false);
+                } else {
+                    let fitted = window::fit(font, &list.search, GLASS_SEARCH_FIELD[2] - 14.0);
+                    let qw = font.width(&fitted);
+                    crate::glass::shadowed(layer, fitted, at([GLASS_SEARCH_FIELD[0] + 8.0, sy]), crate::glass::TEXT, false);
+                    if list.typing && caret {
+                        layer.sprites.push((&glass.tech.line_cyan, at([GLASS_SEARCH_FIELD[0] + 9.0 + qw, GLASS_SEARCH_FIELD[1] + 4.0]), [1.5, 16.0]));
+                    }
+                }
+                let s_hov = hovered(ListHit::Search);
+                glass.tech.btn_secondary[usize::from(s_hov)].draw(
+                    layer,
+                    at([GLASS_SEARCH_BTN[0], GLASS_SEARCH_BTN[1]]),
+                    [GLASS_SEARCH_BTN[2], GLASS_SEARCH_BTN[3]],
+                );
+                layer.sprites.push((&glass.tech.icon_search, at([GLASS_SEARCH_BTN[0] + 5.0, GLASS_SEARCH_BTN[1] + 5.0]), [14.0, 14.0]));
+
+                // Refresh & Write icon buttons with tooltips.
+                for (rect, target, icon, tip_id, fallback_tip) in [
+                    (GLASS_REFRESH_BTN, ListHit::Refresh, &glass.tech.icon_sort, REFRESH_TIP, "Refresh"),
+                    (GLASS_WRITE_BTN, ListHit::Write, &glass.tech.icon_chat, WRITE_TIP, "Write Mail"),
+                ] {
+                    let hov = hovered(target);
+                    glass.tech.btn_secondary[usize::from(hov)].draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+                    let ix = rect[0] + ((rect[2] - icon.size[0]) * 0.5).floor();
+                    let iy = rect[1] + ((rect[3] - icon.size[1]) * 0.5).floor();
+                    layer.sprites.push((icon, at([ix, iy]), icon.size));
+                    if hov {
+                        let raw = message(tip_id);
+                        let tip = if raw.is_empty() { fallback_tip } else { raw };
+                        window::tooltip(tooltip, chrome, font, tip, at([rect[0] - 10.0, rect[1] - 22.0]), [255; 3]);
+                    }
+                }
+
+                // 4 Category Tabs (`NOTICE`, `GENERAL`, `RETURN`, `SEARCH`).
+                let fallbacks = ["NOTICE", "GENERAL", "RETURN", "SEARCH"];
+                for (tab, &label_id) in TABS.iter().enumerate() {
+                    let tx = GLASS_TABS_AT[0] + tab as f32 * GLASS_TAB_STEP;
+                    let ty = GLASS_TABS_AT[1];
+                    let active = tab == list.tab;
+                    let hov = hovered(ListHit::Tab(tab));
+                    if active {
+                        glass.tech.btn_primary[usize::from(hov)].draw(layer, at([tx, ty]), GLASS_TAB_SIZE);
+                        let dx = tx + ((GLASS_TAB_SIZE[0] - glass.tech.bullet_diamond.size[0]) * 0.5).floor();
+                        layer.sprites.push((&glass.tech.bullet_diamond, at([dx, ty + GLASS_TAB_SIZE[1] - 4.0]), glass.tech.bullet_diamond.size));
+                    } else {
+                        (if hov { &glass.tech.tab_gold } else { &glass.tech.tab_dark }).draw(layer, at([tx, ty]), GLASS_TAB_SIZE);
+                    }
+                    let raw = message(label_id);
+                    let lbl = if raw.is_empty() { fallbacks[tab].to_owned() } else { raw.to_uppercase() };
+                    let fitted = window::fit(font, &lbl, GLASS_TAB_SIZE[0] - 10.0);
+                    let lx = tx + ((GLASS_TAB_SIZE[0] - font.ui_bold_width(&fitted)) * 0.5).floor();
+                    let ly = ty + ((GLASS_TAB_SIZE[1] - font.line_height()) * 0.5).floor();
+                    let col = if active {
+                        crate::glass::TEXT
+                    } else if hov {
+                        crate::glass::GOLD_TEXT
+                    } else {
+                        crate::glass::MUTED
+                    };
+                    crate::glass::shadowed(layer, fitted, at([lx, ly]), col, active);
+                }
+
+                // 6 Mail Row Cards + empty slots filling the page cleanly.
+                let page_mails: Vec<&MailHeader> = list.shown().into_iter().skip(list.page * ROWS).take(ROWS).collect();
+                for row in 0..ROWS {
+                    let top = GLASS_ROW_TOP + row as f32 * GLASS_ROW_STEP;
+                    let Some(mail) = page_mails.get(row) else {
+                        glass.slot.draw(layer, at([GLASS_ROW_X, top]), [GLASS_ROW_W, GLASS_ROW_H]);
+                        continue;
+                    };
+                    let place = list.page * ROWS + row;
+                    let hov = hovered(ListHit::Row(place));
+                    (if hov { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, at([GLASS_ROW_X, top]), [GLASS_ROW_W, GLASS_ROW_H]);
+                    if !mail.read {
+                        layer.sprites.push((&glass.tech.line_cyan, at([GLASS_ROW_X + 2.0, top + 8.0]), [2.5, GLASS_ROW_H - 16.0]));
+                    }
+                    let title = resolve_msg_tags(&mail.title, messages);
+                    let sender = resolve_msg_tags(&mail.sender, messages);
+                    crate::glass::shadowed(layer, window::fit(font, &title, 250.0), at([GLASS_ROW_X + 12.0, top + 6.0]), crate::glass::TEXT, !mail.read);
+                    crate::glass::shadowed(layer, window::fit(font, &sender, 250.0), at([GLASS_ROW_X + 12.0, top + 24.0]), crate::glass::MUTED, false);
+
+                    // Attachment chest/zeny icon + read/unread envelope icon + days remaining.
+                    let holds = match (mail.flags & MAIL_ZENY != 0, mail.flags & MAIL_ITEM != 0) {
+                        (true, true) => Some(2),
+                        (false, true) => Some(1),
+                        (true, false) => Some(0),
+                        (false, false) => None,
+                    };
+                    if let Some(holds) = holds {
+                        let tex = &assets.holds[holds];
+                        let iy = top + ((GLASS_ROW_H - tex.size[1]) * 0.5).floor();
+                        layer.sprites.push((tex, at([GLASS_ROW_X + 272.0, iy]), tex.size));
+                    }
+                    let status = &assets.status[if mail.kind == 2 { 2 } else { usize::from(!mail.read) }];
+                    let sy = top + ((GLASS_ROW_H - status.size[1]) * 0.5).floor();
+                    layer.sprites.push((status, at([GLASS_ROW_X + 306.0, sy]), status.size));
+
+                    let left = time_left(messages, mail.expires, LEFT_SHORT);
+                    let lw = font.width(&left);
+                    let ly = top + ((GLASS_ROW_H - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, left, at([GLASS_ROW_X + GLASS_ROW_W - 12.0 - lw, ly]), [0xC4, 0xD2, 0xE6], false);
+                }
+
+                // Bottom pagination (`◀ 1 / 1 ▶`).
+                for (rect, glyph, target, tip_id) in [(GLASS_PREV_BTN, "◀", ListHit::Prev, PREV_TIP), (GLASS_NEXT_BTN, "▶", ListHit::Next, NEXT_TIP)] {
+                    let hov = hovered(target);
+                    glass.tech.btn_secondary[usize::from(hov)].draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+                    let gx = rect[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
+                    let gy = rect[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, glyph.to_owned(), at([gx, gy]), if hov { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
+                    if hov && !message(tip_id).is_empty() {
+                        window::tooltip(tooltip, chrome, font, message(tip_id), at([rect[0], rect[1] - 22.0]), [255; 3]);
+                    }
+                }
+                let page = format!("{} / {}", list.page + 1, list.pages());
+                let px = ((w - font.ui_bold_width(&page)) * 0.5).floor();
+                let py = GLASS_PREV_BTN[1] + ((GLASS_PREV_BTN[3] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, page, at([px, py]), crate::glass::TEXT, true);
+            }
+        }
+
+        // Helper for Glass attached item slots (used by Read Letter and Compose).
+        let draw_glass_items = |layer: &mut Layer<'a>, tooltip: &mut Layer<'a>, frame: &Frame, attached: &[InventoryItem], hovered: Option<usize>| {
+            for slot in 0..MAX_ITEMS {
+                let corner = frame.at([GLASS_SLOT_X0 + slot as f32 * GLASS_SLOT_STEP, GLASS_SLOT_Y]);
+                let item = attached.get(slot);
+                let tile = if hovered == Some(slot) {
+                    &glass.slot_hover
+                } else if item.is_some() {
+                    &glass.slot_cyan
+                } else {
+                    &glass.slot
+                };
+                tile.draw(layer, corner, [GLASS_SLOT_SZ; 2]);
+                let Some(item) = item else { continue };
+                if let Some(Some(icon)) = items.get(&item.id).and_then(|info| icons.get(&inventory::icon_path(info, item.identified))) {
+                    layer.sprites.push((icon, offset(corner, [6.0, 6.0]), [24.0, 24.0]));
+                }
+                if item.amount > 1 {
+                    let amount = item.amount.to_string();
+                    let ax = corner[0] + GLASS_SLOT_SZ - 4.0 - font.width(&amount);
+                    crate::glass::shadowed(layer, amount, [ax, corner[1] + GLASS_SLOT_SZ - 15.0], crate::glass::TEXT, true);
+                }
+                if hovered == Some(slot) {
+                    let name = inventory::option_text(messages, &inventory::full_name(items, cards, messages, makers, item, true), item);
+                    let color = inventory::name_color(item, items);
+                    window::tooltip(tooltip, chrome, font, &name, [corner[0], corner[1] - 22.0], color);
+                }
+            }
+        };
+
+        let draw_glass_btn = |layer: &mut Layer<'a>, frame: &Frame, rect: [f32; 4], label: &str, primary: bool, hovered: bool| {
+            let btn = if primary { &glass.tech.btn_primary[usize::from(hovered)] } else { &glass.tech.btn_secondary[usize::from(hovered)] };
+            btn.draw(layer, frame.at([rect[0], rect[1]]), [rect[2], rect[3]]);
+            let fitted = window::fit(font, label, rect[2] - 10.0);
+            let lx = rect[0] + ((rect[2] - font.ui_bold_width(&fitted)) * 0.5).floor();
+            let ly = rect[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, fitted, frame.at([lx, ly]), if !primary && hovered { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
+        };
+
+        let text_lines =
+            |text: &str| text.split('\n').flat_map(|paragraph| window::wrap(font, paragraph, GLASS_TEXT_BOX[2] - 16.0, usize::MAX)).collect::<Vec<_>>();
+
+        // 2. RODEX Read Letter window.
+        if let Some(letter) = &self.letter {
+            let frame = &letter.frame;
+            let at = |local: [f32; 2]| frame.at(local);
+            let hovered = |target: LetterHit| hit == Some(Hit::Letter(target));
+            let [w, h] = GLASS_LETTER_SIZE;
+            glass.tech.panel.draw(layer, frame.position, [w, h]);
+            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [w - 12.0, GLASS_HEADER_H - 4.0]));
+            let [b_left, b_mid, b_right] = &glass.tech.banner;
+            let mid_w = 104.0;
+            layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
+            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+            layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
+            let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "READ MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
+
+            let close_hov = hovered(LetterHit::Title(TitleHit::Close));
+            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
+            if close_hov {
+                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
+            }
+            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
+            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+
+            let title = resolve_msg_tags(&letter.mail.title, messages);
+            let sender = resolve_msg_tags(&letter.mail.sender, messages);
+            crate::glass::shadowed(layer, window::fit(font, &title, w - 36.0), at([18.0, 44.0]), crate::glass::GOLD_TEXT, true);
+            let from_lbl = message(SENDER_LABEL);
+            let from_lbl = if from_lbl.is_empty() { "From:" } else { from_lbl };
+            crate::glass::shadowed(layer, from_lbl.to_owned(), at([18.0, 66.0]), crate::glass::MUTED, false);
+            crate::glass::shadowed(layer, window::fit(font, &sender, 150.0), at([68.0, 66.0]), crate::glass::TEXT, false);
+            let left = time_left(messages, letter.mail.expires, LEFT_LONG);
+            crate::glass::shadowed(layer, left.clone(), at([w - 18.0 - font.width(&left), 66.0]), [0x90, 0xC8, 0xE8], false);
+
+            // Body box.
+            glass.slot.draw(layer, at([GLASS_TEXT_BOX[0], GLASS_TEXT_BOX[1]]), [GLASS_TEXT_BOX[2], GLASS_TEXT_BOX[3]]);
+            let body = resolve_msg_tags(&letter.text, messages);
+            for (row, line) in text_lines(&body).into_iter().take(((GLASS_TEXT_BOX[3] - 16.0) / LINE) as usize).enumerate() {
+                crate::glass::shadowed(layer, line, at([GLASS_TEXT_BOX[0] + 8.0, GLASS_TEXT_BOX[1] + 8.0 + row as f32 * LINE]), crate::glass::TEXT, false);
+            }
+
+            // Attached items + Claim Items button.
+            let item_hit = match hit {
+                Some(Hit::Letter(LetterHit::Item(slot))) => Some(slot),
+                _ => None,
+            };
+            draw_glass_items(layer, tooltip, frame, &letter.items, item_hit);
+            if !letter.items.is_empty() {
+                draw_glass_btn(layer, frame, GLASS_CLAIM_ITEMS, "GET ITEMS", true, hovered(LetterHit::ClaimItems));
+            }
+
+            // Zeny bar + Claim Zeny button.
+            glass.slot.draw(layer, at([GLASS_ZENY_BOX[0], GLASS_ZENY_BOX[1]]), [GLASS_ZENY_BOX[2], GLASS_ZENY_BOX[3]]);
+            let z_lbl = message(ZENY_LABEL);
+            let z_lbl = if z_lbl.is_empty() { "Zeny" } else { z_lbl };
+            let zy = GLASS_ZENY_BOX[1] + ((GLASS_ZENY_BOX[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, z_lbl.to_owned(), at([GLASS_ZENY_BOX[0] + 10.0, zy]), crate::glass::MUTED, false);
+            let zeny_str = format!("{} Z", group(letter.zeny));
+            let z_right = if letter.zeny > 0 { GLASS_CLAIM_ZENY[0] - 8.0 } else { GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 };
+            crate::glass::shadowed(layer, zeny_str.clone(), at([z_right - font.ui_bold_width(&zeny_str), zy]), crate::glass::GOLD_TEXT, true);
+            if letter.zeny > 0 {
+                draw_glass_btn(layer, frame, GLASS_CLAIM_ZENY, "GET ZENY", true, hovered(LetterHit::ClaimZeny));
+            }
+
+            let reply_lbl = if message(REPLY_LABEL).is_empty() { "REPLY".to_owned() } else { message(REPLY_LABEL).to_uppercase() };
+            let del_lbl = if message(DELETE_LABEL).is_empty() { "DELETE".to_owned() } else { message(DELETE_LABEL).to_uppercase() };
+            draw_glass_btn(layer, frame, GLASS_REPLY_BTN, &reply_lbl, true, hovered(LetterHit::Reply));
+            draw_glass_btn(layer, frame, GLASS_DELETE_BTN, &del_lbl, false, hovered(LetterHit::Delete));
+        }
+
+        // 3. RODEX Compose / Write Mail window.
+        if let Some(compose) = &self.compose {
+            let frame = &compose.frame;
+            let at = |local: [f32; 2]| frame.at(local);
+            let hovered = |target: ComposeHit| hit == Some(Hit::Compose(target));
+            let [w, h] = GLASS_LETTER_SIZE;
+            glass.tech.panel.draw(layer, frame.position, [w, h]);
+            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [w - 12.0, GLASS_HEADER_H - 4.0]));
+            let [b_left, b_mid, b_right] = &glass.tech.banner;
+            let mid_w = 110.0;
+            layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
+            layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+            layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
+            let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "WRITE MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
+
+            let close_hov = hovered(ComposeHit::Title(TitleHit::Close));
+            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
+            if close_hov {
+                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
+            }
+            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
+            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+
+            let typed = |field: Field, text: &str| if caret && compose.field == Some(field) { format!("{text}|") } else { text.to_owned() };
+            for (label_id, fallback, field, rect) in [(TO_LABEL, "To", Field::To, GLASS_TO_FIELD), (TITLE_LABEL, "Title", Field::Title, GLASS_TITLE_FIELD)] {
+                let raw = message(label_id);
+                let lbl = if raw.is_empty() { fallback } else { raw };
+                let ly = rect[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, lbl.to_owned(), at([18.0, ly]), crate::glass::MUTED, false);
+                (if compose.field == Some(field) { &glass.slot_cyan } else { &glass.slot }).draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
+                let val = typed(field, if field == Field::To { &compose.to } else { &compose.title });
+                crate::glass::shadowed(layer, window::fit(font, &val, rect[2] - 10.0), at([rect[0] + 6.0, ly]), crate::glass::TEXT, false);
+            }
+            let val_lbl = if message(VALIDATE_LABEL).is_empty() { "CHECK".to_owned() } else { message(VALIDATE_LABEL).to_uppercase() };
+            draw_glass_btn(layer, frame, GLASS_VALIDATE_BTN, &val_lbl, false, hovered(ComposeHit::Validate));
+
+            if let Some((_, job, level)) = compose.receiver {
+                let job = job_names.get(&job).cloned().unwrap_or_else(|| job.to_string());
+                let badge = format!("Lv.{level} {job}");
+                let bw = font.width(&badge) + 18.0;
+                let bpos = at([w + 6.0, 38.0]);
+                glass.tech.gold_pill.draw(layer, bpos, [bw, 26.0]);
+                crate::glass::shadowed(layer, badge, offset(bpos, [9.0, 5.0]), crate::glass::GOLD_TEXT, true);
+            }
+
+            // Message body text box.
+            (if compose.field == Some(Field::Text) { &glass.slot_cyan } else { &glass.slot }).draw(
+                layer,
+                at([GLASS_TEXT_BOX[0], GLASS_TEXT_BOX[1]]),
+                [GLASS_TEXT_BOX[2], GLASS_TEXT_BOX[3]],
+            );
+            let lines = text_lines(&typed(Field::Text, &compose.text));
+            let shown = ((GLASS_TEXT_BOX[3] - 16.0) / LINE) as usize;
+            for (row, line) in lines.iter().skip(lines.len().saturating_sub(shown)).enumerate() {
+                crate::glass::shadowed(
+                    layer,
+                    line.clone(),
+                    at([GLASS_TEXT_BOX[0] + 8.0, GLASS_TEXT_BOX[1] + 8.0 + row as f32 * LINE]),
+                    crate::glass::TEXT,
+                    false,
+                );
+            }
+
+            // Attachments + weight.
+            let item_hit = match hit {
+                Some(Hit::Compose(ComposeHit::Item(slot))) => Some(slot),
+                _ => None,
+            };
+            draw_glass_items(layer, tooltip, frame, &compose.items, item_hit);
+            let wt = fill(message(2627), &[&compose.weight, &2000]);
+            let wt = if wt.is_empty() { format!("{} / 2000", compose.weight) } else { wt };
+            crate::glass::shadowed(layer, wt, at([240.0, GLASS_SLOT_Y + 10.0]), crate::glass::MUTED, false);
+
+            // Zeny field.
+            (if compose.field == Some(Field::Zeny) { &glass.slot_cyan } else { &glass.slot }).draw(
+                layer,
+                at([GLASS_ZENY_BOX[0], GLASS_ZENY_BOX[1]]),
+                [GLASS_ZENY_BOX[2], GLASS_ZENY_BOX[3]],
+            );
+            let z_lbl = message(ZENY_LABEL);
+            let z_lbl = if z_lbl.is_empty() { "Zeny" } else { z_lbl };
+            let zy = GLASS_ZENY_BOX[1] + ((GLASS_ZENY_BOX[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, z_lbl.to_owned(), at([GLASS_ZENY_BOX[0] + 10.0, zy]), crate::glass::MUTED, false);
+            let zeny = typed(Field::Zeny, &compose.zeny);
+            crate::glass::shadowed(
+                layer,
+                zeny.clone(),
+                at([GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 - font.width(&zeny), zy]),
+                crate::glass::GOLD_TEXT,
+                true,
+            );
+
+            let send_lbl = if message(SEND_LABEL).is_empty() { "SEND".to_owned() } else { message(SEND_LABEL).to_uppercase() };
+            draw_glass_btn(layer, frame, GLASS_SEND_BTN, &send_lbl, true, hovered(ComposeHit::Send));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1147,5 +1817,17 @@ mod tests {
             let area = mail.button_boxes().into_iter().find(|(button, _)| button == name).unwrap().1;
             assert_eq!(mail.hit(centre(area)), Some(Hit::Compose(hit)), "{name}");
         }
+    }
+
+    #[test]
+    fn resolves_rodex_msg_tags() {
+        let mut messages = vec![String::new(); 3460];
+        messages[3455] = "Attendance Check".to_owned();
+        messages[3456] = "Day %s Attendance Reward".to_owned();
+        assert_eq!(resolve_msg_tags("<MSG>3455</MSG>", &messages), "Attendance Check");
+        assert_eq!(resolve_msg_tags("<MSG>3456,7</MSG>", &messages), "Day 7 Attendance Reward");
+        // Unknown or plain text passes through untouched.
+        assert_eq!(resolve_msg_tags("Hello Adventurer", &messages), "Hello Adventurer");
+        assert_eq!(resolve_msg_tags("<MSG>9999</MSG>", &messages), "<MSG>9999</MSG>");
     }
 }

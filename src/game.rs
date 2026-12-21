@@ -4284,7 +4284,7 @@ impl Game {
             frames.push(own(&mut window.frame, stylist::HEIGHT));
         }
         if let Some(shop) = &mut self.cashshop {
-            frames.push(title(&mut shop.frame, cashshop::HEIGHT, Top::Esc(CashShop)));
+            frames.push(title(&mut shop.frame, cashshop::window_height(), Top::Esc(CashShop)));
         }
         if let Some(bank) = &mut self.bank {
             frames.push(title(&mut bank.frame, bank::HEIGHT, Top::Esc(Bank)));
@@ -4416,9 +4416,9 @@ impl Game {
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
             self.guild_companion.tip.as_ref().and_then(|tip| kept(tip, guild_companion::TIP_SIZE[1])),
             self.guild_companion.create.as_ref().and_then(|create| kept(&create.frame, guild_companion::CREATE_SIZE[1])),
-            kept(&self.mail.list.frame, mail::LIST_SIZE[1]),
-            self.mail.letter.as_ref().and_then(|letter| kept(&letter.frame, mail::LETTER_SIZE[1])),
-            self.mail.compose.as_ref().and_then(|compose| kept(&compose.frame, mail::LETTER_SIZE[1])),
+            kept(&self.mail.list.frame, mail::list_size()[1]),
+            self.mail.letter.as_ref().and_then(|letter| kept(&letter.frame, mail::letter_size()[1])),
+            self.mail.compose.as_ref().and_then(|compose| kept(&compose.frame, mail::letter_size()[1])),
             self.merge.as_ref().and_then(|merge| kept(&merge.frame, merge.size()[1])),
             self.navi_window.as_ref().and_then(|window| kept(&window.frame, window.size()[1])),
             // It sits right of the party window, and follows it there.
