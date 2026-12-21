@@ -2506,8 +2506,15 @@ impl App {
             Some((*kind, icons.get(&format!("data\\texture\\effect\\{file}"))?.as_ref()?, start, end))
         });
         game.status_tip = None;
+        let vigrid_under_minimap = is_glass
+            && game.vigrid_quick.frame.open
+            && game.vigrid_quick.frame.position[0] > screen()[0] - 260.0
+            && game.vigrid_quick.frame.position[1] < 240.0;
         for (order, (kind, icon, start, end)) in shown.enumerate() {
-            let corner = status_tip::icon_corner(order, screen());
+            let mut corner = status_tip::icon_corner(order, screen());
+            if vigrid_under_minimap {
+                corner[1] += 62.0;
+            }
             // Pointed at: what it is and the time it has left, in a box at its left, rebuilt each frame.
             // /stateinfo off: no description.
             if game.state_info
@@ -2549,19 +2556,17 @@ impl App {
                     let sz = icon.size.map(|value| value * s);
                     chat_layer.sprites.push((icon, offset(corner, [(STATUS_ICON - sz[0]) / 2.0, (STATUS_ICON - sz[1]) / 2.0]), sz));
                 }
-                if draw_clock {
-                    let end = end.unwrap();
+                let has_timer = draw_clock && state_infos.get(&kind).is_none_or(|info| info.time_limit);
+                if has_timer
+                    && let Some(end) = *end
+                    && end > now
+                {
                     let left = end.saturating_duration_since(now).as_secs_f32();
                     let total = end.saturating_duration_since(*start).as_secs_f32().max(1.0);
                     let frac = (left / total).clamp(0.0, 1.0);
                     let bar = if left < 60.0 { &assets.glass.buff_bar_low } else { &assets.glass.buff_bar_ok };
                     let bw = ((STATUS_ICON - 2.0) * frac).round().max(2.0);
                     chat_layer.sprites.push((bar, [corner[0] + 1.0, corner[1] + STATUS_ICON - 2.0], [bw, 2.0]));
-                    let badge = glass::format_buff_left(left.ceil() as u64);
-                    let bx = corner[0] + STATUS_ICON - font.width(&badge) - 1.0;
-                    let by = corner[1] + STATUS_ICON - font.line_height() - 1.0;
-                    let color = if left < 60.0 { [0xFF, 0x9C, 0x86] } else { glass::TEXT };
-                    glass::shadowed(&mut chat_layer, badge, [bx, by], color, true);
                 }
             } else {
                 let scale = (STATUS_ICON / icon.size[0].max(icon.size[1])).min(1.0);

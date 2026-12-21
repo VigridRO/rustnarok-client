@@ -459,17 +459,6 @@ pub fn fit_text(text: &str, max_width: f32, font: &rustnarok_client::text::Font)
     out
 }
 
-/// Compact remaining-time badge text for a timed status buff icon (e.g. `"2h"`, `"5m"`, `"42s"`).
-pub fn format_buff_left(seconds: u64) -> String {
-    if seconds >= 3600 {
-        format!("{}h", seconds / 3600)
-    } else if seconds >= 60 {
-        format!("{}m", seconds / 60)
-    } else {
-        format!("{seconds}s")
-    }
-}
-
 /// Pre-baked 2× HD assets for the animated Glass loading screen and smooth map arrival fade.
 pub struct LoadingAssets {
     /// Bottom dark-navy vignette (`16×128`, linear-filtered) keeping text legible over any loading illustration.

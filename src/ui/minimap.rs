@@ -411,10 +411,10 @@ pub fn draw<'a>(
     if is_glass {
         let [ox, oy] = origin();
         // 2× HD Vigrid chamfered navy-gold radar frame with top map header strip and recessed overview bezel.
-        glass.tech.panel.draw(layer, [ox - 7.0, oy - 14.0], [SIZE + 14.0, SIZE + 35.0]);
-        layer.sprites.push((&glass.tech.cyan_accent, [ox + 26.0, oy - 14.0], [SIZE - 52.0, 2.0]));
+        glass.tech.panel.draw(layer, [ox - 6.0, oy - 15.0], [SIZE + 12.0, SIZE + 36.0]);
+        layer.sprites.push((&glass.tech.cyan_accent, [ox + 26.0, oy - 15.0], [SIZE - 52.0, 2.0]));
         if !map_name.is_empty() {
-            let label = crate::glass::fit_text(map_name, SIZE - 4.0, font);
+            let label = crate::glass::fit_text(map_name, SIZE - 8.0, font);
             let lx = ox + ((SIZE - font.width(&label)) / 2.0).max(0.0).floor();
             crate::glass::shadowed(layer, label, [lx, oy - 13.0], crate::glass::GOLD_TEXT, true);
         }
