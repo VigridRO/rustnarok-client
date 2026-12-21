@@ -354,27 +354,12 @@ fn apply_fog(color: vec3<f32>, amount: f32) -> vec3<f32> {
     return color * (1.0 - amount) + globals.fog_color.rgb * amount;
 }
 
-// Contrast-adaptive micro-sharpening (CAS-inspired) for 3D terrain & building textures when HD graphics are active.
+// Sharp mipmapped world sampling with a single GPU fetch (-0.45 LOD bias in HD modes = crisp textures with 0 extra taps).
 fn sample_world_sharp(uv: vec2<f32>) -> vec4<f32> {
-    let center = textureSample(image, image_sampler, uv);
-    if (globals.fog_range.w < 0.5) {
-        return center;
+    if (globals.fog_range.w > 0.5) {
+        return textureSampleBias(image, image_sampler, uv, -0.45);
     }
-    let step = 0.75 / vec2<f32>(textureDimensions(image, 0));
-    let n = textureSample(image, image_sampler, uv + vec2(0.0, -step.y));
-    let s = textureSample(image, image_sampler, uv + vec2(0.0, step.y));
-    let e = textureSample(image, image_sampler, uv + vec2(step.x, 0.0));
-    let w = textureSample(image, image_sampler, uv + vec2(-step.x, 0.0));
-    // Only sharpen opaque interior texels so alpha-cutout leaves/fences keep clean silhouettes.
-    if (min(min(n.a, s.a), min(e.a, w.a)) < 0.8) {
-        return center;
-    }
-    let mn = min(center.rgb, min(min(n.rgb, s.rgb), min(e.rgb, w.rgb)));
-    let mx = max(center.rgb, max(max(n.rgb, s.rgb), max(e.rgb, w.rgb)));
-    let amp = sqrt(clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(0.001)), vec3(0.0), vec3(1.0)));
-    let wt = -0.17 * amp;
-    let sharp = clamp((center.rgb + wt * (n.rgb + s.rgb + e.rgb + w.rgb)) / (vec3(1.0) + 4.0 * wt), vec3(0.0), vec3(1.0));
-    return vec4(sharp, center.a);
+    return textureSample(image, image_sampler, uv);
 }
 
 struct GroundOutput {
@@ -527,11 +512,11 @@ fn premul_mix(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
     return vec4(mix(pa, pb, t) / out_a, out_a);
 }
 
-// Real-time GPU HD sprite sampler:
-//   0 = Classic nearest pixel art
-//   1 = Crisp HD (fwidth sharp-bilinear AA, square pixels with zero shimmer/crawl)
-//   2 = Smooth HD (edge-aware 3×3 xBR/EPX diagonal beveling + smooth anti-aliased edges)
-fn sample_sprite_hd(uv: vec2<f32>) -> vec4<f32> {
+// Fast real-time GPU HD sprite sampler (4 taps on 90% of pixels, extra taps only on diagonal edges):
+//   0 = Classic nearest pixel art (1 tap)
+//   1 = Crisp HD (fwidth sharp-bilinear AA, 4 taps)
+//   2 = Smooth HD (quadrant-lazy xBR/EPX diagonal beveling + sharp-bilinear AA)
+fn sample_sprite_hd(uv: vec2<f32>, soft_pass: bool) -> vec4<f32> {
     let mode = globals.fog_range.z;
     if (mode < 0.5) {
         return textureSample(image, image_sampler, uv);
@@ -542,65 +527,64 @@ fn sample_sprite_hd(uv: vec2<f32>) -> vec4<f32> {
     let pos = uv * dim;
     let fw = max(fwidth(pos), vec2(0.02));
 
-    // Crisp HD sharp-bilinear interpolation over the exact 2×2 texel quad.
-    let bp = pos - vec2(0.5);
-    let b0 = vec2<i32>(floor(bp));
-    let bf = fract(bp);
-    let sb = clamp((bf - vec2(0.5)) / fw + vec2(0.5), vec2(0.0), vec2(1.0));
-    let q00 = sprite_texel(b0, vec2(0, 0), lim);
-    let q10 = sprite_texel(b0, vec2(1, 0), lim);
-    let q01 = sprite_texel(b0, vec2(0, 1), lim);
-    let q11 = sprite_texel(b0, vec2(1, 1), lim);
-    let crisp = premul_mix(premul_mix(q00, q10, sb.x), premul_mix(q01, q11, sb.x), sb.y);
+    let base = vec2<i32>(floor(pos));
+    let f = fract(pos);
+    let right = f.x >= 0.5;
+    let bottom = f.y >= 0.5;
+    let sx = select(-1, 1, right);
+    let sy = select(-1, 1, bottom);
+
+    // Fetch only the 4 texels of the active quadrant (shared by Crisp HD and Smooth HD).
+    let p = sprite_texel(base, vec2(0, 0), lim);
+    let n2 = sprite_texel(base, vec2(sx, 0), lim);
+    let n1 = sprite_texel(base, vec2(0, sy), lim);
+    let diag = sprite_texel(base, vec2(sx, sy), lim);
+
+    // Fast early-out for the soft pass: skip 95% of pixels that are completely opaque or completely clear.
+    let min_a = min(min(p.a, n1.a), min(n2.a, diag.a));
+    let max_a = max(max(p.a, n1.a), max(n2.a, diag.a));
+    if (soft_pass && (min_a >= SOLID || max_a < 0.02)) {
+        return vec4(0.0);
+    }
+
+    // Distance from center of P toward (n2, n1) in [0..0.5], mapped via fwidth for sharp-bilinear AA.
+    let dx = select(0.5 - f.x, f.x - 0.5, right);
+    let dy = select(0.5 - f.y, f.y - 0.5, bottom);
+    let wx = clamp((dx - 0.5) / fw.x + 0.5, 0.0, 1.0);
+    let wy = clamp((dy - 0.5) / fw.y + 0.5, 0.0, 1.0);
+    let crisp = premul_mix(premul_mix(p, n2, wx), premul_mix(n1, diag, wx), wy);
     if (mode < 1.5) {
         return crisp;
     }
 
-    // Smooth HD: edge-aware 3×3 xBR/EPX diagonal corner beveling inside each texel quadrant.
-    let base = vec2<i32>(floor(pos));
-    let f = fract(pos);
-    let p = sprite_texel(base, vec2(0, 0), lim);
-    let a = sprite_texel(base, vec2(0, -1), lim);
-    let b = sprite_texel(base, vec2(1, 0), lim);
-    let c = sprite_texel(base, vec2(-1, 0), lim);
-    let d = sprite_texel(base, vec2(0, 1), lim);
-    let e = sprite_texel(base, vec2(-1, -1), lim);
-    let ff = sprite_texel(base, vec2(1, -1), lim);
-    let g = sprite_texel(base, vec2(-1, 1), lim);
-    let h = sprite_texel(base, vec2(1, 1), lim);
-
-    let right = f.x >= 0.5;
-    let bottom = f.y >= 0.5;
-    let n1 = select(a, d, bottom);
-    let opp1 = select(d, a, bottom);
-    let n2 = select(c, b, right);
-    let opp2 = select(b, c, right);
-    let same_diag = (right == bottom);
-    let dk1 = select(e, ff, same_diag);
-    let dk2 = select(h, g, same_diag);
-
-    if (sprite_similar(n1, n2) && !sprite_similar(n1, opp1) && !sprite_similar(n2, opp2) && !sprite_similar(p, n1)) {
-        let u = select(f.x, 1.0 - f.x, right);
-        let v = select(f.y, 1.0 - f.y, bottom);
-        let aa = max(max(fw.x, fw.y) * 0.75, 0.08);
-        let t = 1.0 - smoothstep(0.5 - aa, 0.5 + aa, u + v);
-        let fill = premul_mix(n1, n2, 0.5);
-        // Protect thin 1px diagonal strokes (eyes, blades, outlines) with gentler corner softening.
-        let thin = p.a >= 0.5 && (sprite_similar(p, dk1) || sprite_similar(p, dk2));
-        let strength = select(t, t * 0.36, thin);
-        return premul_mix(crisp, fill, strength);
+    // Smooth HD: only fetch opposite/diagonal neighbors when this quadrant actually sits on a diagonal corner!
+    if (sprite_similar(n1, n2) && !sprite_similar(p, n1)) {
+        let opp1 = sprite_texel(base, vec2(0, -sy), lim);
+        let opp2 = sprite_texel(base, vec2(-sx, 0), lim);
+        if (!sprite_similar(n1, opp1) && !sprite_similar(n2, opp2)) {
+            let u = 0.5 - dx;
+            let v = 0.5 - dy;
+            let aa = max(max(fw.x, fw.y) * 0.75, 0.08);
+            let t = 1.0 - smoothstep(0.5 - aa, 0.5 + aa, u + v);
+            let fill = premul_mix(n1, n2, 0.5);
+            let dk1 = sprite_texel(base, vec2(-sx, sy), lim);
+            let dk2 = sprite_texel(base, vec2(sx, -sy), lim);
+            let thin = p.a >= 0.5 && (sprite_similar(p, dk1) || sprite_similar(p, dk2));
+            let strength = select(t, t * 0.36, thin);
+            return premul_mix(crisp, fill, strength);
+        }
     }
     return crisp;
 }
 
 @fragment fn solid_fs(in: SpriteOutput) -> SpriteFragment {
-    let color = sample_sprite_hd(in.uv) * in.tint;
+    let color = sample_sprite_hd(in.uv, false) * in.tint;
     if (color.a < SOLID) { discard; }
     return SpriteFragment(vec4(apply_fog(color.rgb, in.fog), color.a), tilted_depth(in));
 }
 
 @fragment fn soft_fs(in: SpriteOutput) -> SpriteFragment {
-    let color = sample_sprite_hd(in.uv) * in.tint;
+    let color = sample_sprite_hd(in.uv, true) * in.tint;
     if (color.a < 0.02 || color.a >= SOLID) { discard; }
     return SpriteFragment(vec4(apply_fog(color.rgb, in.fog), color.a), tilted_depth(in));
 }
@@ -943,11 +927,8 @@ pub struct World {
     fx_opaque_pipeline: wgpu::RenderPipeline,
     fx_floor_pipelines: [wgpu::RenderPipeline; 2],
     fx_sprite_pipelines: [wgpu::RenderPipeline; 2],
-    msaa: RefCell<Option<([u32; 2], wgpu::TextureView)>>,
     depth: RefCell<Option<([u32; 2], wgpu::TextureView)>>,
 }
-
-const MSAA_SAMPLES: u32 = 4;
 
 impl World {
     /// Loads a map while reporting real loading progress (`0.0..=1.0`) and stage label so the loading screen can
@@ -966,7 +947,7 @@ impl World {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 16,
+            anisotropy_clamp: 4,
             ..Default::default()
         });
         let tex_total = gnd.textures.len().max(1);
@@ -1118,7 +1099,7 @@ impl World {
                     stencil: Default::default(),
                     bias: Default::default(),
                 }),
-                multisample: wgpu::MultisampleState { count: MSAA_SAMPLES, mask: !0, alpha_to_coverage_enabled: false },
+                multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(fragment),
@@ -1289,7 +1270,6 @@ impl World {
             fx_opaque_pipeline,
             fx_floor_pipelines,
             fx_sprite_pipelines,
-            msaa: RefCell::new(None),
             depth: RefCell::new(None),
         })
     }
@@ -1790,29 +1770,13 @@ impl WorldPass for WorldFrame<'_> {
         };
         gpu.queue.write_buffer(&world.globals, 0, bytemuck::bytes_of(&globals));
 
-        let mut msaa = world.msaa.borrow_mut();
-        if msaa.as_ref().is_none_or(|(msaa_size, _)| *msaa_size != size) {
-            let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("world msaa"),
-                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: MSAA_SAMPLES,
-                dimension: wgpu::TextureDimension::D2,
-                format: gpu.config.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
-            *msaa = Some((size, texture.create_view(&Default::default())));
-        }
-        let msaa_view = &msaa.as_ref().unwrap().1;
-
         let mut depth = world.depth.borrow_mut();
         if depth.as_ref().is_none_or(|(depth_size, _)| *depth_size != size) {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("depth"),
                 size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
                 mip_level_count: 1,
-                sample_count: MSAA_SAMPLES,
+                sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: DEPTH_FORMAT,
                 // Nothing reads the depth after the world pass, so on Apple GPUs it can live in tile memory only.
@@ -1984,12 +1948,12 @@ impl WorldPass for WorldFrame<'_> {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("world"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: msaa_view,
+                view: target,
                 depth_slice: None,
-                resolve_target: Some(target),
+                resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color { r: clear[0] as f64, g: clear[1] as f64, b: clear[2] as f64, a: 1.0 }),
-                    store: wgpu::StoreOp::Discard,
+                    store: wgpu::StoreOp::Store,
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {

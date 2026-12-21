@@ -490,7 +490,7 @@ impl Gpu {
     /// buildings stay sharp and shimmer-free under 16× anisotropic filtering without dark fringe halos on cutout leaves.
     pub fn texture_mipmapped(&self, image: &RgbaImage, sampler: &wgpu::Sampler) -> Texture {
         let max_dim = image.width().max(image.height()).max(1);
-        let mip_level_count = max_dim.ilog2() + 1;
+        let mip_level_count = (max_dim.ilog2() + 1).min(5);
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width: image.width().max(1), height: image.height().max(1), depth_or_array_layers: 1 },
