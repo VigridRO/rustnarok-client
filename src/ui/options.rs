@@ -21,6 +21,14 @@ pub fn ui_size_stepped(rows: u16, by: isize) -> u16 {
     UI_SIZES[(index as isize + by).clamp(0, last as isize) as usize]
 }
 
+/// Real-time HD graphics modes (`GraphicsSettings::hd_mode`): `0` = Classic, `1` = Crisp HD, `2` = Smooth HD.
+pub const HD_MODES: [&str; 3] = ["Classic", "Crisp HD", "Smooth HD"];
+
+/// Steps `hd_mode` by `by` wrapping across `HD_MODES`.
+pub fn hd_mode_stepped(mode: u8, by: isize) -> u8 {
+    (isize::from(mode.min(2)) + by).rem_euclid(HD_MODES.len() as isize) as u8
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphicsSettings {
     pub effects_on: bool,
@@ -70,6 +78,8 @@ pub struct GraphicsSettings {
     pub font: String,
     /// The UI skin (Basic's Skin): a folder's name under `Skin`, empty for the basic look (at first).
     pub skin: String,
+    /// Real-time 3D HD graphics mode (`0` = Classic, `1` = Crisp HD, `2` = Smooth HD, default `2`).
+    pub hd_mode: u8,
 }
 
 impl Default for GraphicsSettings {
@@ -102,6 +112,7 @@ impl Default for GraphicsSettings {
             ui_size: 768,
             font: DEFAULT_FONT.into(),
             skin: String::new(),
+            hd_mode: 2,
         }
     }
 }
@@ -133,7 +144,7 @@ impl GraphicsSettings {
         // The switches, the UI size, the navigation's arrow set and the switches added after those (Start maximized the last), then the font's name and the skin's, each on a line
         // of its own. (A file from when a switch followed the size reads as the first set.)
         let mut lines = text.split('\n');
-        let (switches, font, skin) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+        let (switches, font, skin, hd) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""));
         let mut words = switches.split_whitespace();
         let mut next = |default: bool| words.next().map_or(default, |value| value != "0");
         Self {
@@ -164,6 +175,7 @@ impl GraphicsSettings {
             start_maximized: words.next().is_some_and(|value| value != "0"),
             font: Some(font.trim()).filter(|font| !font.is_empty()).unwrap_or(DEFAULT_FONT).to_owned(),
             skin: skin.trim_end_matches('\r').to_owned(),
+            hd_mode: hd.trim().parse::<u8>().ok().filter(|&m| m < HD_MODES.len() as u8).unwrap_or(2),
         }
     }
 
@@ -198,7 +210,9 @@ impl GraphicsSettings {
             + "\n"
             + &self.font
             + "\n"
-            + &self.skin;
+            + &self.skin
+            + "\n"
+            + &self.hd_mode.to_string();
         let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, text));
     }
 }
@@ -266,6 +280,7 @@ mod tests {
             ui_size: 960,
             font: "MS Gothic (Japan)".into(),
             skin: "Blue sky".into(),
+            hd_mode: 1,
         };
         settings.save_to(&path);
         assert_eq!(GraphicsSettings::load_from(&path), settings);

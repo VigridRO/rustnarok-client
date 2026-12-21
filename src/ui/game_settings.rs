@@ -145,6 +145,11 @@ const SCREEN_RADIOS: [(f32, (usize, &str)); 2] = [(150.0, (4184, "Full screen"))
 const MAXIMIZED: [f32; 2] = [150.0, 36.0];
 const MAXIMIZED_WIDTH: f32 = 120.0;
 const MAXIMIZED_TITLE: &str = "Start maximized";
+/// Real-time HD graphics mode picker on the Graphics page (`Smooth HD` / `Crisp HD` / `Classic`).
+const HD_TOP: f32 = 104.0;
+const HD_TITLE: &str = "HD graphics";
+const HD_LESS: f32 = 150.0;
+const HD_MORE: f32 = 310.0;
 /// Reset asks first.
 pub const RESET_ASKS: usize = 3166;
 
@@ -196,6 +201,8 @@ pub enum Hit {
     Screen(bool),
     /// The Start maximized box.
     Maximized,
+    /// The HD graphics mode row's left (-1) or right (1) arrow.
+    HdMode(isize),
     /// The Extras page's scroll bar.
     Bar,
     /// The font row's left (-1) or right (1) arrow.
@@ -334,6 +341,9 @@ impl GameSettings {
                 SCREEN_RADIOS.iter().position(|&(radio, _)| (radio..radio + 90.0).contains(&x)).map_or(Hit::Window, |radio| Hit::Screen(radio == 0))
             }
             GRAPHICS if contains([MAXIMIZED[0], SCREEN_TOP + MAXIMIZED[1] - 2.0], [MAXIMIZED_WIDTH, 16.0], [x, y]) => Hit::Maximized,
+            GRAPHICS if (HD_TOP + 6.0..HD_TOP + 6.0 + ARROW).contains(&y) => {
+                [(HD_LESS, -1), (HD_MORE, 1)].into_iter().find(|&(left, _)| (left..left + ARROW).contains(&x)).map_or(Hit::Window, |(_, by)| Hit::HdMode(by))
+            }
             _ => Hit::Window,
         })
     }
@@ -465,6 +475,10 @@ impl GameSettings {
             }
             Hit::Maximized => {
                 graphics.start_maximized = !graphics.start_maximized;
+                Some(Action::Graphics)
+            }
+            Hit::HdMode(by) => {
+                graphics.hd_mode = options::hd_mode_stepped(graphics.hd_mode, by);
                 Some(Action::Graphics)
             }
             Hit::Font(by) => {
@@ -683,6 +697,15 @@ impl GameSettings {
                 }
             }
             GRAPHICS => {
+                let hd_group = |local: [f32; 2]| page([local[0], HD_TOP + local[1]]);
+                layer.texts.push((HD_TITLE.to_owned(), hd_group(HEADING), black));
+                let [less, more] = &options.arrows;
+                layer.sprites.push((less, hd_group([HD_LESS, 6.0]), less.size));
+                layer.sprites.push((more, hd_group([HD_MORE, 6.0]), more.size));
+                let hd_label = options::HD_MODES[usize::from(graphics.hd_mode.min(2))];
+                let room = HD_MORE - HD_LESS - ARROW;
+                layer.texts.push((hd_label.to_owned(), hd_group([HD_LESS + ARROW + ((room - font.width(hd_label)) / 2.0).floor(), 7.0]), black));
+
                 let group = |local: [f32; 2]| page([local[0], SCREEN_TOP + local[1]]);
                 layer.texts.push((worded(SCREEN_TITLE), group(HEADING), black));
                 for (radio, &(x, label)) in SCREEN_RADIOS.iter().enumerate() {
