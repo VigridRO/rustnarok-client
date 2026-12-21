@@ -357,7 +357,7 @@ impl Assets {
             divider: gpu.solid([0xBE, 0xD6, 0xF6, 0x44]),
             scroll_track: gpu.solid([0x06, 0x0C, 0x18, 0x7E]),
             scroll_thumb: gpu.solid([0xBE, 0xD6, 0xF6, 0x9C]),
-            dot_red: gpu.solid([0xEF, 0x57, 0x57, 0xFF]),
+            dot_red: gpu.texture_hd(&bake_dot_red(), HD as f32),
             dot_ice: gpu.solid([0xA3, 0xF4, 0xFF, 0xFF]),
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
@@ -389,11 +389,11 @@ pub struct StatusHud {
     /// Pointed diamond-end gold EXP track and fill.
     pub exp_track: Texture,
     pub exp_fill: Texture,
-    /// Chamfered bottom menu toggle tab (`54×14`).
+    /// Chamfered bottom menu toggle tab (`54×14`) and crisp 2× HD toggle chevrons (`[down, up]`, `10×8`).
     pub menu_tab: Texture,
-    /// Small gold crown accent (`11×9`), mini job crest (`12×12`), weight (`12×12`) & zeny pouch (`12×12`).
+    pub menu_chevron: [Texture; 2],
+    /// Small 2× HD vector accents: gold crown (`11×9`), weight (`12×12`) & zeny pouch (`12×12`).
     pub crown: Texture,
-    pub job_crest: Texture,
     pub icon_weight: Texture,
     pub icon_zeny: Texture,
 }
@@ -477,10 +477,10 @@ fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
             [wf - 4.0, 31.0],
             [wf - 4.0, foot_y - 11.0],
             [wf - 15.0, foot_y],
-            [wf - 22.0, foot_y],
-            [wf - 31.0, hf - 3.0],
-            [42.0, hf - 3.0],
-            [33.0, foot_y],
+            [wf - 18.0, foot_y],
+            [wf - 25.0, hf - 3.0],
+            [36.0, hf - 3.0],
+            [29.0, foot_y],
             [26.0, foot_y],
             [15.0, foot_y - 11.0],
             [15.0, 22.0],
@@ -785,6 +785,126 @@ fn bake_crown() -> RgbaImage {
     })
 }
 
+/// Bakes a 2× HD glowing crimson notification orb (`6 × 6` logical) for the Status HUD menu tab.
+fn bake_dot_red() -> RgbaImage {
+    ssaa_image(6, 6, |px, py| {
+        let d = (px - 3.0).hypot(py - 3.0);
+        if d > 2.8 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = [0, 0, 0, 0];
+        let glow = ((2.8 - d) / 1.1).clamp(0.0, 1.0);
+        if glow > 0.0 {
+            col = over(col, [0xEF, 0x44, 0x44, (110.0 * glow * glow).round() as u8]);
+        }
+        let body = (2.1 - d).clamp(0.0, 1.0);
+        if body > 0.0 {
+            let shade = lerp_rgba([0xFF, 0x7A, 0x7A, 0xFF], [0xD9, 0x2D, 0x38, 0xFF], (d / 2.1).clamp(0.0, 1.0));
+            col = over(col, [shade[0], shade[1], shade[2], (255.0 * body).round() as u8]);
+        }
+        let hi = (0.85 - (px - 2.3).hypot(py - 2.2)).clamp(0.0, 1.0);
+        if hi > 0.0 {
+            col = over(col, [0xFF, 0xE6, 0xE6, (220.0 * hi).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF V-chevron (`10 × 8` logical) pointing down (`!up`) or up (`up`).
+fn bake_menu_chevron(up: bool) -> RgbaImage {
+    ssaa_image(10, 8, |px, py| {
+        let (y0, y1) = if up { (5.6, 2.2) } else { (2.2, 5.6) };
+        let d = seg_dist(px, py, [1.8, y0], [5.0, y1]).min(seg_dist(px, py, [5.0, y1], [8.2, y0]));
+        let cov = (1.1 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = ((py - 1.5) / 5.0).clamp(0.0, 1.0);
+        let col = lerp_rgba([0xF4, 0xF8, 0xFF, 0xFF], [0xA8, 0xC6, 0xE8, 0xFF], ty);
+        [col[0], col[1], col[2], (242.0 * cov).round() as u8]
+    })
+}
+
+/// Bakes a 2× HD vector SDF beveled silver-steel kettlebell weight icon (`12 × 12` logical).
+fn bake_icon_weight() -> RgbaImage {
+    let body = [[3.2, 4.2], [8.8, 4.2], [10.4, 10.2], [9.4, 11.0], [2.6, 11.0], [1.6, 10.2]];
+    ssaa_image(12, 12, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        // Top circular steel handle ring.
+        let r_ring = (px - 6.0).hypot(py - 3.3);
+        let d_ring = (r_ring - 2.0).abs() - 0.62;
+        let rcov = (0.5 - d_ring).clamp(0.0, 1.0);
+        if rcov > 0.0 && py < 5.0 {
+            let rim = lerp_rgba([0xE6, 0xF0, 0xFF, 0xFF], [0x88, 0xA2, 0xC4, 0xFF], ((py - 1.0) / 3.8).clamp(0.0, 1.0));
+            col = over(col, [rim[0], rim[1], rim[2], (255.0 * rcov).round() as u8]);
+        }
+        // Trapezoid steel body with top metallic bevel and subtle grip band.
+        let d = poly_sdf(px, py, &body);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let ty = ((py - 4.2) / 6.8).clamp(0.0, 1.0);
+            let mut bcol = lerp_rgba([0xD4, 0xE4, 0xF8, 0xFF], [0x6E, 0x86, 0xA8, 0xFF], ty);
+            if d > -0.95 {
+                bcol = over(bcol, [0xF2, 0xF8, 0xFF, 0x88]);
+            }
+            if (7.1..=8.1).contains(&py) && d < -1.0 {
+                bcol = over(bcol, [0x2A, 0x3C, 0x58, 0x90]);
+            }
+            bcol[3] = (255.0 * cov).round() as u8;
+            col = over(col, bcol);
+        }
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF glowing gold Zeny coin pouch (`12 × 12` logical).
+fn bake_icon_zeny() -> RgbaImage {
+    let neck_top = [[3.8, 1.2], [8.2, 1.2], [7.2, 3.6], [4.8, 3.6]];
+    ssaa_image(12, 12, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        // Flared cinched pouch top.
+        let dt = poly_sdf(px, py, &neck_top);
+        let tcov = (0.5 - dt).clamp(0.0, 1.0);
+        if tcov > 0.0 {
+            let c = lerp_rgba([0xFF, 0xF2, 0xC2, 0xFF], [0xC9, 0x95, 0x3E, 0xFF], ((py - 1.2) / 2.4).clamp(0.0, 1.0));
+            col = over(col, [c[0], c[1], c[2], (255.0 * tcov).round() as u8]);
+        }
+        // Plump rounded gold coin sack body.
+        let sx = (px - 6.0) / 4.2;
+        let sy = (py - 7.3) / 3.6;
+        let db = (sx.hypot(sy) - 1.0) * 3.8;
+        let bcov = (0.5 - db).clamp(0.0, 1.0);
+        if bcov > 0.0 {
+            let ty = ((py - 3.7) / 7.2).clamp(0.0, 1.0);
+            let mut bcol = lerp_rgba([0xFF, 0xEE, 0xB2, 0xFF], [0xA8, 0x74, 0x24, 0xFF], ty);
+            // Warm specular highlight on upper-left swell.
+            let hi = (1.9 - (px - 4.5).hypot(py - 6.1)).clamp(0.0, 1.0);
+            if hi > 0.0 {
+                bcol = over(bcol, [0xFF, 0xFA, 0xDC, (145.0 * hi).round() as u8]);
+            }
+            // Crisp dark-gold rim definition.
+            if db > -0.75 {
+                bcol = over(bcol, [0x78, 0x4E, 0x16, 0x70]);
+            }
+            // Subtle engraved "Z" coin accent in center.
+            let dz = seg_dist(px, py, [4.7, 6.2], [7.3, 6.2]).min(seg_dist(px, py, [7.3, 6.2], [4.7, 8.6])).min(seg_dist(px, py, [4.7, 8.6], [7.3, 8.6]));
+            let zcov = (0.68 - dz).clamp(0.0, 1.0);
+            if zcov > 0.0 {
+                bcol = over(bcol, [0x6E, 0x46, 0x12, (165.0 * zcov).round() as u8]);
+            }
+            bcol[3] = (255.0 * bcov).round() as u8;
+            col = over(col, bcol);
+        }
+        // Dark-bronze cinched tie cord around pouch neck.
+        let dc = seg_dist(px, py, [4.3, 3.7], [7.7, 3.7]);
+        let ccov = (0.78 - dc).clamp(0.0, 1.0);
+        if ccov > 0.0 {
+            col = over(col, [0x8A, 0x58, 0x18, (235.0 * ccov).round() as u8]);
+        }
+        col
+    })
+}
+
 impl StatusHud {
     fn load(gpu: &Gpu) -> Self {
         let tex = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
@@ -814,61 +934,10 @@ impl StatusHud {
             exp_track: tex(bake_diamond_bar(182, 7, [0x08, 0x11, 0x20], [0x0C, 0x18, 0x2A], Some([0xC8, 0x9E, 0x52, 0xA8]), 0xE6)),
             exp_fill: tex(bake_diamond_bar(178, 5, [0xC9, 0x97, 0x3D], [0xFF, 0xEE, 0xB8], None, 0xFA)),
             menu_tab: tex(bake_menu_chevron_tab()),
+            menu_chevron: [tex(bake_menu_chevron(false)), tex(bake_menu_chevron(true))],
             crown: tex(bake_crown()),
-            job_crest: tex(bake_pixel_icon(
-                [
-                    ".....++.....",
-                    ".....++.....",
-                    ".#..+##+..#.",
-                    "##..+##+..##",
-                    ".##.+##+.##.",
-                    "..########..",
-                    "....+##+....",
-                    "...######...",
-                    ".....++.....",
-                    ".....++.....",
-                    ".....##.....",
-                    "............",
-                ],
-                [0xDF, 0xB2, 0x5C, 0xFF],
-                [0xFF, 0xF2, 0xCC, 0xFF],
-            )),
-            icon_weight: tex(bake_pixel_icon(
-                [
-                    "....++++....",
-                    "...+....+...",
-                    "...+....+...",
-                    "..++++++++..",
-                    ".+########+.",
-                    ".+#++##++#+.",
-                    ".+#+####+#+.",
-                    ".+#++##++#+.",
-                    ".+########+.",
-                    ".++++++++++.",
-                    "............",
-                    "............",
-                ],
-                [0x9A, 0xB2, 0xD0, 0xFF],
-                [0xD8, 0xE6, 0xF8, 0xFF],
-            )),
-            icon_zeny: tex(bake_pixel_icon(
-                [
-                    "....++++....",
-                    "...+####+...",
-                    "....++++....",
-                    "..++####++..",
-                    ".+#++++++#+.",
-                    ".+#+##+##+#.",
-                    ".+#++++++#+.",
-                    ".+#+##+##+#.",
-                    ".+########+.",
-                    "..++++++++..",
-                    "............",
-                    "............",
-                ],
-                [0xD7, 0xA9, 0x57, 0xFF],
-                [0xFF, 0xEE, 0xB8, 0xFF],
-            )),
+            icon_weight: tex(bake_icon_weight()),
+            icon_zeny: tex(bake_icon_zeny()),
         }
     }
 

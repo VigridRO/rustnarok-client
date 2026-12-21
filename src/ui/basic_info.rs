@@ -1061,8 +1061,7 @@ impl BasicInfo {
         if crown_x + hud.crown.size[0] <= 216.0 {
             layer.sprites.push((&hud.crown, at([crown_x, 12.0]), hud.crown.size));
         }
-        layer.sprites.push((&hud.job_crest, at([hx, 26.0]), hud.job_crest.size));
-        text(layer, info.job.to_owned(), [hx + 14.0, 25.0], crate::glass::GOLD_TEXT, false);
+        text(layer, info.job.to_owned(), [hx, 25.0], crate::glass::GOLD_TEXT, false);
 
         // Base Lv. & Job Lv. line + diamond-end gold EXP bar.
         let base_line = if self.fourth { fill(&words(messages, LEVEL_MESSAGES[0], "Base Lv. %d"), &[&base_lv]) } else { format!("Base Lv. {base_lv}") };
@@ -1136,18 +1135,19 @@ impl BasicInfo {
         let (weight, limit) = (value(net::STATUS_WEIGHT), value(net::STATUS_MAX_WEIGHT));
         let [weight_text, zeny] = glass_extra(weight, limit, value(net::STATUS_ZENY));
         let heavy = heavy(weight, limit, info.overweight);
-        let weight_w = 14.0 + font.width(&weight_text);
-        let zeny_w = 14.0 + font.width(&zeny);
-        let total_w = weight_w + GLASS_DIVIDER_GAP * 2.0 + 1.0 + zeny_w;
+        let weight_w = 13.0 + font.width(&weight_text);
+        let zeny_w = 13.0 + font.width(&zeny);
+        let gap = GLASS_DIVIDER_GAP.min(((258.0 - weight_w - zeny_w - 1.0) * 0.5).max(4.0));
+        let total_w = weight_w + gap * 2.0 + 1.0 + zeny_w;
         let foot_left = (169.0 - total_w * 0.5).floor().max(38.0);
         let foot_y = h - 19.0;
         layer.sprites.push((&hud.icon_weight, at([foot_left, foot_y + 1.0]), hud.icon_weight.size));
-        text(layer, weight_text, [foot_left + 14.0, foot_y], if heavy { crate::glass::HEAVY_TEXT } else { [0xD4, 0xDF, 0xEE] }, false);
-        let div_x = foot_left + weight_w + GLASS_DIVIDER_GAP;
+        text(layer, weight_text, [foot_left + 13.0, foot_y], if heavy { crate::glass::HEAVY_TEXT } else { [0xD4, 0xDF, 0xEE] }, false);
+        let div_x = foot_left + weight_w + gap;
         layer.sprites.push((&glass.divider, at([div_x, foot_y + 2.0]), [1.0, 10.0]));
-        let zeny_x = div_x + 1.0 + GLASS_DIVIDER_GAP;
+        let zeny_x = div_x + 1.0 + gap;
         layer.sprites.push((&hud.icon_zeny, at([zeny_x, foot_y + 1.0]), hud.icon_zeny.size));
-        text(layer, zeny, [zeny_x + 14.0, foot_y], crate::glass::GOLD_TEXT, false);
+        text(layer, zeny, [zeny_x + 13.0, foot_y], crate::glass::GOLD_TEXT, false);
         if limit > 0 && contains(at([foot_left, foot_y - 2.0]), [weight_w + 4.0, 16.0], cursor) {
             crate::window::tooltip(tooltip, chrome, font, &format!("Weight {}%", weight * 100 / limit), at([foot_left, foot_y - 19.0]), [255; 3]);
         }
@@ -1163,17 +1163,12 @@ impl BasicInfo {
         }
         let x = ((self.width - GLASS_TAB[0]) / 2.0).floor();
         layer.sprites.push((&glass.status_hud.menu_tab, at([x, top]), GLASS_TAB));
-        // Crisp 2 px V-chevron (`∨` closed, `∧` open).
+        // Crisp 2× HD vector chevron (`∨` closed, `∧` open).
         let mid = x + (GLASS_TAB[0] * 0.5).floor();
-        for step in 0..4 {
-            let s = step as f32;
-            let row_y = if self.menu_open { top + 8.0 - s } else { top + 4.0 + s };
-            let span = 3.0 - s;
-            layer.sprites.push((&glass.arrow, at([mid - span, row_y]), [2.0, 1.0]));
-            layer.sprites.push((&glass.arrow, at([mid + span - 1.0, row_y]), [2.0, 1.0]));
-        }
+        let chev = &glass.status_hud.menu_chevron[usize::from(self.menu_open)];
+        layer.sprites.push((chev, at([mid - (chev.size[0] * 0.5).floor(), top + 3.0]), chev.size));
         if marked && !self.menu_open {
-            layer.sprites.push((&glass.dot_red, at([mid + 11.0, top + 4.0]), [4.0, 4.0]));
+            layer.sprites.push((&glass.dot_red, at([mid + 10.0, top + 3.0]), glass.dot_red.size));
         }
     }
 
