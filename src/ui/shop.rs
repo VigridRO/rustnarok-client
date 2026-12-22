@@ -13,6 +13,8 @@ use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
 use crate::{Layer, UI, contains, offset};
 
+mod fitting;
+
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 32.0;
 
@@ -229,6 +231,9 @@ pub struct Offer {
     /// Barters: the shop's own index for it, and the inventory index of the item it costs.
     pub shop_index: u32,
     pub cost_index: u16,
+    /// An NPC's equipment: the view it's worn as and the slots it takes.
+    pub view: u16,
+    pub location: u32,
     /// The item itself when there is one (a vendor's goods, a carried item to sell): its cards and options.
     pub whole: Option<InventoryItem>,
 }
@@ -268,6 +273,10 @@ pub enum Hit {
     /// Glass unified shop search field and its clear button.
     Search,
     SearchClear,
+    /// The costume shop's fitting room: a turn arrow (true left) and CLEAR; and the shown item's web page.
+    Turn(bool),
+    FitClear,
+    Page,
     Window(usize),
 }
 
@@ -281,6 +290,8 @@ pub enum Action {
     Ask(usize, u32),
     /// Ask how many of a deal row to take out, the box filled with all of them.
     AskOut(usize, u32),
+    /// Open a web page.
+    Page(String),
     /// Say a message (with a number in it): a refused addition.
     Say(usize, Option<u32>),
 }
@@ -318,6 +329,8 @@ pub struct Shop {
     pub search: String,
     pub typing: bool,
     filtered: Vec<usize>,
+    /// A costume shop's fitting room (`look_over`): it takes the window's place in the Glass look.
+    fitting: Option<fitting::Fitting>,
 }
 
 /// What a point shop's buyer holds: points (an item shop's: the coins carried), free points, and the buyer's name for the
@@ -363,6 +376,7 @@ impl Shop {
             search: String::new(),
             typing: false,
             filtered: Vec::new(),
+            fitting: None,
         }
     }
 
@@ -412,9 +426,15 @@ impl Shop {
         if !self.frames[0].open {
             return None;
         }
-        let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+        let [w, full] = self.glass_size();
+        let h = if self.frames[0].minimized { GLASS_HEADER_H } else { full };
         let local = offset(cursor, self.frames[0].position.map(|v| -v));
-        contains([0.0, 0.0], [GLASS_W, h], local).then_some(local)
+        contains([0.0, 0.0], [w, h], local).then_some(local)
+    }
+
+    /// The unified Glass panel's size.
+    fn glass_size(&self) -> [f32; 2] {
+        if self.is_fitting() { fitting::SIZE } else { [GLASS_W, GLASS_H] }
     }
 
     /// Visible row count in `window` (goods = 0, deal = 1).
@@ -449,14 +469,16 @@ impl Shop {
     /// for.
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
         if crate::window::glass() {
-            self.frames[0].set_width(GLASS_W);
-            let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+            let [w, full] = self.glass_size();
+            self.frames[0].set_width(w);
+            let h = if self.frames[0].minimized { GLASS_HEADER_H } else { full };
             self.frames[0].drag_to(cursor, h);
             for window in 0..2 {
                 if let Some(first) = self.thumbs[window].first(cursor[1]) {
                     self.scroll[window] = first;
                 }
             }
+            self.drag_info(cursor);
             return;
         }
         for window in 0..2 {
@@ -501,7 +523,8 @@ impl Shop {
 
     /// Notes where an NPC shop's windows are, in `places` (FIRST_PLACES' order): the goods, and Buying or Selling.
     pub fn keep_places(&self, places: &mut [[f32; 2]; 3]) {
-        if self.plain() {
+        // The costume shop opens in the middle each time: its size doesn't fit the others' place.
+        if self.plain() && !self.is_fitting() {
             places[0] = self.frames[0].position;
             places[1 + usize::from(self.selling)] = self.frames[1].position;
         }
@@ -509,7 +532,7 @@ impl Shop {
 
     /// Puts an NPC shop's windows where they were left (`keep_places`).
     pub fn apply_places(&mut self, places: &[[f32; 2]; 3]) {
-        if self.plain() {
+        if self.plain() && !self.is_fitting() {
             if crate::window::glass() {
                 if places[0] != FIRST_PLACES[0] {
                     self.frames[0].position = places[0];
@@ -540,12 +563,16 @@ impl Shop {
 
     /// Lets go of the grips and the scroll bars' thumbs; whether one was held.
     pub fn stop_resize(&mut self) -> bool {
-        let thumbs = self.thumbs.iter_mut().fold(false, |held, thumb| thumb.stop() | held);
+        let info = self.stop_info();
+        let thumbs = self.thumbs.iter_mut().fold(info, |held, thumb| thumb.stop() | held);
         self.grips.iter_mut().fold(thumbs, |held, grip| grip.stop() | held)
     }
 
     /// A window's scroll bar (none while it's shut or rolled up).
     fn bar(&self, window: usize) -> window::ScrollBar {
+        if self.is_fitting() {
+            return self.fitting_bar(window);
+        }
         if crate::window::glass() {
             let frame = &self.frames[0];
             let rows = if frame.open && !frame.minimized { self.rows(window).len() } else { 0 };
@@ -580,7 +607,7 @@ impl Shop {
                     return true;
                 }
             }
-            return false;
+            return self.press_info(cursor);
         }
         // The deal is over the goods where they overlap, as in `hit`.
         for window in [1, 0] {
@@ -611,12 +638,15 @@ impl Shop {
             if self.frames[0].minimized {
                 return Some(0);
             }
+            if self.is_fitting() {
+                return Some(fitting::window_at(local));
+            }
             return Some(usize::from(local[0] >= GLASS_SPLIT_X));
         }
         match self.hit(cursor)? {
             Hit::Title(window, _) | Hit::Row(window, _) | Hit::Resize(window) | Hit::Window(window) => Some(window),
             Hit::Deal | Hit::Cancel => Some(1),
-            Hit::Whole | Hit::Search | Hit::SearchClear => Some(0),
+            Hit::Whole | Hit::Search | Hit::SearchClear | Hit::Turn(_) | Hit::FitClear | Hit::Page => Some(0),
         }
     }
 
@@ -693,7 +723,7 @@ impl Shop {
     }
 
     pub fn height(&self, window: usize) -> f32 {
-        if crate::window::glass() { if window == 0 { GLASS_H } else { 0.0 } } else { height(self.rows[window]) }
+        if crate::window::glass() { if window == 0 { self.glass_size()[1] } else { 0.0 } } else { height(self.rows[window]) }
     }
 
     /// Selling to an NPC with "Toggle Item Amount." ticked: stacks move whole, without asking.
@@ -743,6 +773,9 @@ impl Shop {
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
         if crate::window::glass() {
             let local = self.glass_local(cursor)?;
+            if self.is_fitting() {
+                return Some(self.fitting_hit(cursor, local));
+            }
             if contains([GLASS_CLOSE_BTN[0], GLASS_CLOSE_BTN[1]], [GLASS_CLOSE_BTN[2], GLASS_CLOSE_BTN[3]], local) {
                 return Some(Hit::Title(0, TitleHit::Close));
             }
@@ -846,9 +879,12 @@ impl Shop {
             Hit::SearchClear => self.clear_search(),
             Hit::Row(window, row) => {
                 self.selected[window] = Some(row);
+                self.try_on(window, row);
                 // Rows of both windows share the double click tracker: tell them apart. In Glass mode, double-clicking
                 // adds/removes smoothly in any shop; in Classic plain NPC shops, only drag or whole-stack selling does.
-                if self.clicks.double((window * 1000 + row) as u16) && (crate::window::glass() || !self.plain() || self.whole_moves()) {
+                // A costume shop can sell over a thousand.
+                let id = if self.is_fitting() { row * 2 + window } else { window * 1000 + row };
+                if self.clicks.double(id as u16) && (crate::window::glass() || !self.plain() || self.whole_moves()) {
                     if crate::window::glass() && self.plain() && !self.whole_moves() {
                         return if window == 0 { self.drop_offer(row) } else { self.drop_deal(row) };
                     }
@@ -860,6 +896,9 @@ impl Shop {
             Hit::Deal => return (!self.deal.is_empty()).then_some(Action::Deal),
             Hit::Cancel => return Some(Action::Close),
             Hit::Whole => self.whole = !self.whole,
+            Hit::Turn(left) => self.turn(left),
+            Hit::FitClear => self.take_off(),
+            Hit::Page => return self.page().map(Action::Page),
             Hit::Resize(_) | Hit::Window(_) => {}
         }
         None
@@ -941,6 +980,7 @@ impl Shop {
                 None if amount > 0 => self.deal.push((offer, amount)),
                 None => {}
             }
+            self.try_on(0, offer);
             return (amount < wanted).then_some((OVER_30000, Some(30_000)));
         }
         // Buying from a player: no more than their stock (1706), 30,000 of a thing (1704), the zeny carried (55).
@@ -1064,6 +1104,9 @@ impl Shop {
             if self.frames[0].minimized {
                 return;
             }
+            if self.is_fitting() {
+                return self.fitting_scroll(local, rows);
+            }
             let window = usize::from(local[0] >= GLASS_SPLIT_X);
             let shown = self.visible_rows(window);
             let most = self.rows(window).len().saturating_sub(shown);
@@ -1082,6 +1125,9 @@ impl Shop {
     }
 
     pub fn icons(&self, items: &HashMap<u32, ItemInfo>) -> Vec<String> {
+        if self.is_fitting() {
+            return self.fitting_icons(items);
+        }
         let costs = self.offers.iter().flat_map(|offer| offer.costs.iter().map(|&(item, _)| (item, true)));
         self.offers
             .iter()
@@ -1103,11 +1149,16 @@ impl Shop {
         naming: inventory::Naming,
         messages: &[String],
         font: &Font,
+        figure: Vec<crate::render::Sprite<'a>>,
         pointer: ([f32; 2], bool),
         caret: bool,
     ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let hit = self.hit(pointer.0);
+        if let (Some(glass), true) = (glass, self.is_fitting()) {
+            self.draw_fitting(layer, chrome, glass, icons, items, naming, messages, font, figure, pointer, caret, hit);
+            return;
+        }
         if let Some(glass) = glass {
             self.draw_glass(layer, chrome, assets, glass, icons, items, naming, messages, font, pointer, caret, hit);
             return;
@@ -1607,6 +1658,9 @@ impl Shop {
     }
 
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
+        if self.is_fitting() {
+            return self.fitting_boxes();
+        }
         if crate::window::glass() {
             let deal = self.frames[0].at([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]]);
             let cancel = self.frames[0].at([GLASS_BTN_CANCEL[0], GLASS_BTN_CANCEL[1]]);
@@ -1641,6 +1695,9 @@ impl Shop {
     }
 
     pub fn row_boxes(&self) -> Vec<(u32, [f32; 4])> {
+        if self.is_fitting() {
+            return self.fitting_rows();
+        }
         if crate::window::glass() {
             return self
                 .rows(0)

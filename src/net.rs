@@ -2151,6 +2151,9 @@ pub struct ShopGoods {
     /// The price with the player's discount.
     pub discounted: u32,
     pub kind: u8,
+    /// Equipment: the view it's worn as and the slots it takes (0 where the packet doesn't say).
+    pub view: u16,
+    pub location: u32,
 }
 
 /// A skill the player has (ZC_SKILLINFO_LIST entry).
@@ -2790,7 +2793,7 @@ pub(crate) fn decode_point_goods(bytes: &[u8]) -> Vec<ShopGoods> {
         bytes.len().is_multiple_of(25) && (!bytes.len().is_multiple_of(13) || bytes.chunks_exact(25).all(|goods| goods[19..].iter().all(|&byte| byte == 0)));
     bytes
         .chunks_exact(if preview { 25 } else { 13 })
-        .map(|goods| ShopGoods { price: u32_at(goods, 0), discounted: u32_at(goods, 4), kind: goods[8], item: u32_at(goods, 9) })
+        .map(|goods| ShopGoods { price: u32_at(goods, 0), discounted: u32_at(goods, 4), kind: goods[8], item: u32_at(goods, 9), view: 0, location: 0 })
         .collect()
 }
 

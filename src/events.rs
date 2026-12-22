@@ -587,6 +587,7 @@ impl App {
                     char_name_queue: names::NameQueue::default(),
                     dress_figure: None,
                     preview_figure: None,
+                    shop_figure: None,
                     head_emblems: Vec::new(),
                     bars_drawn: Vec::new(),
                     no_shift: settings_path("noshift").and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.trim() == "1"),
@@ -4566,10 +4567,15 @@ impl App {
                         listed: goods.price,
                         kind: goods.kind,
                         identified: true,
+                        // The item table has the view when the server says none.
+                        view: if goods.view > 0 { goods.view } else { self.items.get(&goods.item).map_or(0, |info| info.class_num as u16) },
+                        location: goods.location,
                         ..Default::default()
                     })
                     .collect();
-                game.open_shop(shop::Shop::new(false, offers));
+                let mut store = shop::Shop::new(false, offers);
+                store.look_over(&self.items);
+                game.open_shop(store);
                 game.auto_deal();
             }
             MapEvent::ShopWants(wants) => {

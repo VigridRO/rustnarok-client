@@ -886,6 +886,15 @@ impl App {
             .collect();
         let own_look = preview_feet.and(game.player.look.as_ref()).map(|look| game.equipment.preview_look(look, &own_views));
         dress_preview(&mut game.preview_figure, own_look, grf, &self.look_tables);
+        // The costume shop's figure, in the clothes tried on.
+        let fitting = game.shop.as_ref().filter(|shop| shop.feet().is_some());
+        let fitting_look = fitting.zip(game.player.look.as_ref()).map(|(shop, look)| shop.fitted(look, &own_views));
+        let fitting_direction = fitting.map_or(0, shop::Shop::direction);
+        dress_preview(&mut game.shop_figure, fitting_look, grf, &self.look_tables);
+        let fitting_placements = match game.shop_figure.as_mut().and_then(|(_, sprites)| sprites.as_mut()) {
+            Some(sprites) => sprites.flat_frame(gpu, actor::IDLE, fitting_direction, 0, Timing::Loop(preview_ms)),
+            None => Vec::new(),
+        };
         if let Some(viewed) = &mut game.viewing {
             let look = viewed_feet.map(|_| viewed.window.preview_look(&viewed.look, &viewed.views));
             dress_preview(&mut viewed.figure, look, grf, &self.look_tables);
@@ -2160,6 +2169,7 @@ impl App {
         let style_rows =
             game.stylist.as_ref().map(|window| stylist::list(&self.styling_shop, style_job, window.picks, style_zeny, style_has)).unwrap_or_default();
         let mut shop_icons = game.shop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default();
+        shop_icons.extend(game.shop.as_ref().and_then(|shop| shop.picture(items, pointer.0)));
         shop_icons.extend(game.stylist.as_ref().map(|window| window.icons(items, &style_rows)).unwrap_or_default());
         shop_icons.extend(game.cashshop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default());
         let mut pick_icons = game.pick.as_ref().map(|(list, _)| list.icons(items, skill_info)).unwrap_or_default();
@@ -3043,6 +3053,12 @@ impl App {
             forge.draw(shop_layer.window_of(Top::MakingMaterial), &assets.chrome, &assets.forge, icons, items, messages, font, pointer);
         }
         if let Some(shop) = &game.shop {
+            let figure = match (shop.feet(), game.shop_figure.as_ref().and_then(|(_, sprites)| sprites.as_ref())) {
+                (Some(feet), Some(sprites)) => {
+                    fitting_placements.iter().map(|(key, position, size, _)| (sprites.texture(*key), offset(feet, *position), *size)).collect()
+                }
+                _ => Vec::new(),
+            };
             shop.draw(
                 shop_layer.esc(W::Shop),
                 &assets.chrome,
@@ -3053,6 +3069,7 @@ impl App {
                 (card_names, &game.char_names),
                 messages,
                 font,
+                figure,
                 pointer,
                 caret,
             );

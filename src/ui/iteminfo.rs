@@ -44,11 +44,11 @@ fn win_width() -> f32 {
 /// Visual category for the Glass Item Info card so equipment, costumes, pet eggs, consumables, cards, and etc items
 /// read distinctly at a glance.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GlassCategory {
+pub(crate) struct GlassCategory {
     /// Uppercase subtitle badge beside the portrait (e.g. `ARMOR • GRADE A`, `COSTUME • GARMENT`, `MONSTER EGG`).
-    subtitle: String,
+    pub(crate) subtitle: String,
     /// Accent color for the subtitle badge.
-    badge_color: [u8; 3],
+    pub(crate) badge_color: [u8; 3],
     /// Recessed card section header (`EQUIPMENT STATS`, `PET DETAILS`, `COSTUME DETAILS`, `CARD EFFECTS`, etc.).
     section_title: &'static str,
     /// True for actual combat equipment (uses the crossed-swords header icon).
@@ -97,7 +97,7 @@ fn description_type(lines: &LinkedLines) -> Option<String> {
 
 /// Classifies an item for the Glass Item Info header, badge color, and section title using packet `kind`, pet-egg
 /// markers, `iteminfo.lua`'s `costume` flag, and the `Type:` line from the description.
-fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -> GlassCategory {
+pub(crate) fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -> GlassCategory {
     const CYAN: [u8; 3] = [0x82, 0xD4, 0xFA];
     const VIOLET: [u8; 3] = [0xD4, 0xA8, 0xFF];
     const MINT: [u8; 3] = [0x78, 0xE6, 0xB8];
@@ -173,14 +173,14 @@ fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -
 }
 
 /// Checks whether a description line is a visual separator (`-------`, `=======`, `───────`).
-fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> bool {
+pub(crate) fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> bool {
     let joined: String = pieces.iter().map(|(_, s, _)| s.as_str()).collect();
     let t = joined.trim();
     t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '=' | '_' | '─' | '━' | '—' | '–' | ' '))
 }
 
-type LinkedPiece = ([u8; 3], String, Option<links::Target>);
-type LinkedLine = Vec<LinkedPiece>;
+pub(crate) type LinkedPiece = ([u8; 3], String, Option<links::Target>);
+pub(crate) type LinkedLine = Vec<LinkedPiece>;
 
 /// One rendered row inside the Glass stats/details card.
 #[derive(Debug, PartialEq)]
@@ -206,7 +206,7 @@ fn push_piece(line: &mut LinkedLine, color: [u8; 3], text: &str, link: &Option<l
 
 /// Word-boundary wraps a styled `LinkedLine` to `max_width` using `measure`, preserving `^RRGGBB` colors and
 /// `<ITEM>`/`<NAVI>` links. Never chops mid-word unless a single word itself exceeds `max_width`.
-fn wrap_linked_line(pieces: &LinkedLine, max_width: f32, measure: &impl Fn(&str) -> f32) -> Vec<LinkedLine> {
+pub(crate) fn wrap_linked_line(pieces: &LinkedLine, max_width: f32, measure: &impl Fn(&str) -> f32) -> Vec<LinkedLine> {
     enum Atom {
         Space(LinkedLine),
         Word(LinkedLine),

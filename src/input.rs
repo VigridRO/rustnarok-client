@@ -1487,6 +1487,11 @@ impl App {
                         }
                     }
                     Some(shop::Action::Close) => game.close_shop(),
+                    Some(shop::Action::Page(address)) => {
+                        if let Some(page) = links::page(&address) {
+                            open_page(game, page);
+                        }
+                    }
                     Some(shop::Action::Ask(row, fill)) => {
                         let amount = (fill > 0).then_some(fill);
                         game.amount = if shop.plain()

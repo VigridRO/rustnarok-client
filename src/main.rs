@@ -1572,6 +1572,8 @@ struct Game {
     dress_figure: Option<SpriteSet>,
     /// The equipment window's figure and the look it was made from.
     preview_figure: Option<(Look, Option<SpriteSet>)>,
+    /// The costume shop's figure in the clothes tried on.
+    shop_figure: Option<(Look, Option<SpriteSet>)>,
     /// The emblems drawn over heads this frame: whose, their guild, the box (for the test driver).
     head_emblems: Vec<(String, u32, [f32; 4])>,
     /// The bars drawn under units this frame: whose ("player", a summon's kind, else the unit ID), the box, each row's

@@ -221,6 +221,7 @@ pub struct Assets {
     pub pedestal: Texture,
     /// Character select's cards, light, start button and arrows.
     pub char_art: CharArt,
+    pub shop_art: ShopArt,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
     /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
@@ -324,6 +325,7 @@ impl Assets {
             ),
             pedestal: gpu.texture_hd(&bake_pedestal(146, 212), HD as f32),
             char_art: CharArt::load(gpu),
+            shop_art: ShopArt::load(gpu),
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
@@ -3756,6 +3758,82 @@ fn bake_char_arrow(right: bool, on: bool) -> RgbaImage {
         let x = if right { 12.0 - px } else { px };
         let d = seg_dist(x, py, [8.8, 2.4], [3.2, 8.0]).min(seg_dist(x, py, [3.2, 8.0], [8.8, 13.6]));
         [r, g, b, (255.0 * (1.5 - d).clamp(0.0, 1.0)).round() as u8]
+    })
+}
+
+/// The costume shop's fitting room.
+pub struct ShopArt {
+    /// The stage with its light and ring (`SHOP_STAGE`).
+    pub stage: Texture,
+    /// The round turn arrows (`28×28`): left and right, each plain and hovered.
+    pub turn: [[Texture; 2]; 2],
+}
+
+pub const SHOP_STAGE: [f32; 2] = [272.0, 176.0];
+
+impl ShopArt {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        Self { stage: tex(bake_shop_stage()), turn: [false, true].map(|right| [false, true].map(|lit| tex(bake_turn_arrow(right, lit)))) }
+    }
+}
+
+/// Bakes the fitting room's stage: a dark hall with faint columns, a light from above, and a round step with a glowing
+/// ring whose middle, (136, 140), is where the figure stands.
+fn bake_shop_stage() -> RgbaImage {
+    let [w, h] = SHOP_STAGE;
+    let feet = [w * 0.5, 140.0];
+    let alpha = |[r, g, b]: [u8; 3], part: f32| [r, g, b, (255.0 * part.clamp(0.0, 1.0)).round() as u8];
+    ssaa_image(w as u32, h as u32, |px, py| {
+        let d = rounded_box_sdf(px, py, w, h, [6.0; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0; 4];
+        }
+        let away = (px - feet[0]).abs();
+        let mut col = lerp_rgba([0x0B, 0x17, 0x2A, 0xFF], [0x07, 0x10, 0x1E, 0xFF], py / h);
+        // Two columns each side, behind the light.
+        for (at, wide) in [(66.0, 7.0), (104.0, 9.0)] {
+            let shade = (1.0 - (away - at).abs() / wide).clamp(0.0, 1.0);
+            col = over(col, alpha([0x2A, 0x48, 0x70], 0.34 * shade * (1.0 - py / 150.0).clamp(0.0, 1.0)));
+        }
+        // The light widens on its way down to the ring.
+        let edge = 26.0 + 44.0 * (py / feet[1]).min(1.0);
+        if py < feet[1] {
+            let beam = ((edge - away) / 14.0).clamp(0.0, 1.0);
+            col = over(col, alpha([0x58, 0xB4, 0xF0], beam * (0.30 - 0.14 * py / feet[1])));
+        }
+        let round = |rx: f32, ry: f32, down: f32| ((px - feet[0]) / rx).hypot((py - feet[1] - down) / ry);
+        // The light it throws on the floor, then the step: its side, its top, and the rims.
+        col = over(col, alpha([0x3C, 0x9C, 0xE0], 0.30 * (1.0 - round(134.0, 34.0, 4.0)).clamp(0.0, 1.0)));
+        let solid = |far: f32, ry: f32| ((1.0 - far) * ry + 0.5).clamp(0.0, 1.0);
+        let (side, top) = (round(94.0, 22.0, 7.0), round(94.0, 22.0, 0.0));
+        col = over(col, alpha([0x0C, 0x18, 0x2A], solid(side, 22.0)));
+        col = over(col, alpha([0xB0, 0x8E, 0x54], (1.0 - (side - 0.985).abs() / 0.03).clamp(0.0, 1.0) * if py > feet[1] { 0.8 } else { 0.0 }));
+        col = over(col, alpha([0x17, 0x2C, 0x48], solid(top, 22.0)));
+        col = over(col, alpha([0xE4, 0xC0, 0x78], (1.0 - (top - 0.975).abs() / 0.03).clamp(0.0, 1.0)));
+        // The ring: a wide glow, a bright line, and light on the floor inside it.
+        let ring = round(68.0, 15.0, 0.0);
+        col = over(col, alpha([0x40, 0xB4, 0xFF], 0.42 * (1.0 - ring).clamp(0.0, 1.0)));
+        col = over(col, alpha([0x4C, 0xC0, 0xFF], 0.60 * (1.0 - (ring - 1.0).abs() / 0.30).clamp(0.0, 1.0).powi(2)));
+        col = over(col, alpha([0xD2, 0xF6, 0xFF], 1.0 - (ring - 1.0).abs() / 0.07));
+        col = over(col, alpha([0x5C, 0x7C, 0xA4], 0.7 * (d + 1.5)));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a round turn arrow: a gold rim round a dark face with the arrow head in it, brighter when `lit`.
+fn bake_turn_arrow(right: bool, lit: bool) -> RgbaImage {
+    let (face, head) = if lit { ([0x24, 0x54, 0x84, 0xFF], [0xFF, 0xEC, 0xBC, 0xFF]) } else { ([0x10, 0x20, 0x38, 0xFC], [0xEE, 0xCA, 0x84, 0xFF]) };
+    ssaa_image(28, 28, |px, py| {
+        let x = if right { 28.0 - px } else { px };
+        let d = (px - 14.0).hypot(py - 14.0) - 13.0;
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        let cut = |[r, g, b, a]: [u8; 4], part: f32| [r, g, b, (f32::from(a) * part.clamp(0.0, 1.0)).round() as u8];
+        let mut col = over(face, cut([0xE2, 0xBC, 0x72, 0xFF], d + 1.8));
+        col = over(col, cut(head, 0.5 - poly_sdf(x, py, &[[17.0, 8.5], [9.5, 14.0], [17.0, 19.5]])));
+        cut(col, cov)
     })
 }
 
