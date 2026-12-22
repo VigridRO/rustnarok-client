@@ -29,6 +29,26 @@ fn world_body(actor: &actor::Actor, scale: f32) -> world_str::Body {
     world_str::Body { rot: actor.rot, ..world_str::Body::of_job(actor.drawn_job(), scale, rides, actor::is_doram(actor.job)) }
 }
 
+/// Draws a 2× HD chamfered Vigrid Glass button with centered shadowed text for pre-game screens and dialogs.
+#[allow(clippy::too_many_arguments)]
+fn draw_pregame_glass_btn<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a glass::Assets,
+    font: &Font,
+    at: [f32; 2],
+    size: [f32; 2],
+    label: &str,
+    primary: bool,
+    ptr: ([f32; 2], bool),
+) {
+    let hovered = contains(at, size, ptr.0);
+    let skin = if primary { &glass.tech.btn_primary[usize::from(hovered)] } else { &glass.tech.btn_secondary[usize::from(hovered)] };
+    skin.draw(layer, at, size);
+    let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+    let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+    glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { glass::TEXT }, primary);
+}
+
 /// Scales an artwork texture proportionally to cover the entire canvas without black sidebars, centered.
 fn cover_place([iw, ih]: [f32; 2], [sw, sh]: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     let scale = (sw / iw.max(1.0)).max(sh / ih.max(1.0));
@@ -235,9 +255,17 @@ impl App {
             _ => [None, None, None],
         };
 
+        let is_glass = self.graphics.skin == "Glass";
+        let glass_ref = is_glass.then_some(&assets.glass);
         let mut base = Layer::default();
-        let (at, size) = picture_place();
-        base.sprites.push((&assets.background, at, size));
+        if is_glass {
+            let (at, size) = cover_place(assets.background.size, screen());
+            base.sprites.push((&assets.background, at, size));
+            base.sprites.push((&assets.glass.loading.vignette, [0.0, 0.0], screen()));
+        } else {
+            let (at, size) = picture_place();
+            base.sprites.push((&assets.background, at, size));
+        }
         let mut caret = None;
         // The login window and the server list close while the wait box is up.
         let boxed = matches!(&self.scene, Scene::Waiting(wait, _) if wait.message().is_some());
@@ -245,116 +273,276 @@ impl App {
             Scene::Login | Scene::ServerSelect { .. } if boxed => &Scene::Quit,
             scene => scene,
         };
+        let draw_glass_btn = draw_pregame_glass_btn;
         match shown {
             Scene::Login => {
                 let login = login_position();
                 let message = |id: usize| self.messages.get(id).map_or("", String::as_str);
                 let layout = assets.login_layout;
-                base.sprites.push((&assets.login, login, assets.login.size));
-                base.sprites.push(button_sprite(base_pointer, offset(login, layout.start.0), &assets.connect));
-                base.sprites.push(button_sprite(base_pointer, offset(login, layout.exit.0), &assets.exit));
-                let save = &assets.save[usize::from(self.save_id)];
-                base.sprites.push((save, offset(login, layout.save.0), save.size));
                 let label_top = |(corner, size): ([f32; 2], [f32; 2])| corner[1] + ((size[1] - font.line_height()) / 2.0).floor();
-                if layout.picture {
-                    base.texts.push((message(SAVE_ID_LABEL).to_owned(), [login[0] + LOGIN_SAVE_LABEL.0[0], login[1] + LOGIN_SAVE_LABEL.0[1]], SAVE_ID_COLOR));
-                    // The account drop-down shows its pick; open, its two accounts under it.
-                    let (corner, size) = LOGIN_DROP;
-                    base.texts.push((
-                        message(LOGIN_ACCOUNTS[self.account_kind]).to_owned(),
-                        offset(login, [corner[0] + 5.0, label_top(LOGIN_DROP)]),
-                        TEXT_COLOR,
-                    ));
-                    if self.account_list {
-                        for (row, &id) in LOGIN_ACCOUNTS.iter().enumerate() {
-                            let at = offset(login, account_row(row));
-                            base.sprites.push((&assets.chrome.border, at, size));
-                            base.sprites.push((&assets.chrome.white, offset(at, [1.0, 1.0]), [size[0] - 2.0, size[1] - 2.0]));
-                            base.texts.push((message(id).to_owned(), offset(at, [5.0, ((size[1] - font.line_height()) / 2.0).floor()]), TEXT_COLOR));
+                if is_glass {
+                    let frame_at = [login[0] - 12.0, login[1] - 32.0];
+                    let frame_size = [assets.login.size[0] + 24.0, assets.login.size[1] + 44.0];
+                    assets.glass.tech.draw_panel_frame(&mut base, frame_at, frame_size, "VIGRID LOGIN", font.width("VIGRID LOGIN"));
+                    let start_at = offset(login, layout.start.0);
+                    draw_glass_btn(&mut base, &assets.glass, font, start_at, layout.start.1, "LOGIN", true, base_pointer);
+                    let exit_at = offset(login, layout.exit.0);
+                    if layout.picture {
+                        let exit_hover = contains(exit_at, layout.exit.1, base_pointer.0);
+                        let btn = if exit_hover { &assets.glass.button_hover } else { &assets.glass.button };
+                        btn.draw(&mut base, exit_at, layout.exit.1);
+                        let tx = exit_at[0] + ((layout.exit.1[0] - font.width("×")) * 0.5).floor();
+                        let ty = exit_at[1] + ((layout.exit.1[1] - font.line_height()) * 0.5).floor();
+                        glass::shadowed(&mut base, "×".to_owned(), [tx, ty], glass::GOLD_TEXT, true);
+                    } else {
+                        draw_glass_btn(&mut base, &assets.glass, font, exit_at, layout.exit.1, "EXIT", false, base_pointer);
+                    }
+                    let save_at = offset(login, layout.save.0);
+                    let sw = &assets.glass.switch[usize::from(self.save_id)];
+                    if layout.picture {
+                        let sy = save_at[1] + ((layout.save.1[1] - sw.size[1]) * 0.5).floor();
+                        base.sprites.push((sw, [save_at[0] - 14.0, sy], sw.size));
+                        glass::shadowed(
+                            &mut base,
+                            message(SAVE_ID_LABEL).to_owned(),
+                            [login[0] + LOGIN_SAVE_LABEL.0[0] + 4.0, login[1] + LOGIN_SAVE_LABEL.0[1] - 2.0],
+                            [0xB8, 0xCE, 0xEA],
+                            false,
+                        );
+                        let (corner, size) = LOGIN_DROP;
+                        let drop_at = offset(login, corner);
+                        assets.glass.input.draw(&mut base, drop_at, size);
+                        glass::shadowed(
+                            &mut base,
+                            message(LOGIN_ACCOUNTS[self.account_kind]).to_owned(),
+                            offset(login, [corner[0] + 7.0, label_top(LOGIN_DROP)]),
+                            glass::GOLD_TEXT,
+                            false,
+                        );
+                        let chev = &assets.glass.tech.icon_down_cyan;
+                        base.sprites.push((
+                            chev,
+                            [drop_at[0] + size[0] - chev.size[0] - 5.0, drop_at[1] + ((size[1] - chev.size[1]) * 0.5).floor()],
+                            chev.size,
+                        ));
+                        if self.account_list {
+                            for (row, &id) in LOGIN_ACCOUNTS.iter().enumerate() {
+                                let at = offset(login, account_row(row));
+                                let hov = contains(at, size, base_pointer.0);
+                                if hov {
+                                    assets.glass.slot_cyan.draw(&mut base, at, size);
+                                } else {
+                                    assets.glass.slot.draw(&mut base, at, size);
+                                }
+                                glass::shadowed(
+                                    &mut base,
+                                    message(id).to_owned(),
+                                    offset(at, [7.0, ((size[1] - font.line_height()) / 2.0).floor()]),
+                                    glass::TEXT,
+                                    false,
+                                );
+                            }
+                        }
+                    } else {
+                        base.sprites.push((sw, [save_at[0], save_at[1] - 2.0], sw.size));
+                        glass::shadowed(&mut base, "ID".to_owned(), offset(login, [24.0, layout.fields[0][1] + 1.0]), glass::GOLD_TEXT, true);
+                        glass::shadowed(&mut base, "Password".to_owned(), offset(login, [24.0, layout.fields[1][1] + 1.0]), glass::GOLD_TEXT, true);
+                    }
+                    for ((corner, size), images, label) in [(LOGIN_OPENING, &assets.opening, OPENING_LABEL), (LOGIN_SIGN_UP, &assets.sign_up, SIGN_UP_LABEL)] {
+                        if images.is_none() {
+                            continue;
+                        }
+                        let at = offset(login, corner);
+                        assets.glass.slot.draw(&mut base, at, size);
+                        let text = message(label);
+                        let left = corner[0] + ((size[0] - font.width(text)) / 2.0).floor();
+                        glass::shadowed(&mut base, text.to_owned(), offset(login, [left, label_top((corner, size))]), [0x78, 0x8E, 0xAC], false);
+                    }
+                    for (index, value) in self.fields.iter().enumerate() {
+                        let field = offset(login, layout.fields[index]);
+                        let box_at = [field[0] - 2.0, field[1] - 2.0];
+                        let box_size = [layout.field_size[0] + 4.0, layout.field_size[1] + 4.0];
+                        if index == self.focus {
+                            assets.glass.slot_cyan.draw(&mut base, box_at, box_size);
+                        } else {
+                            assets.glass.input.draw(&mut base, box_at, box_size);
+                        }
+                        let shown = if index == 1 { "•".repeat(value.len()) } else { value.clone() };
+                        let mut start = 0;
+                        while font.width(&shown[start..]) > layout.field_size[0] - 2.0 * FIELD_PADDING {
+                            start += 1;
+                        }
+                        let position = [field[0] + FIELD_PADDING, field[1] + ((layout.field_size[1] - font.line_height()) / 2.0).floor()];
+                        if index == self.focus && matches!(self.scene, Scene::Login) && blink_phase.is_multiple_of(2) {
+                            caret = Some([position[0] + font.width(&shown[start..]).round(), position[1] + 1.0]);
+                        }
+                        if shown.is_empty() {
+                            let hint = if index == 0 { "Account ID" } else { "Password" };
+                            glass::shadowed(&mut base, hint.to_owned(), position, [0x76, 0x8E, 0xAE], false);
+                        } else {
+                            glass::shadowed(&mut base, shown[start..].to_owned(), position, glass::TEXT, false);
                         }
                     }
-                }
-                // Opening and Sign Up, their labels centred. A rathena server has no page for them, so they show dimmed.
-                for ((corner, size), images, label) in [(LOGIN_OPENING, &assets.opening, OPENING_LABEL), (LOGIN_SIGN_UP, &assets.sign_up, SIGN_UP_LABEL)] {
-                    let Some(images) = images else { continue };
-                    let at = offset(login, corner);
-                    base.sprites.push((&images[0], at, images[0].size));
-                    base.sprites.push((&assets.chrome.dimmed, at, images[0].size));
-                    let text = message(label);
-                    let left = corner[0] + ((size[0] - font.width(text)) / 2.0).floor();
-                    base.texts.push((text.to_owned(), offset(login, [left, label_top((corner, size))]), DIMMED_LABEL_COLOR));
-                }
-                for (index, value) in self.fields.iter().enumerate() {
-                    let shown = if index == 1 { "*".repeat(value.len()) } else { value.clone() };
-                    // Long input scrolls: keep the tail that fits the box.
-                    let mut start = 0;
-                    while font.width(&shown[start..]) > layout.field_size[0] - 2.0 * FIELD_PADDING {
-                        start += 1;
+                } else {
+                    base.sprites.push((&assets.login, login, assets.login.size));
+                    base.sprites.push(button_sprite(base_pointer, offset(login, layout.start.0), &assets.connect));
+                    base.sprites.push(button_sprite(base_pointer, offset(login, layout.exit.0), &assets.exit));
+                    let save = &assets.save[usize::from(self.save_id)];
+                    base.sprites.push((save, offset(login, layout.save.0), save.size));
+                    if layout.picture {
+                        base.texts.push((
+                            message(SAVE_ID_LABEL).to_owned(),
+                            [login[0] + LOGIN_SAVE_LABEL.0[0], login[1] + LOGIN_SAVE_LABEL.0[1]],
+                            SAVE_ID_COLOR,
+                        ));
+                        let (corner, size) = LOGIN_DROP;
+                        base.texts.push((
+                            message(LOGIN_ACCOUNTS[self.account_kind]).to_owned(),
+                            offset(login, [corner[0] + 5.0, label_top(LOGIN_DROP)]),
+                            TEXT_COLOR,
+                        ));
+                        if self.account_list {
+                            for (row, &id) in LOGIN_ACCOUNTS.iter().enumerate() {
+                                let at = offset(login, account_row(row));
+                                base.sprites.push((&assets.chrome.border, at, size));
+                                base.sprites.push((&assets.chrome.white, offset(at, [1.0, 1.0]), [size[0] - 2.0, size[1] - 2.0]));
+                                base.texts.push((message(id).to_owned(), offset(at, [5.0, ((size[1] - font.line_height()) / 2.0).floor()]), TEXT_COLOR));
+                            }
+                        }
                     }
-                    // Centred in the picture window's boxes, from the left in the older window's.
-                    // ponytail: the older box's left margin is FIELD_PADDING, unmeasured.
-                    let field = offset(login, layout.fields[index]);
-                    let left = if layout.picture { ((layout.field_size[0] - font.width(&shown[start..])) / 2.0).floor() } else { FIELD_PADDING };
-                    let position = [field[0] + left, field[1] + ((layout.field_size[1] - font.line_height()) / 2.0).floor()];
-                    if index == self.focus && matches!(self.scene, Scene::Login) && blink_phase.is_multiple_of(2) {
-                        caret = Some([position[0] + font.width(&shown[start..]).round(), position[1] + 1.0]);
+                    for ((corner, size), images, label) in [(LOGIN_OPENING, &assets.opening, OPENING_LABEL), (LOGIN_SIGN_UP, &assets.sign_up, SIGN_UP_LABEL)] {
+                        let Some(images) = images else { continue };
+                        let at = offset(login, corner);
+                        base.sprites.push((&images[0], at, images[0].size));
+                        base.sprites.push((&assets.chrome.dimmed, at, images[0].size));
+                        let text = message(label);
+                        let left = corner[0] + ((size[0] - font.width(text)) / 2.0).floor();
+                        base.texts.push((text.to_owned(), offset(login, [left, label_top((corner, size))]), DIMMED_LABEL_COLOR));
                     }
-                    base.texts.push((shown[start..].to_owned(), position, TEXT_COLOR));
+                    for (index, value) in self.fields.iter().enumerate() {
+                        let shown = if index == 1 { "*".repeat(value.len()) } else { value.clone() };
+                        let mut start = 0;
+                        while font.width(&shown[start..]) > layout.field_size[0] - 2.0 * FIELD_PADDING {
+                            start += 1;
+                        }
+                        let field = offset(login, layout.fields[index]);
+                        let left = if layout.picture { ((layout.field_size[0] - font.width(&shown[start..])) / 2.0).floor() } else { FIELD_PADDING };
+                        let position = [field[0] + left, field[1] + ((layout.field_size[1] - font.line_height()) / 2.0).floor()];
+                        if index == self.focus && matches!(self.scene, Scene::Login) && blink_phase.is_multiple_of(2) {
+                            caret = Some([position[0] + font.width(&shown[start..]).round(), position[1] + 1.0]);
+                        }
+                        base.texts.push((shown[start..].to_owned(), position, TEXT_COLOR));
+                    }
                 }
             }
             Scene::Connections { selected } => {
                 let service = service_position(&assets.service);
                 let list = offset(service, SERVER_LIST);
-                base.sprites.push((&assets.service, service, assets.service.size));
-                base.sprites.push((&assets.selection, offset(list, [0.0, *selected as f32 * SERVER_ROW[1]]), SERVER_ROW));
-                base.sprites.push(button_sprite(base_pointer, offset(service, LEFT_BUTTON), &assets.ok));
-                base.sprites.push(button_sprite(base_pointer, offset(service, RIGHT_BUTTON), &assets.cancel));
-                for (row, connection) in self.connections.iter().enumerate() {
-                    base.texts.push((connection.display.clone(), offset(list, [4.0, row as f32 * SERVER_ROW[1] + 3.0]), TEXT_COLOR));
+                if is_glass {
+                    let frame_at = [service[0] - 8.0, service[1] - 24.0];
+                    let frame_size = [assets.service.size[0] + 16.0, assets.service.size[1] + 32.0];
+                    assets.glass.tech.draw_panel_frame(&mut base, frame_at, frame_size, "SELECT SERVICE", font.width("SELECT SERVICE"));
+                    assets.glass.slot.draw(&mut base, [list[0] - 2.0, list[1] - 2.0], [SERVER_ROW[0] + 4.0, (assets.service.size[1] - 54.0).max(58.0)]);
+                    assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, *selected as f32 * SERVER_ROW[1]]), SERVER_ROW);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, LEFT_BUTTON), assets.ok[0].size, "OK", true, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    for (row, connection) in self.connections.iter().enumerate() {
+                        let col = if row == *selected { glass::GOLD_TEXT } else { glass::TEXT };
+                        glass::shadowed(&mut base, connection.display.clone(), offset(list, [6.0, row as f32 * SERVER_ROW[1] + 2.0]), col, row == *selected);
+                    }
+                } else {
+                    base.sprites.push((&assets.service, service, assets.service.size));
+                    base.sprites.push((&assets.selection, offset(list, [0.0, *selected as f32 * SERVER_ROW[1]]), SERVER_ROW));
+                    base.sprites.push(button_sprite(base_pointer, offset(service, LEFT_BUTTON), &assets.ok));
+                    base.sprites.push(button_sprite(base_pointer, offset(service, RIGHT_BUTTON), &assets.cancel));
+                    for (row, connection) in self.connections.iter().enumerate() {
+                        base.texts.push((connection.display.clone(), offset(list, [4.0, row as f32 * SERVER_ROW[1] + 3.0]), TEXT_COLOR));
+                    }
                 }
             }
             Scene::ServerSelect { accepted, selected, scroll } => {
                 let place = servers::place(screen());
-                assets.chrome.draw_body(&mut base, place, [servers::WIDTH, servers::HEIGHT]);
-                assets.chrome.draw_footer(&mut base, offset(place, [0.0, servers::HEIGHT]), servers::WIDTH, servers::FOOTER);
                 let list = offset(place, servers::LIST);
-                base.sprites.push((&assets.server_fill, list, servers::LIST_SIZE));
-                if servers::shown(*scroll, accepted.char_servers.len()).contains(selected) {
-                    let band = (*selected - *scroll) as f32 * servers::ROW;
-                    base.sprites.push((&assets.white, offset(list, [0.0, band]), servers::BAND));
-                }
-                let mut frame = window::Frame::new(place, servers::WIDTH);
-                frame.open = true;
-                let title = self.messages.get(servers::TITLE).map(String::as_str).unwrap_or("");
-                frame.draw_title(&mut base, &assets.chrome, title, base_pointer.0);
-                base.sprites.push(button_sprite(base_pointer, offset(place, servers::OK), &assets.ok));
-                base.sprites.push(button_sprite(base_pointer, offset(place, servers::CANCEL), &assets.cancel));
+                let title = self.messages.get(servers::TITLE).map(String::as_str).unwrap_or("SELECT SERVER");
                 let words = servers::Words::from_messages(&self.messages);
                 let text_y = ((servers::ROW - font.line_height()).max(0.0) / 2.0).floor();
-                for row in servers::shown(*scroll, accepted.char_servers.len()) {
-                    let server = &accepted.char_servers[row];
-                    let text = servers::row(&server.name, server.users, server.kind, server.new, &words);
-                    let at = offset(list, [servers::TEXT_X, (row - *scroll) as f32 * servers::ROW + text_y]);
-                    if text.crowd.is_empty() {
-                        base.texts.push((text.rest, at, TEXT_COLOR));
-                    } else {
-                        base.texts.push((text.crowd.clone(), at, text.color));
-                        if !text.rest.is_empty() {
-                            base.texts.push((text.rest, [at[0] + font.width(&text.crowd), at[1]], TEXT_COLOR));
+                if is_glass {
+                    let frame_at = [place[0] - 6.0, place[1] - 18.0];
+                    let frame_size = [servers::WIDTH + 12.0, servers::HEIGHT + 24.0];
+                    let heading = if title.is_empty() { "SELECT SERVER" } else { title };
+                    assets.glass.tech.draw_panel_frame(&mut base, frame_at, frame_size, heading, font.width(heading));
+                    assets.glass.slot.draw(&mut base, [list[0] - 2.0, list[1] - 2.0], [servers::LIST_SIZE[0] + 4.0, servers::LIST_SIZE[1] + 4.0]);
+                    if servers::shown(*scroll, accepted.char_servers.len()).contains(selected) {
+                        let band = (*selected - *scroll) as f32 * servers::ROW;
+                        assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, band]), servers::BAND);
+                    }
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::OK), assets.ok[0].size, "OK", true, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::CANCEL), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    for row in servers::shown(*scroll, accepted.char_servers.len()) {
+                        let server = &accepted.char_servers[row];
+                        let text = servers::row(&server.name, server.users, server.kind, server.new, &words);
+                        let at = offset(list, [servers::TEXT_X, (row - *scroll) as f32 * servers::ROW + text_y]);
+                        let is_sel = row == *selected;
+                        let main_col = if is_sel { glass::GOLD_TEXT } else { glass::TEXT };
+                        if text.crowd.is_empty() {
+                            glass::shadowed(&mut base, text.rest, at, main_col, is_sel);
+                        } else {
+                            let crowd_col = [text.color[0].saturating_add(70), text.color[1].saturating_add(70), text.color[2].saturating_add(70)];
+                            glass::shadowed(&mut base, text.crowd.clone(), at, crowd_col, is_sel);
+                            if !text.rest.is_empty() {
+                                glass::shadowed(&mut base, text.rest, [at[0] + font.width(&text.crowd), at[1]], main_col, is_sel);
+                            }
+                        }
+                    }
+                } else {
+                    assets.chrome.draw_body(&mut base, place, [servers::WIDTH, servers::HEIGHT]);
+                    assets.chrome.draw_footer(&mut base, offset(place, [0.0, servers::HEIGHT]), servers::WIDTH, servers::FOOTER);
+                    base.sprites.push((&assets.server_fill, list, servers::LIST_SIZE));
+                    if servers::shown(*scroll, accepted.char_servers.len()).contains(selected) {
+                        let band = (*selected - *scroll) as f32 * servers::ROW;
+                        base.sprites.push((&assets.white, offset(list, [0.0, band]), servers::BAND));
+                    }
+                    let mut frame = window::Frame::new(place, servers::WIDTH);
+                    frame.open = true;
+                    frame.draw_title(&mut base, &assets.chrome, title, base_pointer.0);
+                    base.sprites.push(button_sprite(base_pointer, offset(place, servers::OK), &assets.ok));
+                    base.sprites.push(button_sprite(base_pointer, offset(place, servers::CANCEL), &assets.cancel));
+                    for row in servers::shown(*scroll, accepted.char_servers.len()) {
+                        let server = &accepted.char_servers[row];
+                        let text = servers::row(&server.name, server.users, server.kind, server.new, &words);
+                        let at = offset(list, [servers::TEXT_X, (row - *scroll) as f32 * servers::ROW + text_y]);
+                        if text.crowd.is_empty() {
+                            base.texts.push((text.rest, at, TEXT_COLOR));
+                        } else {
+                            base.texts.push((text.crowd.clone(), at, text.color));
+                            if !text.rest.is_empty() {
+                                base.texts.push((text.rest, [at[0] + font.width(&text.crowd), at[1]], TEXT_COLOR));
+                            }
                         }
                     }
                 }
             }
             Scene::CharSelect(select) => {
                 let select_pointer = if select.pin_pad.is_some() { ([-1.0; 2], false) } else { base_pointer };
-                select.draw(&mut base, &assets.char_select, font, &self.messages, &self.pc_job_names, &self.map_names, &self.icons, select_pointer, &poses);
+                select.draw(
+                    &mut base,
+                    &assets.char_select,
+                    glass_ref,
+                    font,
+                    &self.messages,
+                    &self.pc_job_names,
+                    &self.map_names,
+                    &self.icons,
+                    select_pointer,
+                    &poses,
+                );
                 if let Some(pad) = &select.pin_pad {
-                    pad.draw(&mut base, &assets.chrome, &assets.pin, font, &self.messages, base_pointer);
+                    pad.draw(&mut base, &assets.chrome, &assets.pin, glass_ref, font, &self.messages, base_pointer);
                 }
             }
             Scene::CharMake(make, _) => {
                 let caret = matches!(self.scene, Scene::CharMake(..)) && blink_phase.is_multiple_of(2);
-                make.draw(&mut base, &assets.char_make, font, &self.messages, base_pointer, &make_poses, caret)
+                make.draw(&mut base, &assets.char_make, glass_ref, font, &self.messages, base_pointer, &make_poses, caret)
             }
             Scene::Quit => {}
             Scene::Game(_) | Scene::Waiting(..) | Scene::Message(..) | Scene::Confirm(..) | Scene::Prompt { .. } => unreachable!("handled elsewhere"),
@@ -364,19 +552,42 @@ impl App {
         let pointer = (self.cursor, self.mouse_down);
         let dialog = dialog_position(&assets.message);
         let (text, buttons) = match &self.scene {
-            Scene::Message(text, _) => (Some(text), vec![(RIGHT_BUTTON, &assets.ok)]),
-            Scene::Confirm(text, ..) | Scene::Prompt { text, .. } => (Some(text), vec![(LEFT_BUTTON, &assets.ok), (RIGHT_BUTTON, &assets.cancel)]),
+            Scene::Message(text, _) => (Some(text), vec![(RIGHT_BUTTON, &assets.ok, "OK", true)]),
+            Scene::Confirm(text, ..) | Scene::Prompt { text, .. } => {
+                (Some(text), vec![(LEFT_BUTTON, &assets.ok, "OK", true), (RIGHT_BUTTON, &assets.cancel, "CANCEL", false)])
+            }
             _ => (None, Vec::new()),
         };
         if let Some(text) = text {
-            overlay.sprites.push((&assets.message, dialog, assets.message.size));
-            for (place, images) in buttons {
-                overlay.sprites.push(button_sprite(pointer, offset(dialog, place), images));
-            }
-            let lines = message_lines(font, text, MESSAGE_WIDTH);
-            let top = if matches!(self.scene, Scene::Prompt { .. }) { MESSAGE_TEXT[1] - 16.0 } else { MESSAGE_TEXT[1] };
-            for (row, line) in lines.into_iter().enumerate() {
-                overlay.texts.push((line.trim_start().to_owned(), offset(dialog, [MESSAGE_TEXT[0], top + row as f32 * MESSAGE_LINE]), TEXT_COLOR));
+            if is_glass {
+                let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];
+                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+                let title = if matches!(self.scene, Scene::Confirm(..) | Scene::Prompt { .. }) { "CONFIRM" } else { "NOTICE" };
+                assets.glass.tech.draw_panel_frame(&mut overlay, frame_at, frame_size, title, font.width(title));
+                for (place, images, label, primary) in buttons {
+                    draw_glass_btn(&mut overlay, &assets.glass, font, offset(dialog, place), images[0].size, label, primary, pointer);
+                }
+                let lines = message_lines(font, text, MESSAGE_WIDTH);
+                let top = if matches!(self.scene, Scene::Prompt { .. }) { MESSAGE_TEXT[1] - 16.0 } else { MESSAGE_TEXT[1] };
+                for (row, line) in lines.into_iter().enumerate() {
+                    glass::shadowed(
+                        &mut overlay,
+                        line.trim_start().to_owned(),
+                        offset(dialog, [MESSAGE_TEXT[0], top + row as f32 * MESSAGE_LINE]),
+                        glass::TEXT,
+                        false,
+                    );
+                }
+            } else {
+                overlay.sprites.push((&assets.message, dialog, assets.message.size));
+                for (place, images, ..) in buttons {
+                    overlay.sprites.push(button_sprite(pointer, offset(dialog, place), images));
+                }
+                let lines = message_lines(font, text, MESSAGE_WIDTH);
+                let top = if matches!(self.scene, Scene::Prompt { .. }) { MESSAGE_TEXT[1] - 16.0 } else { MESSAGE_TEXT[1] };
+                for (row, line) in lines.into_iter().enumerate() {
+                    overlay.texts.push((line.trim_start().to_owned(), offset(dialog, [MESSAGE_TEXT[0], top + row as f32 * MESSAGE_LINE]), TEXT_COLOR));
+                }
             }
         }
         // The wait box: its line, and Cancel.
@@ -384,19 +595,40 @@ impl App {
             && let Some(id) = wait.message()
         {
             let at = login_position();
-            overlay.sprites.push((&assets.message, at, assets.message.size));
-            overlay.sprites.push(button_sprite(pointer, offset(at, WAIT_CANCEL), &assets.cancel));
             let text = self.messages.get(id).map_or("", String::as_str);
-            for (row, line) in message_lines(font, text, WAIT_TEXT_WIDTH).into_iter().enumerate() {
-                overlay.texts.push((line.trim_start().to_owned(), offset(at, [WAIT_TEXT[0], WAIT_TEXT[1] + row as f32 * MESSAGE_LINE]), TEXT_COLOR));
+            if is_glass {
+                let frame_at = [at[0] - 8.0, at[1] - 24.0];
+                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+                assets.glass.tech.draw_panel_frame(&mut overlay, frame_at, frame_size, "CONNECTING", font.width("CONNECTING"));
+                draw_glass_btn(&mut overlay, &assets.glass, font, offset(at, WAIT_CANCEL), assets.cancel[0].size, "CANCEL", false, pointer);
+                for (row, line) in message_lines(font, text, WAIT_TEXT_WIDTH).into_iter().enumerate() {
+                    glass::shadowed(
+                        &mut overlay,
+                        line.trim_start().to_owned(),
+                        offset(at, [WAIT_TEXT[0], WAIT_TEXT[1] + row as f32 * MESSAGE_LINE]),
+                        glass::TEXT,
+                        false,
+                    );
+                }
+            } else {
+                overlay.sprites.push((&assets.message, at, assets.message.size));
+                overlay.sprites.push(button_sprite(pointer, offset(at, WAIT_CANCEL), &assets.cancel));
+                for (row, line) in message_lines(font, text, WAIT_TEXT_WIDTH).into_iter().enumerate() {
+                    overlay.texts.push((line.trim_start().to_owned(), offset(at, [WAIT_TEXT[0], WAIT_TEXT[1] + row as f32 * MESSAGE_LINE]), TEXT_COLOR));
+                }
             }
         }
         if let Scene::Prompt { input, .. } = &self.scene {
             let field = offset(dialog, PROMPT_FIELD);
-            overlay.sprites.push((&assets.grey, offset(field, [-1.0, -1.0]), [PROMPT_FIELD_SIZE[0] + 2.0, PROMPT_FIELD_SIZE[1] + 2.0]));
-            overlay.sprites.push((&assets.white, field, PROMPT_FIELD_SIZE));
             let at = [field[0] + FIELD_PADDING, field[1] + ((PROMPT_FIELD_SIZE[1] - font.line_height()) / 2.0).floor()];
-            overlay.texts.push((input.clone(), at, TEXT_COLOR));
+            if is_glass {
+                assets.glass.slot_cyan.draw(&mut overlay, offset(field, [-2.0, -2.0]), [PROMPT_FIELD_SIZE[0] + 4.0, PROMPT_FIELD_SIZE[1] + 4.0]);
+                glass::shadowed(&mut overlay, input.clone(), at, glass::TEXT, false);
+            } else {
+                overlay.sprites.push((&assets.grey, offset(field, [-1.0, -1.0]), [PROMPT_FIELD_SIZE[0] + 2.0, PROMPT_FIELD_SIZE[1] + 2.0]));
+                overlay.sprites.push((&assets.white, field, PROMPT_FIELD_SIZE));
+                overlay.texts.push((input.clone(), at, TEXT_COLOR));
+            }
             if blink_phase.is_multiple_of(2) {
                 caret = Some([at[0] + font.width(input).round(), at[1] + 1.0]);
             }
@@ -410,7 +642,8 @@ impl App {
         let composed = compose(gpu, font, vec![base, card_menu, overlay]);
         let (mut sprites, alphas) = flatten(&composed);
         if let Some(position) = caret {
-            sprites.push((&assets.black, position, [1.0, font.line_height() - 2.0]));
+            let caret_tex = if is_glass { &assets.glass.caret } else { &assets.black };
+            sprites.push((caret_tex, position, [1.0, font.line_height() - 2.0]));
         }
         self.cursor_look.set(cursor::Kind::Default);
         sprites.extend(self.cursor_look.draw(gpu, font, self.cursor, None));

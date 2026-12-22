@@ -559,6 +559,7 @@ impl Select {
         &'a self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         font: &Font,
         messages: &[String],
         job_names: &HashMap<u16, String>,
@@ -567,6 +568,10 @@ impl Select {
         pointer: ([f32; 2], bool),
         poses: &[(usize, Vec<Placed>)],
     ) {
+        if let Some(glass) = glass {
+            self.draw_glass(layer, assets, glass, font, messages, job_names, map_names, icons, pointer, poses);
+            return;
+        }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let (cursor, down) = pointer;
         let look = |hovered: bool| usize::from(hovered) + usize::from(hovered && down);
@@ -671,6 +676,216 @@ impl Select {
         }
         let close = &assets.close[look(hit == Some(Hit::Close))];
         layer.sprites.push((close, Self::at(CLOSE), close.size));
+    }
+
+    /// 2× HD Vigrid Glass Character Select: chamfered gold/navy hero gallery, glowing spotlight pedestals, HD job icons,
+    /// clean dark-glass stat card, and luminous PLAY / pagination controls.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        job_names: &HashMap<u16, String>,
+        map_names: &HashMap<String, String>,
+        icons: &'a HashMap<String, Option<Texture>>,
+        pointer: ([f32; 2], bool),
+        poses: &[(usize, Vec<Placed>)],
+    ) {
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let hit = self.hit(pointer.0);
+        let origin = Self::at([0.0; 2]);
+        glass.tech.draw_panel_frame(
+            layer,
+            [origin[0] - 8.0, origin[1] - 26.0],
+            [FRAME[0] + 16.0, FRAME[1] + 34.0],
+            "CHARACTER SELECT",
+            font.width("CHARACTER SELECT"),
+        );
+
+        // 5×3 character gallery cards.
+        let first = self.page() * PER_PAGE;
+        for slot in first..first + PER_PAGE {
+            let cell = Self::cell(slot);
+            let card_at = offset(cell, CARD.0);
+            let card_size = CARD.1;
+            let hovered = hit == Some(Hit::Card(slot));
+            let character = self.index_in(slot).map(|index| &self.characters[index]);
+            let target = hovered && self.moving.is_some_and(|from| from != slot);
+            let selected = slot == self.selected || target;
+            match (slot < self.slots, character, selected) {
+                (false, ..) => {
+                    glass.slot.draw(layer, card_at, card_size);
+                    let lock = &glass.tech.icon_lock[1];
+                    layer.sprites.push((
+                        lock,
+                        [card_at[0] + ((card_size[0] - lock.size[0]) * 0.5).floor(), card_at[1] + ((card_size[1] - lock.size[1]) * 0.5).floor()],
+                        lock.size,
+                    ));
+                }
+                (true, Some(_), true) => {
+                    glass.slot_hover.draw(layer, card_at, card_size);
+                    layer.sprites.push((&glass.pedestal, [card_at[0] + 6.0, card_at[1] + 6.0], [card_size[0] - 12.0, 144.0]));
+                }
+                (true, Some(_), false) => {
+                    if hovered {
+                        glass.slot_cyan.draw(layer, card_at, card_size);
+                    } else {
+                        glass.panel.draw(layer, card_at, card_size);
+                    }
+                    glass.slot.draw(layer, [card_at[0] + 6.0, card_at[1] + 6.0], [card_size[0] - 12.0, 144.0]);
+                }
+                (true, None, sel) => {
+                    if sel || hovered {
+                        glass.slot_cyan.draw(layer, card_at, card_size);
+                    } else {
+                        glass.slot.draw(layer, card_at, card_size);
+                    }
+                    let plus = "+ Create";
+                    let tx = card_at[0] + ((card_size[0] - font.width(plus)) * 0.5).floor();
+                    let ty = card_at[1] + ((card_size[1] - font.line_height()) * 0.5).floor();
+                    crate::glass::shadowed(layer, plus.to_owned(), [tx, ty], if sel || hovered { [0x9E, 0xDC, 0xFF] } else { [0x6C, 0x84, 0xA4] }, false);
+                }
+            }
+        }
+        for (index, placements) in poses {
+            let character = &self.characters[*index];
+            let feet = offset(Self::cell(usize::from(character.slot)), FEET);
+            let figure = self.figures[*index].as_ref().unwrap();
+            layer.sprites.extend(placements.iter().map(|(key, position, size, _)| (figure.texture(*key), offset(feet, *position), *size)));
+        }
+        for character in self.characters.iter().filter(|character| usize::from(character.slot) / PER_PAGE == self.page()) {
+            let slot = usize::from(character.slot);
+            let cell = Self::cell(slot);
+            let card_at = offset(cell, CARD.0);
+            if let Some(Some(icon)) = icons.get(&job_icon(character.job)) {
+                layer.sprites.push((icon, offset(cell, JOB_ICON), icon.size));
+            }
+            // Crisp dark-glass name strip along the bottom of the card.
+            let strip_at = [card_at[0] + 4.0, cell[1] + NAME_STRIP[0] - 2.0];
+            let strip_size = [CARD.1[0] - 8.0, NAME_STRIP[1] - NAME_STRIP[0] + 2.0];
+            glass.tech.row_bar.draw(layer, strip_at, strip_size);
+            let name_top = strip_at[1] + ((strip_size[1] - font.line_height()) * 0.5).floor();
+            let fitted = window::fit(font, &character.name, strip_size[0] - 10.0);
+            let x = (CELL[0] - font.width(&fitted)) * 0.5;
+            let col = if slot == self.selected { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
+            crate::glass::shadowed(layer, fitted, [cell[0] + x.floor(), name_top], col, slot == self.selected);
+            let color = match self.deletion(character.id) {
+                Deletion::None => continue,
+                Deletion::Waiting(_) => [0xFF, 0x7A, 0x7A],
+                Deletion::Ready => [0x7E, 0xD8, 0xFF],
+            };
+            let at = self.deletable_at.get(&character.id).copied().unwrap_or_default();
+            for (line, top) in date_lines(messages, at, local_offset()).into_iter().zip(DATE_LINES) {
+                let left = (DATE_CENTER - font.width(&line) / 2.0).floor();
+                crate::glass::shadowed(layer, line, offset(cell, [left, top]), color, true);
+            }
+        }
+
+        // Right-hand character details panel (`INFO`).
+        let info = Self::at(INFO);
+        let info_w = assets.info.size[0].max(178.0);
+        let info_h = assets.info.size[1].max(588.0);
+        glass.slot.draw(layer, info, [info_w, info_h]);
+        let heading = self.selected_character().map_or("CHARACTER INFO", |c| c.name.as_str());
+        let head_fit = window::fit(font, heading, info_w - 20.0);
+        crate::glass::shadowed(
+            layer,
+            head_fit.clone(),
+            [info[0] + ((info_w - font.width(&head_fit)) * 0.5).floor(), info[1] + 18.0],
+            crate::glass::GOLD_TEXT,
+            true,
+        );
+        layer.sprites.push((&glass.tech.rule_line, [info[0] + 12.0, info[1] + 38.0], [info_w - 24.0, 1.0]));
+
+        const LABELS: [&str; 12] = ["Map", "Job", "Level", "EXP", "HP", "SP", "STR", "AGI", "VIT", "INT", "DEX", "LUK"];
+        if let Some(character) = self.selected_character() {
+            let map = character.map.trim_end_matches(".gat");
+            let values = [
+                map_names.get(&map.to_lowercase()).map_or(map, String::as_str).to_owned(),
+                job_names.get(&character.job).cloned().unwrap_or_else(|| character.job.to_string()),
+                character.base_level.to_string(),
+                character.exp.to_string(),
+                character.hp.to_string(),
+                character.sp.to_string(),
+            ]
+            .into_iter()
+            .chain(character.stats.iter().map(u8::to_string));
+            for (row, (label, value)) in LABELS.into_iter().zip(values).enumerate() {
+                let row_y = VALUES[1] + row as f32 * VALUE_ROW;
+                let row_at = Self::at([INFO[0] + 10.0, row_y - 1.0]);
+                glass.tech.row_bar.draw(layer, row_at, [info_w - 20.0, VALUE_BOX[1] + 1.0]);
+                let ty = row_y + ((VALUE_BOX[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), Self::at([INFO[0] + 16.0, ty]), [0x9E, 0xB6, 0xD6], false);
+                let val_fit = window::fit(font, &value, VALUE_BOX[0] - 4.0);
+                let vx = Self::at([INFO[0] + info_w - 16.0 - font.width(&val_fit), ty]);
+                crate::glass::shadowed(layer, val_fit, vx, crate::glass::TEXT, false);
+            }
+        }
+        for (button, place) in self.buttons().into_iter().zip(BUTTONS) {
+            let size = assets.buttons[0].size;
+            let at = offset(info, place);
+            let hovered = hit == Some(Hit::Button(button));
+            glass.tech.btn_secondary[usize::from(hovered)].draw(layer, at, size);
+            let label = message(button.message());
+            let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+            let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, label.to_owned(), [tx, ty], crate::glass::TEXT, false);
+        }
+
+        // Luminous sapphire/gold PLAY button at `START`.
+        let start_at = offset(info, START);
+        let start_size = assets.start[0].size;
+        let start_btn_at = [start_at[0] + 6.0, start_at[1] + ((start_size[1] - 40.0) * 0.5).floor()];
+        let start_btn_size = [start_size[0] - 12.0, 40.0];
+        let start_hovered = self.startable() && hit == Some(Hit::Start);
+        if self.startable() {
+            glass.tech.btn_primary[usize::from(start_hovered)].draw(layer, start_btn_at, start_btn_size);
+        } else {
+            glass.slot.draw(layer, start_btn_at, start_btn_size);
+        }
+        let play_text = message(START_MESSAGE);
+        let play_label = if play_text.is_empty() { "PLAY" } else { play_text };
+        let px = start_btn_at[0] + ((start_btn_size[0] - font.width(play_label)) * 0.5).floor();
+        let py = start_btn_at[1] + ((start_btn_size[1] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, play_label.to_owned(), [px, py], if self.startable() { [0xFF, 0xF4, 0xD2] } else { [0x78, 0x8E, 0xAC] }, true);
+
+        // Page bar and arrows.
+        let moves_left = self.moving.map(|from| messages::fill(message(MOVES_LEFT_MESSAGE), &[&self.moves(from)]));
+        let title = moves_left.as_deref().unwrap_or(message(LIST_MESSAGE));
+        crate::glass::shadowed(layer, title.to_owned(), Self::at([(LIST_CENTER - font.width(title) / 2.0).floor(), LIST_TITLE_TOP]), [0xA8, 0xC2, 0xE2], false);
+        let page_line = format!("{} / {}", self.page() + 1, self.pages());
+        crate::glass::shadowed(
+            layer,
+            page_line.clone(),
+            Self::at([(LIST_CENTER - font.width(&page_line) / 2.0).floor(), PAGE_LINE_TOP]),
+            crate::glass::GOLD_TEXT,
+            true,
+        );
+        for (arrow, place) in ARROWS.into_iter().enumerate() {
+            let step = if arrow == 0 { -1 } else { 1 };
+            let page = self.page() as isize + step;
+            let usable = page >= 0 && (page as usize) < self.pages();
+            let size = assets.arrows[arrow][0].size;
+            let at = offset(info, place);
+            let hovered = usable && hit == Some(Hit::Page(step));
+            let bg = if hovered { &glass.button_hover } else { &glass.button };
+            bg.draw(layer, at, size);
+            let glyph = if arrow == 0 { "◀" } else { "▶" };
+            let gx = at[0] + ((size[0] - font.width(glyph)) * 0.5).floor();
+            let gy = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if usable { crate::glass::GOLD_TEXT } else { [0x58, 0x6C, 0x86] }, false);
+        }
+        let close_at = Self::at(CLOSE);
+        let close_size = assets.close[0].size;
+        let close_hov = hit == Some(Hit::Close);
+        let cbg = if close_hov { &glass.button_hover } else { &glass.button };
+        cbg.draw(layer, close_at, close_size);
+        let cx = close_at[0] + ((close_size[0] - font.width("×")) * 0.5).floor();
+        let cy = close_at[1] + ((close_size[1] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], crate::glass::GOLD_TEXT, true);
     }
 
     /// The card's menu, over the screen.
