@@ -2962,7 +2962,7 @@ impl App {
             choice.draw(shop_layer.window_of(Top::CartChoice), &assets.chrome, &assets.cart_choice, sprites, messages, pointer.0);
         }
         if game.vigrid_db.frame.open {
-            game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.chrome, &assets.vigrid_db, icons, items, font, pointer.0);
+            game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.chrome, &assets.vigrid_db, &assets.glass, icons, items, font, pointer.0);
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridDb))
                 && let Some(text) = game.vigrid_db.tip_at(pointer.0, font)
             {

@@ -76,7 +76,7 @@ const CARAVAN: [(u32, u32); 29] = [
 ];
 
 /// Under the Glass skin: Vigrid 2026 dark midnight-navy + antique-gold + ice-blue palette.
-const GLASS_SHADES: [(u32, u32); 32] = [
+const GLASS_SHADES: [(u32, u32); 37] = [
     (WINDOW_BG, 0x0A1324),
     (PANEL, 0x0C172A),
     (STRIP, 0x112038),
@@ -85,8 +85,8 @@ const GLASS_SHADES: [(u32, u32); 32] = [
     (HINT, 0x94AECB),
     (DANGER, 0xE86464),
     (OK, 0x42DC8E),
-    (ACCENT, 0x2665A2),
-    (ACCENT_HIGH, 0x3A84C8),
+    (ACCENT, 0x5CC4FA),
+    (ACCENT_HIGH, 0x92E0FF),
     (DISABLED, 0x22334C),
     (TAB_BOTTOM, 0x101E34),
     (LIST_HOVER, 0x1B3352),
@@ -111,6 +111,11 @@ const GLASS_SHADES: [(u32, u32); 32] = [
     (0xF7E9C6, 0x1E3658),
     (0xFBF7EC, 0x112036),
     (0xE9D6A6, 0x8C7040),
+    (0x8A6222, 0xF0CA76), // GOLD
+    (0x2B5797, 0x2E6BA8), // BLUE badge
+    (0xD9822B, 0xD68A36), // ORANGE badge
+    (0x7A1F1F, 0x9E2E34), // HELL badge
+    (0xB4C5E0, 0x1C3458), // DB head icon top
 ];
 
 /// `value` as the current skin draws it: dark Glass under Glass, Vigrid light under Vigrid, else Caravan.
@@ -187,6 +192,10 @@ pub enum Look {
     GlassCrosshair,
     GlassScrollTrack,
     GlassScrollThumb,
+    GlassSearchIcon,
+    GlassDbTabIcon(usize),
+    GlassDbEmpty,
+    GlassCyanPip,
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -329,6 +338,22 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look(rect, Look::GlassCrosshair);
     }
 
+    pub fn glass_search_icon(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassSearchIcon);
+    }
+
+    pub fn glass_db_tab_icon(&mut self, rect: [i32; 4], tab: usize) {
+        self.look(rect, Look::GlassDbTabIcon(tab));
+    }
+
+    pub fn glass_db_empty(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassDbEmpty);
+    }
+
+    pub fn glass_cyan_pip(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::GlassCyanPip);
+    }
+
     pub fn hit(&mut self, rect: [i32; 4], hit: H, tip: Option<String>) {
         self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
     }
@@ -347,6 +372,15 @@ impl<'a, H: Copy> Parts<'a, H> {
     /// A filled button with its label centred; `on` false draws it switched off.
     pub fn button(&mut self, rect: [i32; 4], label: &str, on: bool, hit: Option<H>, tip: Option<String>) {
         let [x, y, w, h] = rect;
+        if crate::window::glass() {
+            self.glass_button(rect, on, false, on && self.hovered(rect), on);
+            let label_w = self.width(label);
+            self.text(x + (w - label_w) / 2, y + (h - SMALL_H) / 2 + 1, label, if on { WHITE } else { HINT });
+            if hit.is_some() || tip.is_some() {
+                self.parts.push(Part { rect, look: None, hit, tip });
+            }
+            return;
+        }
         let fill = if !on {
             DISABLED
         } else if self.hovered(rect) {
@@ -597,6 +631,32 @@ fn paint_themed<'a, H>(
             Some(Look::GlassScrollThumb) => {
                 if let Some(glass) = glass {
                     layer.sprites.push((&glass.tech.line_gold, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassSearchIcon) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.icon_search, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassDbTabIcon(tab)) => {
+                if let Some(glass) = glass
+                    && let Some(icon) = glass.tech.icon_db_tabs.get(tab)
+                {
+                    layer.sprites.push((icon, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassDbEmpty) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.icon_db_empty, at, [w, h]));
+                }
+                None
+            }
+            Some(Look::GlassCyanPip) => {
+                if let Some(glass) = glass {
+                    layer.sprites.push((&glass.tech.line_cyan, at, [w, h]));
                 }
                 None
             }
