@@ -1523,7 +1523,12 @@ impl App {
         let mut shown = Vec::new();
         let mut emoji_shown = Vec::new();
         if let Some(sprite) = &mut game.emotion_sprite {
-            game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), sprite.index_ms(*action).unwrap_or(emotion::SHOWN_MS)));
+            // The drawn emoji keep their own time, the game's their sprite's.
+            let length = |action: usize| match assets.glass.emoji(action) {
+                Some(_) => glass::EMOJI_MS,
+                None => sprite.index_ms(action).unwrap_or(emotion::SHOWN_MS),
+            };
+            game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), length(*action)));
             for (unit, (action, start)) in &game.emotions {
                 let feet = match unit {
                     None => player_feet,
@@ -1533,8 +1538,8 @@ impl App {
                     },
                 };
                 let elapsed = now.duration_since(*start).as_secs_f32() * 1000.0;
-                if let Some(emoji) = assets.glass.emoji(*action) {
-                    emoji_shown.push((feet, emoji, glass::emoji_pose(elapsed, sprite.index_ms(*action).unwrap_or(emotion::SHOWN_MS))));
+                if let Some(emoji) = assets.glass.emoji_moving(*action, elapsed) {
+                    emoji_shown.push((feet, emoji, glass::emoji_pose(elapsed)));
                     continue;
                 }
                 shown.push((feet, sprite.frame_at(gpu, *action, 0, Timing::Loop(elapsed))));

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Draws Vigrid's own emoji (vector art, none of the game's) into assets/emoji.png: a cell of 74x42 at 4x each, five a
-row, in the order of KINDS, which `EMOJI` in src/ui/glass.rs repeats. Needs a Chromium: make.py <chromium> [out.png]"""
-import pathlib, re, subprocess, sys, tempfile
+row, in the order of KINDS, which `EMOJI` in src/ui/glass.rs repeats; and their motion into assets/emoji_moves.png: a row
+an emoji, FRAMES cells at 2x each. Needs a Chromium: make.py <chromium> [folder]"""
+import math, pathlib, re, subprocess, sys, tempfile
 DEFS = '''<defs>
 <radialGradient id="b" cx=".4" cy=".28" r=".85"><stop offset="0" stop-color="#fff"/><stop offset=".62" stop-color="#fffdfb"/><stop offset="1" stop-color="#ecdcd8"/></radialGradient>
 <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#59617c"/><stop offset=".45" stop-color="#262b3d"/><stop offset="1" stop-color="#0f121c"/></linearGradient>
@@ -91,16 +92,137 @@ for name in ('shock', 'go'):  # the two that reach furthest, kept inside the cel
 KINDS = dict(zip(
     'bang question note heart heart2 sweat aha angry steam money dots rock scissors paper thanks dizzy sorry laugh spray bashful thumb smile shock yes no help go cry grin kiss'.split(),
     [0, 1, 2, 3, 14, 4, 5, 6, 7, 8, 9, 11, 10, 12, *range(15, 31)]))
-def svg(name): return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 74 42" width="74" height="42">{DEFS}<g transform="translate(37 21.500) scale(.930) translate(-37 -20.300)">{ART[name]}</g></svg>\n'
-def sheet():
-    cells = []
-    for i, name in enumerate(KINDS):  # each copy's gradients get ids of their own
-        cell = re.sub(r'url\(#(\w+)\)', rf'url(#\1-{i})', re.sub(r'id="(\w+)"', rf'id="\1-{i}"', svg(name)))
-        cells.append(cell.replace('width="74" height="42"', f'style="position:absolute;left:{i % 5 * 296}px;top:{i // 5 * 168}px" width="296" height="168"', 1))
-    return '<style>body{margin:0}</style>' + ''.join(cells)
-if __name__ == '__main__':
-    out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else pathlib.Path(__file__).parents[2] / 'assets/emoji.png').resolve()
+# The motion: each emoji's drawing at `t`, 0 to 1 through a loop that ends where it starts.
+FRAMES = 16
+def wave(t, times=1, start=0.0): return math.sin(2 * math.pi * (t * times + start))
+def hop(t, times=1): return abs(math.sin(math.pi * t * times))
+def ease(t): return t * t * (3 - 2 * t)
+def move(shape, x=0.0, y=0.0, turn=0.0, size=1.0, about=(37, 19.8), wide=1.0, tall=1.0, solid=1.0):
+    """`shape` moved, turned and sized about a point."""
+    cx, cy = about
+    return (f'<g opacity="{solid:.3f}" transform="translate({cx + x:.3f} {cy + y:.3f}) rotate({turn:.3f}) '
+            f'scale({size * wide:.4f} {size * tall:.4f}) translate({-cx} {-cy})">{shape}</g>')
+def on_bubble(name): return ART[name].removeprefix(BUBBLE)
+def cut(text, *marks):
+    """`text` in pieces, each mark starting one."""
+    pieces = []
+    for mark in marks:
+        before, found, after = text.partition(mark)
+        assert found, mark
+        pieces.append(before); text = found + after
+    return [*pieces, text]
+def fades(t, edge=.2): return max(0.0, min(1.0, t / edge, (1 - t) / edge))
+def beat(t): return 1 + .15 * math.exp(-((t - .14) / .07) ** 2) + .1 * math.exp(-((t - .4) / .08) ** 2)
+
+def note(t): return BUBBLE + move(cut(on_bubble('note'), '<path d="M43.500')[0], y=-1.6 * hop(t, 2) + .8, turn=9 * wave(t), about=(33, 22)) + move(cut(on_bubble('note'), '<path d="M43.500')[1], x=1.2 * wave(t, 2), y=1.2 * wave(t, 1, .25))
+def heart2(t):
+    big, small = cut(on_bubble('heart2'), '<g transform="translate(47.300')
+    return BUBBLE + move(big, size=beat(t), about=(31.5, 21.8)) + move(small, size=beat((t + .5) % 1) ** 1.6, about=(47.3, 13.8))
+def sweat(t):  # it swells at the top, then runs down
+    fall = ease(max(0.0, t - .35) / .65)
+    return BUBBLE + move(on_bubble('sweat'), y=-1.2 + 5.5 * fall, size=.72 + .28 * ease(min(1.0, t / .35)), tall=1 + .08 * wave(fall / 2), about=(37, 4), solid=min(1.0, t / .12, (1 - t) / .14))
+def aha(t):
+    edge, rays, bulb = cut(on_bubble('aha'), '<path d="M37 1.300V4M23.800 5.800L26 8M50.200 5.800L48 8M19.500 16.500H23M51 16.500H54.500" fill="none" stroke="#f39a1c"', '<path d="M32.800 25')
+    lit = .5 + .5 * wave(t, 2)
+    return BUBBLE + move(edge + rays, size=.9 + .1 * lit, about=(37, 16), solid=.25 + .75 * lit) + move(bulb, size=.96 + .06 * lit, about=(37, 30))
+def steam(t):
+    cloud, streaks = cut(ART['steam'], '<path d="M15 33.500')
+    return move(streaks, wide=.8 + .22 * t, about=(37, 33), solid=fades(t)) + move(cloud, y=-1.5 * hop(t), wide=1 + .05 * wave(t), tall=1 - .05 * wave(t), about=(37, 35))
+def money(t):  # a coin's spin, never seen from behind
+    turn = math.cos(2 * math.pi * t)
+    return BUBBLE + move(on_bubble('money'), wide=max(.12, abs(turn)), y=-.8 * hop(t, 2))
+def dots(t):  # one by one, then all go
+    out = BUBBLE
+    for place, x in enumerate((26.8, 37, 47.2)):
+        age = (t - .06 - place * .22) / .12
+        if age > 0:
+            size = min(1.0, age) * (1 + .25 * math.sin(math.pi * min(1.0, age / 1.6)))
+            out += move(f'<circle cx="{x}" cy="19.800" r="3.200" fill="url(#ink)"/><circle cx="{x-.9}" cy="18.700" r=".8" fill="#aab4d2"/>', size=size, about=(x, 19.8), solid=min(1.0, (1 - t) / .1))
+    return out
+def scissors(t):
+    shut = 3.4 * (.5 - .5 * math.cos(4 * math.pi * t))
+    fingers = on_bubble('scissors').replace('29.600 5.600', f'{29.6 + shut:.2f} 5.600').replace('45.400 5.600', f'{45.4 - shut:.2f} 5.600')
+    return BUBBLE + move(fingers, turn=3 * wave(t), about=(37, 30))
+def dizzy(t):
+    first = drop(54.5, 7.5, .56, 38)
+    face, _ = cut(ART['dizzy'], first)
+    out = move(face, x=.9 * wave(t, 2), turn=3 * wave(t), about=(31, 34))
+    for place, (x, y, turn, dx, dy) in enumerate(((53, 10, 38, 4, -4.5), (56.5, 18.8, 66, 6, -2.5), (55.5, 27.5, 98, 6, 1))):
+        age = (t + place / 3) % 1
+        out += move(drop(x + dx * age, y + dy * age, .54, turn), solid=fades(age))
+    return move(out, size=.94, about=(37, 18))
+def sorry(t):
+    bead = drop(50.5, 11, .62)
+    head = on_bubble('sorry').replace(bead, '')
+    down = ease(min(1.0, hop(t) * 1.4))
+    return BUBBLE + move(head, y=1.3 * down, turn=0, tall=1 - .1 * down, about=(37, 31)) + move(bead, y=-1.5 + 6 * t, solid=fades(t))
+def laugh(t):
+    return BUBBLE + move(on_bubble('laugh'), y=.6 - 2 * hop(t, 4), tall=1 + .05 * wave(t, 4), about=(37, 24))
+def spray(t):
+    out = ''
+    for place, (x, y) in enumerate(((46, 7), (33, 12.5), (52, 17.5), (22, 20), (39.5, 23), (28, 31), (49, 31.5))):
+        age = (t + place * .37) % 1
+        out += move(drop(x + 5 - 10 * age, y - 4 + 8 * age, .72, 48), solid=fades(age, .25))
+    return out
+def bashful(t):
+    face, hand = cut(on_bubble('bashful'), limb(['M52.500 31L50.500 24.500'], 7.5))
+    return BUBBLE + move(face, x=.5 * wave(t)) + move(hand, x=.9 * wave(t, 3), y=-.7 * hop(t, 3), turn=7 * wave(t, 3), about=(51.5, 31))
+def thumb(t):
+    face, hand = cut(on_bubble('thumb'), '<g stroke="#fff" stroke-width="6"')
+    push = math.exp(-((t - .22) / .1) ** 2) + .6 * math.exp(-((t - .55) / .1) ** 2)
+    return BUBBLE + move(face, y=-.5 * push) + move(hand, y=-2.4 * push, turn=-7 * push, size=1 + .07 * push, about=(50, 30))
+def smile(t):  # a sway and a blink
+    blush, eyes, mouth = cut(on_bubble('smile'), '<g fill="#33191a">', '<path d="M31.800 23.200')
+    lid = 1 - .9 * math.exp(-((t - .62) / .055) ** 2)
+    return BUBBLE + move(blush + move(eyes, tall=lid, about=(37, 17.2)) + mouth, y=.5 * wave(t), turn=4 * wave(t), about=(37, 26))
+def shock(t):
+    burst, face, marks = cut(MORE['shock'], '<g transform="translate(-4.500 7)', '<g fill="#fff" stroke="#fff"')
+    whole = move(burst, size=.93 + .07 * wave(t, 4), turn=4 * wave(t, 2), about=(48.5, 18)) + move(face, x=.8 * wave(t, 8, .13)) + move(marks, y=-.8 * hop(t, 4), size=1 + .05 * wave(t, 4), about=(48.5, 24))
+    return move(whole, size=.92, about=(37, 20.3))
+def go(t):
+    burst, word, marks = cut(MORE['go'], '<path d="M31 15.5', '<g fill="#fff3c9" stroke="#6d1520" stroke-width="4"')
+    whole = move(burst, size=.92 + .06 * wave(t, 4), turn=5 * wave(t, 2), about=(33, 20)) + move(word, size=1 + .06 * wave(t, 2), turn=-3 * wave(t, 2), about=(33, 20)) + move(marks, y=-1.2 * hop(t, 4), turn=3 * wave(t, 4), about=(56, 28))
+    return move(whole, size=.92, about=(37, 20.3))
+def cry(t):
+    shine = path('M29.500 18.500V28M42.900 18.500V28', '#e9f8ff', 1.1)
+    assert shine in ART['cry']
+    streams = on_bubble('cry').replace(shine, path('M29.500 18V29M42.900 18V29', '#e9f8ff', 1.3, f'stroke-dasharray="2.600 3.400" stroke-dashoffset="{-12 * t:.2f}"'))
+    tears = ''.join(move(drop(x, 30.5 + 6.5 * age, .36), solid=fades(age)) for x, age in ((30.3, t), (30.3, (t + .5) % 1)))
+    return BUBBLE + move(streams, x=.35 * wave(t, 4)) + tears
+def grin(t):
+    brows, rest = cut(on_bubble('grin'), '<path d="M27.300 14.700')
+    return BUBBLE + move(move(brows, y=-1.1 * hop(t, 2)) + rest, y=.5 - 1.3 * hop(t, 4), size=1 + .02 * wave(t, 2))
+def kiss(t):  # the heart leaves the lips and floats up
+    face, lips, flown = cut(on_bubble('kiss'), '<path d="M35 20.300', '<g transform="translate(51.500 10)')
+    blow = math.exp(-((t - .1) / .09) ** 2)
+    way = ease(min(1.0, max(0.0, t - .08) / .5))
+    return BUBBLE + face + move(lips, size=1 + .3 * blow, about=(36.5, 23.5)) + move(flown, x=-11 * (1 - way) + .6 * wave(t, 2), y=12 * (1 - way), size=.35 + .65 * way, about=(51.5, 10), solid=max(0.0, min(1.0, (t - .06) / .1, (1 - t) / .12)))
+MOVES = {
+    'bang': lambda t: BUBBLE + move(on_bubble('bang'), y=-.6 * hop(t, 2), wide=1 - .05 * wave(t, 2), tall=.93 + .07 * wave(t, 2), about=(37, 29.5)),
+    'question': lambda t: BUBBLE + move(on_bubble('question'), turn=9 * wave(t), size=.96, about=(38.9, 28)),
+    'heart': lambda t: BUBBLE + move(on_bubble('heart'), size=.94 * beat(t)),
+    'angry': lambda t: BUBBLE + move(on_bubble('angry'), x=.5 * wave(t, 8, .13), size=.96 + .1 * hop(t, 2)),
+    'rock': lambda t: BUBBLE + move(on_bubble('rock'), y=1 - 3 * hop(t, 2), turn=-5 * hop(t, 2), about=(37, 30)),
+    'paper': lambda t: BUBBLE + move(on_bubble('paper'), turn=8 * wave(t, 2), size=.95, about=(37, 31)),
+    'thanks': lambda t: BUBBLE + move(on_bubble('thanks'), y=.8 * ease(hop(t)), tall=1 - .09 * ease(hop(t)), about=(37, 31.5)),
+    'yes': lambda t: move(ART['yes'], y=-1 * hop(t, 2), size=.95 + .05 * wave(t, 2), about=(37, 38)),
+    'no': lambda t: move(ART['no'], turn=8 * wave(t, 2), size=.97, about=(37, 38)),
+    'help': lambda t: move(ART['help'], turn=3 * wave(t, 2), size=.93 + .04 * wave(t, 2, .25), about=(37, 20.3)),
+    **{shape.__name__: shape for shape in (note, heart2, sweat, aha, steam, money, dots, scissors, dizzy, sorry, laugh, spray, bashful, thumb, smile, shock, go, cry, grin, kiss)},
+}
+def svg(art, place, x, y, scale):
+    """A drawing in its cell of a sheet, its gradients under ids of their own."""
+    whole = f'{DEFS}<g transform="translate(37 21.500) scale(.930) translate(-37 -20.300)">{art}</g>'
+    whole = re.sub(r'url\(#(\w+)\)', rf'url(#\1-{place})', re.sub(r'id="(\w+)"', rf'id="\1-{place}"', whole))
+    return f'<svg viewBox="0 0 74 42" style="position:absolute;left:{x * 74 * scale}px;top:{y * 42 * scale}px" width="{74 * scale}" height="{42 * scale}">{whole}</svg>'
+def shoot(chromium, cells, size, out):
     with tempfile.NamedTemporaryFile('w', suffix='.html') as page:
-        page.write(sheet()); page.flush()
-        subprocess.run([sys.argv[1], '--headless', '--no-sandbox', '--hide-scrollbars', '--default-background-color=00000000',
-                        f'--window-size=1480,{(len(KINDS) + 4) // 5 * 168}', f'--screenshot={out}', f'file://{page.name}'], check=True)
+        page.write('<style>body{margin:0}</style>' + ''.join(cells)); page.flush()
+        subprocess.run([chromium, '--headless', '--no-sandbox', '--hide-scrollbars', '--default-background-color=00000000',
+                        f'--window-size={size[0]},{size[1]}', f'--screenshot={out}', f'file://{page.name}'], check=True)
+if __name__ == '__main__':
+    assert MOVES.keys() == KINDS.keys()
+    out = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else pathlib.Path(__file__).parents[2] / 'assets').resolve()
+    shoot(sys.argv[1], [svg(ART[name], i, i % 5, i // 5, 4) for i, name in enumerate(KINDS)], (5 * 296, (len(KINDS) + 4) // 5 * 168), out / 'emoji.png')
+    shoot(sys.argv[1], [svg(MOVES[name](n / FRAMES), i * FRAMES + n, n, i, 2) for i, name in enumerate(KINDS) for n in range(FRAMES)],
+          (FRAMES * 148, len(KINDS) * 84), out / 'emoji_moves.png')

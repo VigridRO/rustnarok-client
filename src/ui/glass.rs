@@ -259,6 +259,8 @@ pub struct Assets {
     /// Vigrid's own emoji by the emotion sprite's action, an `EMOJI_SIZE` cell each; an action without one keeps the
     /// game's picture.
     emoji: HashMap<usize, Texture>,
+    /// Their motion over heads: `EMOJI_FRAMES` pictures each, one loop.
+    emoji_moves: HashMap<usize, Vec<Texture>>,
 }
 
 /// A drawn emoji's cell.
@@ -276,20 +278,46 @@ fn emoji_images() -> Vec<(usize, RgbaImage)> {
     EMOJI.iter().zip(0..).filter_map(|(&kind, place)| Some((crate::emotion::sprite_action(kind)?, cell(place)))).collect()
 }
 
-/// How a drawn emoji over a head looks `elapsed` ms into its `length`: its size (it springs up) and how solid it is (it
+/// The frames of a drawn emoji's loop, a row an emoji in `assets/emoji_moves.png` at `EMOJI_MOVES_SCALE` pixels a logical
+/// one, and how long each shows.
+const EMOJI_FRAMES: u32 = 16;
+const EMOJI_MOVES_SCALE: u32 = 2;
+const EMOJI_FRAME_MS: f32 = 75.0;
+/// How long a drawn emoji stays over a head: two loops, done before the next may go out (`emotion::may_send`).
+pub const EMOJI_MS: f32 = 2.0 * EMOJI_FRAMES as f32 * EMOJI_FRAME_MS;
+
+/// The drawn emoji's frames, by the emotion sprite's action.
+fn emoji_moves() -> Vec<(usize, Vec<RgbaImage>)> {
+    let sheet = image::load_from_memory(include_bytes!("../../assets/emoji_moves.png")).expect("the emoji's motion").into_rgba8();
+    let [w, h] = EMOJI_SIZE.map(|side| side as u32 * EMOJI_MOVES_SCALE);
+    let row = |place: u32| (0..EMOJI_FRAMES).map(|frame| image::imageops::crop_imm(&sheet, frame * w, place * h, w, h).to_image()).collect();
+    EMOJI.iter().zip(0..).filter_map(|(&kind, place)| Some((crate::emotion::sprite_action(kind)?, row(place)))).collect()
+}
+
+/// The frame of a drawn emoji `elapsed` ms in, looping.
+fn emoji_frame(elapsed: f32) -> usize {
+    (elapsed.max(0.0) / EMOJI_FRAME_MS) as usize % EMOJI_FRAMES as usize
+}
+
+/// How a drawn emoji over a head looks `elapsed` ms into its `EMOJI_MS`: its size (it springs up) and how solid it is (it
 /// fades at the end).
-pub fn emoji_pose(elapsed: f32, length: f32) -> (f32, f32) {
+pub fn emoji_pose(elapsed: f32) -> (f32, f32) {
     let rise = (elapsed / 220.0).clamp(0.0, 1.0);
     // Ease out past the full size and back.
     let back = rise - 1.0;
     let size = 1.0 + 2.7 * back * back * back + 1.7 * back * back;
-    (size.max(0.05), ((length - elapsed) / 250.0).clamp(0.0, 1.0))
+    (size.max(0.05), ((EMOJI_MS - elapsed) / 250.0).clamp(0.0, 1.0))
 }
 
 impl Assets {
     /// The drawn emoji for an action of the emotion sprite, in the Glass look.
     pub fn emoji(&self, action: usize) -> Option<&Texture> {
         crate::window::glass().then(|| self.emoji.get(&action)).flatten()
+    }
+
+    /// The same emoji in motion, `elapsed` ms after it came up.
+    pub fn emoji_moving(&self, action: usize, elapsed: f32) -> Option<&Texture> {
+        crate::window::glass().then(|| self.emoji_moves.get(&action)?.get(emoji_frame(elapsed))).flatten()
     }
 
     pub fn load(gpu: &Gpu) -> Self {
@@ -463,6 +491,10 @@ impl Assets {
             buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
             buff_bar_low: gpu.solid([0xFF, 0x66, 0x4A, 0xFF]),
             emoji: emoji_images().into_iter().map(|(action, image)| (action, emoji(image))).collect(),
+            emoji_moves: emoji_moves()
+                .into_iter()
+                .map(|(action, frames)| (action, frames.iter().map(|frame| gpu.texture_hd(frame, EMOJI_MOVES_SCALE as f32)).collect()))
+                .collect(),
         }
     }
 }
@@ -3611,11 +3643,32 @@ mod tests {
     }
 
     #[test]
+    fn every_emoji_moves_inside_its_cell() {
+        let moves = emoji_moves();
+        assert_eq!(moves.len(), EMOJI.len());
+        let mut cut = Vec::new();
+        for (action, frames) in &moves {
+            assert_eq!(frames.len(), EMOJI_FRAMES as usize);
+            assert!(frames.iter().any(|frame| frame != &frames[0]), "action {action} stands still");
+            for (number, frame) in frames.iter().enumerate() {
+                let (w, h) = frame.dimensions();
+                assert_eq!([w, h], EMOJI_SIZE.map(|side| side as u32 * EMOJI_MOVES_SCALE));
+                assert!(frame.pixels().filter(|pixel| pixel.0[3] > 200).count() > 500, "action {action} frame {number} is empty");
+                if frame.enumerate_pixels().any(|(x, y, pixel)| (x == 0 || y == 0 || x == w - 1 || y == h - 1) && pixel.0[3] > 40) {
+                    cut.push((*action, number));
+                }
+            }
+        }
+        assert!(cut.is_empty(), "run over their cells: {cut:?}");
+        assert_eq!([0.0, 74.0, 76.0, 1199.0, 1200.0].map(emoji_frame), [0, 0, 1, 15, 0]);
+    }
+
+    #[test]
     fn an_emoji_springs_up_and_fades_out() {
-        assert!(emoji_pose(0.0, 2500.0).0 < 0.1);
-        assert!(emoji_pose(130.0, 2500.0).0 > 1.0);
-        assert_eq!(emoji_pose(1000.0, 2500.0), (1.0, 1.0));
-        assert_eq!(emoji_pose(2500.0, 2500.0).1, 0.0);
+        assert!(emoji_pose(0.0).0 < 0.1);
+        assert!(emoji_pose(130.0).0 > 1.0);
+        assert_eq!(emoji_pose(1000.0), (1.0, 1.0));
+        assert_eq!(emoji_pose(EMOJI_MS).1, 0.0);
     }
 
     #[test]
