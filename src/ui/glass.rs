@@ -665,7 +665,6 @@ pub struct StatusHud {
     pub hex_mini: Texture,
     /// Chamfered dark-navy gold-rimmed level shield badge (`40×16`) and hexagonal toggle button `[normal, hover]` (`22×16`).
     pub lv_full: Texture,
-    pub hex_btn: [Texture; 2],
     /// Pointed chevron bar left label caps: HP (emerald), SP (sapphire), AP (amethyst).
     pub caps: [Texture; 3],
     /// Pointed-right gold-outlined bar track.
@@ -1209,7 +1208,6 @@ impl StatusHud {
             hex_full: tex(bake_hex_crest(64, 70)),
             hex_mini: tex(bake_hex_crest(54, 60)),
             lv_full: tex(bake_chamfer_badge(40, 16, false)),
-            hex_btn: [tex(bake_chamfer_badge(22, 16, false)), tex(bake_chamfer_badge(22, 16, true))],
             caps: [
                 tex(bake_chevron_cap([0x1F, 0x6E, 0x48], [0x58, 0xD9, 0x92])),
                 tex(bake_chevron_cap([0x1C, 0x55, 0x8A], [0x58, 0xC4, 0xF0])),
