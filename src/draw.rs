@@ -2696,7 +2696,7 @@ impl App {
             caret,
         );
         if let Some(make) = &game.room_make {
-            make.draw(shop_layer.esc(W::RoomMake), &assets.chrome, &assets.chatroom, messages, pointer, caret);
+            make.draw(shop_layer.esc(W::RoomMake), &assets.chrome, &assets.chatroom, &assets.glass, font, messages, pointer, caret);
         }
         if let Some(password) = &game.room_password {
             password.draw(shop_layer.esc(W::RoomPassword), &assets.chrome, &assets.pickup, &assets.chatroom, messages, pointer, caret);

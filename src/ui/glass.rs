@@ -954,6 +954,9 @@ pub struct TechWindow {
     pub auto_switch: [Texture; 2],
     /// Dedicated 2×2 SSAA 16×16 circular crosshair reticle for Glass Vigrid Auto's Target tab.
     pub icon_crosshair: Texture,
+    /// Dedicated 2×2 SSAA 16×16 glowing cyan radio circles (`[off, on]`) and 10×7 cyan dropdown chevron (`▼`).
+    pub radio: [Texture; 2],
+    pub icon_down_cyan: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1503,6 +1506,47 @@ fn bake_crosshair_icon() -> RgbaImage {
     })
 }
 
+/// Bakes a 2×2 SSAA 16×16 glowing ice-blue radio circle (`[off, on]`).
+fn bake_radio_icon(on: bool) -> RgbaImage {
+    ssaa_image(16, 16, |px, py| {
+        let mut col = [0u8; 4];
+        let r = (px - 8.0).hypot(py - 8.0);
+        if on {
+            let halo = (1.0 - r / 7.8).clamp(0.0, 1.0);
+            if halo > 0.0 {
+                col = over(col, [0x58, 0xC8, 0xFF, (95.0 * halo * halo).round() as u8]);
+            }
+            let ring = (1.15 - (r - 5.6).abs()).clamp(0.0, 1.0);
+            if ring > 0.0 {
+                col = over(col, [0x7E, 0xDC, 0xFF, (250.0 * ring).round() as u8]);
+            }
+            let dot = (3.4 - r).clamp(0.0, 1.0);
+            if dot > 0.0 {
+                let c = lerp_rgba([0x7E, 0xDC, 0xFF, 0xFF], [0xF2, 0xFC, 0xFF, 0xFF], (1.0 - r / 3.4).clamp(0.0, 1.0));
+                col = over(col, [c[0], c[1], c[2], (255.0 * dot).round() as u8]);
+            }
+        } else {
+            let ring = (1.05 - (r - 5.6).abs()).clamp(0.0, 1.0);
+            if ring > 0.0 {
+                col = over(col, [0x5A, 0x74, 0x98, (220.0 * ring).round() as u8]);
+            }
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 10×7 crisp ice-blue downward triangle (`▼`) for Glass dropdown selectors.
+fn bake_down_cyan_icon() -> RgbaImage {
+    let pts = [[1.2, 1.2], [8.8, 1.2], [5.0, 5.8]];
+    ssaa_image(10, 7, |px, py| {
+        let cov = (0.5 - poly_sdf(px, py, &pts)).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        [0x6E, 0xC6, 0xFA, (245.0 * cov).round() as u8]
+    })
+}
+
 /// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
 fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
@@ -2010,6 +2054,8 @@ impl TechWindow {
             ),
             auto_switch: [tex(bake_auto_switch(false)), tex(bake_auto_switch(true))],
             icon_crosshair: tex(bake_crosshair_icon()),
+            radio: [tex(bake_radio_icon(false)), tex(bake_radio_icon(true))],
+            icon_down_cyan: tex(bake_down_cyan_icon()),
         }
     }
 
