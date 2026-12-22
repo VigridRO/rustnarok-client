@@ -222,6 +222,12 @@ impl App {
             if let Some(gpu) = &self.gpu {
                 self.assets = Some(Assets::load(gpu, &self.grf, &self.font, &self.messages));
             }
+            // Game Settings is open as its own skin box picks: it takes the new look's size.
+            if let Scene::Game(game) = &mut self.scene
+                && let Some(window) = &mut game.settings_window
+            {
+                window.fit_look(screen());
+            }
         }
         // The Extras' UI scale, switched or set to another size (or Reset), refits the canvas from this frame on: the
         // pointer stays where it is in the window, and the game's windows by the edges they were at.
@@ -3791,6 +3797,7 @@ impl App {
                 &assets.chrome,
                 &assets.game_settings,
                 &assets.options,
+                &assets.glass,
                 font,
                 messages,
                 (sound, &self.graphics),

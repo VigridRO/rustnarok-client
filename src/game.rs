@@ -3610,7 +3610,9 @@ impl Game {
     /// The game menu is up and a click here is its, whatever is under it: all but the settings windows it opened and
     /// the menu button "option", which shuts it.
     pub(crate) fn menu_takes(&self, cursor: [f32; 2]) -> bool {
-        self.escape.is_some() && !self.settings_at(cursor) && self.basic_info.hit(cursor) != Some(basic_info::Hit::Menu("option"))
+        self.escape.as_ref().is_some_and(|menu| menu.holds() || menu.hit(cursor, self.can_resurrect()).is_some())
+            && !self.settings_at(cursor)
+            && self.basic_info.hit(cursor) != Some(basic_info::Hit::Menu("option"))
     }
 
     /// Whether the pointer is over the interface (a window, the chat, a dialog, a chat room or shop sign) rather than
@@ -3631,7 +3633,7 @@ impl Game {
     /// Something holds every click while it's up, wherever the pointer is: an NPC talk, the Amount box, the Esc or death
     /// box, a menu, the cash shop's question.
     pub(crate) fn clicks_held(&self) -> bool {
-        self.talk_blocks() || self.amount.is_some() || self.escape.is_some() || self.menu.is_some() || self.cashshop_buy_asked
+        self.talk_blocks() || self.amount.is_some() || self.escape.as_ref().is_some_and(escape::Menu::holds) || self.menu.is_some() || self.cashshop_buy_asked
     }
 
     /// Moves an item between the inventory and storage, asking how many when there's more than one.
@@ -4426,7 +4428,7 @@ impl Game {
         let party_dialog = self.party_dialog.as_ref().filter(|_| self.party_window.frame.open && !self.party_window.frame.dragging());
         let mut kept_rects = vec![
             self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::SETTINGS_HEIGHT)),
-            self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::SIZE[1])),
+            self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::size()[1])),
             self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
             self.guild_companion.tip.as_ref().and_then(|tip| kept(tip, guild_companion::TIP_SIZE[1])),

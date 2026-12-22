@@ -2,20 +2,22 @@
 //! this client's Extras. Basic has the music and effect sound rows, Effect the effect switches this client has,
 //! Control the Quick Slots switch, Graphics the screen mode and Start maximized; Other stays empty here. Extras has switches
 //! the game doesn't have, all off at first, the UI scale's size and the font the text is drawn in; once it has more rows
-//! than its page shows, they scroll.
+//! than its page shows, they scroll. The Glass look lays the same settings out in cards (`GLASS_SIZE`); its Auto-Hunt
+//! tab, the classic look's empty Other, opens the Vigrid Auto window.
 
 use std::path::{Path, PathBuf};
 
 use rustnarok_client::grf::Grf;
 use rustnarok_client::text::{self, Font};
 
+use crate::glass::{CardIcon, GOLD_TEXT, HEX_SIZE, HexLook, MUTED, SettingsArt, TEXT, centred_text, shadowed};
 use crate::options::{self, GraphicsSettings};
 use crate::render::{Gpu, Texture};
 use crate::sound::{MAX_VOLUME, Settings};
-use crate::window::{self, Chrome, Frame, ScrollBar, TITLE_HEIGHT, Thumb};
-use crate::{Layer, UI, contains};
+use crate::window::{self, Chrome, Frame, ScrollBar, TITLE_HEIGHT, Thumb, TitleHit};
+use crate::{Layer, UI, contains, offset};
 
-pub const SIZE: [f32; 2] = [400.0, 350.0];
+const SIZE: [f32; 2] = [400.0, 350.0];
 const TITLE: usize = 2374;
 /// The tabs (x, width), 18 high at y 17 and overlapping by a pixel: the game's Basic, Effect, Control, Graphics and
 /// Other, 72 wide, then this client's Extras in the 45 px left.
@@ -34,6 +36,8 @@ pub const BASIC: usize = 0;
 pub const EFFECT: usize = 1;
 pub const CONTROL: usize = 2;
 pub const GRAPHICS: usize = 3;
+/// The game's Other, empty here; the Glass look's Auto-Hunt.
+const OTHER: usize = 4;
 pub const EXTRAS: usize = 5;
 /// The pages: 400×288 at (0, 34), outlined in #CECECE (`options::OUTLINE`).
 const PAGE_TOP: f32 = 34.0;
@@ -132,6 +136,7 @@ const EXTRA_LINES: usize = FONT_ROW + 1;
 const EXTRA_SHOWN: usize = 14;
 const BAR_X: f32 = SIZE[0] - 1.0 - ScrollBar::WIDTH;
 const EXTRA_TEXT_WIDTH: f32 = if EXTRA_LINES > EXTRA_SHOWN { ROW_TEXT_WIDTH - ScrollBar::WIDTH } else { ROW_TEXT_WIDTH };
+const BAR_NAMES: [&str; 3] = ["settings_scroll_up", "settings_scroll_down", "settings_scroll_thumb"];
 const FONT_LESS: f32 = ROW_TEXT;
 const FONT_MORE: f32 = ROW_TEXT + EXTRA_TEXT_WIDTH - ARROW;
 /// The screen mode group, Graphics page y 160: "Screen mode", the Full screen and Window radios at (150, 12) and
@@ -153,6 +158,61 @@ const HD_MORE: f32 = 310.0;
 /// Reset asks first.
 pub const RESET_ASKS: usize = 3166;
 
+/// The Glass look, window-local: the tabs under the header, the page's cards, the pointed buttons along the bottom.
+const GLASS_SIZE: [f32; 2] = [640.0, 438.0];
+const GLASS_TABS: [&str; 6] = ["BASIC", "EFFECTS", "CONTROLS", "GRAPHICS", "AUTO-HUNT", "EXTRAS"];
+const GLASS_TAB: [f32; 4] = [18.0, 44.0, 99.0, 26.0];
+const GLASS_TAB_STEP: f32 = 101.0;
+const GLASS_BUTTONS: [(f32, &str, HexLook, Hit); 3] =
+    [(18.0, "RESET", HexLook::Steel, Hit::Reset), (446.0, "APPLY", HexLook::Blue, Hit::Apply), (538.0, "CLOSE", HexLook::Steel, Hit::CloseButton)];
+const GLASS_BUTTON_TOP: f32 = 400.0;
+/// The cards, each under a heading `GLASS_HEAD` tall.
+const GLASS_HEAD: f32 = 36.0;
+const GLASS_SKIN_CARD: [f32; 4] = [18.0, 80.0, 604.0, 102.0];
+const GLASS_SOUND_CARD: [f32; 4] = [18.0, 194.0, 604.0, 168.0];
+const GLASS_HD_CARD: [f32; 4] = [18.0, 80.0, 604.0, 84.0];
+const GLASS_SCREEN_CARD: [f32; 4] = [18.0, 176.0, 604.0, 110.0];
+const GLASS_AUTO_CARD: [f32; 4] = [18.0, 80.0, 604.0, 130.0];
+const GLASS_LABEL_X: f32 = 34.0;
+/// The skin's box, and the rows of its list, which opens over the box's bottom edge.
+const GLASS_COMBO: [f32; 4] = [194.0, 134.0, 414.0, 30.0];
+const GLASS_LIST_ROW: f32 = 22.0;
+/// The sound rows, and what stands in each: the arrows, the slider, the volume's box, the Off box with its word.
+const GLASS_SOUND_TOP: f32 = 230.0;
+const GLASS_SOUND_ROW: f32 = 66.0;
+const GLASS_LESS: [f32; 2] = [194.0, 25.0];
+const GLASS_MORE: [f32; 2] = [486.0, 25.0];
+const GLASS_TRACK: [f32; 4] = [216.0, 23.0, 266.0, 20.0];
+const GLASS_VOLUME: [f32; 4] = [514.0, 22.0, 40.0, 22.0];
+const GLASS_OFF: [f32; 4] = [566.0, 23.0, 46.0, 20.0];
+/// The slider's thumb: it leaves 254 px to go, two a step of the volume.
+const GLASS_THUMB: f32 = 12.0;
+const GLASS_ARROW: [f32; 2] = [18.0, 16.0];
+/// The pages' rows: Effects' and Controls' (`GLASS_ROW_STEP` apart), Extras' (`GLASS_EXTRA_STEP`), and in each the
+/// tick, the title and the description, or a value between two arrows.
+const GLASS_ROW: [f32; 4] = [28.0, 122.0, 584.0, 26.0];
+const GLASS_ROW_STEP: f32 = 30.0;
+const GLASS_EXTRA_ROW: [f32; 4] = [28.0, 118.0, if EXTRA_LINES > EXTRA_SHOWN { 570.0 } else { 584.0 }, 18.0];
+const GLASS_EXTRA_STEP: f32 = 19.0;
+const GLASS_ROW_TITLE: f32 = 30.0;
+const GLASS_ROW_TEXT: f32 = 166.0;
+const GLASS_BAR: [f32; 2] = [605.0, 11.0];
+/// The Graphics page's rows: the HD mode, the two screen modes, Start maximized.
+const GLASS_HD_ROW: [f32; 4] = [28.0, 127.0, 584.0, 26.0];
+const GLASS_SCREENS: [[f32; 4]; 2] = [[28.0, 220.0, 170.0, 26.0], [204.0, 220.0, 170.0, 26.0]];
+const GLASS_SCREEN_NOTE: [f32; 2] = [390.0, 220.0];
+const GLASS_SCREEN_WORDS: &str = "Changes when you press APPLY";
+const GLASS_MAXIMIZED: [f32; 4] = [28.0, 252.0, 584.0, 26.0];
+/// The Auto-Hunt page: this client keeps no such settings, so it says where they are and opens that window.
+const GLASS_AUTO_TEXT: [(f32, &str); 2] =
+    [(128.0, "Auto-hunt has a window of its own, Vigrid Auto."), (146.0, "The server keeps its settings, so they aren't part of these pages.")];
+const GLASS_AUTO_OPEN: [f32; 4] = [34.0, 172.0, HEX_SIZE[0], HEX_SIZE[1]];
+
+/// The window's size in the look shown.
+pub fn size() -> [f32; 2] {
+    if window::glass() { GLASS_SIZE } else { SIZE }
+}
+
 pub struct Assets {
     radio: [Texture; 2],
     /// The skin box's drop button (one look whatever the pointer does).
@@ -164,6 +224,8 @@ pub struct Assets {
     reset: [Texture; 3],
     apply: [Texture; 3],
     close: [Texture; 3],
+    /// The Glass look's own pictures.
+    art: SettingsArt,
 }
 
 impl Assets {
@@ -179,6 +241,7 @@ impl Assets {
             reset: button("reset"),
             apply: button("apply"),
             close: button("close"),
+            art: SettingsArt::load(gpu),
         }
     }
 }
@@ -213,8 +276,40 @@ pub enum Hit {
     /// skins).
     SkinBox,
     Skin(usize),
+    /// The Glass look's minimize button, and its Auto-Hunt page's Open.
+    Minimize,
+    Auto,
     Title,
     Window,
+}
+
+impl Hit {
+    /// Its name among the test driver's targets, in the Glass look.
+    fn name(self) -> Option<String> {
+        let step = |what: &str, by: isize| format!("{what}_{}", if by < 0 { "less" } else { "more" });
+        Some(match self {
+            Self::Minimize => "settings_minimize".into(),
+            Self::Close => "settings_title_close".into(),
+            Self::Tab(tab) => format!("settings_tab:{tab}"),
+            Self::Reset => "settings_reset".into(),
+            Self::Apply => "settings_apply".into(),
+            Self::CloseButton => "settings_close".into(),
+            Self::Less(row) => format!("sound_less:{row}"),
+            Self::More(row) => format!("sound_more:{row}"),
+            Self::Track(row, _) => format!("sound_track:{row}"),
+            Self::Off(row) => format!("sound_off:{row}"),
+            Self::Switch(row) => format!("switch:{row}"),
+            Self::Screen(fullscreen) => format!("screen:{}", usize::from(!fullscreen)),
+            Self::Maximized => "start_maximized".into(),
+            Self::HdMode(by) => step("hd", by),
+            Self::Font(by) => step("font", by),
+            Self::Size(by) => step("ui_size", by),
+            Self::SkinBox => "skin_box".into(),
+            Self::Skin(row) => format!("skin:{row}"),
+            Self::Auto => "settings_auto_open".into(),
+            Self::Bar | Self::Title | Self::Window => return None,
+        })
+    }
 }
 
 /// What a click asks the client to do.
@@ -228,6 +323,8 @@ pub enum Action {
     AskReset,
     /// Apply: full screen or not.
     Screen(bool),
+    /// Opens the Vigrid Auto window.
+    OpenAuto,
     Close,
 }
 
@@ -250,13 +347,19 @@ pub struct GameSettings {
 impl GameSettings {
     /// Opens centred on Basic, the screen mode as it is.
     pub fn new(screen: [f32; 2], fullscreen: bool) -> Self {
-        let mut frame = Frame::new([((screen[0] - SIZE[0]) / 2.0).floor(), ((screen[1] - SIZE[1]) / 2.0).floor()], SIZE[0]);
+        let [width, height] = size();
+        let mut frame = Frame::new([((screen[0] - width) / 2.0).floor(), ((screen[1] - height) / 2.0).floor()], width);
         frame.open = true;
         Self { frame, tab: BASIC, dragging: None, fullscreen, skins: skins().to_vec(), list: None, extras_first: 0, thumb: Thumb::default() }
     }
 
     /// The Extras page's scroll bar on screen.
     fn bar(&self) -> ScrollBar {
+        if window::glass() {
+            let [x, size] = GLASS_BAR;
+            let height = EXTRA_SHOWN as f32 * GLASS_EXTRA_STEP - (GLASS_EXTRA_STEP - GLASS_EXTRA_ROW[3]);
+            return ScrollBar { at: self.frame.at([x, GLASS_EXTRA_ROW[1]]), height, shown: EXTRA_SHOWN, rows: EXTRA_LINES, first: self.extras_first, size };
+        }
         let at = self.frame.at([BAR_X, PAGE_TOP + 1.0]);
         ScrollBar { at, height: PAGE_HEIGHT - 2.0, shown: EXTRA_SHOWN, rows: EXTRA_LINES, first: self.extras_first, size: ScrollBar::WIDTH }
     }
@@ -264,18 +367,118 @@ impl GameSettings {
     /// The screen changed size under the window (the Extras' UI scale) and the pointer went from `pointer[0]` to
     /// `pointer[1]`: the window goes with it, so what was under the pointer still is, as far as it stays on `screen`.
     pub fn keep_under(&mut self, pointer: [[f32; 2]; 2], screen: [f32; 2]) {
-        let moved = |axis: usize| (self.frame.position[axis] + pointer[1][axis] - pointer[0][axis]).round().min(screen[axis] - SIZE[axis]).max(0.0);
+        let moved = |axis: usize| (self.frame.position[axis] + pointer[1][axis] - pointer[0][axis]).round().min(screen[axis] - size()[axis]).max(0.0);
         self.frame.position = [moved(0), moved(1)];
+    }
+
+    /// The look changed while the window is open (a skin picked in it, or Reset): it takes the new look's size about its
+    /// middle and stays on `screen`, and lets go of what was held or open in the old one. The classic look has no
+    /// minimize button to open it again, so it opens.
+    pub fn fit_look(&mut self, screen: [f32; 2]) {
+        let [width, height] = size();
+        let was = self.frame.rect(height)[2];
+        if was == width {
+            return;
+        }
+        let [x, y] = self.frame.position;
+        self.frame.set_width(width);
+        self.frame.position = [(x + (was - width) / 2.0).floor().min(screen[0] - width).max(0.0), y.min(screen[1] - height).max(0.0)];
+        self.frame.minimized &= window::glass();
+        self.drop_drag();
+        self.drop_thumb();
+        self.list = None;
+        self.extras_first = self.extras_first.min(self.bar().range());
+    }
+
+    /// Where `cursor` is inside the window, if it is.
+    fn local(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        if window::glass() { crate::glass::tech_local(&self.frame, GLASS_SIZE, cursor) } else { self.frame.local(cursor, SIZE[1]) }
     }
 
     /// The volume at `x` across the window (the thumb's middle there).
     fn volume_at(x: f32) -> u8 {
-        let along = ((x - SLIDER_X - ARROW - THUMB / 2.0) / (SLIDER - 2.0 * ARROW - THUMB)).clamp(0.0, 1.0);
+        let along = if window::glass() {
+            ((x - GLASS_TRACK[0] - GLASS_THUMB / 2.0) / (GLASS_TRACK[2] - GLASS_THUMB)).clamp(0.0, 1.0)
+        } else {
+            ((x - SLIDER_X - ARROW - THUMB / 2.0) / (SLIDER - 2.0 * ARROW - THUMB)).clamp(0.0, 1.0)
+        };
         (along * f32::from(MAX_VOLUME)).round() as u8
     }
 
+    /// The Glass look's controls on screen, window-local, the open skin list's rows before what they cover: what's drawn,
+    /// pressed and told to the test driver. A slider's volume here is 0.
+    fn glass_controls(&self) -> Vec<(Hit, [f32; 4])> {
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_SIZE[0]);
+        let mut controls = vec![(Hit::Minimize, minimize), (Hit::Close, close)];
+        if self.frame.minimized {
+            return controls;
+        }
+        if self.tab == BASIC {
+            controls.extend(self.shown_rows().map(|(row, line)| (Hit::Skin(row), glass_list_row(line))));
+        }
+        let [x, y, width, height] = GLASS_TAB;
+        controls.extend((0..GLASS_TABS.len()).map(|tab| (Hit::Tab(tab), [x + tab as f32 * GLASS_TAB_STEP, y, width, height])));
+        controls.extend(GLASS_BUTTONS.map(|(x, _, _, hit)| (hit, [x, GLASS_BUTTON_TOP, HEX_SIZE[0], HEX_SIZE[1]])));
+        match self.tab {
+            BASIC => {
+                controls.push((Hit::SkinBox, GLASS_COMBO));
+                for row in 0..SOUND_ROWS.len() {
+                    let arrow = |[x, y]: [f32; 2]| glass_sound(row, [x, y, GLASS_ARROW[0], GLASS_ARROW[1]]);
+                    controls.extend([
+                        (Hit::Less(row), arrow(GLASS_LESS)),
+                        (Hit::Track(row, 0), glass_sound(row, GLASS_TRACK)),
+                        (Hit::More(row), arrow(GLASS_MORE)),
+                        (Hit::Off(row), glass_sound(row, GLASS_OFF)),
+                    ]);
+                }
+            }
+            EFFECT | CONTROL => controls.extend((0..row_count(self.tab)).map(|row| (Hit::Switch(row), glass_row(self.tab, row)))),
+            GRAPHICS => {
+                controls.extend([-1, 1].map(Hit::HdMode).into_iter().zip(glass_arrows(GLASS_HD_ROW)));
+                controls.extend([true, false].map(Hit::Screen).into_iter().zip(GLASS_SCREENS));
+                controls.push((Hit::Maximized, GLASS_MAXIMIZED));
+            }
+            EXTRAS => {
+                for (line, row) in self.extras_shown() {
+                    let place = glass_row(EXTRAS, line);
+                    match row {
+                        SIZE_ROW => controls.extend([-1, 1].map(Hit::Size).into_iter().zip(glass_arrows(place))),
+                        FONT_ROW => controls.extend([-1, 1].map(Hit::Font).into_iter().zip(glass_arrows(place))),
+                        _ => controls.push((Hit::Switch(row), place)),
+                    }
+                }
+            }
+            OTHER => controls.push((Hit::Auto, GLASS_AUTO_OPEN)),
+            _ => {}
+        }
+        controls
+    }
+
+    /// The Glass look's open skin list, window-local.
+    fn glass_list(&self) -> Option<[f32; 4]> {
+        let [x, top, width, _] = glass_list_row(0);
+        (self.tab == BASIC && self.list.is_some()).then(|| [x - 1.0, top - 1.0, width + 2.0, self.shown_rows().count() as f32 * GLASS_LIST_ROW + 2.0])
+    }
+
+    fn hit_glass(&self, cursor: [f32; 2]) -> Option<Hit> {
+        let local = self.local(cursor)?;
+        let hit = self.glass_controls().into_iter().find(|&(_, place)| within(place, local)).map(|(hit, _)| hit);
+        Some(match hit {
+            Some(hit @ (Hit::Minimize | Hit::Close | Hit::Skin(_))) => hit,
+            _ if local[1] < crate::glass::TECH_HEADER_H => Hit::Title,
+            // The list's own edge.
+            _ if self.glass_list().is_some_and(|list| within(list, local)) => Hit::Window,
+            _ if self.tab == EXTRAS && self.bar().hit(cursor).is_some() => Hit::Bar,
+            Some(Hit::Track(row, _)) => Hit::Track(row, Self::volume_at(local[0])),
+            hit => hit.unwrap_or(Hit::Window),
+        })
+    }
+
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, SIZE[1])?;
+        if window::glass() {
+            return self.hit_glass(cursor);
+        }
+        let local = self.local(cursor)?;
         if contains(self.frame.close_button(), window::BUTTON_SIZE, local) {
             return Some(Hit::Close);
         }
@@ -351,6 +554,9 @@ impl GameSettings {
     /// The open skin list's row (0 the basic look) at a point on the page.
     fn list_row(&self, [x, y]: [f32; 2]) -> Option<usize> {
         let scroll = self.list?;
+        if window::glass() {
+            return self.shown_rows().find(|&(_, line)| within(glass_list_row(line), [x, y + PAGE_TOP])).map(|(row, _)| row);
+        }
         let line = ((y - list_row_top(0)) / LIST_ROW).floor();
         let shown = self.list_len().saturating_sub(scroll).min(LIST_ROWS);
         ((COMBO[0] + 1.0..COMBO[0] + LIST_WIDTH - 1.0).contains(&x) && (0.0..shown as f32).contains(&line)).then(|| scroll + line as usize)
@@ -386,7 +592,7 @@ impl GameSettings {
     /// The mouse wheel over the open skin list scrolls it, and over the window on the Extras page, once that has more rows
     /// than it shows, the page's rows, a row a notch; returns whether it took the wheel.
     pub fn wheel(&mut self, cursor: [f32; 2], rows: i32) -> bool {
-        let Some(local) = self.frame.local(cursor, SIZE[1]) else { return false };
+        let Some(local) = self.local(cursor).filter(|_| !self.frame.minimized) else { return false };
         let over = self.list_row([local[0], local[1] - PAGE_TOP]).is_some();
         let most = self.list_len().saturating_sub(LIST_ROWS);
         let range = self.bar().range();
@@ -437,6 +643,11 @@ impl GameSettings {
                 self.frame.open = false;
                 Some(Action::Close)
             }
+            Hit::Minimize => {
+                self.frame.click_title(TitleHit::Minimize);
+                None
+            }
+            Hit::Auto => Some(Action::OpenAuto),
             Hit::Tab(tab) => {
                 self.tab = tab;
                 None
@@ -497,7 +708,7 @@ impl GameSettings {
 
     /// The held thumb (or the window) follows the pointer; returns whether the sound changed.
     pub fn drag_to(&mut self, cursor: [f32; 2], sound: &mut Settings) -> bool {
-        self.frame.drag_to(cursor, SIZE[1]);
+        self.frame.drag_to(cursor, size()[1]);
         if let Some(first) = self.thumb.first(cursor[1]) {
             self.extras_first = first;
         }
@@ -523,6 +734,18 @@ impl GameSettings {
             let [x, y] = self.frame.at([x, y]);
             [x, y, width, height]
         };
+        if window::glass() {
+            // The open skin list hides what's under it.
+            let covered = |hit: Hit, [x, y, width, height]: [f32; 4]| {
+                !matches!(hit, Hit::Skin(_)) && self.glass_list().is_some_and(|list| within(list, [x + width / 2.0, y + height / 2.0]))
+            };
+            let controls = self.glass_controls().into_iter().filter(|&(hit, at)| !covered(hit, at));
+            let mut boxes: Vec<_> = controls.filter_map(|(hit, [x, y, width, height])| Some((hit.name()?, place([x, y], [width, height])))).collect();
+            if self.tab == EXTRAS && !self.frame.minimized {
+                boxes.extend(BAR_NAMES.map(str::to_owned).into_iter().zip(self.bar().boxes().into_iter().flatten()));
+            }
+            return boxes;
+        }
         let mut boxes: Vec<_> = TABS
             .iter()
             .enumerate()
@@ -565,7 +788,7 @@ impl GameSettings {
                     boxes.extend(names.into_iter().zip([FONT_LESS, FONT_MORE]).map(|(name, x)| (name.to_owned(), place([x, top + 5.0], [ARROW, ARROW]))));
                 }
                 let bar = self.bar().boxes().into_iter().flatten();
-                boxes.extend(["settings_scroll_up", "settings_scroll_down", "settings_scroll_thumb"].into_iter().map(str::to_owned).zip(bar));
+                boxes.extend(BAR_NAMES.map(str::to_owned).into_iter().zip(bar));
             }
             GRAPHICS => {
                 boxes.extend(
@@ -588,14 +811,18 @@ impl GameSettings {
         chrome: &'a Chrome,
         assets: &'a Assets,
         options: &'a crate::options::Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         (sound, graphics): (&Settings, &GraphicsSettings),
         pointer: ([f32; 2], bool),
     ) {
+        if window::glass() {
+            return self.draw_glass(layer, &assets.art, glass, font, messages, (sound, graphics), pointer.0);
+        }
         let at = |local: [f32; 2]| self.frame.at(local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
-        let worded = |(id, words): (usize, &'static str)| Some(message(id)).filter(|text| !text.trim().is_empty()).unwrap_or(words).to_owned();
+        let worded = |words| worded(messages, words);
         let black = [0, 0, 0];
         self.frame.draw_bar(layer, chrome);
         self.frame.draw_bare_title(layer, chrome, message(TITLE), pointer.0);
@@ -652,14 +879,7 @@ impl GameSettings {
                 }
             }
             EFFECT | CONTROL | EXTRAS => {
-                let rows: Vec<(String, String, bool)> = match self.tab {
-                    EFFECT => {
-                        let title = |title| worded(title).trim_end_matches(" ON").to_owned();
-                        SWITCHES.iter().enumerate().map(|(row, &(title_id, text))| (title(title_id), worded(text), switch_on(graphics, row))).collect()
-                    }
-                    CONTROL => CONTROL_ROWS.iter().map(|&(title, text)| (title.to_owned(), text.to_owned(), graphics.quick_slot)).collect(),
-                    _ => EXTRA_ROWS.iter().zip(extras(graphics)).map(|(&(title, text), on)| (title.to_owned(), text.to_owned(), on)).collect(),
-                };
+                let rows = switch_rows(self.tab, graphics, messages);
                 // Each row on its line: Extras' as scrolled, narrower by the scroll bar.
                 let (lines, width): (Vec<(usize, usize)>, _) = if self.tab == EXTRAS {
                     (self.extras_shown().collect(), EXTRA_TEXT_WIDTH)
@@ -677,12 +897,7 @@ impl GameSettings {
                 if self.tab == EXTRAS {
                     // The UI size (the 4:3 screen the interface is as large as on) and the font's name, each centred
                     // between its arrows, when shown.
-                    let choices = text::choices();
-                    let values = [
-                        (SIZE_ROW, SIZE_TITLE, size_label(graphics.ui_size)),
-                        (FONT_ROW, FONT_TITLE, choices[text::index_of(choices, &graphics.font)].name.clone()),
-                    ];
-                    for (row, title, value) in values {
+                    for (row, title, value) in value_rows(graphics) {
                         let Some(&(line, _)) = lines.iter().find(|&&(_, shown)| shown == row) else { continue };
                         let top = row_top(EXTRAS, line);
                         layer.texts.push((title.to_owned(), page([ROW_TITLE, top + 6.0]), black));
@@ -743,6 +958,279 @@ impl GameSettings {
             layer.sprites.push((&images[look], at([x, BUTTON_TOP]), BUTTON));
         }
     }
+
+    /// The Glass look: the page's cards, then every control where `glass_controls` has it, the open skin list last.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        art: &'a SettingsArt,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        (sound, graphics): (&Settings, &GraphicsSettings),
+        pointer: [f32; 2],
+    ) {
+        use crate::glass::{draw_hex_button, draw_scroll_bar, draw_tab, heading};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let message = |id: usize| messages.get(id).map_or("", |text| text.trim());
+        // A line of text in the middle of a row from `y`, `height` tall.
+        let line = |[x, y]: [f32; 2], height: f32| at([x, y + ((height - font.line_height()) * 0.5).floor()]);
+        let title = heading(messages, TITLE, "GAME SETTINGS");
+        // The game menu it's opened from stays up under it: a second panel keeps that from showing through.
+        if !self.frame.minimized {
+            glass.tech.panel.draw(layer, at([0.0, 8.0]), [GLASS_SIZE[0], GLASS_SIZE[1] - 8.0]);
+        }
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), GLASS_SIZE, &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let hit = self.hit(pointer);
+        let card = |layer: &mut Layer<'a>, place, icon, words: &str| draw_card(layer, art, glass, font, self.frame.position, place, icon, words);
+        // A row with a value between two arrows.
+        let value_row = |layer: &mut Layer<'a>, place: [f32; 4], title: &str, value: &str| {
+            let [x, y, width, height] = place;
+            glass.tech.row_bar.draw(layer, at([x, y]), [width, height]);
+            shadowed(layer, title.to_owned(), line([x + GLASS_ROW_TITLE, y], height), TEXT, false);
+            let [less, more] = glass_arrows(place);
+            let left = less[0] + less[2];
+            let value = window::fit(font, value, more[0] - left - 8.0);
+            shadowed(layer, value.clone(), centred_text(font, at([left, y]), [more[0] - left, height], &value, false), GOLD_TEXT, false);
+        };
+        // A row with a tick, a title and what it does.
+        let switch_row = |layer: &mut Layer<'a>, [x, y, width, height]: [f32; 4], (title, text, on): (&str, &str, bool), hovered: bool| {
+            (if hovered { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, at([x, y]), [width, height]);
+            let tick = &glass.tech.tick[usize::from(on)];
+            layer.sprites.push((tick, at([x + 8.0, y + ((height - tick.size[1]) * 0.5).floor()]), tick.size));
+            let title = window::fit(font, title, GLASS_ROW_TEXT - GLASS_ROW_TITLE - 6.0);
+            shadowed(layer, title, line([x + GLASS_ROW_TITLE, y], height), if hovered { GOLD_TEXT } else { TEXT }, false);
+            shadowed(layer, window::fit(font, text, width - GLASS_ROW_TEXT - 8.0), line([x + GLASS_ROW_TEXT, y], height), MUTED, false);
+        };
+        let rows = switch_rows(self.tab, graphics, messages);
+        // The cards and what isn't a control.
+        match self.tab {
+            BASIC => {
+                card(layer, GLASS_SKIN_CARD, CardIcon::Theme, "INTERFACE THEME");
+                let label = worded(messages, (SKIN_TITLE, "Skin"));
+                shadowed(layer, label.trim().to_owned(), line([GLASS_LABEL_X, GLASS_COMBO[1]], GLASS_COMBO[3]), TEXT, true);
+                card(layer, GLASS_SOUND_CARD, CardIcon::Speaker, &heading(messages, SOUND_TITLE, "AUDIO SETTINGS"));
+                for (row, &label) in SOUND_LABELS.iter().enumerate() {
+                    let [x, y, width, height] = glass_sound(row, [GLASS_LABEL_X, 0.0, 572.0, GLASS_SOUND_ROW]);
+                    if row > 0 {
+                        layer.sprites.push((&glass.tech.rule_line, at([x, y]), [width, 1.0]));
+                    }
+                    shadowed(layer, message(label).to_owned(), line([x, y], height), TEXT, true);
+                    let [x, y, width, height] = glass_sound(row, GLASS_VOLUME);
+                    glass.input.draw(layer, at([x, y]), [width, height]);
+                    let volume = sound.volume[row].to_string();
+                    let color = if sound.on[row] { TEXT } else { crate::glass::DISABLED };
+                    shadowed(layer, volume.clone(), centred_text(font, at([x, y]), [width, height], &volume, true), color, true);
+                }
+            }
+            EFFECT | CONTROL => {
+                let (icon, words) = if self.tab == EFFECT { (CardIcon::Sparkle, "EFFECTS") } else { (CardIcon::Keyboard, "CONTROLS") };
+                card(layer, glass_rows_card(rows.len()), icon, words);
+            }
+            GRAPHICS => {
+                card(layer, GLASS_HD_CARD, CardIcon::Sparkle, "GRAPHICS");
+                value_row(layer, GLASS_HD_ROW, HD_TITLE, options::HD_MODES[usize::from(graphics.hd_mode.min(2))]);
+                card(layer, GLASS_SCREEN_CARD, CardIcon::Monitor, &worded(messages, SCREEN_TITLE).trim().to_uppercase());
+                shadowed(layer, GLASS_SCREEN_WORDS.to_owned(), line(GLASS_SCREEN_NOTE, GLASS_SCREENS[0][3]), MUTED, false);
+            }
+            EXTRAS => {
+                card(layer, GLASS_EXTRAS_CARD, CardIcon::Gear, "EXTRAS");
+                for (row, title, value) in value_rows(graphics) {
+                    if let Some((line, _)) = self.extras_shown().find(|&(_, shown)| shown == row) {
+                        value_row(layer, glass_row(EXTRAS, line), title, &value);
+                    }
+                }
+                draw_scroll_bar(layer, glass, &self.bar());
+            }
+            _ => {
+                card(layer, GLASS_AUTO_CARD, CardIcon::Target, "AUTO-HUNT");
+                for ((y, words), color) in GLASS_AUTO_TEXT.into_iter().zip([TEXT, MUTED]) {
+                    shadowed(layer, words.to_owned(), at([GLASS_LABEL_X, y]), color, false);
+                }
+            }
+        }
+        layer.sprites.push((&glass.tech.rule_line, at([10.0, GLASS_BUTTON_TOP - 7.0]), [GLASS_SIZE[0] - 20.0, 1.0]));
+        for (control, place) in self.glass_controls() {
+            let [x, y, width, height] = place;
+            let (corner, extent) = (at([x, y]), [width, height]);
+            let hovered = hit == Some(control);
+            match control {
+                Hit::Tab(tab) => draw_tab(layer, glass, font, corner, extent, GLASS_TABS[tab], tab == self.tab, hovered),
+                Hit::Reset | Hit::Apply | Hit::CloseButton => {
+                    if let Some(&(_, label, look, _)) = GLASS_BUTTONS.iter().find(|(.., button)| *button == control) {
+                        draw_hex_button(layer, glass, font, corner, label, look, true, hovered);
+                    }
+                }
+                Hit::Auto => draw_hex_button(layer, glass, font, corner, "OPEN", HexLook::Gold, true, hovered),
+                Hit::Less(_) | Hit::More(_) | Hit::HdMode(_) | Hit::Size(_) | Hit::Font(_) => {
+                    glass.tech.btn_secondary[usize::from(hovered)].draw(layer, corner, extent);
+                    let arrow = &art.arrows[usize::from(matches!(control, Hit::More(_) | Hit::HdMode(1) | Hit::Size(1) | Hit::Font(1)))];
+                    layer.sprites.push((arrow, middle(corner, extent, arrow.size), arrow.size));
+                }
+                Hit::Track(row, _) => {
+                    let track = [corner[0], corner[1] + ((height - TRACK_HEIGHT) * 0.5).floor()];
+                    glass.input.draw(layer, track, [width, TRACK_HEIGHT]);
+                    let left = glass_thumb(sound.volume[row]);
+                    // The part up to the thumb glows; an Off sound's doesn't.
+                    if sound.on[row] {
+                        let filled = [left + GLASS_THUMB / 2.0 - 2.0, TRACK_HEIGHT - 4.0];
+                        art.glow.draw(layer, offset(track, [-1.0, -2.0]), [filled[0] + 6.0, TRACK_HEIGHT + 4.0]);
+                        art.fill.draw(layer, offset(track, [2.0, 2.0]), filled);
+                    }
+                    layer.sprites.push((&art.thumb[usize::from(sound.on[row])], offset(corner, [left, 0.0]), art.thumb[0].size));
+                }
+                Hit::Off(row) => {
+                    let tick = &glass.tech.tick[usize::from(!sound.on[row])];
+                    layer.sprites.push((tick, offset(corner, [0.0, ((height - tick.size[1]) * 0.5).floor()]), tick.size));
+                    let label = window::fit(font, &worded(messages, OFF), width - 18.0);
+                    shadowed(layer, label, line([x + 18.0, y], height), if hovered { GOLD_TEXT } else { TEXT }, false);
+                }
+                Hit::Switch(row) => {
+                    if let Some((title, text, on)) = rows.get(row) {
+                        switch_row(layer, place, (title, text, *on), hovered);
+                    }
+                }
+                Hit::Maximized => switch_row(layer, place, (MAXIMIZED_TITLE, "From the next start", graphics.start_maximized), hovered),
+                Hit::Screen(fullscreen) => {
+                    (if hovered { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, corner, extent);
+                    let radio = &glass.tech.radio[usize::from(self.fullscreen == fullscreen)];
+                    layer.sprites.push((radio, offset(corner, [7.0, ((height - radio.size[1]) * 0.5).floor()]), radio.size));
+                    let label = window::fit(font, &worded(messages, SCREEN_RADIOS[usize::from(!fullscreen)].1), width - GLASS_ROW_TITLE - 6.0);
+                    shadowed(layer, label, line([x + GLASS_ROW_TITLE, y], height), if hovered { GOLD_TEXT } else { TEXT }, false);
+                }
+                Hit::SkinBox => {
+                    glass.tech.node_gold.draw(layer, corner, extent);
+                    let drop = [height - 4.0; 2];
+                    let drop_at = offset(corner, [width - drop[0] - 2.0, 2.0]);
+                    glass.tech.btn_secondary[usize::from(hovered)].draw(layer, drop_at, drop);
+                    let arrow = &glass.tech.icon_down_cyan;
+                    layer.sprites.push((arrow, middle(drop_at, drop, arrow.size), arrow.size));
+                    let name = window::fit(font, self.row_name(self.in_use(graphics), message(BASIC_SKIN)), width - drop[0] - 20.0);
+                    shadowed(layer, name, line([x + 10.0, y], height), TEXT, false);
+                }
+                // The frame draws its own; the list goes over everything.
+                _ => {}
+            }
+        }
+        // ponytail: more than 5 rows scroll by the wheel alone, as in the classic look.
+        if let Some([x, y, width, height]) = self.glass_list() {
+            // Its own segment at this window's place, over the page's text.
+            let layer = layer.esc(crate::escape::WindowId::GameSettings);
+            // Twice: one alone lets the page's text through.
+            for _ in 0..2 {
+                glass.tech.node_gold.draw(layer, at([x, y]), [width, height]);
+            }
+            for (row, place) in self.shown_rows().map(|(row, line)| (row, glass_list_row(line))) {
+                let [x, y, width, height] = place;
+                let (in_use, hovered) = (row == self.in_use(graphics), hit == Some(Hit::Skin(row)));
+                if in_use || hovered {
+                    let skin = if in_use { &glass.tech.btn_primary[usize::from(hovered)] } else { &glass.tech.btn_secondary[1] };
+                    skin.draw(layer, at([x, y]), [width, height]);
+                }
+                let name = window::fit(font, self.row_name(row, message(BASIC_SKIN)), width - 18.0);
+                shadowed(layer, name, line([x + 9.0, y], height), if hovered { GOLD_TEXT } else { TEXT }, false);
+            }
+        }
+    }
+}
+
+/// How thick a Glass slider's track is drawn, in the middle of what takes the press.
+const TRACK_HEIGHT: f32 = 10.0;
+const GLASS_EXTRAS_CARD: [f32; 4] = [18.0, 80.0, 604.0, 308.0];
+
+/// Whether window-local `point` is in `[x, y, width, height]`.
+fn within([x, y, width, height]: [f32; 4], point: [f32; 2]) -> bool {
+    contains([x, y], [width, height], point)
+}
+
+/// Where a picture `size` big goes to sit in the middle of a box.
+fn middle(corner: [f32; 2], extent: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    offset(corner, [((extent[0] - size[0]) * 0.5).floor(), ((extent[1] - size[1]) * 0.5).floor()])
+}
+
+/// The Glass look's open skin list's `line`th row.
+fn glass_list_row(line: usize) -> [f32; 4] {
+    let [x, y, width, height] = GLASS_COMBO;
+    [x + 1.0, y + height + line as f32 * GLASS_LIST_ROW, width - 2.0, GLASS_LIST_ROW]
+}
+
+/// A place in the Glass look's sound row `row`, from its place in the row.
+fn glass_sound(row: usize, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+    [x, GLASS_SOUND_TOP + row as f32 * GLASS_SOUND_ROW + y, width, height]
+}
+
+/// How far along its track a Glass slider's thumb starts.
+fn glass_thumb(volume: u8) -> f32 {
+    ((GLASS_TRACK[2] - GLASS_THUMB) * f32::from(volume) / f32::from(MAX_VOLUME)).round()
+}
+
+/// The Glass look's row on a page's `line`.
+fn glass_row(tab: usize, line: usize) -> [f32; 4] {
+    let ([x, y, width, height], step) = if tab == EXTRAS { (GLASS_EXTRA_ROW, GLASS_EXTRA_STEP) } else { (GLASS_ROW, GLASS_ROW_STEP) };
+    [x, y + line as f32 * step, width, height]
+}
+
+/// The card round Effects' or Controls' rows.
+fn glass_rows_card(rows: usize) -> [f32; 4] {
+    let [x, y, width, _] = GLASS_EXTRAS_CARD;
+    [x, y, width, GLASS_ROW[1] - y + rows as f32 * GLASS_ROW_STEP + 4.0]
+}
+
+/// The left and the right arrow of a Glass row with a value.
+fn glass_arrows([x, y, width, height]: [f32; 4]) -> [[f32; 4]; 2] {
+    let top = y + ((height - GLASS_ARROW[1]) * 0.5).floor();
+    [x + GLASS_ROW_TEXT, x + width - 8.0 - GLASS_ARROW[0]].map(|x| [x, top, GLASS_ARROW[0], GLASS_ARROW[1]])
+}
+
+/// A card at `place` in the window at `window`: its heading's strip with a gold icon, gold words and a thin gold line.
+#[allow(clippy::too_many_arguments)]
+fn draw_card<'a>(
+    layer: &mut Layer<'a>,
+    art: &'a SettingsArt,
+    glass: &'a crate::glass::Assets,
+    font: &Font,
+    window: [f32; 2],
+    [x, y, width, height]: [f32; 4],
+    icon: CardIcon,
+    words: &str,
+) {
+    let corner = offset(window, [x, y]);
+    glass.tech.row_bar.draw(layer, corner, [width, height]);
+    glass.tech.section_bar.draw(layer, corner, [width, GLASS_HEAD]);
+    let icon = art.icon(icon);
+    layer.sprites.push((icon, offset(corner, [14.0, ((GLASS_HEAD - icon.size[1]) * 0.5).floor()]), icon.size));
+    shadowed(layer, words.to_owned(), offset(corner, [38.0, ((GLASS_HEAD - font.line_height()) * 0.5).floor()]), GOLD_TEXT, true);
+    let left = 38.0 + font.label_width(words, true).ceil() + 10.0;
+    let bullet = &glass.tech.bullet_diamond;
+    layer.sprites.push((bullet, offset(corner, [left, ((GLASS_HEAD - bullet.size[1]) * 0.5).floor()]), bullet.size));
+    let rule = left + bullet.size[0].ceil() + 2.0;
+    layer.sprites.push((&glass.tech.line_gold, offset(corner, [rule, GLASS_HEAD / 2.0]), [(width - 14.0 - rule).max(0.0), 1.0]));
+}
+
+/// A message, or the words that stand in for an empty one.
+fn worded(messages: &[String], (id, words): Worded) -> String {
+    messages.get(id).filter(|text| !text.trim().is_empty()).map_or(words, String::as_str).to_owned()
+}
+
+/// A page's switches: title, description, and whether each is on.
+fn switch_rows(tab: usize, graphics: &GraphicsSettings, messages: &[String]) -> Vec<(String, String, bool)> {
+    let title = |title| worded(messages, title).trim_end_matches(" ON").to_owned();
+    match tab {
+        EFFECT => SWITCHES.iter().enumerate().map(|(row, &(name, text))| (title(name), worded(messages, text), switch_on(graphics, row))).collect(),
+        CONTROL => CONTROL_ROWS.iter().map(|&(title, text)| (title.to_owned(), text.to_owned(), graphics.quick_slot)).collect(),
+        EXTRAS => EXTRA_ROWS.iter().zip(extras(graphics)).map(|(&(title, text), on)| (title.to_owned(), text.to_owned(), on)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The Extras page's rows with a value: (row, title, value).
+fn value_rows(graphics: &GraphicsSettings) -> [(usize, &'static str, String); 2] {
+    let choices = text::choices();
+    [(SIZE_ROW, SIZE_TITLE, size_label(graphics.ui_size)), (FONT_ROW, FONT_TITLE, choices[text::index_of(choices, &graphics.font)].name.clone())]
 }
 
 /// The page y of the open skin list's `line`th row.
@@ -1201,5 +1689,209 @@ mod tests {
         assert_eq!(window.hit(at([FONT_MORE + 3.0, line(FONT_ROW - 1)])), Some(Hit::Font(1)));
         assert_eq!(window.hit(at([12.0, line(FONT_ROW)])), Some(Hit::Window), "past the last row");
         assert!(!named(&window, "switch:0") && named(&window, "switch:1") && named(&window, "font_more"));
+    }
+
+    fn glass_window() -> (GameSettings, Settings, GraphicsSettings) {
+        window::TEST_GLASS.set(true);
+        (GameSettings::new([1024.0, 768.0], false), Settings::default(), GraphicsSettings::default())
+    }
+
+    fn centre([x, y, width, height]: [f32; 4]) -> [f32; 2] {
+        [x + width / 2.0, y + height / 2.0]
+    }
+
+    /// Each page of the Glass look, with the skin list shut and open: every control answers all over its place, is on
+    /// whole pixels inside the window, covers no other, and is told to the test driver there.
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        let (mut window, ..) = glass_window();
+        window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
+        assert_eq!(window.frame.position, [192.0, 165.0]);
+        for (tab, list) in (0..GLASS_TABS.len()).map(|tab| (tab, None)).chain([(BASIC, Some(0)), (BASIC, Some(2))]) {
+            (window.tab, window.list) = (tab, list);
+            let covered = |at| window.glass_list().is_some_and(|list| within(list, at));
+            let same = |a: Hit, b: Hit| a == b || matches!((a, b), (Hit::Track(a, _), Hit::Track(b, _)) if a == b);
+            let controls = window.glass_controls();
+            for (n, &(control, place)) in controls.iter().enumerate() {
+                let [x, y, width, height] = place;
+                assert!(place.iter().all(|side| side.fract() == 0.0), "{control:?} at {place:?}");
+                assert!(x >= 0.0 && y >= 0.0 && x + width <= GLASS_SIZE[0] && y + height <= GLASS_SIZE[1], "{control:?} at {place:?}");
+                for at in [[x, y], [x + width - 1.0, y], [x, y + height - 1.0], [x + width - 1.0, y + height - 1.0], centre(place)] {
+                    if matches!(control, Hit::Skin(_)) || !covered(at) {
+                        let hit = window.hit(window.frame.at(at)).unwrap();
+                        assert!(same(hit, control), "{control:?} hits {hit:?} at {at:?}");
+                    }
+                }
+                for &(other, [left, top, wide, tall]) in &controls[n + 1..] {
+                    let apart = x + width <= left || left + wide <= x || y + height <= top || top + tall <= y;
+                    assert!(apart || matches!(control, Hit::Skin(_)), "{control:?} over {other:?}");
+                }
+            }
+            for (name, place) in window.button_boxes() {
+                assert_eq!(window.hit(centre(place)).and_then(Hit::name).as_ref(), Some(&name));
+            }
+        }
+    }
+
+    /// Every control of the classic look is on the Glass look's pages, under the same name.
+    #[test]
+    fn the_glass_look_keeps_every_control() {
+        let mut classic = GameSettings::new([1024.0, 768.0], false);
+        let names = |window: &GameSettings| window.button_boxes().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let mut wanted = Vec::new();
+        for tab in 0..TABS.len() {
+            classic.tab = tab;
+            wanted.push(names(&classic));
+        }
+        let (mut glass, ..) = glass_window();
+        for (tab, wanted) in wanted.into_iter().enumerate() {
+            glass.tab = tab;
+            let shown = names(&glass);
+            assert!(wanted.iter().all(|name| shown.contains(name)), "page {tab}: {wanted:?} in {shown:?}");
+        }
+        glass.tab = BASIC;
+        assert!(["sound_less:0", "sound_more:1", "sound_track:0"].iter().all(|name| names(&glass).iter().any(|shown| shown == name)));
+        glass.tab = GRAPHICS;
+        assert!(["hd_less", "hd_more"].iter().all(|name| names(&glass).iter().any(|shown| shown == name)));
+    }
+
+    /// The Glass slider's thumb has each volume under its middle, and follows the pointer.
+    #[test]
+    fn the_glass_slider_reaches_every_volume() {
+        let (mut window, mut sound, _) = glass_window();
+        let row = glass_sound(1, GLASS_TRACK);
+        let on_thumb = |window: &GameSettings, volume| window.frame.at([row[0] + glass_thumb(volume) + GLASS_THUMB / 2.0, row[1] + 5.0]);
+        for volume in 0..=MAX_VOLUME {
+            assert_eq!(window.hit(on_thumb(&window, volume)), Some(Hit::Track(1, volume)));
+            assert!(glass_thumb(volume).fract() == 0.0 && glass_thumb(volume) + GLASS_THUMB <= GLASS_TRACK[2]);
+        }
+        let at = on_thumb(&window, 20);
+        assert!(window.press(window.hit(at).unwrap(), at, &mut sound));
+        assert_eq!(sound.volume[1], 20);
+        assert!(window.drag_to(on_thumb(&window, 90), &mut sound));
+        assert_eq!(sound.volume[1], 90);
+        assert!(window.drop_drag());
+        // An Off sound doesn't move.
+        sound.on[1] = false;
+        assert!(!window.press(window.hit(at).unwrap(), at, &mut sound));
+        assert_eq!(sound.volume[1], 90);
+    }
+
+    #[test]
+    fn the_glass_header_minimizes_closes_and_drags() {
+        let (mut window, mut sound, mut graphics) = glass_window();
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_SIZE[0]).map(|place| window.frame.at(centre(place)));
+        assert_eq!((window.hit(minimize), window.hit(close)), (Some(Hit::Minimize), Some(Hit::Close)));
+        window.tab = EXTRAS;
+        window.click(Hit::Minimize, &mut sound, &mut graphics);
+        let title = window.frame.at([200.0, 30.0]);
+        assert_eq!((window.hit(title), window.hit(window.frame.at([200.0, 60.0]))), (Some(Hit::Title), None));
+        assert!(!window.wheel(title, 1));
+        assert_eq!(window.button_boxes().iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["settings_minimize", "settings_title_close"]);
+        // By the lower part of its header too.
+        window.press(Hit::Title, title, &mut sound);
+        window.drag_to([title[0] + 60.0, title[1] + 50.0], &mut sound);
+        assert_eq!(window.frame.position, [252.0, 215.0]);
+        window.drop_drag();
+        window.click(Hit::Minimize, &mut sound, &mut graphics);
+        assert_eq!(window.hit(window.frame.at([20.0, 50.0])), Some(Hit::Tab(BASIC)));
+        assert_eq!(window.click(Hit::Close, &mut sound, &mut graphics), Some(Action::Close));
+    }
+
+    /// The Glass skin list: 5 rows under the box, the wheel shows the rest, a row picks.
+    #[test]
+    fn the_glass_skin_list_scrolls_and_picks() {
+        let (mut window, mut sound, mut graphics) = glass_window();
+        window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
+        let row = |window: &GameSettings, line| window.frame.at(centre(glass_list_row(line)));
+        window.click(Hit::SkinBox, &mut sound, &mut graphics);
+        assert_eq!((window.hit(row(&window, 0)), window.hit(row(&window, 4))), (Some(Hit::Skin(0)), Some(Hit::Skin(4))));
+        assert!(window.wheel(row(&window, 1), 9));
+        assert_eq!(window.hit(row(&window, 4)), Some(Hit::Skin(6)));
+        assert!(!window.wheel(row(&window, 6), 1), "not over the list");
+        assert_eq!(window.click(Hit::Skin(6), &mut sound, &mut graphics), Some(Action::Graphics));
+        assert_eq!((graphics.skin.as_str(), window.glass_list()), ("skin 6", None));
+    }
+
+    /// Scrolled (once Extras has more rows than it shows), each row's switch or arrows are on the line it's drawn on.
+    #[test]
+    fn the_glass_extras_scroll_by_rows() {
+        let (mut window, ..) = glass_window();
+        window.tab = EXTRAS;
+        let on = |window: &GameSettings, line| window.hit(window.frame.at(centre(glass_row(EXTRAS, line))));
+        let arrow = |window: &GameSettings, line, side: usize| window.hit(window.frame.at(centre(glass_arrows(glass_row(EXTRAS, line))[side])));
+        assert_eq!((on(&window, 0), on(&window, 11)), (Some(Hit::Switch(0)), Some(Hit::Switch(11))));
+        assert_eq!((arrow(&window, SIZE_ROW, 0), arrow(&window, FONT_ROW, 1)), (Some(Hit::Size(-1)), Some(Hit::Font(1))));
+        window.extras_first = 1;
+        assert_eq!((on(&window, 0), arrow(&window, FONT_ROW - 1, 0)), (Some(Hit::Switch(1)), Some(Hit::Font(-1))));
+        assert_eq!(on(&window, EXTRA_SHOWN - 1), Some(Hit::Window), "past the last row");
+        // The bar stands beside the rows as high as they are, in the card.
+        let bar = window.bar();
+        let [x, y, _, height] = glass_row(EXTRAS, EXTRA_SHOWN - 1);
+        assert_eq!(bar.at[1] + bar.height, window.frame.at([x, y + height])[1]);
+        assert!(y + height <= GLASS_EXTRAS_CARD[1] + GLASS_EXTRAS_CARD[3] && GLASS_BAR[0] + GLASS_BAR[1] <= GLASS_EXTRAS_CARD[0] + GLASS_EXTRAS_CARD[2]);
+        const { assert!(GLASS_EXTRAS_CARD[1] + GLASS_EXTRAS_CARD[3] < GLASS_BUTTON_TOP - 7.0) };
+    }
+
+    /// Other is empty in the classic look; the Glass look's Auto-Hunt opens the Vigrid Auto window.
+    #[test]
+    fn the_glass_auto_hunt_page_opens_the_auto_window() {
+        let (mut window, mut sound, mut graphics) = glass_window();
+        window.click(Hit::Tab(OTHER), &mut sound, &mut graphics);
+        assert_eq!(window.hit(window.frame.at(centre(GLASS_AUTO_OPEN))), Some(Hit::Auto));
+        assert_eq!(window.click(Hit::Auto, &mut sound, &mut graphics), Some(Action::OpenAuto));
+        assert_eq!((sound, graphics), (Settings::default(), GraphicsSettings::default()));
+    }
+
+    /// A skin picked in the window changes its look while it's open: it takes the new size, on the screen, and opens if
+    /// the new look couldn't.
+    #[test]
+    fn the_window_fits_a_look_picked_in_it() {
+        let (mut window, mut sound, _) = glass_window();
+        window.list = Some(0);
+        let at = window.frame.at([300.0, 20.0]);
+        window.press(Hit::Title, at, &mut sound);
+        window.frame.minimized = true;
+        window::TEST_GLASS.set(false);
+        window.fit_look([1024.0, 768.0]);
+        assert_eq!((window.frame.position, window.frame.rect(SIZE[1])), ([312.0, 165.0], [312.0, 165.0, SIZE[0], SIZE[1]]));
+        assert!(!window.frame.dragging() && window.list.is_none());
+        assert_eq!(window.hit(window.frame.at([391.0, 8.0])), Some(Hit::Close));
+        window.frame.position = [620.0, 410.0];
+        window::TEST_GLASS.set(true);
+        window.fit_look([1024.0, 768.0]);
+        assert_eq!(window.frame.position, [1024.0 - GLASS_SIZE[0], 768.0 - GLASS_SIZE[1]]);
+        // The same look: it stays.
+        window.frame.position = [5.0, 6.0];
+        window.fit_look([1024.0, 768.0]);
+        assert_eq!(window.frame.position, [5.0, 6.0]);
+        // The UI scale keeps it on the screen by its own size.
+        window.keep_under([[0.0; 2], [2000.0; 2]], [1228.0, 768.0]);
+        assert_eq!(window.frame.position, [1228.0 - GLASS_SIZE[0], 768.0 - GLASS_SIZE[1]]);
+    }
+
+    /// The Glass look's words fit where they're drawn.
+    #[test]
+    fn the_glass_words_fit() {
+        let font = Font::load();
+        for label in GLASS_TABS {
+            assert!(font.label_width(label, true) + 12.0 <= GLASS_TAB[2] - 4.0, "{label} {}", font.label_width(label, true));
+        }
+        for label in GLASS_BUTTONS.map(|(_, label, ..)| label).into_iter().chain(["OPEN"]) {
+            assert!(font.label_width(label, true) <= HEX_SIZE[0] - 26.0, "{label}");
+        }
+        for tab in [EFFECT, CONTROL, EXTRAS] {
+            for (title, text, _) in switch_rows(tab, &GraphicsSettings::default(), &[]) {
+                assert!(font.width(&title) <= GLASS_ROW_TEXT - GLASS_ROW_TITLE - 6.0, "{title}");
+                assert!(font.width(&text) <= GLASS_EXTRA_ROW[2] - GLASS_ROW_TEXT - 8.0, "{text}");
+            }
+        }
+        assert!(font.width(&MAX_VOLUME.to_string()) + 4.0 <= GLASS_VOLUME[2]);
+        assert!(font.width(OFF.1) + 18.0 <= GLASS_OFF[2]);
+        for (_, words) in GLASS_AUTO_TEXT {
+            assert!(GLASS_LABEL_X + font.width(words) <= GLASS_AUTO_CARD[0] + GLASS_AUTO_CARD[2] - 16.0, "{words}");
+        }
+        assert!(GLASS_SCREEN_NOTE[0] + font.width(GLASS_SCREEN_WORDS) <= GLASS_SCREEN_CARD[0] + GLASS_SCREEN_CARD[2] - 10.0);
+        assert!(font.line_height() <= GLASS_EXTRA_ROW[3]);
     }
 }

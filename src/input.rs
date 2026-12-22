@@ -280,6 +280,11 @@ impl App {
             // The option menu keeps the pointer until it's closed (`menu_takes`).
             // ponytail: a click off its buttons does nothing.
             Scene::Game(game) if game.menu_takes(cursor) => {
+                let menu = game.escape.as_mut().unwrap();
+                if menu.on_minimize(cursor) {
+                    menu.frame.click_title(window::TitleHit::Minimize);
+                    return;
+                }
                 let menu = game.escape.as_ref().unwrap();
                 let choice = if menu.on_close(cursor) { Some(escape::Choice::Return) } else { menu.hit(cursor, game.can_resurrect()).flatten() };
                 match choice {
@@ -334,6 +339,15 @@ impl App {
                         if let Some(gpu) = &self.gpu {
                             gpu.window.set_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
                         }
+                    }
+                    // Opened as the Quick bar's Config does, and over this window. The game menu this window came from would
+                    // hold every click on it, so it shuts (the death box stays).
+                    Some(game_settings::Action::OpenAuto) => {
+                        if game.escape.as_ref().is_some_and(|menu| !menu.dead) {
+                            game.escape = None;
+                        }
+                        game.vigrid_auto.open();
+                        game.press_esc(Some(Top::Esc(W::VigridAuto)));
                     }
                     Some(game_settings::Action::Close) => game.settings_window = None,
                     None => {}

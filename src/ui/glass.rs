@@ -221,6 +221,8 @@ pub struct Assets {
     pub slot_cyan: NineSlice,
     /// Character spotlight pedestal for the Glass Equipment window (pre-baked chamfered gold frame + concentric rings).
     pub pedestal: Texture,
+    /// Character select's cards, light, start button and arrows.
+    pub char_art: CharArt,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
     /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
@@ -389,6 +391,7 @@ impl Assets {
                 },
             ),
             pedestal: gpu.texture_hd(&bake_pedestal(146, 212), HD as f32),
+            char_art: CharArt::load(gpu),
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
@@ -1428,6 +1431,7 @@ pub struct TechWindow {
     pub quest_scroll: Texture,
     /// The empty memorial window's `30×26` gate.
     pub gate: Texture,
+    pub menu: MenuArt,
 }
 
 /// A pointed button's look: blue with a gold rim (the window's main action), navy with a gold rim, navy with a steel rim.
@@ -1438,6 +1442,150 @@ pub enum HexLook {
     Steel,
 }
 pub const HEX_SIZE: [f32; 2] = [84.0, 26.0];
+
+/// The Escape menu's buttons, each baked at its own size: `[normal, hover]`.
+pub struct MenuArt {
+    /// Navy, crimson (`MENU_BUTTON`).
+    pub plain: [Texture; 2],
+    pub danger: [Texture; 2],
+    /// The pointed blue one (`MENU_MAIN`).
+    pub main: [Texture; 2],
+    /// By `MenuIcon`.
+    icons: [Texture; 7],
+}
+pub const MENU_BUTTON: [f32; 2] = [240.0, 34.0];
+pub const MENU_MAIN: [f32; 2] = [252.0, 36.0];
+const MENU_ICON: u32 = 20;
+
+#[derive(Clone, Copy)]
+pub enum MenuIcon {
+    People,
+    Gear,
+    Keyboard,
+    Power,
+    Play,
+    Flag,
+    Rise,
+}
+
+impl MenuArt {
+    fn load(gpu: &Gpu) -> Self {
+        use MenuIcon::*;
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        let [w, h] = MENU_BUTTON.map(|side| side as u32);
+        let plaque = |fills: [[[u8; 4]; 2]; 2], line| fills.map(|fill| tex(bake_menu_button(w, h, fill, line)));
+        let [main_w, main_h] = MENU_MAIN.map(|side| side as u32);
+        Self {
+            plain: plaque(
+                [[[0x24, 0x3C, 0x5E, 0xF6], [0x12, 0x22, 0x3A, 0xFA]], [[0x34, 0x56, 0x82, 0xF8], [0x1C, 0x34, 0x56, 0xFA]]],
+                [0x6E, 0x9C, 0xC8, 0x90],
+            ),
+            danger: plaque(
+                [[[0x84, 0x2A, 0x38, 0xF8], [0x54, 0x14, 0x22, 0xFA]], [[0xA8, 0x38, 0x48, 0xFA], [0x72, 0x1E, 0x2E, 0xFC]]],
+                [0xE0, 0x80, 0x84, 0x98],
+            ),
+            main: [[[0x3C, 0x92, 0xCA, 0xFA], [0x16, 0x4C, 0x82, 0xFC]], [[0x54, 0xB4, 0xEA, 0xFC], [0x22, 0x66, 0xA4, 0xFE]]]
+                .map(|fill| tex(bake_hex(main_w, main_h, fill, [0xF0, 0xCA, 0x7C, 0xFA], [0x9C, 0xEC, 0xFF, 0xD8]))),
+            icons: [People, Gear, Keyboard, Power, Play, Flag, Rise].map(|icon| tex(bake_menu_icon(icon))),
+        }
+    }
+
+    pub fn icon(&self, icon: MenuIcon) -> &Texture {
+        &self.icons[icon as usize]
+    }
+}
+
+/// A plate with cut corners: a gold rim, a gap, and a thin line inside it.
+fn bake_menu_button(w: u32, h: u32, [top, bottom]: [[u8; 4]; 2], line: [u8; 4]) -> RgbaImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let cut = 7.0;
+    let edge = 0.5;
+    let (right, low) = (wf - edge, hf - edge);
+    let shape = [
+        [edge + cut, edge],
+        [right - cut, edge],
+        [right, edge + cut],
+        [right, low - cut],
+        [right - cut, low],
+        [edge + cut, low],
+        [edge, low - cut],
+        [edge, edge + cut],
+    ];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &shape);
+        if d > 0.0 {
+            return [0, 0, 0, 0];
+        }
+        if d > -1.4 {
+            return lerp_rgba([0xEC, 0xCB, 0x86, 0xFF], [0x8E, 0x6C, 0x34, 0xFF], py / hf);
+        }
+        let fill = lerp_rgba(top, bottom, py / hf);
+        if d > -2.4 {
+            over(fill, [0x05, 0x0C, 0x18, 0xB0])
+        } else if d > -3.4 {
+            over(fill, line)
+        } else {
+            fill
+        }
+    })
+}
+
+fn bake_menu_icon(icon: MenuIcon) -> RgbaImage {
+    let size = MENU_ICON as f32;
+    let middle = size * 0.5;
+    let circle = |px: f32, py: f32, x: f32, y: f32, r: f32| (px - x).hypot(py - y) - r;
+    // A box of `w` by `h` at (x, y) with round corners.
+    let block = |px: f32, py: f32, [x, y, w, h]: [f32; 4], r: f32| rounded_box_sdf(px - x, py - y, w, h, [r; 4]);
+    let person = move |px: f32, py: f32, x: f32, y: f32, r: f32| {
+        let shoulders = circle(px, py, x, y + r * 3.1, r * 1.75).max(py - (y + r * 2.9));
+        circle(px, py, x, y, r).min(shoulders)
+    };
+    ssaa_image(MENU_ICON, MENU_ICON, |px, py| {
+        let d = match icon {
+            MenuIcon::People => {
+                let front = person(px, py, 7.6, 6.2, 3.3);
+                let back = person(px, py, 14.2, 6.0, 2.5);
+                // The one behind is an outline, clear of the one in front.
+                front.min((back.abs() - 0.6).max(1.2 - front))
+            }
+            MenuIcon::Gear => {
+                let (dx, dy) = (px - middle, py - middle);
+                let tooth = ((dy.atan2(dx) * 8.0).cos() * 3.0).clamp(-1.0, 1.0);
+                (dx.hypot(dy) - (7.3 + tooth * 1.2)).max(3.1 - dx.hypot(dy))
+            }
+            MenuIcon::Keyboard => {
+                let mut d = block(px, py, [1.0, 4.0, 18.0, 12.0], 1.8);
+                for row in 0..2 {
+                    for key in 0..5 {
+                        d = d.max(-block(px, py, [3.0 + key as f32 * 3.0, 6.0 + row as f32 * 3.0, 2.0, 2.0], 0.3));
+                    }
+                }
+                d.max(-block(px, py, [6.0, 12.0, 8.0, 2.0], 0.3))
+            }
+            MenuIcon::Power => {
+                let (dx, dy) = (px - 8.6, py - 11.0);
+                let open = (dx.atan2(-dy).abs() < 0.6) || (dx > 0.0 && dy.abs() < 2.6);
+                let ring = if open { 9.0 } else { (dx.hypot(dy) - 6.2).abs() - 0.95 };
+                let stem = seg_dist(px, py, [8.6, 3.0], [8.6, 9.4]) - 0.95;
+                let shaft = seg_dist(px, py, [10.6, 11.0], [17.0, 11.0]) - 0.95;
+                let head = poly_sdf(px, py, &[[15.2, 7.4], [19.2, 11.0], [15.2, 14.6]]);
+                ring.min(stem).min(shaft).min(head)
+            }
+            MenuIcon::Play => poly_sdf(px, py, &[[5.0, 3.0], [17.0, 10.0], [5.0, 17.0]]) - 0.6,
+            MenuIcon::Flag => (seg_dist(px, py, [5.0, 3.0], [5.0, 17.4]) - 0.9).min(poly_sdf(px, py, &[[6.0, 3.0], [16.6, 6.8], [6.0, 11.0]])),
+            MenuIcon::Rise => poly_sdf(px, py, &[[10.0, 2.0], [17.0, 9.6], [13.0, 9.6], [13.0, 17.6], [7.0, 17.6], [7.0, 9.6], [3.0, 9.6]]),
+        };
+        if d > 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let [light, dark] = match icon {
+            MenuIcon::Power => [[0xFF, 0xC4, 0xC0, 0xFF], [0xF0, 0x82, 0x84, 0xFF]],
+            MenuIcon::Play | MenuIcon::Rise => [[0xFF, 0xF4, 0xCE, 0xFF], [0xF0, 0xC4, 0x70, 0xFF]],
+            _ => [[0xD2, 0xF2, 0xFF, 0xFF], [0x7E, 0xC0, 0xE6, 0xFF]],
+        };
+        lerp_rgba(light, dark, py / size)
+    })
+}
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
 pub const TECH_HEADER_H: f32 = 36.0;
@@ -2920,6 +3068,7 @@ impl TechWindow {
             icon_favourite: tex(bake_favourite_icon()),
             quest_scroll: tex(bake_quest_scroll()),
             gate: tex(bake_gate()),
+            menu: MenuArt::load(gpu),
             dark_veil: gpu.solid([0x05, 0x0B, 0x17, 0xA8]),
             line_gold: gpu.solid([0xDF, 0xB6, 0x64, 0xDC]),
             line_slate: gpu.solid([0x5A, 0x76, 0x9A, 0xA0]),
@@ -3295,6 +3444,132 @@ impl TechWindow {
     }
 }
 
+/// The Game Settings window's own pictures.
+pub struct SettingsArt {
+    /// By `CardIcon`.
+    icons: [Texture; 7],
+    /// The left and the right arrow of a value.
+    pub arrows: [Texture; 2],
+    /// A slider's part up to its thumb, the glow round it, and the thumb (off, on).
+    pub fill: NineSlice,
+    pub glow: NineSlice,
+    pub thumb: [Texture; 2],
+}
+
+/// The gold icon at a settings card's heading.
+#[derive(Clone, Copy)]
+pub enum CardIcon {
+    Theme,
+    Speaker,
+    Sparkle,
+    Keyboard,
+    Monitor,
+    Target,
+    Gear,
+}
+
+impl SettingsArt {
+    pub fn load(gpu: &Gpu) -> Self {
+        use CardIcon::*;
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        let bar = |fill: [[u8; 4]; 2], rim, sheen_alpha, radius| SurfaceSpec {
+            top_fill: fill[0],
+            bot_fill: fill[1],
+            rim,
+            inner_top: [0; 4],
+            sheen_alpha,
+            radii: [radius; 4],
+            border_bottom: true,
+            border_top: true,
+        };
+        Self {
+            icons: [Theme, Speaker, Sparkle, Keyboard, Monitor, Target, Gear].map(|icon| tex(bake_card_icon(icon))),
+            arrows: [false, true].map(|right| tex(bake_value_arrow(right))),
+            fill: NineSlice::bake(gpu, 3, bar([[0x9A, 0xE4, 0xFF, 0xFF], [0x3E, 0x9E, 0xE4, 0xFF]], [0xC4, 0xF0, 0xFF, 0xB0], 40, 3.0)),
+            glow: NineSlice::bake(gpu, 7, bar([[0x4C, 0xB4, 0xFF, 0x2C]; 2], [0x4C, 0xB4, 0xFF, 0x30], 0, 6.0)),
+            thumb: [false, true].map(|on| tex(bake_slider_thumb(on))),
+        }
+    }
+
+    pub fn icon(&self, icon: CardIcon) -> &Texture {
+        &self.icons[icon as usize]
+    }
+}
+
+/// Bakes a gold `16×16` icon.
+fn bake_card_icon(icon: CardIcon) -> RgbaImage {
+    // Distances: to a box about a middle, and to that box's outline.
+    let block = |px: f32, py: f32, [x, y]: [f32; 2], [w, h]: [f32; 2]| ((px - x).abs() - w).max((py - y).abs() - h);
+    let ring = |d: f32| d.abs() - 0.7;
+    let star = |x: f32, y: f32, r: f32| {
+        let s = r * 0.26;
+        [[x, y - r], [x + s, y - s], [x + r, y], [x + s, y + s], [x, y + r], [x - s, y + s], [x - r, y], [x - s, y - s]]
+    };
+    ssaa_image(16, 16, |px, py| {
+        let (dx, dy) = (px - 8.0, py - 8.0);
+        let r = dx.hypot(dy);
+        let d = match icon {
+            CardIcon::Theme => {
+                let frame = block(px, py, [8.0; 2], [5.4; 2]);
+                let points = (dx.abs() + dy.abs() - 7.6).max(-frame);
+                ring(frame).min(points).min(block(px, py, [8.0; 2], [3.2; 2]))
+            }
+            CardIcon::Speaker => {
+                let horn = poly_sdf(px, py, &[[1.0, 5.8], [4.0, 5.8], [8.0, 2.2], [8.0, 13.8], [4.0, 10.2], [1.0, 10.2]]);
+                let (wave_x, wave_r) = (px - 7.6, (px - 7.6).hypot(dy));
+                let wave = if wave_x > dy.abs() * 0.9 { ((wave_r - 3.6).abs()).min((wave_r - 6.6).abs()) - 0.7 } else { 9.0 };
+                horn.min(wave)
+            }
+            CardIcon::Sparkle => poly_sdf(px, py, &star(6.6, 9.0, 6.2)).min(poly_sdf(px, py, &star(12.8, 3.4, 2.9))),
+            CardIcon::Keyboard => {
+                let keys = [4.4, 8.0, 11.6].map(|x| block(px, py, [x, 6.8], [0.9, 0.8])).into_iter().fold(9.0, f32::min);
+                ring(block(px, py, [8.0; 2], [6.3, 4.4])).min(keys).min(block(px, py, [8.0, 9.8], [3.6, 0.7]))
+            }
+            CardIcon::Monitor => {
+                ring(block(px, py, [8.0, 6.6], [6.4, 4.4])).min(block(px, py, [8.0, 12.4], [1.0, 1.2])).min(block(px, py, [8.0, 14.0], [3.6, 0.7]))
+            }
+            CardIcon::Target => {
+                let ticks = block(px, py, [8.0; 2], [7.4, 0.6]).min(block(px, py, [8.0; 2], [0.6, 7.4])).max(3.4 - r);
+                ring(r - 5.2).min(ticks).min(r - 1.5)
+            }
+            CardIcon::Gear => {
+                let tooth = (dy.atan2(dx) * 8.0).cos().max(0.0).powi(2);
+                (r - 5.2 - tooth * 1.9).max(2.5 - r)
+            }
+        };
+        let col = lerp_rgba([0xFF, 0xEE, 0xBC, 0xFF], [0xD2, 0x9E, 0x48, 0xFF], py / 16.0);
+        [col[0], col[1], col[2], (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]
+    })
+}
+
+/// Bakes a value's `8×10` arrow.
+fn bake_value_arrow(right: bool) -> RgbaImage {
+    ssaa_image(8, 10, |px, py| {
+        let x = if right { 8.0 - px } else { px };
+        let cov = (0.5 - poly_sdf(x, py, &[[6.2, 1.2], [1.8, 5.0], [6.2, 8.8]])).clamp(0.0, 1.0);
+        [0x8E, 0xD8, 0xFF, (245.0 * cov).round() as u8]
+    })
+}
+
+/// Bakes a slider's `12×20` thumb: light blue with a bright rim, or grey for a sound that's off.
+fn bake_slider_thumb(on: bool) -> RgbaImage {
+    let outline = [[4.0, 1.5], [8.0, 1.5], [10.5, 4.0], [10.5, 16.0], [8.0, 18.5], [4.0, 18.5], [1.5, 16.0], [1.5, 4.0]];
+    let (top, bottom, rim) = if on {
+        ([0xE6, 0xFA, 0xFF, 0xFF], [0x6A, 0xC4, 0xF6, 0xFF], [0x3A, 0x94, 0xDC])
+    } else {
+        ([0x8C, 0xA0, 0xBC, 0xFF], [0x5A, 0x6E, 0x8C, 0xFF], [0x3C, 0x50, 0x70])
+    };
+    ssaa_image(12, 20, |px, py| {
+        let d = poly_sdf(px, py, &outline);
+        let halo = if on { ((1.5 - d) / 1.5).clamp(0.0, 1.0) * 110.0 } else { 0.0 };
+        let mut col = lerp_rgba(top, bottom, py / 20.0);
+        let edge = (d + 1.5).clamp(0.0, 1.0);
+        col = over(col, [rim[0], rim[1], rim[2], (255.0 * edge).round() as u8]);
+        col[3] = (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8;
+        over([0x58, 0xC8, 0xFF, halo.round() as u8], col)
+    })
+}
+
 /// Splits a 2× HD image into the 9 textures of a `NineSlice` with logical border `cut`.
 fn slice_nine(gpu: &Gpu, img: &RgbaImage, cut: u32) -> [Texture; 9] {
     let w = img.width();
@@ -3405,6 +3680,164 @@ fn chrome_scroll_track() -> RgbaImage {
     fill_rgba(13, 13, C_TRACK, |img| {
         fill_rect(img, 0, 0, 1, 13, C_RULE);
         fill_rect(img, 12, 0, 1, 13, C_RULE);
+    })
+}
+
+/// Character select's own drawings.
+pub struct CharArt {
+    /// A card by `CardLook`; its glow reaches `CARD_GLOW` past it on every side.
+    cards: [NineSlice; 4],
+    /// The light on the floor under the selected character.
+    pub light: Texture,
+    /// The pointed start button: off, on, hovered.
+    pub start: [Texture; 3],
+    /// The chevrons to the left and the right, each off and on.
+    pub arrows: [[Texture; 2]; 2],
+    /// The gold rule's end.
+    pub diamond: Texture,
+}
+
+/// How a card's rim looks. The details panel is `Panel`.
+#[derive(Clone, Copy, PartialEq)]
+pub enum CardLook {
+    Plain,
+    Hovered,
+    Selected,
+    Panel,
+}
+
+pub const CHAR_START: [f32; 2] = [208.0, 46.0];
+pub const CHAR_LIGHT: [f32; 2] = [120.0, 38.0];
+/// How far the selected card's glow reaches past the card.
+pub const CARD_GLOW: f32 = 9.0;
+
+impl CharArt {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        Self {
+            cards: [CardLook::Plain, CardLook::Hovered, CardLook::Selected, CardLook::Panel]
+                .map(|look| NineSlice { cap: 28.0, parts: slice_nine(gpu, &bake_char_card(look), 28) }),
+            light: tex(bake_char_light()),
+            start: std::array::from_fn(|look| tex(bake_char_start(look))),
+            arrows: [false, true].map(|right| [false, true].map(|on| tex(bake_char_arrow(right, on)))),
+            diamond: tex(bake_gold_diamond()),
+        }
+    }
+
+    /// Draws a card `size` big at `corner`, its glow outside that box.
+    pub fn draw_card<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], size: [f32; 2], look: CardLook) {
+        self.cards[look as usize].draw(layer, offset(corner, [-CARD_GLOW; 2]), size.map(|side| side + CARD_GLOW * 2.0));
+    }
+}
+
+/// Bakes a card with cut corners (`80×80` with its glow around it): a thin rim, a dark gap and a fainter line inside.
+fn bake_char_card(look: CardLook) -> RgbaImage {
+    let side = 80.0;
+    let (low, high, cut) = (CARD_GLOW + 0.5, side - CARD_GLOW - 0.5, 6.0);
+    let shape = [
+        [low + cut, low],
+        [high - cut, low],
+        [high, low + cut],
+        [high, high - cut],
+        [high - cut, high],
+        [low + cut, high],
+        [low, high - cut],
+        [low, low + cut],
+    ];
+    let (rim, width, line) = match look {
+        CardLook::Plain => ([0x9A, 0x86, 0x5C, 0xE6], 1.2, [0x6E, 0x9C, 0xCE, 0x2E]),
+        CardLook::Hovered => ([0xE2, 0xBE, 0x78, 0xFF], 1.4, [0x7E, 0xC8, 0xF4, 0x5C]),
+        CardLook::Selected => ([0xFF, 0xE2, 0x96, 0xFF], 2.2, [0xFF, 0xD8, 0x80, 0x78]),
+        CardLook::Panel => ([0x54, 0x72, 0x98, 0xD0], 1.1, [0x6E, 0x9C, 0xCE, 0x1C]),
+    };
+    ssaa_image(side as u32, side as u32, |px, py| {
+        let d = poly_sdf(px, py, &shape);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        let mut col = [0; 4];
+        if look == CardLook::Selected && d > 0.0 {
+            let glow = (1.0 - d / (CARD_GLOW - 0.5)).clamp(0.0, 1.0).powi(2);
+            col = [0xFF, 0xC8, 0x5A, (120.0 * glow).round() as u8];
+        }
+        if cov <= 0.0 {
+            return col;
+        }
+        let mut face = lerp_rgba([0x16, 0x2A, 0x44, 0xF0], [0x0A, 0x15, 0x27, 0xF6], (py / side).clamp(0.0, 1.0));
+        if look == CardLook::Selected {
+            // The rim's light falls a little way in.
+            let glow = (1.0 + d / 12.0).clamp(0.0, 1.0).powi(2);
+            face = over(face, [0xF0, 0xB8, 0x58, (64.0 * glow).round() as u8]);
+        }
+        face = over(face, [line[0], line[1], line[2], (f32::from(line[3]) * (1.0 - (d + width + 2.4).abs()).clamp(0.0, 1.0)).round() as u8]);
+        face = over(face, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * (d + width + 0.5).clamp(0.0, 1.0)).round() as u8]);
+        face[3] = (f32::from(face[3]) * cov).round() as u8;
+        over(col, face)
+    })
+}
+
+/// Bakes the light under the selected character (`CHAR_LIGHT`): a soft gold pool with two rings.
+fn bake_char_light() -> RgbaImage {
+    let [w, h] = CHAR_LIGHT;
+    ssaa_image(w as u32, h as u32, |px, py| {
+        let far = ((px - w * 0.5) / (w * 0.5)).hypot((py - h * 0.5) / (h * 0.5));
+        let ring = |at: f32, wide: f32| (1.0 - (far - at).abs() / wide).clamp(0.0, 1.0);
+        let mut col = [0xFF, 0xD4, 0x7C, (110.0 * (1.0 - far).clamp(0.0, 1.0).powf(1.3)).round() as u8];
+        col = over(col, [0x84, 0xDC, 0xFF, (110.0 * ring(0.88, 0.07)).round() as u8]);
+        over(col, [0xFF, 0xE6, 0xA6, (170.0 * ring(0.68, 0.06)).round() as u8])
+    })
+}
+
+/// Bakes the start button (`CHAR_START`): long points, a gold rim and a bright line inside it. `look`: off, on, hovered.
+fn bake_char_start(look: usize) -> RgbaImage {
+    let [w, h] = CHAR_START;
+    let (point, mid) = (18.0, h * 0.5);
+    let outline = [[point, 0.8], [w - point, 0.8], [w - 0.8, mid], [w - point, h - 0.8], [point, h - 0.8], [0.8, mid]];
+    let (fill, rim, line) = match look {
+        0 => ([[0x1C, 0x2C, 0x46, 0xF4], [0x0E, 0x1A, 0x2E, 0xF8]], [0x74, 0x88, 0xA4, 0xD0], [0x6E, 0x9C, 0xCE, 0x40]),
+        1 => ([[0x2C, 0x8E, 0xC4, 0xFC], [0x10, 0x46, 0x7C, 0xFE]], [0xF0, 0xCA, 0x7C, 0xFF], [0x8C, 0xE6, 0xFF, 0xE0]),
+        _ => ([[0x42, 0xB2, 0xE6, 0xFE], [0x1C, 0x62, 0xA2, 0xFF]], [0xFF, 0xE8, 0xAE, 0xFF], [0xC8, 0xF6, 0xFF, 0xFF]),
+    };
+    ssaa_image(w as u32, h as u32, |px, py| {
+        let d = poly_sdf(px, py, &outline);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0; 4];
+        }
+        let shade = |[r, g, b, a]: [u8; 4], part: f32| [r, g, b, (f32::from(a) * part.clamp(0.0, 1.0)).round() as u8];
+        let mut col = lerp_rgba(fill[0], fill[1], py / h);
+        if look > 0 {
+            // Light along the lower edge and at both points.
+            let ends = 1.0 - px.min(w - px) / 46.0;
+            col = over(col, shade([0x7E, 0xE0, 0xFF, 0x78], ends.max((py - h * 0.62) / (h * 0.5))));
+        }
+        // A dark gap, then the bright line, both along the outline.
+        col = over(col, shade([0x06, 0x14, 0x28, 0xD8], 1.6 - (d + 3.4).abs()));
+        col = over(col, shade(line, 1.3 - (d + 5.4).abs()));
+        col = over(col, shade(rim, d + 2.8));
+        // A small arrow head inside each point.
+        let x = px.min(w - px);
+        let head = seg_dist(x, py, [21.0, mid - 5.0], [16.0, mid]).min(seg_dist(x, py, [16.0, mid], [21.0, mid + 5.0]));
+        col = over(col, shade(line, 1.5 - head));
+        col[3] = (f32::from(col[3]) * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a page arrow (`12×16`): a chevron, dim when there is no page that way.
+fn bake_char_arrow(right: bool, on: bool) -> RgbaImage {
+    let [r, g, b] = if on { TEXT } else { DISABLED };
+    ssaa_image(12, 16, |px, py| {
+        let x = if right { 12.0 - px } else { px };
+        let d = seg_dist(x, py, [8.8, 2.4], [3.2, 8.0]).min(seg_dist(x, py, [3.2, 8.0], [8.8, 13.6]));
+        [r, g, b, (255.0 * (1.5 - d).clamp(0.0, 1.0)).round() as u8]
+    })
+}
+
+/// Bakes a `9×9` gold diamond with a dark middle.
+fn bake_gold_diamond() -> RgbaImage {
+    ssaa_image(9, 9, |px, py| {
+        let far = (px - 4.5).abs() + (py - 4.5).abs();
+        let col = [0xE8, 0xC2, 0x74, (255.0 * (4.5 - far).clamp(0.0, 1.0)).round() as u8];
+        over(col, [0x14, 0x20, 0x34, (255.0 * (2.4 - far).clamp(0.0, 1.0)).round() as u8])
     })
 }
 
@@ -3669,6 +4102,18 @@ mod tests {
         assert!(emoji_pose(130.0).0 > 1.0);
         assert_eq!(emoji_pose(1000.0), (1.0, 1.0));
         assert_eq!(emoji_pose(EMOJI_MS).1, 0.0);
+    }
+
+    #[test]
+    fn the_settings_pictures_stay_inside_their_cells() {
+        use CardIcon::*;
+        let icons = [Theme, Speaker, Sparkle, Keyboard, Monitor, Target, Gear].map(bake_card_icon);
+        for (n, image) in icons.into_iter().chain([bake_value_arrow(false), bake_value_arrow(true), bake_slider_thumb(false)]).enumerate() {
+            let (w, h) = image.dimensions();
+            let edge = |x: u32, y: u32| x == 0 || y == 0 || x == w - 1 || y == h - 1;
+            assert!(image.enumerate_pixels().all(|(x, y, pixel)| !edge(x, y) || pixel.0[3] < 0x60), "picture {n} is cut off");
+            assert!(image.pixels().filter(|pixel| pixel.0[3] > 0xC0).count() > 40, "picture {n} is empty");
+        }
     }
 
     #[test]

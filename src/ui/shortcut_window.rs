@@ -543,6 +543,10 @@ impl ShortcutWindow {
         use crate::glass::{GOLD_TEXT, HexLook, MUTED, TEXT, centred_text, draw_hex_button, draw_scroll_bar, draw_tab, shadowed};
         let at = |local: [f32; 2]| self.frame.at(local);
         let title = crate::glass::heading(messages, TITLE, "SHORTCUT SETTINGS");
+        // The game menu it's opened from stays up under it: a second panel keeps that from showing through.
+        if !self.frame.minimized {
+            glass.tech.panel.draw(layer, at([0.0, 8.0]), [GLASS_SIZE[0], GLASS_SIZE[1] - 8.0]);
+        }
         glass.tech.draw_frame(layer, glass, at([0.0; 2]), GLASS_SIZE, &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
         if self.frame.minimized {
             return;
