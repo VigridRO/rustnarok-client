@@ -1739,9 +1739,11 @@ struct Game {
     emotion_sent: Option<Instant>,
     /// The macro window (Alt+M), when open, and the ten lines Alt+1 to Alt+0 send.
     macro_window: Option<macros::Window>,
+    /// What the worn gear gives in all.
+    attributes: Option<attributes::Window>,
     macro_lines: [String; macros::COUNT],
     /// Where the emotion list and the macro window were left (`save_places`).
-    window_places: [[f32; 2]; 2],
+    window_places: [[f32; 2]; 3],
     /// Dev switch RUSTNAROK_CLIENT_ROOM ran.
     room_tried: bool,
     /// The map's weather, from the server's weather effects until the map changes.
@@ -3593,6 +3595,7 @@ const WHISPER_PLACE: &str = "whisper_place";
 const WHISPER_SIZE: &str = "whisper_size";
 const EMOTION_LIST_PLACE: &str = "emotion_list";
 const MACRO_PLACE: &str = "macros";
+const ATTRIBUTES_PLACE: &str = "attributes";
 const CARD_PLACE: &str = "card_info";
 const IDENTIFY_LIST_PLACE: &str = "identify_list";
 const CARD_LIST_PLACE: &str = "card_list";
@@ -4842,6 +4845,8 @@ impl Layer<'_> {
 
 struct App {
     grf: Grf,
+    /// The Equipment Attributes tables, once that window has been open; none inside when the data has none.
+    gear_tables: Option<Option<rustnarok_client::lua::gear::Tables>>,
     /// NPC and monster sprite names by job ID, from the client's Lua tables.
     job_names: HashMap<u16, String>,
     /// Sprite scale by monster job. A job that isn't listed is drawn at 1×.
@@ -6223,6 +6228,7 @@ fn main() {
     let window_place = window_place::Kept::load(keeps_windows() && window_size().is_none());
     let mut app = App {
         grf,
+        gear_tables: None,
         job_names,
         monster_sizes,
         shadow_factors,

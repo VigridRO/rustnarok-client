@@ -8,6 +8,8 @@ use mlua::Lua;
 
 use crate::grf::Grf;
 
+pub mod gear;
+
 const NPC_IDENTITY: &str = "data\\luafiles514\\lua files\\datainfo\\npcidentity.lub";
 const JOB_NAME: &str = "data\\luafiles514\\lua files\\datainfo\\jobname.lub";
 const PET_INFO: &str = "data\\luafiles514\\lua files\\datainfo\\petinfo.lub";

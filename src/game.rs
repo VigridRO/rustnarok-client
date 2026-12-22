@@ -954,6 +954,7 @@ impl Game {
             esc(RoomPassword, self.room_password.as_ref().is_some_and(|password| password.hit(cursor).is_some())),
             mail.map(Top::Esc),
             esc(Macros, self.macro_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(Attributes, self.attributes.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(EmotionList, self.emotion_list.as_ref().is_some_and(|list| list.hit(cursor).is_some())),
             esc(Roulette, self.roulette.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(MonsterInfo, self.monster_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1135,6 +1136,9 @@ impl Game {
         if let Some(window) = &self.macro_window {
             self.window_places[1] = window.frame.position;
         }
+        if let Some(window) = &self.attributes {
+            self.window_places[2] = window.frame.position;
+        }
         match &self.pick {
             Some((list, Picking::Identify)) => self.pick_places[0] = list.frame.position,
             Some((list, Picking::Card(_))) => self.pick_places[1] = list.frame.position,
@@ -1175,7 +1179,7 @@ impl Game {
         places += &format!("{QUEST_PLACE} {} {} 0\n", quest[0], quest[1]);
         let [x, y, width, height] = self.talks.place;
         places += &format!("{WHISPER_PLACE} {x} {y} 0\n{WHISPER_SIZE} {width} {height} 0\n");
-        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE].into_iter().zip(self.window_places) {
+        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE].into_iter().zip(self.window_places) {
             places += &format!("{name} {x} {y} 0\n");
         }
         for (name, [x, y]) in SHOP_PLACES.into_iter().zip(self.shop_places) {
@@ -1288,7 +1292,9 @@ impl Game {
         if let Some(&(place, _)) = saved.get(ITEM_PLACE) {
             self.item_place = iteminfo::restored_place(place, screen());
         }
-        for (slot, (name, size)) in [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size())].into_iter().enumerate() {
+        for (slot, (name, size)) in
+            [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size()), (ATTRIBUTES_PLACE, attributes::SIZE)].into_iter().enumerate()
+        {
             if let Some(&(place, _)) = saved.get(name) {
                 self.window_places[slot] = emotion_list::restored_place(place, size, screen());
             }
@@ -3440,6 +3446,16 @@ impl Game {
         }
     }
 
+    /// The Equipment Attributes window.
+    pub(crate) fn toggle_attributes(&mut self) {
+        if self.attributes.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::Attributes);
+        } else {
+            self.attributes = Some(attributes::Window::new(self.window_places[2]));
+            escape::touch(&mut self.esc_order, escape::WindowId::Attributes);
+        }
+    }
+
     /// Opens the macro window, or closes it keeping what was typed.
     pub(crate) fn toggle_macro_window(&mut self) {
         if self.close_macro_window() {
@@ -3573,6 +3589,7 @@ impl Game {
         self.basic_info.menu_open = false;
         self.equipment.swapping = false;
         self.close_macro_window();
+        self.attributes = None;
         self.emotion_list = None;
         self.world_map = None;
         self.minimap_window.close();
@@ -4250,6 +4267,9 @@ impl Game {
         if let Some(window) = &mut self.macro_window {
             frames.push(title(&mut window.frame, macros::size()[1], Top::Esc(Macros)));
         }
+        if let Some(window) = &mut self.attributes {
+            frames.push(title(&mut window.frame, attributes::SIZE[1], Top::Esc(Attributes)));
+        }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
             frames.push(own(&mut menu.frame, height));
@@ -4545,6 +4565,7 @@ impl Game {
             RoomPassword => self.room_password.is_some(),
             EmotionList => self.emotion_list.is_some(),
             Macros => self.macro_window.is_some(),
+            Attributes => self.attributes.is_some(),
             VendSetup => self.vend_setup.is_some(),
             MyShop => self.my_shop.is_some(),
             SellHistory => self.sell_history.is_some(),
@@ -4867,6 +4888,7 @@ impl Game {
             RoomPassword => self.room_password = None,
             EmotionList => self.emotion_list = None,
             Macros => drop(self.close_macro_window()),
+            Attributes => self.attributes = None,
             VendSetup => {
                 let _ = self.session.open_shop("", false, &[]);
                 self.vend_setup = None;
@@ -5797,6 +5819,7 @@ mod tests {
     /// a frame docked to another window, behind a `drag_to` of its module that does more than move it, or fixed.
     const FRAMES: &[(&str, usize, usize)] = &[
         ("achievement", 1, 0),
+        ("attributes", 1, 0),
         ("bank", 1, 0),
         ("basic_info", 1, 0),
         ("battle_queue", 1, 0),

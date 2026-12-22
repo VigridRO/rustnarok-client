@@ -1448,6 +1448,20 @@ impl App {
         if let Some(sprite) = &mut game.emotion_sprite {
             sprite.sharpen(crate::window::glass());
         }
+        // The attributes are added up again when the gear or its wearer changes. The tables load once, the first time.
+        if let Some(window) = &mut game.attributes {
+            let skills = game.skills.iter().map(|skill| (skill.id, skill.level)).collect();
+            let status = game.status.iter().map(|(&id, &value)| (id.into(), value)).collect();
+            let pieces = attributes::pieces(&game.inventory.items, |id| self.items.contains_key(&id));
+            window.refresh(rustnarok_client::lua::gear::Worn { pieces, status, job: game.player.job, skills }, |worn| {
+                let tables = self.gear_tables.get_or_insert_with(|| {
+                    let tables = rustnarok_client::lua::gear::Tables::load(&|file| self.grf.read(file));
+                    tables.inspect_err(|error| eprintln!("no equipment attribute tables: {error}")).ok()
+                });
+                let skill = |id: u32| u16::try_from(id).ok().and_then(|id| skill_info.get(&id)).map_or_else(|| id.to_string(), |info| info.name.clone());
+                tables.as_ref().map(|tables| tables.totals(worn, &skill))
+            });
+        }
         // The emotion list's pictures, posed while the sprite can still decode them.
         let emotion_icons = match (&game.emotion_list, &mut game.emotion_sprite) {
             (Some(list), Some(sprite)) => list.icons(gpu, sprite),
@@ -3229,6 +3243,9 @@ impl App {
                 pointer.0,
                 caret,
             );
+        }
+        if let Some(window) = &game.attributes {
+            window.draw(shop_layer.esc(W::Attributes), &mut tooltip, &assets.chrome, &assets.glass, font, pointer.0);
         }
         if let Some(window) = &game.macro_window {
             // Each row's label is the key that sends its line, "Alt + 1" while none does.

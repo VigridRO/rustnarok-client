@@ -49,6 +49,7 @@ const GLASS_SHOW_BOX: [f32; 4] = [16.0, 297.0, 152.0, 26.0];
 const GLASS_SWITCH_AT: [f32; 2] = [18.0, 303.0];
 const GLASS_SWITCH_LABEL: [f32; 2] = [53.0, 303.0];
 const GLASS_SWAP_BTN: [f32; 4] = [348.0, 297.0, 84.0, 26.0];
+const GLASS_ATTRIBUTES_BTN: [f32; 4] = [226.0, 297.0, 116.0, 26.0];
 const GLASS_UNEQUIP_BTN: [f32; 4] = [438.0, 297.0, 84.0, 26.0];
 const GLASS_CHANGE_BTN: [f32; 4] = [16.0, 297.0, 148.0, 26.0];
 const GLASS_SLOT_TAG: [u8; 3] = [0x92, 0xA8, 0xC8];
@@ -279,6 +280,8 @@ pub enum Hit {
     TakeOffAll,
     /// The swap button: the Swap Equipment view and back.
     Swap,
+    /// Glass: the Equipment Attributes window.
+    Attributes,
     /// The view's switch button.
     SwitchAll,
     Window,
@@ -645,6 +648,9 @@ impl Equipment {
             return Some(Hit::SwitchAll);
         }
         let own = footer && !self.swapping;
+        if own && in_box(GLASS_ATTRIBUTES_BTN) {
+            return Some(Hit::Attributes);
+        }
         if own && in_box(GLASS_SHOW_BOX) {
             return Some(if self.tab == 0 { Hit::ShowBox } else { Hit::ViewCostume });
         }
@@ -697,6 +703,7 @@ impl Equipment {
             | Hit::WearTitle(_)
             | Hit::TakeOffAll
             | Hit::SwitchAll
+            | Hit::Attributes
             | Hit::Window => {}
         }
         None
@@ -784,6 +791,9 @@ impl Equipment {
                 if self.tab == 0 { "show_box" } else { "view_costume" }.to_owned(),
                 if is_glass { place_rect(GLASS_SHOW_BOX) } else { place(BOX, BOX_AREA) },
             ));
+        }
+        if footer && !self.swapping && is_glass {
+            boxes.push(("attributes".to_owned(), place_rect(GLASS_ATTRIBUTES_BTN)));
         }
         if footer && !self.swapping && self.tab == 0 && !self.dismounts().is_empty() {
             boxes.push(("dismount".to_owned(), if is_glass { place_rect(GLASS_DISMOUNT) } else { place(DISMOUNT, DISMOUNT_SIZE) }));
@@ -1272,6 +1282,10 @@ impl Equipment {
             text => text,
         };
         crate::glass::shadowed(layer, label.to_owned(), at(GLASS_SWITCH_LABEL), crate::glass::TEXT, false);
+
+        let [ax, ay, aw, ah] = GLASS_ATTRIBUTES_BTN;
+        let attributes_hover = contains(at([ax, ay]), [aw, ah], cursor);
+        crate::glass::draw_label_button(layer, glass, font, at([ax, ay]), [aw, ah], "ATTRIBUTES", true, true, attributes_hover);
 
         // Chamfered UNEQUIP button (slate-navy secondary).
         let [ux, uy, uw, uh] = GLASS_UNEQUIP_BTN;

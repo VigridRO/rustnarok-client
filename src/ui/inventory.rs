@@ -176,6 +176,11 @@ pub fn name_color(item: &InventoryItem, items: &HashMap<u32, ItemInfo>) -> [u8; 
     }
 }
 
+/// A forged or brewed piece: its cards hold who made it.
+pub fn has_maker(item: &InventoryItem) -> bool {
+    maker(&item.cards).is_some() || item.cards[0] == PET_CARD
+}
+
 /// An item's enchants: the cards past its slots that are known items. Pet eggs and accessories, forged and brewed
 /// pieces (and anything whose first card marks a pet) have none.
 pub fn enchants(item: &InventoryItem, items: &HashMap<u32, ItemInfo>) -> usize {

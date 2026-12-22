@@ -44,6 +44,8 @@ pub enum Action {
     Inventory,
     Guild,
     Emotions,
+    /// What the worn gear gives in all.
+    Attributes,
     Sit,
     Minimap,
     /// The big minimap of the current map (`MSI_HK_SINGLEMAP_ONOFF`).
@@ -734,9 +736,13 @@ fn exe_action(exe: &str, table: u8, index: u16) -> Action {
     if name.contains("SKILL") {
         return Action::Skills;
     }
-    // ponytail: hide-player and equipment properties have no window yet. Before EQUIP, which would take the second.
-    if name.contains("HIDE_PLAYER") || name.contains("EQUIPMENT_PROPERTIES") {
+    // ponytail: hide-player does nothing yet.
+    if name.contains("HIDE_PLAYER") {
         return Action::Unused;
+    }
+    // Before EQUIP, which would take it.
+    if name.contains("EQUIPMENT_PROPERTIES") {
+        return Action::Attributes;
     }
     if name.contains("EQUIP") {
         return Action::Equipment;
@@ -776,6 +782,7 @@ pub fn action_name(action: Action) -> String {
         Action::Inventory => "inventory",
         Action::Guild => "guild",
         Action::Emotions => "emotions",
+        Action::Attributes => "attributes",
         Action::Sit => "sit",
         Action::Minimap => "minimap",
         Action::MinimapWindow => "minimap_window",
@@ -1280,7 +1287,7 @@ mod tests {
         assert_eq!(shortcuts.labels()["inventory"], "Alt+E");
         assert_eq!(shortcuts.labels()["hotbar_2_1"], "1");
         let properties = shortcuts.bindings().iter().find(|binding| binding.exe.contains("EQUIPMENT_PROPERTIES")).unwrap();
-        assert_eq!(properties.action, Action::Unused);
+        assert_eq!(properties.action, Action::Attributes);
         assert_eq!(shortcuts.bindings().iter().find(|binding| binding.exe.contains("HIDE_PLAYER")).unwrap().action, Action::Unused);
         assert_eq!(shortcuts.bindings().iter().find(|binding| binding.exe.contains("REPUTE")).unwrap().action, Action::Reputation);
         // Ctrl+Q is taken by equipment properties, so binding it elsewhere clears that row.
@@ -1358,10 +1365,10 @@ mod tests {
         assert_eq!(labels["commands"], "Alt+Y");
         assert_eq!(labels["hunting"], "Ctrl+H");
         assert_eq!(labels["MSI_HK_HIDE_PLAYER"], "Ctrl+End");
-        assert_eq!(labels["MSI_HK_EQUIPMENT_PROPERTIES"], "Ctrl+Q");
+        assert_eq!(labels["attributes"], "Ctrl+Q");
         assert!(labels.get("MSI_HK_REPUTE").is_none());
         let queue = Key::Character(SmolStr::new("q"));
-        assert_eq!(fire(&shortcuts, &queue, false, false, true, false, false), Some(Action::Unused));
+        assert_eq!(fire(&shortcuts, &queue, false, false, true, false, false), Some(Action::Attributes));
         assert_eq!(fire(&shortcuts, &queue, true, false, false, false, false), Some(Action::Equipment));
         let f11 = Key::Named(NamedKey::F11);
         assert_eq!(fire(&shortcuts, &f11, false, false, false, false, true), Some(Action::CloseWindows));

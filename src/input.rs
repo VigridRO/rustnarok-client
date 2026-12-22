@@ -706,6 +706,12 @@ impl App {
                 Some(macros::Hit::View) => game.toggle_emotion_list(),
                 _ => game.macro_window.as_mut().unwrap().editing = None,
             },
+            Scene::Game(game) if on(Esc(W::Attributes)) => match game.attributes.as_ref().unwrap().hit(cursor) {
+                Some(attributes::Hit::Title(TitleHit::Close)) => game.toggle_attributes(),
+                Some(attributes::Hit::Title(TitleHit::Minimize)) => game.attributes.as_mut().unwrap().frame.click_title(TitleHit::Minimize),
+                Some(attributes::Hit::Tab(tab)) => game.attributes.as_mut().unwrap().pick_tab(tab),
+                _ => {}
+            },
             // The password box: OK asks to enter with what's typed.
             Scene::Game(game) if on(Esc(W::RoomPassword)) => {
                 if game.room_password.as_ref().unwrap().hit(cursor) == Some(true) {
@@ -1698,6 +1704,9 @@ impl App {
                                 }
                             }
                         }
+                        if hit == equipment::Hit::Attributes {
+                            game.toggle_attributes();
+                        }
                         if hit == equipment::Hit::CartItems {
                             game.cart.frame.toggle();
                             game.raise(Panel::Cart);
@@ -2214,6 +2223,9 @@ impl App {
             game.achievement_window.drag_thumb(self.cursor[1]);
             if let Some(list) = &mut game.emotion_list {
                 list.drag_thumb(self.cursor[1]);
+            }
+            if let Some(window) = &mut game.attributes {
+                window.drag_thumb(self.cursor[1]);
             }
             game.quest_window.drag_thumb(self.cursor[1]);
             if let Some(window) = &mut game.enchant {
@@ -2905,6 +2917,7 @@ impl App {
                 _ if on_pick => game.pick.as_mut().unwrap().0.scroll_by(rows),
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
+                _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
                 _ if window::glass() && game.shortcuts_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => {
                     game.shortcuts_window.as_mut().unwrap().wheel(rows);
@@ -3219,6 +3232,7 @@ impl App {
                     | game.reform.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.achievement_window.drop_thumb()
                     | game.emotion_list.as_mut().is_some_and(emotion_list::List::drop_thumb)
+                    | game.attributes.as_mut().is_some_and(attributes::Window::drop_thumb)
                     | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
@@ -3870,6 +3884,13 @@ impl App {
             }
             return;
         }
+        // The attributes' scroll bar; the title bar's press comes with the other frames'.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::Attributes))
+            && game.attributes.as_mut().is_some_and(|window| window.press(cursor))
+        {
+            return;
+        }
         // The emotion list: its scroll bar, or a spot that's no control drags it.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::EmotionList))
@@ -4330,6 +4351,7 @@ impl App {
             shortcuts::Action::Emotions => game.toggle_emotion_list(),
             shortcuts::Action::Sit => game.toggle_sit(),
             shortcuts::Action::Macros => game.toggle_macro_window(),
+            shortcuts::Action::Attributes => game.toggle_attributes(),
             shortcuts::Action::CloseWindows => game.close_tabs(),
             shortcuts::Action::HotkeyBar => game.hotkeys.frame.toggle(),
             shortcuts::Action::Chat => game.chat.toggle_hidden(),
