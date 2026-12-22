@@ -14,7 +14,7 @@ use rustnarok_client::map::{Cube, Gat, Gnd, Rsw, WaterZone, corner_wave, rsw_zon
 use rustnarok_client::model::{self, Rsm};
 use wgpu::util::DeviceExt;
 
-use crate::render::{Gpu, Texture, WorldPass};
+use crate::render::{Gpu, ScratchBuffer, Texture, WorldPass};
 
 /// World units per GAT cell.
 pub const CELL: f32 = 5.0;
@@ -370,6 +370,16 @@ struct GroundOutput {
     @location(3) color: vec4<f32>,
     @location(4) fog: f32,
 };
+
+@vertex fn clear_depth_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let x = select(-1.0, 3.0, i == 1u);
+    let y = select(-1.0, 3.0, i == 2u);
+    return vec4(x, y, 1.0, 1.0);
+}
+
+@fragment fn clear_depth_fs() -> @location(0) vec4<f32> {
+    return vec4(0.0);
+}
 
 @vertex fn ground_vs(@location(0) position: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>,
                      @location(3) lightmap_uv: vec2<f32>, @location(4) color: vec4<f32>) -> GroundOutput {
@@ -927,7 +937,11 @@ pub struct World {
     fx_opaque_pipeline: wgpu::RenderPipeline,
     fx_floor_pipelines: [wgpu::RenderPipeline; 2],
     fx_sprite_pipelines: [wgpu::RenderPipeline; 2],
+    /// Workaround for Mesa D3D12 OpenGL ES `glClearDepthf(1.0)` bug: resets depth to 1.0 with a single triangle.
+    clear_depth_pipeline: Option<wgpu::RenderPipeline>,
     depth: RefCell<Option<([u32; 2], wgpu::TextureView)>>,
+    /// Reusable dynamic vertex buffers (effects, screen, cover, glows, meshes, numbers, sprites) — avoids per-frame GPU allocs.
+    scratch: [ScratchBuffer; 7],
 }
 
 impl World {
@@ -947,7 +961,7 @@ impl World {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            anisotropy_clamp: 4,
+            anisotropy_clamp: gpu.max_anisotropy,
             ..Default::default()
         });
         let tex_total = gnd.textures.len().max(1);
@@ -1196,6 +1210,33 @@ impl World {
             pipeline("mesh", "mesh_soft_fs", mesh_buffer_layout(), Some(wgpu::BlendState::ALPHA_BLENDING), false),
         ];
 
+        let clear_depth_pipeline = gpu.clear_depth_via_quad.then(|| {
+            let empty_layout =
+                gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("clear depth"), bind_group_layouts: &[], immediate_size: 0 });
+            gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("clear depth"),
+                layout: Some(&empty_layout),
+                vertex: wgpu::VertexState { module: &shader, entry_point: Some("clear_depth_vs"), compilation_options: Default::default(), buffers: &[] },
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Always),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("clear_depth_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState { format: gpu.config.format, blend: None, write_mask: wgpu::ColorWrites::empty() })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
+
         let water = MapWater::load(gpu, grf, &gnd, &rsw);
 
         // Sound sources sit, like models, relative to the map's center.
@@ -1270,7 +1311,9 @@ impl World {
             fx_opaque_pipeline,
             fx_floor_pipelines,
             fx_sprite_pipelines,
+            clear_depth_pipeline,
             depth: RefCell::new(None),
+            scratch: std::array::from_fn(|_| ScratchBuffer::default()),
         })
     }
 
@@ -1831,13 +1874,7 @@ impl WorldPass for WorldFrame<'_> {
                 [top_left, top_right, bottom_left, bottom_left, top_right, bottom_right]
             })
             .collect();
-        let effect_buffer = (!effect_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("effects"),
-                contents: bytemuck::cast_slice(&effect_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let effect_buffer = world.scratch[0].upload(gpu, "effects", bytemuck::cast_slice(&effect_vertices));
         // Screen shapes: every corner on its point, moved by its screen pixels after projecting.
         let screen_vertices: Vec<SpriteVertex> = self
             .screen
@@ -1846,13 +1883,7 @@ impl WorldPass for WorldFrame<'_> {
                 corners.iter().map(move |&(pixel, uv, tint)| SpriteVertex { feet: *feet, offset: [0.0; 2], uv: texture.uv(uv), tint, pixel, plane: [0.0; 3] })
             })
             .collect();
-        let screen_buffer = (!screen_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("screen shapes"),
-                contents: bytemuck::cast_slice(&screen_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let screen_buffer = world.scratch[1].upload(gpu, "screen shapes", bytemuck::cast_slice(&screen_vertices));
         let cover_vertices: Vec<SpriteVertex> = self
             .cover
             .iter()
@@ -1861,13 +1892,7 @@ impl WorldPass for WorldFrame<'_> {
                 [corner(0), corner(1), corner(3), corner(3), corner(1), corner(2)]
             })
             .collect();
-        let cover_buffer = (!cover_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("blind overlay"),
-                contents: bytemuck::cast_slice(&cover_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let cover_buffer = world.scratch[2].upload(gpu, "blind overlay", bytemuck::cast_slice(&cover_vertices));
         let glow_vertices: Vec<SpriteVertex> = self
             .glows
             .iter()
@@ -1880,13 +1905,7 @@ impl WorldPass for WorldFrame<'_> {
                 [top_left, top_right, bottom_left, bottom_left, top_right, bottom_right]
             })
             .collect();
-        let glow_buffer = (!glow_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("glows"),
-                contents: bytemuck::cast_slice(&glow_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let glow_buffer = world.scratch[3].upload(gpu, "glows", bytemuck::cast_slice(&glow_vertices));
         // One buffer for every effect shape: the world objects' opaque, floor, with-sprites and translucent lists, the meshes,
         // the shapes over everything, then the map emitters' particles; `mesh_starts` is where each begins.
         let mesh_lists: [&[EffectMesh]; 7] =
@@ -1902,13 +1921,7 @@ impl WorldPass for WorldFrame<'_> {
             .flat_map(|list| list.iter())
             .flat_map(|(texture, vertices, _)| vertices.iter().map(|&vertex| MeshVertex { uv: texture.uv(vertex.uv), ..vertex }))
             .collect();
-        let mesh_buffer = (!mesh_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("effect shapes"),
-                contents: bytemuck::cast_slice(&mesh_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let mesh_buffer = world.scratch[4].upload(gpu, "effect shapes", bytemuck::cast_slice(&mesh_vertices));
         let number_planes: Vec<[f32; 3]> =
             self.numbers.iter().map(|&(_, feet, .., layer)| plane(layer, view.depth_of(feet), view.pitch, view.distance)).collect();
         let number_vertices: Vec<SpriteVertex> = self
@@ -1928,20 +1941,8 @@ impl WorldPass for WorldFrame<'_> {
         let number_depths: Vec<f32> = number_planes.iter().zip(self.numbers).map(|(&plane, &(_, feet, ..))| number_depth(view.depth_of(feet), plane)).collect();
         let mut number_order: Vec<usize> = (0..self.numbers.len()).collect();
         number_order.sort_by(|&a, &b| number_depths[b].total_cmp(&number_depths[a]));
-        let number_buffer = (!number_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("hit numbers"),
-                contents: bytemuck::cast_slice(&number_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
-        let sprite_buffer = (!sprite_vertices.is_empty()).then(|| {
-            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("sprites"),
-                contents: bytemuck::cast_slice(&sprite_vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
-        });
+        let number_buffer = world.scratch[5].upload(gpu, "hit numbers", bytemuck::cast_slice(&number_vertices));
+        let sprite_buffer = world.scratch[6].upload(gpu, "sprites", bytemuck::cast_slice(&sprite_vertices));
         let water_batches = world.water.as_ref().map(|water| water.batches(gpu, self.time, self.view.eye[1], self.blind));
 
         let clear = if self.fog { world.clear_color } else { world.clear_color_bare };
@@ -1967,6 +1968,10 @@ impl WorldPass for WorldFrame<'_> {
         });
         let [x, y, width, height] = crate::render::viewport(size);
         pass.set_viewport(x, y, width, height, 0.0, 1.0);
+        if let Some(clear_depth) = &world.clear_depth_pipeline {
+            pass.set_pipeline(clear_depth);
+            pass.draw(0..3, 0..1);
+        }
         pass.set_bind_group(0, &world.globals_bind_group, &[]);
         pass.set_bind_group(2, world.lightmap.bind_group(), &[]);
         if let Some(vertices) = &world.vertices {
