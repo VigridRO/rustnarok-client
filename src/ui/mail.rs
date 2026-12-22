@@ -28,9 +28,9 @@ pub const LETTER_SIZE: [f32; 2] = [300.0, 400.0];
 const GLASS_LIST_SIZE: [f32; 2] = [436.0, 444.0];
 const GLASS_LETTER_SIZE: [f32; 2] = [344.0, 424.0];
 const GLASS_HEADER_H: f32 = 34.0;
-const GLASS_LIST_MIN: [f32; 4] = [GLASS_LIST_SIZE[0] - 50.0, 7.0, 20.0, 20.0];
-const GLASS_LIST_CLOSE: [f32; 4] = [GLASS_LIST_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
-const GLASS_LETTER_CLOSE: [f32; 4] = [GLASS_LETTER_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
+const GLASS_LIST_MIN: [f32; 4] = [GLASS_LIST_SIZE[0] - 45.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_LIST_CLOSE: [f32; 4] = [GLASS_LIST_SIZE[0] - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_LETTER_CLOSE: [f32; 4] = [GLASS_LETTER_SIZE[0] - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
 const GLASS_CHECK_TITLE: [f32; 4] = [18.0, 46.0, 58.0, 22.0];
 const GLASS_CHECK_SENDER: [f32; 4] = [80.0, 46.0, 68.0, 22.0];
 const GLASS_SEARCH_FIELD: [f32; 4] = [152.0, 45.0, 174.0, 24.0];
@@ -1360,16 +1360,10 @@ impl Mail {
             crate::glass::shadowed(layer, subtitle.to_owned(), at([sub_x, ty]), [0xB4, 0xC6, 0xDC], false);
 
             // Minimize & Close header controls.
-            for (rect, glyph, target) in [(GLASS_LIST_MIN, "—", ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, "×", ListHit::Title(TitleHit::Close))]
+            for (rect, close, target) in
+                [(GLASS_LIST_MIN, false, ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, true, ListHit::Title(TitleHit::Close))]
             {
-                let hov = hovered(target);
-                let pos = at([rect[0], rect[1]]);
-                if hov {
-                    glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
-                }
-                let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
-                let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+                crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hovered(target));
             }
 
             if !list.frame.minimized {
@@ -1590,14 +1584,8 @@ impl Mail {
             let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, "READ MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
-            let close_hov = hovered(LetterHit::Title(TitleHit::Close));
-            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
-            if close_hov {
-                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
-            }
-            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
-            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            let [close_x, close_y, close_w, close_h] = GLASS_LETTER_CLOSE;
+            crate::glass::draw_title_button(layer, glass, at([close_x, close_y]), [close_w, close_h], true, hovered(LetterHit::Title(TitleHit::Close)));
 
             let title = resolve_msg_tags(&letter.mail.title, messages);
             let sender = resolve_msg_tags(&letter.mail.sender, messages);
@@ -1661,14 +1649,8 @@ impl Mail {
             let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, "WRITE MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
-            let close_hov = hovered(ComposeHit::Title(TitleHit::Close));
-            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
-            if close_hov {
-                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
-            }
-            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
-            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            let [close_x, close_y, close_w, close_h] = GLASS_LETTER_CLOSE;
+            crate::glass::draw_title_button(layer, glass, at([close_x, close_y]), [close_w, close_h], true, hovered(ComposeHit::Title(TitleHit::Close)));
 
             let typed = |field: Field, text: &str| if caret && compose.field == Some(field) { format!("{text}|") } else { text.to_owned() };
             for (label_id, fallback, field, rect) in [(TO_LABEL, "To", Field::To, GLASS_TO_FIELD), (TITLE_LABEL, "Title", Field::Title, GLASS_TITLE_FIELD)] {

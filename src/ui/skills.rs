@@ -363,6 +363,46 @@ fn skill_type_target(kind: Option<u32>, has_sp: bool) -> (&'static str, &'static
     }
 }
 
+/// The data's description lines with each paragraph's lines joined, for a box that wraps them to its own width. The data
+/// cuts a paragraph at a fixed width and closes it with `^000000`: a line that ends in another colour goes on in the next.
+fn joined_paragraphs(lines: &[String]) -> Vec<String> {
+    let mut joined: Vec<String> = Vec::new();
+    let mut open = false;
+    let mut color = "000000";
+    for line in lines {
+        let mut plain = String::new();
+        let mut rest = line.as_str();
+        while let Some(at) = rest.find('^') {
+            plain.push_str(&rest[..at]);
+            rest = &rest[at + 1..];
+            match rest.get(..6).filter(|code| code.bytes().all(|digit| digit.is_ascii_hexdigit())) {
+                Some(code) => {
+                    color = code;
+                    rest = &rest[6..];
+                }
+                None => plain.push('^'),
+            }
+        }
+        plain.push_str(rest);
+        let plain = plain.trim();
+        match joined.last_mut() {
+            Some(last) if open && !plain.is_empty() && !starts_entry(plain) => {
+                last.push(' ');
+                last.push_str(line.trim_start());
+            }
+            _ => joined.push(line.clone()),
+        }
+        open = color != "000000" && !plain.is_empty();
+    }
+    joined
+}
+
+/// Whether a description line starts an entry of its own: a level's row (`[Lv 1]: ...`) or a short label (`AoE: ...`).
+fn starts_entry(plain: &str) -> bool {
+    let label = plain.split(':').next().filter(|label| label.len() < plain.len());
+    plain.starts_with(['[', '-', '*']) || (plain.starts_with(char::is_uppercase) && label.is_some_and(|label| label.chars().count() <= 25))
+}
+
 /// Brightens dark/grey description text colours (`^000000`, `^777777`) so `skilldescript.lub` stays crisp on dark glass.
 fn glass_desc_color(color: [u8; 3]) -> [u8; 3] {
     let luma = (u16::from(color[0]) * 3 + u16::from(color[1]) * 6 + u16::from(color[2])) / 10;
@@ -1516,7 +1556,7 @@ impl SkillWindow {
         let mut dy = iy + 176.0;
         let max_y = iy + ih - 32.0;
         let raw_lines = descriptions.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let colored_lines = crate::skill_descript::colored(raw_lines);
+        let colored_lines = crate::skill_descript::colored(&joined_paragraphs(raw_lines));
         let skip_first = colored_lines.first().is_some_and(|runs| {
             let plain: String = runs.iter().map(|(_, s)| s.as_str()).collect();
             plain.trim().eq_ignore_ascii_case(name.trim())
@@ -2128,6 +2168,39 @@ mod tests {
         let text = |ms| cooldown_text(Duration::from_millis(ms));
         assert_eq!((text(15_000), text(14_001), text(300), text(60_000)), ("15".into(), "15".into(), "1".into(), "60".into()));
         assert_eq!((text(60_001), text(300_000)), ("2m".into(), "5m".into()));
+    }
+
+    #[test]
+    fn joins_a_description_paragraph_the_data_cut() {
+        let lines = [
+            "Test Slash",
+            "Max Level: 2",
+            "^CC3399Requirement: Test Stance 1^000000",
+            "Description: ^777777Swings at the",
+            "^0000FFnearest^777777 target twice.^000000",
+            " ",
+            "[Lv 1]: ^777777ATK 10%,",
+            "slows for a while,",
+            "Duration: 5 seconds",
+            "[Lv 2]: ^777777ATK 20%^000000",
+            "A note.",
+        ]
+        .map(str::to_owned);
+        let joined = joined_paragraphs(&lines);
+        let expected = [
+            "Test Slash",
+            "Max Level: 2",
+            "^CC3399Requirement: Test Stance 1^000000",
+            "Description: ^777777Swings at the ^0000FFnearest^777777 target twice.^000000",
+            " ",
+            "[Lv 1]: ^777777ATK 10%, slows for a while,",
+            "Duration: 5 seconds",
+            "[Lv 2]: ^777777ATK 20%^000000",
+            "A note.",
+        ];
+        assert_eq!(joined, expected);
+        assert!(joined_paragraphs(&[]).is_empty());
+        assert_eq!(joined_paragraphs(&["^777777เมื่อ^".to_owned(), "โจมตี".to_owned()]), ["^777777เมื่อ^ โจมตี"]);
     }
 
     #[test]

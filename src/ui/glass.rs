@@ -1350,6 +1350,21 @@ pub fn tech_title_buttons(width: f32) -> [[f32; 4]; 2] {
     [[width - 45.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]], [width - 25.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]]]
 }
 
+/// Draws a boxed title bar button: `×` for `close`, else `−`.
+pub fn draw_title_button<'a>(layer: &mut Layer<'a>, glass: &'a Assets, place: [f32; 2], [width, height]: [f32; 2], close: bool, hover: bool) {
+    (if hover { &glass.button_hover } else { &glass.button }).draw(layer, place, [width, height]);
+    let [cx, cy] = [(width * 0.5).floor(), (height * 0.5).floor()];
+    if !close {
+        layer.sprites.push((&glass.arrow, offset(place, [4.0, cy]), [width - 8.0, 1.0]));
+        return;
+    }
+    for d in -3..=3 {
+        let d = d as f32;
+        layer.sprites.push((&glass.arrow, offset(place, [cx + d, cy + d]), [1.0, 1.0]));
+        layer.sprites.push((&glass.arrow, offset(place, [cx + d, cy - d]), [1.0, 1.0]));
+    }
+}
+
 /// Bakes a chamfered midnight-navy window surface (`48×48`, `cut = 16`) with double gold/slate bevel & corner brackets.
 fn bake_tech_panel_image() -> RgbaImage {
     let (w, h) = (48u32, 48u32);
@@ -2814,20 +2829,10 @@ impl TechWindow {
 
         // `−` and `×` window buttons in the top-right header.
         let [minimize, close] = tech_title_buttons(width);
-        let min_at = offset(corner, [minimize[0], minimize[1]]);
-        let min_hover = crate::contains(min_at, [minimize[2], minimize[3]], cursor);
-        (if min_hover { &glass.button_hover } else { &glass.button }).draw(layer, min_at, [minimize[2], minimize[3]]);
-        layer.sprites.push((&glass.arrow, offset(min_at, [4.0, (minimize[3] * 0.5).floor()]), [minimize[2] - 8.0, 1.0]));
-
-        let cls_at = offset(corner, [close[0], close[1]]);
-        let cls_hover = crate::contains(cls_at, [close[2], close[3]], cursor);
-        (if cls_hover { &glass.button_hover } else { &glass.button }).draw(layer, cls_at, [close[2], close[3]]);
-        let cx = (close[2] * 0.5).floor();
-        let cy = (close[3] * 0.5).floor();
-        for d in -3..=3 {
-            let df = d as f32;
-            layer.sprites.push((&glass.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
-            layer.sprites.push((&glass.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
+        for (rect, close) in [(minimize, false), (close, true)] {
+            let place = offset(corner, [rect[0], rect[1]]);
+            let hover = crate::contains(place, [rect[2], rect[3]], cursor);
+            draw_title_button(layer, glass, place, [rect[2], rect[3]], close, hover);
         }
     }
 
