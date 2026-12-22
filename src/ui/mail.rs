@@ -70,6 +70,21 @@ pub fn list_size() -> [f32; 2] {
     if crate::window::glass() { GLASS_LIST_SIZE } else { LIST_SIZE }
 }
 
+/// Where a read mail opens beside the Glass mailbox at `list`: right of it, else left, else over it against the screen's
+/// right edge, below the mailbox's title bar and toolbar so their buttons stay in reach.
+fn glass_letter_position([x, y]: [f32; 2], [screen_width, screen_height]: [f32; 2]) -> [f32; 2] {
+    let [width, height] = GLASS_LETTER_SIZE;
+    let (right, left) = (x + GLASS_LIST_SIZE[0] + 10.0, x - 10.0 - width);
+    let [x, y] = if right + width <= screen_width {
+        [right, y]
+    } else if left >= 0.0 {
+        [left, y]
+    } else {
+        [screen_width - width, y + GLASS_WRITE_BTN[1] + GLASS_WRITE_BTN[3] + 3.0]
+    };
+    [x.max(0.0), y.min(screen_height - height).max(0.0)]
+}
+
 pub fn letter_size() -> [f32; 2] {
     if crate::window::glass() { GLASS_LETTER_SIZE } else { LETTER_SIZE }
 }
@@ -846,7 +861,7 @@ impl Mail {
                 let mut frame = Frame::new(
                     self.letter.as_ref().map_or_else(
                         || {
-                            if crate::window::glass() { [list.frame.position[0] + GLASS_LIST_SIZE[0] + 10.0, list.frame.position[1]] } else { LETTER_POSITION }
+                            if crate::window::glass() { glass_letter_position(list.frame.position, crate::screen()) } else { LETTER_POSITION }
                         },
                         |letter| letter.frame.position,
                     ),
@@ -1155,6 +1170,8 @@ impl Mail {
         };
 
         if let Some(letter) = &self.letter {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &letter.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: LetterHit| hit == Some(Hit::Letter(target));
@@ -1189,6 +1206,8 @@ impl Mail {
         }
 
         if let Some(compose) = &self.compose {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &compose.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: ComposeHit| hit == Some(Hit::Compose(target));
@@ -1570,6 +1589,8 @@ impl Mail {
 
         // 2. RODEX Read Letter window.
         if let Some(letter) = &self.letter {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &letter.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: LetterHit| hit == Some(Hit::Letter(target));
@@ -1635,6 +1656,8 @@ impl Mail {
 
         // 3. RODEX Compose / Write Mail window.
         if let Some(compose) = &self.compose {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &compose.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: ComposeHit| hit == Some(Hit::Compose(target));
@@ -1733,6 +1756,16 @@ mod tests {
 
     fn mail(id: u64, kind: u8, flags: u8, title: &str) -> MailHeader {
         MailHeader { id, kind, flags, title: title.to_owned(), sender: "Tester".to_owned(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_read_mail_opens_on_screen_beside_the_glass_mailbox() {
+        // Room on the right; only on the left; on neither side of a mailbox in the middle of a small screen.
+        assert_eq!(glass_letter_position([742.0, 278.0], [1920.0, 1000.0]), [1188.0, 278.0]);
+        assert_eq!(glass_letter_position([580.0, 100.0], [1024.0, 768.0]), [226.0, 100.0]);
+        assert_eq!(glass_letter_position([294.0, 162.0], [1024.0, 768.0]), [680.0, 234.0]);
+        // Never past the bottom.
+        assert_eq!(glass_letter_position([0.0, 700.0], [1024.0, 768.0]), [446.0, 344.0]);
     }
 
     #[test]
