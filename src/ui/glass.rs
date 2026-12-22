@@ -26,6 +26,18 @@ pub fn shadowed(layer: &mut Layer<'_>, text: String, place: [f32; 2], colour: [u
     }
 }
 
+/// `text` cut to `width` with "..." as it's drawn in bold, which is wider than `window::fit` measures.
+pub fn fit_bold(font: &rustnarok_client::text::Font, text: &str, width: f32) -> String {
+    if font.ui_bold_width(text) <= width {
+        return text.to_owned();
+    }
+    let mut cut = text.to_owned();
+    while !cut.is_empty() && font.ui_bold_width(&format!("{cut}...")) > width {
+        cut.pop();
+    }
+    format!("{}...", cut.trim_end())
+}
+
 /// Adapts classic RO `^RRGGBB` text colours (authored for white backgrounds) so they stay vibrant and effortlessly
 /// legible on dark midnight-navy Glass surfaces: black becomes crisp Glass white, dark greys become luminous silver,
 /// and dark saturated hues (like `^0000FF` or `^006600`) lift to clear bright tones while preserving hue.

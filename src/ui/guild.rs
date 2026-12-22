@@ -2127,11 +2127,11 @@ impl GuildWindow {
                         tech.badge_green.draw(layer, at([bx, ry + 1.0]), [bw, 17.0]);
                         let blx = bx + ((bw - font.ui_bold_width(&badge_label)) * 0.5).floor();
                         crate::glass::shadowed(layer, badge_label, at([blx, ry + 3.0]), [0xB4, 0xFF, 0xCC], true);
-                        let vx = bx - 6.0 - font.width(&value);
+                        let vx = (bx - 6.0 - font.ui_bold_width(&value)).floor();
                         crate::glass::shadowed(layer, value, at([vx, ry + 3.0]), crate::glass::TEXT, true);
                     } else {
-                        let fit = window::fit(font, &value, iw - 120.0);
-                        let vx = ix + iw - 12.0 - font.width(&fit);
+                        let fit = crate::glass::fit_bold(font, &value, iw - 120.0);
+                        let vx = (ix + iw - 12.0 - font.ui_bold_width(&fit)).floor();
                         crate::glass::shadowed(layer, fit, at([vx, ry + 3.0]), crate::glass::TEXT, true);
                     }
                 }

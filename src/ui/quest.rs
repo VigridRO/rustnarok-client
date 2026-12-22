@@ -1054,7 +1054,13 @@ impl QuestWindow {
             let icon = text.and_then(|text| text.icon.as_deref()).and_then(|name| icons.get(&icon_path(name))).and_then(Option::as_ref);
             layer.sprites.push((icon.unwrap_or(&assets.icon), at(offset(corner, [9.0, 6.0])), ICON_SIZE));
             let title = text.map_or_else(|| quest.id.to_string(), |text| text.title.clone());
-            shadowed(layer, window::fit(font, &title, GLASS_TEXT_WIDTH), at(offset(corner, [44.0, 6.0])), if picked { GOLD_TEXT } else { TEXT }, true);
+            shadowed(
+                layer,
+                crate::glass::fit_bold(font, &title, GLASS_TEXT_WIDTH),
+                at(offset(corner, [44.0, 6.0])),
+                if picked { GOLD_TEXT } else { TEXT },
+                true,
+            );
             let summary = window::fit(font, text.map_or("", |text| text.summary.as_str()), GLASS_TEXT_WIDTH);
             shadowed(layer, summary, at(offset(corner, [44.0, 23.0])), MUTED, false);
             if self.tab == WAITING {

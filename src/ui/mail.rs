@@ -1564,7 +1564,7 @@ impl Mail {
                 }
                 if item.amount > 1 {
                     let amount = item.amount.to_string();
-                    let ax = corner[0] + GLASS_SLOT_SZ - 4.0 - font.width(&amount);
+                    let ax = corner[0] + GLASS_SLOT_SZ - 4.0 - font.ui_bold_width(&amount).ceil();
                     crate::glass::shadowed(layer, amount, [ax, corner[1] + GLASS_SLOT_SZ - 15.0], crate::glass::TEXT, true);
                 }
                 if hovered == Some(slot) {
@@ -1610,7 +1610,7 @@ impl Mail {
 
             let title = resolve_msg_tags(&letter.mail.title, messages);
             let sender = resolve_msg_tags(&letter.mail.sender, messages);
-            crate::glass::shadowed(layer, window::fit(font, &title, w - 36.0), at([18.0, 44.0]), crate::glass::GOLD_TEXT, true);
+            crate::glass::shadowed(layer, crate::glass::fit_bold(font, &title, w - 36.0), at([18.0, 44.0]), crate::glass::GOLD_TEXT, true);
             let from_lbl = message(SENDER_LABEL);
             let from_lbl = if from_lbl.is_empty() { "From:" } else { from_lbl };
             crate::glass::shadowed(layer, from_lbl.to_owned(), at([18.0, 66.0]), crate::glass::MUTED, false);
@@ -1739,7 +1739,7 @@ impl Mail {
             crate::glass::shadowed(
                 layer,
                 zeny.clone(),
-                at([GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 - font.width(&zeny), zy]),
+                at([GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 - font.ui_bold_width(&zeny).ceil(), zy]),
                 crate::glass::GOLD_TEXT,
                 true,
             );

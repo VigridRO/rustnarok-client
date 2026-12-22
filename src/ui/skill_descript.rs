@@ -243,7 +243,7 @@ impl SkillDescription {
                     let top = dy + 6.0 + LINE * (row + 1) as f32;
                     let time = format!("{left:.1}s");
                     crate::glass::shadowed(layer, window::fit(font, &name, dw - 60.0), [dx + 8.0, top], crate::glass::TEXT, false);
-                    crate::glass::shadowed(layer, time.clone(), [dx + dw - 8.0 - font.width(&time), top], [0x76, 0xD8, 0xFF], true);
+                    crate::glass::shadowed(layer, time.clone(), [dx + dw - 8.0 - font.ui_bold_width(&time).ceil(), top], [0x76, 0xD8, 0xFF], true);
                 }
             }
             let header = self.lines.iter().take(self.header);

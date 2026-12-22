@@ -1521,7 +1521,7 @@ impl Shop {
                 let cost_str = if each > 0 { format!("×{each}") } else { String::new() };
                 let cw = font.width(&cost_str);
                 let avail_name = (GLASS_GOODS_W - 44.0 - cw - 34.0).max(60.0);
-                crate::glass::shadowed(layer, window::fit(font, &name, avail_name), at([name_x, text_y]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, avail_name), at([name_x, text_y]), crate::glass::TEXT, true);
                 if let Some(cicon) = items.get(&cost).and_then(|info| icons.get(&inventory::icon_path(info, true))).and_then(Option::as_ref) {
                     layer.sprites.push((cicon, at([GLASS_GOODS_X + GLASS_GOODS_W - cw - 36.0, ry + 3.0]), [24.0, 24.0]));
                 }
@@ -1530,7 +1530,7 @@ impl Shop {
                 }
             } else if barter {
                 let costs = self.costs_text(items, messages, &[(offer_index, 1)]);
-                crate::glass::shadowed(layer, window::fit(font, &name, GLASS_GOODS_W - 48.0), at([name_x, ry + 2.0]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, GLASS_GOODS_W - 48.0), at([name_x, ry + 2.0]), crate::glass::TEXT, true);
                 crate::glass::shadowed(layer, window::fit(font, &costs, GLASS_GOODS_W - 48.0), at([name_x, ry + 15.0]), [0xF6, 0xD2, 0x7A], false);
             } else {
                 let (price_raw, _) = price_text(offer.listed, offer.price, unit);
@@ -1608,9 +1608,15 @@ impl Shop {
             }
             let name = offer.name(items, naming, messages);
             let qty = format!("×{amount}");
-            let qw = font.width(&qty);
+            let qw = font.ui_bold_width(&qty).ceil();
             let nx = GLASS_DEAL_X + 34.0;
-            crate::glass::shadowed(layer, window::fit(font, &name, (GLASS_DEAL_W - 44.0 - qw).max(56.0)), at([nx, ry + 3.0]), crate::glass::TEXT, true);
+            crate::glass::shadowed(
+                layer,
+                crate::glass::fit_bold(font, &name, (GLASS_DEAL_W - 44.0 - qw).max(56.0)),
+                at([nx, ry + 3.0]),
+                crate::glass::TEXT,
+                true,
+            );
             crate::glass::shadowed(layer, qty, at([GLASS_DEAL_X + GLASS_DEAL_W - qw - 6.0, ry + 3.0]), [0x7E, 0xDC, 0xFF], true);
             let sub = if barter {
                 self.costs_text(items, messages, &[(offer_index, amount)])

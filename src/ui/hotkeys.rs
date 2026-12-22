@@ -626,7 +626,7 @@ fn count_place(corner: [f32; 2], width: f32) -> [f32; 2] {
 /// A number at a slot's bottom right: tucked cleanly inside the 28×28 icon area of the 34×34 Glass slot.
 fn count_text(layer: &mut Layer<'_>, font: &Font, corner: [f32; 2], text: &str) {
     if crate::window::glass() {
-        let w = font.width(text);
+        let w = font.ui_bold_width(text).ceil();
         crate::glass::shadowed(layer, text.to_owned(), [corner[0] + GLASS_ICON_SIZE - w, corner[1] + GLASS_ICON_SIZE - 13.0], crate::glass::TEXT, true);
         return;
     }
