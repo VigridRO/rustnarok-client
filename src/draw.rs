@@ -3778,6 +3778,7 @@ impl App {
             tint: game.scene.tint(),
             fog: self.graphics.fog,
             fog_push: if self.graphics.far_zoom { (game.camera.distance - DISTANCE_RANGE[1]).max(0.0) } else { 0.0 },
+            hd_mode: self.graphics.hd_mode,
         };
         if let Some(path) = self.print_screen.take() {
             let _ = path.parent().map(std::fs::create_dir_all);

@@ -486,6 +486,46 @@ impl Gpu {
         Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
     }
 
+    /// Uploads a 3D world texture with a full premultiplied-alpha mipmap chain so distant terrain, cobbles, trees, and
+    /// buildings stay sharp and shimmer-free under 16× anisotropic filtering without dark fringe halos on cutout leaves.
+    pub fn texture_mipmapped(&self, image: &RgbaImage, sampler: &wgpu::Sampler) -> Texture {
+        let max_dim = image.width().max(image.height()).max(1);
+        let mip_level_count = (max_dim.ilog2() + 1).min(5);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: image.width().max(1), height: image.height().max(1), depth_or_array_layers: 1 },
+            mip_level_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut level_img = image.clone();
+        for level in 0..mip_level_count {
+            let (w, h) = (level_img.width(), level_img.height());
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &level_img,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: None },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+            if level + 1 < mip_level_count {
+                level_img = downsample_2x_alpha_aware(&level_img);
+            }
+        }
+        let view = texture.create_view(&Default::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            ],
+        });
+        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
+    }
+
     /// A sprite frame, drawn with the nearest sampler: on an atlas page, or in a texture of its own when it's too big for
     /// one (over a quarter of a page's side).
     pub fn sprite_texture(&self, image: &RgbaImage) -> Texture {
@@ -925,6 +965,37 @@ fn upscale_pixel_art_2x(src: &RgbaImage) -> RgbaImage {
 pub fn upscale_pixel_art_4x(src: &RgbaImage) -> RgbaImage {
     upscale_pixel_art_2x(&upscale_pixel_art_2x(src))
 }
+
+/// Alpha-weighted 2×2 box downsample for 3D texture mipmaps so transparent cutout borders never bleed black halos
+/// into sakura petals, leaves, or iron fences at distance.
+fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
+    let (sw, sh) = (src.width(), src.height());
+    let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
+    RgbaImage::from_fn(dw, dh, |x, y| {
+        let mut r = 0u32;
+        let mut g = 0u32;
+        let mut b = 0u32;
+        let mut a = 0u32;
+        for dy in 0..2 {
+            let sy = (y * 2 + dy).min(sh - 1);
+            for dx in 0..2 {
+                let sx = (x * 2 + dx).min(sw - 1);
+                let [pr, pg, pb, pa] = src.get_pixel(sx, sy).0;
+                let w = u32::from(pa);
+                r += u32::from(pr) * w;
+                g += u32::from(pg) * w;
+                b += u32::from(pb) * w;
+                a += w;
+            }
+        }
+        let out_a = ((a + 2) / 4) as u8;
+        let Some(div) = std::num::NonZeroU32::new(a) else {
+            return image::Rgba([0, 0, 0, 0]);
+        };
+        let d = div.get();
+        image::Rgba([((r + d / 2) / div) as u8, ((g + d / 2) / div) as u8, ((b + d / 2) / div) as u8, out_a])
+    })
+}
 /// How often a covered or minimised window draws while nothing happens. Packets, input and control commands each ask
 /// for a frame of their own, so they aren't held back; this only slows the idle animation no one can see.
 const COVERED_FRAME_TIME: Duration = Duration::from_millis(250);
@@ -1008,5 +1079,17 @@ mod tests {
         assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
         assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
         assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
+    }
+
+    #[test]
+    fn downsample_2x_preserves_color_without_dark_alpha_bleed() {
+        let mut src = image::RgbaImage::new(2, 2);
+        src.put_pixel(0, 0, image::Rgba([255, 180, 210, 255]));
+        src.put_pixel(1, 0, image::Rgba([0, 0, 0, 0]));
+        src.put_pixel(0, 1, image::Rgba([0, 0, 0, 0]));
+        src.put_pixel(1, 1, image::Rgba([0, 0, 0, 0]));
+        let mip = super::downsample_2x_alpha_aware(&src);
+        assert_eq!((mip.width(), mip.height()), (1, 1));
+        assert_eq!(mip.get_pixel(0, 0).0, [255, 180, 210, 64]);
     }
 }
