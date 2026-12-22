@@ -15,6 +15,34 @@ use crate::{Layer, UI, contains, offset};
 
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 32.0;
+
+/// Unified 2-column Glass 2026 HD NPC Shop geometry (`SHOP ITEMS` + search on left, `BUYING ITEMS` + total & actions on right).
+const GLASS_W: f32 = 640.0;
+const GLASS_H: f32 = 392.0;
+const GLASS_HEADER_H: f32 = 36.0;
+const GLASS_SPLIT_X: f32 = 382.0;
+const GLASS_SEARCH_RECT: [f32; 4] = [18.0, 68.0, 344.0, 26.0];
+const GLASS_SEARCH_CLEAR: [f32; 4] = [340.0, 71.0, 20.0, 20.0];
+const GLASS_GOODS_X: f32 = 18.0;
+const GLASS_GOODS_Y: f32 = 102.0;
+const GLASS_GOODS_W: f32 = 344.0;
+const GLASS_GOODS_ROW_H: f32 = 30.0;
+const GLASS_GOODS_STEP: f32 = 33.0;
+const GLASS_GOODS_ROWS: usize = 8;
+const GLASS_GOODS_BAR_X: f32 = 366.0;
+const GLASS_DEAL_BOX: [f32; 4] = [398.0, 68.0, 224.0, 226.0];
+const GLASS_DEAL_X: f32 = 406.0;
+const GLASS_DEAL_Y: f32 = 76.0;
+const GLASS_DEAL_W: f32 = 200.0;
+const GLASS_DEAL_ROW_H: f32 = 32.0;
+const GLASS_DEAL_STEP: f32 = 35.0;
+const GLASS_DEAL_ROWS: usize = 6;
+const GLASS_DEAL_BAR_X: f32 = 610.0;
+const GLASS_BTN_DEAL: [f32; 4] = [398.0, 338.0, 108.0, 30.0];
+const GLASS_BTN_CANCEL: [f32; 4] = [514.0, 338.0, 108.0, 30.0];
+const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 50.0, 8.0, 20.0, 20.0];
+const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 26.0, 8.0, 20.0, 20.0];
+const GLASS_WHOLE_RECT: [f32; 4] = [18.0, 368.0, 220.0, 18.0];
 /// Rows each window shows at first: the goods (280×312) and the deal (280×152).
 pub const ROWS: [usize; 2] = [8, 3];
 /// The corner grips: the goods both ways, 248, 280 or 312 wide (232 to 320 asked, stepping toward 280); either window
@@ -237,6 +265,9 @@ pub enum Hit {
     Resize(usize),
     /// The "Toggle Item Amount." box.
     Whole,
+    /// Glass unified shop search field and its clear button.
+    Search,
+    SearchClear,
     Window(usize),
 }
 
@@ -283,6 +314,10 @@ pub struct Shop {
     pub points: Option<Points>,
     /// The Buy / Sell / Cancel box led here (`Game::open_shop`): Esc stops at that box, hidden, while this is open.
     pub dealt: bool,
+    /// Glass search query, focus state, and cached matching offer indices when `search` is non-empty.
+    pub search: String,
+    pub typing: bool,
+    filtered: Vec<usize>,
 }
 
 /// What a point shop's buyer holds: points (an item shop's: the coins carried), free points, and the buyer's name for the
@@ -296,11 +331,16 @@ pub struct Points {
 
 impl Shop {
     pub fn new(selling: bool, offers: Vec<Offer>) -> Self {
-        let frames = POSITIONS.map(|position| {
+        let mut frames = POSITIONS.map(|position| {
             let mut frame = Frame::new(position, WIDTH);
             frame.open = true;
             frame
         });
+        if crate::window::glass() {
+            let [sw, sh] = crate::screen();
+            frames[0].position = [((sw - GLASS_W) * 0.5).floor().max(16.0), ((sh - GLASS_H) * 0.5).floor().max(24.0)];
+            frames[0].set_width(GLASS_W);
+        }
         Self {
             selling,
             vendor: None,
@@ -320,7 +360,66 @@ impl Shop {
             whole: false,
             points: None,
             dealt: false,
+            search: String::new(),
+            typing: false,
+            filtered: Vec::new(),
         }
+    }
+
+    /// Recomputes the cached filtered offer indices for the Glass search bar.
+    pub fn update_filter(&mut self, items: &HashMap<u32, ItemInfo>, naming: inventory::Naming, messages: &[String]) {
+        let q = self.search.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            self.filtered.clear();
+        } else {
+            self.filtered = self
+                .offers
+                .iter()
+                .enumerate()
+                .filter(|(_, offer)| offer.name(items, naming, messages).to_ascii_lowercase().contains(&q))
+                .map(|(i, _)| i)
+                .collect();
+        }
+        self.scroll[0] = 0;
+    }
+
+    /// Appends typed text to the Glass search bar and re-filters offers live.
+    pub fn type_text(&mut self, text: &str, items: &HashMap<u32, ItemInfo>, naming: inventory::Naming, messages: &[String]) {
+        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        if !clean.is_empty() {
+            self.search.push_str(&clean);
+            self.update_filter(items, naming, messages);
+        }
+    }
+
+    /// Deletes the last character from the Glass search bar and re-filters offers live.
+    pub fn backspace(&mut self, items: &HashMap<u32, ItemInfo>, naming: inventory::Naming, messages: &[String]) {
+        if self.search.pop().is_some() {
+            self.update_filter(items, naming, messages);
+        }
+    }
+
+    /// Clears the Glass search query and restores the full offer list.
+    pub fn clear_search(&mut self) {
+        self.search.clear();
+        self.filtered.clear();
+        self.scroll[0] = 0;
+        self.typing = false;
+    }
+
+    /// Local coordinates inside the unified Glass panel (returns `None` when outside or not open).
+    fn glass_local(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        if !self.frames[0].open {
+            return None;
+        }
+        let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+        let local = offset(cursor, self.frames[0].position.map(|v| -v));
+        contains([0.0, 0.0], [GLASS_W, h], local).then_some(local)
+    }
+
+    /// Visible row count in `window` (goods = 0, deal = 1).
+    fn visible_rows(&self, window: usize) -> usize {
+        if crate::window::glass() { if window == 0 { GLASS_GOODS_ROWS } else { GLASS_DEAL_ROWS } } else { self.rows[window] }
     }
 
     /// A player's shop: its goods titled "Merchant Shop - <owner>" (`title`), and a deal of 4 rows or more.
@@ -349,6 +448,17 @@ impl Shop {
     /// Windows held by their title bars follow the pointer; one held by its corner grip takes the size it asks
     /// for.
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
+        if crate::window::glass() {
+            self.frames[0].set_width(GLASS_W);
+            let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+            self.frames[0].drag_to(cursor, h);
+            for window in 0..2 {
+                if let Some(first) = self.thumbs[window].first(cursor[1]) {
+                    self.scroll[window] = first;
+                }
+            }
+            return;
+        }
         for window in 0..2 {
             if let Some([width, asked]) = self.grips[window].asked(cursor) {
                 let least = self.least_rows(window);
@@ -400,6 +510,12 @@ impl Shop {
     /// Puts an NPC shop's windows where they were left (`keep_places`).
     pub fn apply_places(&mut self, places: &[[f32; 2]; 3]) {
         if self.plain() {
+            if crate::window::glass() {
+                if places[0] != FIRST_PLACES[0] {
+                    self.frames[0].position = places[0];
+                }
+                return;
+            }
             self.frames[0].position = places[0];
             self.frames[1].position = places[1 + usize::from(self.selling)];
         }
@@ -430,6 +546,17 @@ impl Shop {
 
     /// A window's scroll bar (none while it's shut or rolled up).
     fn bar(&self, window: usize) -> window::ScrollBar {
+        if crate::window::glass() {
+            let frame = &self.frames[0];
+            let rows = if frame.open && !frame.minimized { self.rows(window).len() } else { 0 };
+            let shown = self.visible_rows(window);
+            let (at, height) = if window == 0 {
+                ([GLASS_GOODS_BAR_X, GLASS_GOODS_Y], GLASS_GOODS_ROWS as f32 * GLASS_GOODS_STEP - 3.0)
+            } else {
+                ([GLASS_DEAL_BAR_X, GLASS_DEAL_Y], GLASS_DEAL_ROWS as f32 * GLASS_DEAL_STEP - 3.0)
+            };
+            return window::ScrollBar { at: frame.at(at), height, shown, rows, first: self.scroll[window], size: 10.0 };
+        }
         let frame = &self.frames[window];
         let rows = if frame.open && !frame.minimized { self.rows(window).len() } else { 0 };
         let shown = self.rows[window];
@@ -446,6 +573,15 @@ impl Shop {
 
     /// A press: true when a list's scroll bar took it (an arrow, the track, or the thumb, which is then held).
     pub fn press_bar(&mut self, cursor: [f32; 2]) -> bool {
+        if crate::window::glass() {
+            for window in [1, 0] {
+                if let Some(first) = self.bar(window).press(cursor, &mut self.thumbs[window]) {
+                    self.scroll[window] = first;
+                    return true;
+                }
+            }
+            return false;
+        }
         // The deal is over the goods where they overlap, as in `hit`.
         for window in [1, 0] {
             if let Some(first) = self.bar(window).press(cursor, &mut self.thumbs[window]) {
@@ -470,10 +606,17 @@ impl Shop {
 
     /// Which of its windows is under the pointer: 0 the goods, 1 the deal.
     pub fn window_at(&self, cursor: [f32; 2]) -> Option<usize> {
+        if crate::window::glass() {
+            let local = self.glass_local(cursor)?;
+            if self.frames[0].minimized {
+                return Some(0);
+            }
+            return Some(usize::from(local[0] >= GLASS_SPLIT_X));
+        }
         match self.hit(cursor)? {
             Hit::Title(window, _) | Hit::Row(window, _) | Hit::Resize(window) | Hit::Window(window) => Some(window),
             Hit::Deal | Hit::Cancel => Some(1),
-            Hit::Whole => Some(0),
+            Hit::Whole | Hit::Search | Hit::SearchClear => Some(0),
         }
     }
 
@@ -550,7 +693,7 @@ impl Shop {
     }
 
     pub fn height(&self, window: usize) -> f32 {
-        height(self.rows[window])
+        if crate::window::glass() { if window == 0 { GLASS_H } else { 0.0 } } else { height(self.rows[window]) }
     }
 
     /// Selling to an NPC with "Toggle Item Amount." ticked: stacks move whole, without asking.
@@ -574,10 +717,13 @@ impl Shop {
         self.offers.get(offer).map_or(0, |offer| u32::from(offer.have).saturating_sub(dealt))
     }
 
-    /// The rows a window lists: offers (selling to an NPC, those with some left), or the deal's offers with their
-    /// amounts.
+    /// The rows a window lists: offers (selling to an NPC, those with some left; in Glass, filtered by search), or
+    /// the deal's offers with their amounts.
     fn rows(&self, window: usize) -> Vec<(usize, Option<u32>)> {
         if window == 0 {
+            if !self.search.trim().is_empty() {
+                return self.filtered.iter().copied().filter(|&offer| !self.moves_rows() || self.left(offer) > 0).map(|offer| (offer, None)).collect();
+            }
             (0..self.offers.len()).filter(|&offer| !self.moves_rows() || self.left(offer) > 0).map(|offer| (offer, None)).collect()
         } else {
             self.deal.iter().map(|&(offer, amount)| (offer, Some(amount))).collect()
@@ -595,6 +741,67 @@ impl Shop {
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        if crate::window::glass() {
+            let local = self.glass_local(cursor)?;
+            if contains([GLASS_CLOSE_BTN[0], GLASS_CLOSE_BTN[1]], [GLASS_CLOSE_BTN[2], GLASS_CLOSE_BTN[3]], local) {
+                return Some(Hit::Title(0, TitleHit::Close));
+            }
+            if contains([GLASS_MIN_BTN[0], GLASS_MIN_BTN[1]], [GLASS_MIN_BTN[2], GLASS_MIN_BTN[3]], local) {
+                return Some(Hit::Title(0, TitleHit::Minimize));
+            }
+            if local[1] < GLASS_HEADER_H {
+                return Some(Hit::Title(0, TitleHit::Title));
+            }
+            if self.frames[0].minimized {
+                return Some(Hit::Window(0));
+            }
+            if self.bar(0).hit(cursor).is_some() {
+                return Some(Hit::Window(0));
+            }
+            if self.bar(1).hit(cursor).is_some() {
+                return Some(Hit::Window(1));
+            }
+            if !self.search.is_empty() && contains([GLASS_SEARCH_CLEAR[0], GLASS_SEARCH_CLEAR[1]], [GLASS_SEARCH_CLEAR[2], GLASS_SEARCH_CLEAR[3]], local) {
+                return Some(Hit::SearchClear);
+            }
+            if contains([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]], [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]], local) {
+                return Some(Hit::Search);
+            }
+            if contains([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]], [GLASS_BTN_DEAL[2], GLASS_BTN_DEAL[3]], local) {
+                return Some(Hit::Deal);
+            }
+            if contains([GLASS_BTN_CANCEL[0], GLASS_BTN_CANCEL[1]], [GLASS_BTN_CANCEL[2], GLASS_BTN_CANCEL[3]], local) {
+                return Some(Hit::Cancel);
+            }
+            if self.whole_box().is_some() && contains([GLASS_WHOLE_RECT[0], GLASS_WHOLE_RECT[1]], [GLASS_WHOLE_RECT[2], GLASS_WHOLE_RECT[3]], local) {
+                return Some(Hit::Whole);
+            }
+            // Left column: shop items list.
+            let goods_h = GLASS_GOODS_ROWS as f32 * GLASS_GOODS_STEP;
+            if contains([GLASS_GOODS_X, GLASS_GOODS_Y], [GLASS_GOODS_W, goods_h], local) {
+                let rel_y = local[1] - GLASS_GOODS_Y;
+                let slot = (rel_y / GLASS_GOODS_STEP) as usize;
+                if slot < GLASS_GOODS_ROWS && (rel_y - slot as f32 * GLASS_GOODS_STEP) <= GLASS_GOODS_ROW_H {
+                    let idx = slot + self.scroll[0];
+                    if let Some(&(offer, _)) = self.rows(0).get(idx) {
+                        return Some(Hit::Row(0, offer));
+                    }
+                }
+            }
+            // Right column: buying/selling cart rows.
+            let deal_h = GLASS_DEAL_ROWS as f32 * GLASS_DEAL_STEP;
+            if contains([GLASS_DEAL_X, GLASS_DEAL_Y], [GLASS_DEAL_W, deal_h], local) {
+                let rel_y = local[1] - GLASS_DEAL_Y;
+                let slot = (rel_y / GLASS_DEAL_STEP) as usize;
+                if slot < GLASS_DEAL_ROWS && (rel_y - slot as f32 * GLASS_DEAL_STEP) <= GLASS_DEAL_ROW_H {
+                    let idx = slot + self.scroll[1];
+                    if idx < self.deal.len() {
+                        return Some(Hit::Row(1, idx));
+                    }
+                }
+            }
+            return Some(Hit::Window(usize::from(local[0] >= GLASS_SPLIT_X)));
+        }
         for window in [1, 0] {
             let Some(local) = self.frames[window].local(cursor, self.height(window)) else { continue };
             // The scroll bar is the window's own: no row or title under it takes the pointer.
@@ -635,11 +842,16 @@ impl Shop {
             // Closing either window ends the deal.
             Hit::Title(_, TitleHit::Close) => return Some(Action::Close),
             Hit::Title(window, title) => self.frames[window].click_title(title),
+            Hit::Search => self.typing = true,
+            Hit::SearchClear => self.clear_search(),
             Hit::Row(window, row) => {
                 self.selected[window] = Some(row);
-                // Rows of both windows share the double click tracker: tell them apart. A plain NPC shop moves items
-                // by dragging, and by double clicks only selling with the box ticked.
-                if self.clicks.double((window * 1000 + row) as u16) && (!self.plain() || self.whole_moves()) {
+                // Rows of both windows share the double click tracker: tell them apart. In Glass mode, double-clicking
+                // adds/removes smoothly in any shop; in Classic plain NPC shops, only drag or whole-stack selling does.
+                if self.clicks.double((window * 1000 + row) as u16) && (crate::window::glass() || !self.plain() || self.whole_moves()) {
+                    if crate::window::glass() && self.plain() && !self.whole_moves() {
+                        return if window == 0 { self.drop_offer(row) } else { self.drop_deal(row) };
+                    }
                     return self.pick(window, row);
                 }
             }
@@ -847,6 +1059,18 @@ impl Shop {
     }
 
     pub fn scroll_by(&mut self, cursor: [f32; 2], rows: i32) {
+        if crate::window::glass() {
+            let Some(local) = self.glass_local(cursor) else { return };
+            if self.frames[0].minimized {
+                return;
+            }
+            let window = usize::from(local[0] >= GLASS_SPLIT_X);
+            let shown = self.visible_rows(window);
+            let most = self.rows(window).len().saturating_sub(shown);
+            let step = shown.saturating_sub(1).clamp(1, 3) as i32;
+            self.scroll[window] = (self.scroll[window] as i32 + rows * step).clamp(0, most as i32) as usize;
+            return;
+        }
         for (window, frame) in self.frames.iter().enumerate() {
             if frame.local(cursor, self.height(window)).is_some() {
                 let most = self.rows(window).len().saturating_sub(self.rows[window]);
@@ -873,15 +1097,21 @@ impl Shop {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         naming: inventory::Naming,
         messages: &[String],
         font: &Font,
         pointer: ([f32; 2], bool),
+        caret: bool,
     ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let hit = self.hit(pointer.0);
+        if let Some(glass) = glass {
+            self.draw_glass(layer, chrome, assets, glass, icons, items, naming, messages, font, pointer, caret, hit);
+            return;
+        }
         let look = |target: Hit| {
             let hovered = hit == Some(target);
             usize::from(hovered) + usize::from(hovered && pointer.1)
@@ -1033,6 +1263,327 @@ impl Shop {
         }
     }
 
+    /// Renders the unified 2-column Glass 2026 HD NPC Shop (left: searchable item list, right: cart + total + BUY/CANCEL).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        naming: inventory::Naming,
+        messages: &[String],
+        font: &Font,
+        pointer: ([f32; 2], bool),
+        caret: bool,
+        hit: Option<Hit>,
+    ) {
+        let frame = &self.frames[0];
+        if !frame.open {
+            return;
+        }
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| frame.at(local);
+        let barter = matches!(self.market, Some(MarketKind::Barter | MarketKind::Expanded));
+        let main_h = if frame.minimized { GLASS_HEADER_H } else { GLASS_H };
+
+        // 1. Chamfered midnight-navy + antique-gold main panel + header tint.
+        glass.tech.panel.draw(layer, frame.position, [GLASS_W, main_h]);
+        layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [GLASS_W - 12.0, GLASS_HEADER_H - 4.0]));
+        layer.sprites.push((&glass.tech.cyan_accent, at([180.0, 0.0]), [140.0, 2.0]));
+
+        // 2. Top-left winged shield crest + gold title banner.
+        let header_title = match &self.vendor {
+            Some((.., name)) if !name.is_empty() => name.to_ascii_uppercase(),
+            _ if self.buying_store.is_some() => "BUYING STORE".to_owned(),
+            _ if barter => "BARTER SHOP".to_owned(),
+            _ if self.market == Some(MarketKind::Market) => "MARKET SHOP".to_owned(),
+            _ if self.points.is_some() => "POINT SHOP".to_owned(),
+            _ if self.selling => "SELL TO NPC".to_owned(),
+            _ => "NPC SHOP".to_owned(),
+        };
+        let [b_left, b_mid, b_right] = &glass.tech.banner;
+        let fitted_hdr = window::fit(font, &header_title, GLASS_W - 140.0);
+        let mid_w = (font.ui_bold_width(&fitted_hdr) + 18.0).clamp(80.0, GLASS_W - 120.0);
+        layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
+        layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
+        layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
+        let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, fitted_hdr, at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
+
+        // Top-right minimize (`_`) and close (`×`) buttons.
+        for (rect, glyph, target) in [(GLASS_MIN_BTN, "—", Hit::Title(0, TitleHit::Minimize)), (GLASS_CLOSE_BTN, "×", Hit::Title(0, TitleHit::Close))] {
+            let hov = hit == Some(target);
+            let pos = at([rect[0], rect[1]]);
+            if hov {
+                glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
+            }
+            let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
+            let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+        }
+
+        if frame.minimized {
+            return;
+        }
+
+        // 3. Center antique-gold vertical divider between Shop Items and Cart.
+        layer.sprites.push((&glass.tech.rule_line, at([GLASS_SPLIT_X, 42.0]), [1.0, GLASS_H - 54.0]));
+        layer.sprites.push((&glass.tech.line_gold, at([GLASS_SPLIT_X - 4.0, 42.0]), [9.0, 1.0]));
+        layer.sprites.push((&glass.tech.line_gold, at([GLASS_SPLIT_X - 4.0, GLASS_H - 12.0]), [9.0, 1.0]));
+
+        // 4. Left column header (`SHOP ITEMS` / `YOUR ITEMS` / `WANTED ITEMS`).
+        let left_title = if self.buying_store.is_some() {
+            "WANTED ITEMS"
+        } else if self.selling {
+            "YOUR ITEMS"
+        } else {
+            "SHOP ITEMS"
+        };
+        layer.sprites.push((&glass.tech.icon_guild, at([GLASS_GOODS_X, 46.0]), [12.0, 12.0]));
+        crate::glass::shadowed(layer, left_title.to_owned(), at([GLASS_GOODS_X + 18.0, 45.0]), crate::glass::GOLD_TEXT, true);
+
+        // Live Search bar (`Search items...`).
+        let search_tile = if self.typing { &glass.slot_cyan } else { &glass.slot };
+        search_tile.draw(layer, at([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]]), [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]]);
+        layer.sprites.push((&glass.tech.icon_search, at([GLASS_SEARCH_RECT[0] + 8.0, GLASS_SEARCH_RECT[1] + 6.0]), [14.0, 14.0]));
+        let sx = GLASS_SEARCH_RECT[0] + 28.0;
+        let sy = GLASS_SEARCH_RECT[1] + ((GLASS_SEARCH_RECT[3] - font.line_height()) * 0.5).floor();
+        if self.search.is_empty() && !self.typing {
+            crate::glass::shadowed(layer, "Search items...".to_owned(), at([sx, sy]), crate::glass::MUTED, false);
+        } else {
+            let shown_q = window::fit(font, &self.search, GLASS_SEARCH_RECT[2] - 52.0);
+            let qw = font.width(&shown_q);
+            crate::glass::shadowed(layer, shown_q, at([sx, sy]), crate::glass::TEXT, false);
+            if self.typing && caret {
+                layer.sprites.push((&glass.tech.line_cyan, at([sx + qw + 1.0, GLASS_SEARCH_RECT[1] + 5.0]), [1.5, 16.0]));
+            }
+            if !self.search.is_empty() {
+                let clr_hov = hit == Some(Hit::SearchClear);
+                let cx = GLASS_SEARCH_CLEAR[0] + ((GLASS_SEARCH_CLEAR[2] - font.width("×")) * 0.5).floor();
+                let cy = GLASS_SEARCH_CLEAR[1] + ((GLASS_SEARCH_CLEAR[3] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, "×".to_owned(), at([cx, cy]), if clr_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            }
+        }
+
+        // 5. Left column item rows (8 sleek chamfered rounded rows with icon slot, bold white name, gold price).
+        let goods = self.rows(0);
+        let goods_scroll = self.scroll[0].min(goods.len().saturating_sub(GLASS_GOODS_ROWS));
+        let unit = self.units().0;
+        if goods.is_empty() {
+            let empty_msg = if self.search.is_empty() { "No items available." } else { "No matching items." };
+            let ex = GLASS_GOODS_X + ((GLASS_GOODS_W - font.width(empty_msg)) * 0.5).floor();
+            crate::glass::shadowed(layer, empty_msg.to_owned(), at([ex, GLASS_GOODS_Y + 60.0]), crate::glass::MUTED, false);
+        }
+        for (slot, &(offer_index, amount)) in goods.iter().skip(goods_scroll).take(GLASS_GOODS_ROWS).enumerate() {
+            let ry = GLASS_GOODS_Y + slot as f32 * GLASS_GOODS_STEP;
+            let offer = &self.offers[offer_index];
+            let is_sel = self.selected[0] == Some(offer_index);
+            let is_hov = hit == Some(Hit::Row(0, offer_index));
+            let row_bg = if is_sel {
+                &glass.slot_cyan
+            } else if is_hov {
+                &glass.slot_hover
+            } else {
+                &glass.tech.row_bar
+            };
+            row_bg.draw(layer, at([GLASS_GOODS_X, ry]), [GLASS_GOODS_W, GLASS_GOODS_ROW_H]);
+
+            // Icon inside a subtle 26×26 slot tile.
+            let slot_at = [GLASS_GOODS_X + 3.0, ry + 2.0];
+            glass.slot.draw(layer, at(slot_at), [26.0, 26.0]);
+            if let Some(icon) = items.get(&offer.item).and_then(|info| icons.get(&inventory::icon_path(info, offer.identified))).and_then(Option::as_ref) {
+                layer.sprites.push((icon, at([slot_at[0] + 1.0, slot_at[1] + 1.0]), [24.0, 24.0]));
+            }
+            if let Some(count) = self.icon_count(0, offer_index, amount) {
+                let ctext = count.to_string();
+                let cx = slot_at[0] + (25.0 - font.width(&ctext)).max(1.0);
+                crate::glass::shadowed(layer, ctext, at([cx, slot_at[1] + 12.0]), crate::glass::TEXT, false);
+            }
+            if let Some(grade) = offer.whole.as_ref().and_then(|item| assets.grades.get(usize::from(item.grade).wrapping_sub(1))) {
+                layer.sprites.push((grade, at([slot_at[0] + 1.0, slot_at[1] + 13.0]), grade.size));
+            }
+
+            let name = offer.name(items, naming, messages);
+            let text_y = ry + ((GLASS_GOODS_ROW_H - font.line_height()) * 0.5).floor();
+            let name_x = GLASS_GOODS_X + 36.0;
+            if let (Some(MarketKind::Barter), Some(&(cost, each))) = (self.market, offer.costs.first()) {
+                let cost_str = if each > 0 { format!("×{each}") } else { String::new() };
+                let cw = font.width(&cost_str);
+                let avail_name = (GLASS_GOODS_W - 44.0 - cw - 34.0).max(60.0);
+                crate::glass::shadowed(layer, window::fit(font, &name, avail_name), at([name_x, text_y]), crate::glass::TEXT, true);
+                if let Some(cicon) = items.get(&cost).and_then(|info| icons.get(&inventory::icon_path(info, true))).and_then(Option::as_ref) {
+                    layer.sprites.push((cicon, at([GLASS_GOODS_X + GLASS_GOODS_W - cw - 36.0, ry + 3.0]), [24.0, 24.0]));
+                }
+                if !cost_str.is_empty() {
+                    crate::glass::shadowed(layer, cost_str, at([GLASS_GOODS_X + GLASS_GOODS_W - cw - 8.0, text_y]), [0xF6, 0xD2, 0x7A], false);
+                }
+            } else if barter {
+                let costs = self.costs_text(items, messages, &[(offer_index, 1)]);
+                crate::glass::shadowed(layer, window::fit(font, &name, GLASS_GOODS_W - 48.0), at([name_x, ry + 2.0]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, window::fit(font, &costs, GLASS_GOODS_W - 48.0), at([name_x, ry + 15.0]), [0xF6, 0xD2, 0x7A], false);
+            } else {
+                let (price_raw, _) = price_text(offer.listed, offer.price, unit);
+                let price = price_raw.trim();
+                let pw = font.width(price);
+                let avail_name = (GLASS_GOODS_W - 48.0 - pw).max(64.0);
+                let fitted_name = window::fit(font, &name, avail_name);
+                crate::glass::shadowed(layer, fitted_name, at([name_x, text_y]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, price.to_owned(), at([GLASS_GOODS_X + GLASS_GOODS_W - pw - 10.0, text_y]), [0xF6, 0xD2, 0x7A], false);
+            }
+        }
+
+        // Slim Glass scrollbar for Left Column.
+        if goods.len() > GLASS_GOODS_ROWS {
+            let track_h = GLASS_GOODS_ROWS as f32 * GLASS_GOODS_STEP - 3.0;
+            layer.sprites.push((&glass.scroll_track, at([GLASS_GOODS_BAR_X + 2.0, GLASS_GOODS_Y]), [5.0, track_h]));
+            let max_s = goods.len() - GLASS_GOODS_ROWS;
+            let thumb_h = (track_h * (GLASS_GOODS_ROWS as f32 / goods.len() as f32)).clamp(20.0, track_h);
+            let frac = if max_s > 0 { goods_scroll as f32 / max_s as f32 } else { 0.0 };
+            layer.sprites.push((&glass.scroll_thumb, at([GLASS_GOODS_BAR_X + 2.0, GLASS_GOODS_Y + (track_h - thumb_h) * frac]), [5.0, thumb_h]));
+        }
+
+        // Optional Left Footer: `Toggle Item Amount` checkbox (selling to NPC), Point Shop points, or Buying Store limit.
+        if self.whole_box().is_some() {
+            let box_at = [GLASS_WHOLE_RECT[0], GLASS_WHOLE_RECT[1] + 2.0];
+            let box_tile = if self.whole { &glass.slot_cyan } else { &glass.slot };
+            box_tile.draw(layer, at(box_at), [14.0, 14.0]);
+            if self.whole {
+                crate::glass::shadowed(layer, "✓".to_owned(), at([box_at[0] + 2.0, box_at[1] - 1.0]), [0x82, 0xE6, 0xFF], true);
+            }
+            let lbl = message(WHOLE_MESSAGE);
+            let lbl = if lbl.is_empty() { "Sell Whole Stack" } else { lbl };
+            crate::glass::shadowed(layer, lbl.to_owned(), at([box_at[0] + 20.0, box_at[1] - 1.0]), crate::glass::MUTED, false);
+        } else if let Some(held) = &self.points {
+            let text = rustnarok_client::messages::fill(message(POINTS_MESSAGE), &[&held.owner, &held.points]);
+            crate::glass::shadowed(layer, window::fit(font, &text, GLASS_GOODS_W), at([GLASS_GOODS_X, 368.0]), [0x82, 0xD4, 0xFA], false);
+        } else if let Some((_, _, limit)) = self.buying_store {
+            let text = rustnarok_client::messages::fill(message(LIMIT_MESSAGE), &[&group(u64::from(limit))]);
+            crate::glass::shadowed(layer, window::fit(font, &text, GLASS_GOODS_W), at([GLASS_GOODS_X, 368.0]), [0xF6, 0xD2, 0x7A], false);
+        }
+
+        // 6. Right column header (`BUYING ITEMS` / `SELLING ITEMS` / `EXCHANGE LIST`) + recessed Cart box.
+        let right_title = if barter {
+            "EXCHANGE LIST"
+        } else if self.selling {
+            "SELLING ITEMS"
+        } else {
+            "BUYING ITEMS"
+        };
+        layer.sprites.push((&glass.tech.icon_guild, at([GLASS_DEAL_BOX[0], 46.0]), [12.0, 12.0]));
+        crate::glass::shadowed(layer, right_title.to_owned(), at([GLASS_DEAL_BOX[0] + 18.0, 45.0]), crate::glass::GOLD_TEXT, true);
+        glass.slot.draw(layer, at([GLASS_DEAL_BOX[0], GLASS_DEAL_BOX[1]]), [GLASS_DEAL_BOX[2], GLASS_DEAL_BOX[3]]);
+
+        let deal_scroll = self.scroll[1].min(self.deal.len().saturating_sub(GLASS_DEAL_ROWS));
+        let shown_deals = self.deal.len().saturating_sub(deal_scroll).min(GLASS_DEAL_ROWS);
+        for (slot, &(offer_index, amount)) in self.deal.iter().skip(deal_scroll).take(GLASS_DEAL_ROWS).enumerate() {
+            let place = deal_scroll + slot;
+            let ry = GLASS_DEAL_Y + slot as f32 * GLASS_DEAL_STEP;
+            let offer = &self.offers[offer_index];
+            let is_sel = self.selected[1] == Some(place);
+            let is_hov = hit == Some(Hit::Row(1, place));
+            let row_bg = if is_sel {
+                &glass.slot_cyan
+            } else if is_hov {
+                &glass.slot_hover
+            } else {
+                &glass.tech.row_bar
+            };
+            row_bg.draw(layer, at([GLASS_DEAL_X, ry]), [GLASS_DEAL_W, GLASS_DEAL_ROW_H]);
+
+            let slot_at = [GLASS_DEAL_X + 3.0, ry + 3.0];
+            glass.slot.draw(layer, at(slot_at), [26.0, 26.0]);
+            if let Some(icon) = items.get(&offer.item).and_then(|info| icons.get(&inventory::icon_path(info, offer.identified))).and_then(Option::as_ref) {
+                layer.sprites.push((icon, at([slot_at[0] + 1.0, slot_at[1] + 1.0]), [24.0, 24.0]));
+            }
+            let name = offer.name(items, naming, messages);
+            let qty = format!("×{amount}");
+            let qw = font.width(&qty);
+            let nx = GLASS_DEAL_X + 34.0;
+            crate::glass::shadowed(layer, window::fit(font, &name, (GLASS_DEAL_W - 44.0 - qw).max(56.0)), at([nx, ry + 3.0]), crate::glass::TEXT, true);
+            crate::glass::shadowed(layer, qty, at([GLASS_DEAL_X + GLASS_DEAL_W - qw - 6.0, ry + 3.0]), [0x7E, 0xDC, 0xFF], true);
+            let sub = if barter {
+                self.costs_text(items, messages, &[(offer_index, amount)])
+            } else {
+                format!("{} {unit}", group(u64::from(offer.price) * u64::from(amount)))
+            };
+            crate::glass::shadowed(layer, window::fit(font, &sub, GLASS_DEAL_W - 40.0), at([nx, ry + 17.0]), [0xF6, 0xD2, 0x7A], false);
+        }
+
+        // Sleek "Empty Slot" placeholders when cart has fewer than 4 items (matches mockup).
+        for slot in shown_deals..4 {
+            let ry = GLASS_DEAL_Y + slot as f32 * GLASS_DEAL_STEP;
+            glass.slot.draw(layer, at([GLASS_DEAL_X + 3.0, ry + 3.0]), [26.0, 26.0]);
+            let ey = ry + ((GLASS_DEAL_ROW_H - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "Empty Slot".to_owned(), at([GLASS_DEAL_X + 38.0, ey]), [0x6E, 0x7E, 0x94], false);
+        }
+
+        // Slim Glass scrollbar for Right Column cart when > 6 items.
+        if self.deal.len() > GLASS_DEAL_ROWS {
+            let track_h = GLASS_DEAL_ROWS as f32 * GLASS_DEAL_STEP - 3.0;
+            layer.sprites.push((&glass.scroll_track, at([GLASS_DEAL_BAR_X + 2.0, GLASS_DEAL_Y]), [4.0, track_h]));
+            let max_s = self.deal.len() - GLASS_DEAL_ROWS;
+            let thumb_h = (track_h * (GLASS_DEAL_ROWS as f32 / self.deal.len() as f32)).clamp(18.0, track_h);
+            let frac = if max_s > 0 { deal_scroll as f32 / max_s as f32 } else { 0.0 };
+            layer.sprites.push((&glass.scroll_thumb, at([GLASS_DEAL_BAR_X + 2.0, GLASS_DEAL_Y + (track_h - thumb_h) * frac]), [4.0, thumb_h]));
+        }
+
+        // 7. Total line (`Total: 0 Zeny`) centered above BUY / CANCEL.
+        let total_val = if barter {
+            let c = self.costs_text(items, messages, &self.deal);
+            if c.is_empty() { "0".to_owned() } else { window::fit(font, &c, GLASS_DEAL_BOX[2] - 46.0) }
+        } else {
+            format!("{} {}", group(self.total()), self.units().1)
+        };
+        let prefix = "Total: ";
+        let total_w = font.ui_bold_width(prefix) + font.ui_bold_width(&total_val);
+        let tx = GLASS_DEAL_BOX[0] + ((GLASS_DEAL_BOX[2] - total_w) * 0.5).floor().max(0.0);
+        let ty = 308.0;
+        crate::glass::shadowed(layer, prefix.to_owned(), at([tx, ty]), crate::glass::TEXT, true);
+        crate::glass::shadowed(layer, total_val, at([tx + font.ui_bold_width(prefix), ty]), crate::glass::GOLD_TEXT, true);
+
+        // 8. Primary (`BUY` / `SELL` / `EXCHANGE`) + Secondary (`CANCEL`) buttons.
+        let deal_lbl = if barter {
+            "EXCHANGE"
+        } else if self.selling {
+            "SELL"
+        } else {
+            "BUY"
+        };
+        let deal_hov = hit == Some(Hit::Deal);
+        glass.tech.btn_primary[usize::from(deal_hov)].draw(layer, at([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]]), [GLASS_BTN_DEAL[2], GLASS_BTN_DEAL[3]]);
+        let dx = GLASS_BTN_DEAL[0] + ((GLASS_BTN_DEAL[2] - font.ui_bold_width(deal_lbl)) * 0.5).floor();
+        let dy = GLASS_BTN_DEAL[1] + ((GLASS_BTN_DEAL[3] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, deal_lbl.to_owned(), at([dx, dy]), crate::glass::TEXT, true);
+
+        let cancel_hov = hit == Some(Hit::Cancel);
+        glass.tech.btn_secondary[usize::from(cancel_hov)].draw(
+            layer,
+            at([GLASS_BTN_CANCEL[0], GLASS_BTN_CANCEL[1]]),
+            [GLASS_BTN_CANCEL[2], GLASS_BTN_CANCEL[3]],
+        );
+        let cx = GLASS_BTN_CANCEL[0] + ((GLASS_BTN_CANCEL[2] - font.ui_bold_width("CANCEL")) * 0.5).floor();
+        let cy = GLASS_BTN_CANCEL[1] + ((GLASS_BTN_CANCEL[3] - font.line_height()) * 0.5).floor();
+        crate::glass::shadowed(layer, "CANCEL".to_owned(), at([cx, cy]), if cancel_hov { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
+
+        // 9. Clean floating hover tooltip over any shop or cart row.
+        if let Some(Hit::Row(window, row)) = hit
+            && let Some(offer) = self.offer_at(window, row)
+        {
+            let item = offer.described();
+            let text = if self.vendor.is_some() {
+                inventory::option_text(messages, &offer.name(items, naming, messages), &item)
+            } else {
+                let count = if window == 0 { self.left(row) } else { self.deal[row].1 };
+                tooltip_text(&offer.name(items, naming, messages), offer, count, self.selling, self.units().1)
+            };
+            let tip_at = [pointer.0[0] + 12.0, (pointer.0[1] - 24.0).max(4.0)];
+            window::tooltip(layer.window(), chrome, font, &text, tip_at, inventory::name_color(&item, items));
+        }
+    }
+
     /// The number on a row's icon: how many are in the deal, carried (selling, a vendor's shop) or left (a market, a
     /// barter with an end, or a buying store); none for 0.
     fn icon_count(&self, window: usize, offer_index: usize, amount: Option<u32>) -> Option<u32> {
@@ -1063,6 +1614,19 @@ impl Shop {
     }
 
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
+        if crate::window::glass() {
+            let deal = self.frames[0].at([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]]);
+            let cancel = self.frames[0].at([GLASS_BTN_CANCEL[0], GLASS_BTN_CANCEL[1]]);
+            let mut boxes = vec![
+                ("shop_deal", [deal[0], deal[1], GLASS_BTN_DEAL[2], GLASS_BTN_DEAL[3]]),
+                ("shop_cancel", [cancel[0], cancel[1], GLASS_BTN_CANCEL[2], GLASS_BTN_CANCEL[3]]),
+            ];
+            if self.whole_box().is_some() {
+                let whole = self.frames[0].at([GLASS_WHOLE_RECT[0], GLASS_WHOLE_RECT[1]]);
+                boxes.push(("shop_whole", [whole[0], whole[1], GLASS_WHOLE_RECT[2], GLASS_WHOLE_RECT[3]]));
+            }
+            return boxes;
+        }
         let (deal, cancel) = self.deal_button(1);
         let [deal, cancel] = [self.frames[1].at(deal), self.frames[1].at(cancel)];
         let mut boxes = vec![("shop_deal", [deal[0], deal[1], BUTTON[0], BUTTON[1]]), ("shop_cancel", [cancel[0], cancel[1], BUTTON[0], BUTTON[1]])];
@@ -1084,6 +1648,19 @@ impl Shop {
     }
 
     pub fn row_boxes(&self) -> Vec<(u32, [f32; 4])> {
+        if crate::window::glass() {
+            return self
+                .rows(0)
+                .into_iter()
+                .enumerate()
+                .skip(self.scroll[0])
+                .take(GLASS_GOODS_ROWS)
+                .map(|(place, (offer, _))| {
+                    let top = self.frames[0].at([GLASS_GOODS_X, GLASS_GOODS_Y + (place - self.scroll[0]) as f32 * GLASS_GOODS_STEP]);
+                    (self.offers[offer].item, [top[0], top[1], GLASS_GOODS_W, GLASS_GOODS_ROW_H])
+                })
+                .collect();
+        }
         self.rows(0)
             .into_iter()
             .enumerate()
@@ -1202,8 +1779,39 @@ impl Confirm {
             .collect()
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, messages: &[String], pointer: ([f32; 2], bool)) {
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
+        messages: &[String],
+        font: &Font,
+        pointer: ([f32; 2], bool),
+    ) {
         let frame = &self.frame;
+        if let Some(glass) = glass {
+            let [width, height] = CONFIRM_SIZE;
+            glass.tech.panel.draw(layer, frame.position, [width, height]);
+            layer.sprites.push((&glass.tech.header_tint, frame.at([6.0, 4.0]), [width - 12.0, 26.0]));
+            let title = messages.get(CONFIRM_TITLE).cloned().unwrap_or_else(|| "Confirm Deal".to_owned());
+            crate::glass::shadowed(layer, title, frame.at([14.0, 8.0]), crate::glass::GOLD_TEXT, true);
+            layer.sprites.push((&glass.divider, frame.at([12.0, 30.0]), [width - 24.0, 1.0]));
+            for (row, line) in self.lines(messages).into_iter().enumerate() {
+                let col = if row == 1 { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
+                crate::glass::shadowed(layer, line, frame.at([16.0, 42.0 + 22.0 * row as f32]), col, row == 1);
+            }
+            let hit = self.hit(pointer.0).flatten();
+            for (place, buy, label) in [(CONFIRM_BUTTONS[0], true, "BUY"), (CONFIRM_BUTTONS[1], false, "CANCEL")] {
+                let hov = hit == Some(buy);
+                let btn = if buy { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
+                btn.draw(layer, frame.at(place), BUTTON);
+                let lx = place[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
+                let ly = place[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, label.to_owned(), frame.at([lx, ly]), crate::glass::TEXT, true);
+            }
+            return;
+        }
         frame.draw_bar(layer, chrome);
         let title = messages.get(CONFIRM_TITLE).cloned().unwrap_or_default();
         layer.texts.push((title.clone(), frame.at([17.0, 3.0]), [255; 3]));
@@ -1644,5 +2252,25 @@ mod tests {
         assert_eq!(frame.position, [pos[0] + 50.0, pos[1] + 30.0]);
         assert!(frame.drop_drag());
         assert!(!frame.dragging());
+    }
+
+    #[test]
+    fn filters_offers_live_by_search_query() {
+        let items = HashMap::from([
+            (1001, ItemInfo { name: "Abyss Magic Rune".into(), ..Default::default() }),
+            (1002, ItemInfo { name: "Mana Ring".into(), ..Default::default() }),
+            (1003, ItemInfo { name: "Chaotic Magic Essence".into(), ..Default::default() }),
+        ]);
+        let cards = inventory::CardNames::default();
+        let makers = HashMap::new();
+        let naming = (&cards, &makers);
+        let mut shop = Shop::new(false, vec![offer(1001, 24_000_000, 0, 3), offer(1002, 1_800_000, 0, 4), offer(1003, 9_500_000, 0, 3)]);
+        assert_eq!(shop.rows(0).len(), 3);
+        shop.type_text("magic", &items, naming, &[]);
+        assert_eq!(shop.rows(0), [(0, None), (2, None)]);
+        shop.type_text(" essence", &items, naming, &[]);
+        assert_eq!(shop.rows(0), [(2, None)]);
+        shop.clear_search();
+        assert_eq!(shop.rows(0).len(), 3);
     }
 }

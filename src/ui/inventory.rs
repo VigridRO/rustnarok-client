@@ -1481,7 +1481,8 @@ impl Inventory {
             let Some(item) = item else { continue };
             let info = items.get(&item.id);
             if self.new_marks.contains(&item.index) {
-                layer.sprites.push((&assets.new_mark, offset(place, [3.0, 3.0]), assets.new_mark.size));
+                glass.slot_cyan.draw(layer, place, GLASS_SLOT_SIZE);
+                layer.sprites.push((&tech.bullet_diamond, offset(place, [GLASS_SLOT_SIZE[0] - 11.0, 4.0]), tech.bullet_diamond.size));
             }
             if let Some(Some(icon)) = info.and_then(|info| icons.get(&icon_path(info, item.identified))) {
                 layer.sprites.push((icon, offset(place, GLASS_ICON_OFFSET), [GLASS_ICON_SIZE; 2]));

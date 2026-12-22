@@ -5249,6 +5249,10 @@ impl App {
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
+                None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
+                    let naming = (&self.card_names, &game.char_names);
+                    game.shop.as_mut().unwrap().type_text(text, &self.items, naming, &self.messages);
+                }
                 None if game.vigrid_auto.typing() => game.vigrid_auto.type_text(text),
                 None if game.booking.as_ref().is_some_and(|window| window.focus.is_some()) => game.booking.as_mut().unwrap().type_text(text),
                 None if game.guild_window.typing.is_some() => {
@@ -5546,7 +5550,8 @@ impl ApplicationHandler<NetEvent> for App {
         }
         place.maximized |= self.window_place.on() && self.graphics.start_maximized;
         let [width, height] = window_place::MIN_SIZE;
-        let attributes = Window::default_attributes().with_title("Ragnarok").with_min_inner_size(LogicalSize::new(width, height));
+        let attributes =
+            Window::default_attributes().with_title("Vigrid RO").with_window_icon(window_icon()).with_min_inner_size(LogicalSize::new(width, height));
         let attributes = place.apply(attributes, event_loop.available_monitors(), self.graphics.fullscreen);
         #[cfg(target_os = "macos")]
         set_dock_icon();
@@ -5609,10 +5614,11 @@ impl ApplicationHandler<NetEvent> for App {
                 let old = screen();
                 gpu.resize();
                 self.window_place.touch();
-                // Vigrid's Quick bar sits by the minimap: it keeps its gap to the edge it was nearer, as the hotkey bars
-                // and the minimap (placed from the right edge every frame) do. The other windows stay put, as upstream.
+                // Vigrid's Quick bar sits by the minimap and Chat sits along the bottom edge: both keep their gap to
+                // the edge they were nearer when the OS window resizes.
                 if let Scene::Game(game) = &mut self.scene {
                     game.vigrid_quick.frame.refit(old, screen());
+                    game.chat.refit(old, screen());
                 }
             }
             WindowEvent::Moved(_) => {
@@ -5949,6 +5955,13 @@ impl ApplicationHandler<NetEvent> for App {
             _ => event_loop.set_control_flow(ControlFlow::Wait),
         }
     }
+}
+
+/// Decodes `assets/icon.png` for the Windows/Linux window & taskbar icon.
+fn window_icon() -> Option<winit::window::Icon> {
+    let image = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let (width, height) = image.dimensions();
+    winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
 /// The README's logo as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a

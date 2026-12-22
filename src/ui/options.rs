@@ -111,7 +111,7 @@ impl Default for GraphicsSettings {
             navi_icons: 1,
             ui_size: 768,
             font: DEFAULT_FONT.into(),
-            skin: String::new(),
+            skin: crate::window::GLASS_SKIN.into(),
             hd_mode: 2,
         }
     }
@@ -144,7 +144,7 @@ impl GraphicsSettings {
         // The switches, the UI size, the navigation's arrow set and the switches added after those (Start maximized the last), then the font's name and the skin's, each on a line
         // of its own. (A file from when a switch followed the size reads as the first set.)
         let mut lines = text.split('\n');
-        let (switches, font, skin, hd) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next().unwrap_or(""));
+        let (switches, font, skin_line, hd) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next(), lines.next().unwrap_or(""));
         let mut words = switches.split_whitespace();
         let mut next = |default: bool| words.next().map_or(default, |value| value != "0");
         Self {
@@ -174,7 +174,7 @@ impl GraphicsSettings {
             target_ring: words.next().is_some_and(|value| value != "0"),
             start_maximized: words.next().is_some_and(|value| value != "0"),
             font: Some(font.trim()).filter(|font| !font.is_empty()).unwrap_or(DEFAULT_FONT).to_owned(),
-            skin: skin.trim_end_matches('\r').to_owned(),
+            skin: skin_line.map_or_else(|| crate::window::GLASS_SKIN.to_owned(), |skin| skin.trim_end_matches('\r').to_owned()),
             hd_mode: hd.trim().parse::<u8>().ok().filter(|&m| m < HD_MODES.len() as u8).unwrap_or(2),
         }
     }
@@ -284,6 +284,10 @@ mod tests {
         };
         settings.save_to(&path);
         assert_eq!(GraphicsSettings::load_from(&path), settings);
+        // Explicit Classic skin ("") round-trips without reverting to Glass.
+        let classic = GraphicsSettings { skin: String::new(), ..GraphicsSettings::default() };
+        classic.save_to(&path);
+        assert_eq!(GraphicsSettings::load_from(&path).skin, "");
         // An older file with only the effects switch keeps the aura's and quake's defaults.
         std::fs::write(&path, "0").unwrap();
         assert_eq!(GraphicsSettings::load_from(&path), GraphicsSettings { effects_on: false, ..GraphicsSettings::default() });

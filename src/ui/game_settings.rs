@@ -756,10 +756,24 @@ fn outlined<'a>(layer: &mut Layer<'a>, corner: [f32; 2], size: [f32; 2], edge: &
     layer.sprites.push((fill, [corner[0] + 1.0, corner[1] + 1.0], [size[0] - 2.0, size[1] - 2.0]));
 }
 
-/// The client folder's `Skin` folder, beside the data folder (`RUSTNAROK_CLIENT_DATA`): each folder in it is a skin.
+/// The client folder's `Skin` folder, beside `RUSTNAROK_CLIENT_DATA` (or `RUSTNAROK_CLIENT_GRF`'s folder): each
+/// directory in it is a skin.
 fn skins_root() -> PathBuf {
-    let root = std::env::var("RUSTNAROK_CLIENT_DATA").ok().filter(|root| root != "none").unwrap_or_else(|| ".".into());
-    Path::new(&root).join("Skin")
+    let base = std::env::var("RUSTNAROK_CLIENT_DATA")
+        .ok()
+        .filter(|root| !root.is_empty() && root != "none")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("RUSTNAROK_CLIENT_GRF").ok().filter(|path| !path.is_empty()).and_then(|path| Path::new(&path).parent().map(Path::to_path_buf))
+        })
+        .unwrap_or_else(|| PathBuf::from("."));
+    let upper = base.join("Skin");
+    if upper.is_dir() {
+        upper
+    } else {
+        let lower = base.join("skin");
+        if lower.is_dir() { lower } else { upper }
+    }
 }
 
 /// Where the skin named `name` keeps its images.
@@ -767,11 +781,19 @@ pub fn skin_folder(name: &str) -> PathBuf {
     skins_root().join(name)
 }
 
-/// The skins the list offers after the basic look: the folders in `Skin`, found once (new ones show after a restart).
+/// The skins the list offers after the basic look: the built-in Vigrid `Glass` skin plus the folders in `Skin`, found
+/// once (new folders show after a restart).
 // ponytail: folders only; the game also takes a skin packed in a .zip there.
 pub fn skins() -> &'static [String] {
     static SKINS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    SKINS.get_or_init(|| skins_in(&skins_root()))
+    SKINS.get_or_init(|| with_builtin_skins(skins_in(&skins_root())))
+}
+
+fn with_builtin_skins(mut names: Vec<String>) -> Vec<String> {
+    if !names.iter().any(|name| name.eq_ignore_ascii_case(crate::window::GLASS_SKIN)) {
+        names.insert(0, crate::window::GLASS_SKIN.to_owned());
+    }
+    names
 }
 
 fn skins_in(root: &Path) -> Vec<String> {
@@ -1059,11 +1081,14 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(found, ["Autumn", "dusk", "Spring"]);
         assert!(skins_in(&root).is_empty(), "no Skin folder, no skins");
+        assert_eq!(with_builtin_skins(Vec::new()), ["Glass"]);
+        assert_eq!(with_builtin_skins(vec!["valkyrie".into()]), ["Glass", "valkyrie"]);
+        assert_eq!(with_builtin_skins(vec!["Glass".into(), "valkyrie".into()]), ["Glass", "valkyrie"]);
 
         let mut window = GameSettings::new([1024.0, 768.0], false);
         window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
         let (mut sound, mut graphics) = (Settings::default(), GraphicsSettings::default());
-        assert_eq!(graphics.skin, "", "the basic look at first");
+        assert_eq!(graphics.skin, crate::window::GLASS_SKIN, "Vigrid Glass look at first");
         let corner = window.frame.position;
         let at = |local: [f32; 2]| [corner[0] + local[0], corner[1] + local[1]];
         let [x, y] = [COMBO[0] + DROP[0] + 5.0, PAGE_TOP + COMBO[1] + 5.0];
@@ -1096,7 +1121,7 @@ mod tests {
         assert_eq!(graphics.skin, "", "the basic look again");
         graphics.skin = "skin 1".into();
         reset(&mut sound, &mut graphics);
-        assert_eq!(graphics.skin, "");
+        assert_eq!(graphics.skin, crate::window::GLASS_SKIN);
         // Only on Basic.
         window.click(Hit::Tab(EFFECT), &mut sound, &mut graphics);
         assert_eq!(window.hit(at([x, y])), Some(Hit::Window));

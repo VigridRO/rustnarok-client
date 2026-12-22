@@ -1031,8 +1031,14 @@ impl Window {
         });
         if let Some((scroll, max)) = boxed {
             let top = self.tops.entry(scroll).or_default();
-            *top = (*top as i32 + rows).clamp(0, i32::from(max)) as usize;
-            return;
+            let before = *top;
+            let after = (*top as i32 + rows).clamp(0, i32::from(max)) as usize;
+            *top = after;
+            // Only consume the wheel when the inner list actually moved (or a modal picker is open);
+            // empty lists and edge-reached lists chain cleanly to scroll the outer tab page.
+            if after != before || self.picker.is_some() {
+                return;
+            }
         }
         if self.picker.is_some() {
             return;

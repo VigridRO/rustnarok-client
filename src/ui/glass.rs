@@ -242,6 +242,16 @@ pub struct Assets {
     pub arrow: Texture,
     pub caret: Texture,
     pub selection: Texture,
+    /// Sleek Glass under-feet unit gauges (`[border, bg, hp_ok, hp_low, sp, hunger, ap]`).
+    pub unit_bars: [Texture; 7],
+    /// Sleek Glass monster HP bar (`[border, bg, hp_ok, hp_low]`).
+    pub monster_bars: [Texture; 4],
+    /// Luminous ice-cyan cast bar fill and warm gold combo bar fill.
+    pub cast_fill: Texture,
+    pub combo_fill: Texture,
+    /// Status buff bottom progress strip (ice-cyan normal, warm coral-red in final 60s).
+    pub buff_bar_ok: Texture,
+    pub buff_bar_low: Texture,
 }
 
 impl Assets {
@@ -391,8 +401,46 @@ impl Assets {
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
             selection: gpu.solid([0x58, 0x9E, 0xE0, 0x99]),
+            unit_bars: [
+                gpu.solid([0x28, 0x39, 0x56, 0xEE]),
+                gpu.solid([0x06, 0x0B, 0x16, 0xE0]),
+                gpu.solid([0x3C, 0xD6, 0x82, 0xFF]),
+                gpu.solid([0xEB, 0x4E, 0x56, 0xFF]),
+                gpu.solid([0x3E, 0xB8, 0xFA, 0xFF]),
+                gpu.solid([0xF2, 0xB8, 0x4B, 0xFF]),
+                gpu.solid([0xA6, 0x70, 0xF5, 0xFF]),
+            ],
+            monster_bars: [
+                gpu.solid([0x3D, 0x26, 0x30, 0xEE]),
+                gpu.solid([0x0A, 0x08, 0x12, 0xE0]),
+                gpu.solid([0xF0, 0x6E, 0x48, 0xFF]),
+                gpu.solid([0xEB, 0x36, 0x48, 0xFF]),
+            ],
+            cast_fill: gpu.solid([0x5E, 0xDC, 0xFF, 0xFF]),
+            combo_fill: gpu.solid([0xF5, 0xC8, 0x5B, 0xFF]),
+            buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
+            buff_bar_low: gpu.solid([0xFF, 0x66, 0x4A, 0xFF]),
         }
     }
+}
+
+/// Truncates `text` with `"..."` so its rendered width fits inside `max_width` pixels.
+pub fn fit_text(text: &str, max_width: f32, font: &rustnarok_client::text::Font) -> String {
+    if font.width(text) <= max_width {
+        return text.to_owned();
+    }
+    let ellipsis = "...";
+    let budget = (max_width - font.width(ellipsis)).max(0.0);
+    let mut out = String::new();
+    for ch in text.chars() {
+        out.push(ch);
+        if font.width(&out) > budget {
+            out.pop();
+            break;
+        }
+    }
+    out.push_str(ellipsis);
+    out
 }
 
 /// Pre-baked 2× HD assets for the animated Glass loading screen and smooth map arrival fade.
@@ -1228,8 +1276,9 @@ pub struct TechWindow {
     pub plus_btn: [Texture; 2],
     /// Ice-blue glowing `▲` trait raise buttons `[normal, hover]` (`16×16`).
     pub up_btn: [Texture; 2],
-    /// Ornate cyan-gold centered diamond divider emblem (`28×12`) + flanking horizontal line.
+    /// Ornate cyan-gold centered diamond divider emblem (`28×12`), flanking horizontal line, and crisp `7×7` bullet diamond.
     pub diamond_emblem: Texture,
+    pub bullet_diamond: Texture,
     pub rule_line: Texture,
     /// Crisp 12×12 header icons: crossed swords, triple up-chevrons, mini guild shield.
     pub icon_swords: Texture,
@@ -1496,6 +1545,24 @@ fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
             col = over(col, [0xFA, 0xFC, 0xFF, (255.0 * glyph).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a crisp 2× HD `7×7` glowing ice-blue diamond bullet for Glass item info & tooltip stat lists.
+fn bake_bullet_diamond() -> RgbaImage {
+    let outer = [[3.5, 0.7], [6.3, 3.5], [3.5, 6.3], [0.7, 3.5]];
+    let inner = [[3.5, 1.9], [5.1, 3.5], [3.5, 5.1], [1.9, 3.5]];
+    ssaa_image(7, 7, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        let cov_out = (0.5 - poly_sdf(px, py, &outer)).clamp(0.0, 1.0);
+        if cov_out > 0.0 {
+            col = over(col, [0x50, 0xBE, 0xF5, (235.0 * cov_out).round() as u8]);
+        }
+        let cov_in = (0.5 - poly_sdf(px, py, &inner)).clamp(0.0, 1.0);
+        if cov_in > 0.0 {
+            col = over(col, [0xC6, 0xF2, 0xFF, (255.0 * cov_in).round() as u8]);
+        }
         col
     })
 }
@@ -2203,6 +2270,7 @@ impl TechWindow {
             plus_btn: [tex(bake_raise_button(false, false)), tex(bake_raise_button(false, true))],
             up_btn: [tex(bake_raise_button(true, false)), tex(bake_raise_button(true, true))],
             diamond_emblem: tex(bake_diamond_emblem()),
+            bullet_diamond: tex(bake_bullet_diamond()),
             rule_line: gpu.solid([0x76, 0x9E, 0xC8, 0x64]),
             icon_swords: tex(bake_pixel_icon(
                 [

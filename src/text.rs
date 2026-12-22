@@ -282,6 +282,15 @@ impl Font {
         self.width(text) + text.chars().filter(|&character| !is_thai_mark(character)).count() as f32
     }
 
+    /// `width` matching `render_ui_bold`: measures with the sibling bold face when loaded, else `bold_width`.
+    pub fn ui_bold_width(&self, text: &str) -> f32 {
+        if self.bold.is_some() {
+            text.chars().map(|character| self.bold_face(character).metrics(character, SIZE).advance_width).sum()
+        } else {
+            self.bold_width(text)
+        }
+    }
+
     /// One line of text, `line_height` tall and at least 1px wide.
     pub fn render(&self, text: &str, color: [u8; 3]) -> RgbaImage {
         self.render_sized(text, color, SIZE)

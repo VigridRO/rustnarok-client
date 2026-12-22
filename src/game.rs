@@ -3462,6 +3462,7 @@ impl Game {
             || self.room_password.is_some()
             || self.room.is_some()
             || self.cashshop.as_ref().is_some_and(|shop| shop.typing)
+            || self.shop.as_ref().is_some_and(|shop| shop.typing)
             || self.bank.as_ref().is_some_and(|bank| bank.typing)
             || self.trade.as_ref().is_some_and(|trade| trade.typing)
             || self.booking.as_ref().is_some_and(|window| window.focus.is_some())
@@ -3790,6 +3791,8 @@ impl Game {
             mail::Action::Write(to) => self.session.start_mail(&to),
             mail::Action::Claim { kind, id, zeny } => self.session.claim_mail(kind, id, zeny),
             mail::Action::Delete(kind, id) => self.session.delete_mail(kind, id),
+            mail::Action::ClaimAll(claims) => claims.into_iter().try_for_each(|(kind, id, zeny)| self.session.claim_mail(kind, id, zeny)),
+            mail::Action::DeleteAll(mails) => mails.into_iter().try_for_each(|(kind, id)| self.session.delete_mail(kind, id)),
             mail::Action::Check(name) => self.session.check_receiver(&name),
             mail::Action::Detach(index, amount) => self.session.attach_to_mail(index, amount, false),
             // Sending closes the window written in at once, which tells the server writing is over.
@@ -4283,7 +4286,7 @@ impl Game {
             frames.push(own(&mut window.frame, stylist::HEIGHT));
         }
         if let Some(shop) = &mut self.cashshop {
-            frames.push(title(&mut shop.frame, cashshop::HEIGHT, Top::Esc(CashShop)));
+            frames.push(title(&mut shop.frame, cashshop::window_height(), Top::Esc(CashShop)));
         }
         if let Some(bank) = &mut self.bank {
             frames.push(title(&mut bank.frame, bank::HEIGHT, Top::Esc(Bank)));
@@ -4415,9 +4418,9 @@ impl Game {
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
             self.guild_companion.tip.as_ref().and_then(|tip| kept(tip, guild_companion::TIP_SIZE[1])),
             self.guild_companion.create.as_ref().and_then(|create| kept(&create.frame, guild_companion::CREATE_SIZE[1])),
-            kept(&self.mail.list.frame, mail::LIST_SIZE[1]),
-            self.mail.letter.as_ref().and_then(|letter| kept(&letter.frame, mail::LETTER_SIZE[1])),
-            self.mail.compose.as_ref().and_then(|compose| kept(&compose.frame, mail::LETTER_SIZE[1])),
+            kept(&self.mail.list.frame, mail::list_size()[1]),
+            self.mail.letter.as_ref().and_then(|letter| kept(&letter.frame, mail::letter_size()[1])),
+            self.mail.compose.as_ref().and_then(|compose| kept(&compose.frame, mail::letter_size()[1])),
             self.merge.as_ref().and_then(|merge| kept(&merge.frame, merge.size()[1])),
             self.navi_window.as_ref().and_then(|window| kept(&window.frame, window.size()[1])),
             // It sits right of the party window, and follows it there.

@@ -3,6 +3,7 @@
 
 use image::{Rgba, RgbaImage};
 use rustnarok_client::grf::Grf;
+use rustnarok_client::text::Font;
 
 use crate::render::{self, Gpu, Texture};
 use crate::{Layer, UI, contains, screen};
@@ -397,6 +398,8 @@ pub fn draw<'a>(
     layer: &mut Layer<'a>,
     assets: &'a Assets,
     glass: &'a crate::glass::Assets,
+    font: &Font,
+    map_name: &str,
     overview: Option<&'a Texture>,
     size: [u32; 2],
     zoom: f32,
@@ -407,8 +410,16 @@ pub fn draw<'a>(
     let is_glass = crate::window::glass();
     if is_glass {
         let [ox, oy] = origin();
-        glass.panel.draw(layer, [ox - 6.0, oy - 6.0], [SIZE + 12.0, SIZE + 29.0]);
-        layer.sprites.push((&glass.divider, [ox, oy + SIZE + 1.0], [SIZE, 1.0]));
+        // 2× HD Vigrid chamfered navy-gold radar frame with top map header strip and recessed overview bezel.
+        glass.tech.panel.draw(layer, [ox - 6.0, oy - 15.0], [SIZE + 12.0, SIZE + 36.0]);
+        layer.sprites.push((&glass.tech.cyan_accent, [ox + 26.0, oy - 15.0], [SIZE - 52.0, 2.0]));
+        if !map_name.is_empty() {
+            let label = crate::glass::fit_text(map_name, SIZE - 8.0, font);
+            let lx = ox + ((SIZE - font.width(&label)) / 2.0).max(0.0).floor();
+            crate::glass::shadowed(layer, label, [lx, oy - 13.0], crate::glass::GOLD_TEXT, true);
+        }
+        glass.slot.draw(layer, [ox - 2.0, oy - 2.0], [SIZE + 4.0, SIZE + 4.0]);
+        layer.sprites.push((&glass.tech.rule_line, [ox - 1.0, oy + SIZE + 1.0], [SIZE + 2.0, 1.0]));
     }
     let player = share(markers.cell, size);
     let window = window(player, zoom);
@@ -475,12 +486,16 @@ pub fn draw<'a>(
     for ((name, from_right), frames) in BUTTONS.iter().zip(&assets.buttons).filter(|_| buttons) {
         let hovered = over == Some(*name);
         let at = [screen()[0] - from_right, ROW];
+        if is_glass {
+            let cap = if hovered { &glass.button_hover } else { &glass.button };
+            cap.draw(layer, [at[0] - 1.0, at[1] - 1.0], [BUTTON + 2.0, BUTTON + 2.0]);
+        }
         let button = &frames[button_frame(hovered, hovered && pointer.down)];
         layer.sprites.push((button, at, [BUTTON, BUTTON]));
     }
     let text = coordinates(markers.cell);
     if is_glass {
-        crate::glass::shadowed(layer, text, [screen()[0] - 125.0, ROW - 1.0], crate::glass::TEXT, false);
+        crate::glass::shadowed(layer, text, [screen()[0] - 127.0, ROW - 1.0], crate::glass::GOLD_TEXT, false);
     } else {
         layer.texts.push((text.clone(), [screen()[0] - 126.0, ROW], [0, 0, 0]));
         layer.texts.push((text, [screen()[0] - 125.0, ROW], [255; 3]));
