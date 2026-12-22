@@ -324,6 +324,8 @@ pub struct Shop {
     pub whole: bool,
     /// An NPC point shop: its prices are points, not zeny.
     pub points: Option<Points>,
+    /// What Vigrid's server says a buy is paid with, once it has.
+    pub money: Option<Money>,
     /// The Buy / Sell / Cancel box led here (`Game::open_shop`): Esc stops at that box, hidden, while this is open.
     pub dealt: bool,
     /// Glass search query, focus state, and cached matching offer indices when `search` is non-empty.
@@ -332,6 +334,30 @@ pub struct Shop {
     filtered: Vec<usize>,
     /// A costume shop's fitting room (`look_over`): it takes the window's place in the Glass look.
     fitting: Option<fitting::Fitting>,
+}
+
+/// What an NPC shop on Vigrid's server is paid with. The list of goods looks the same for all of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Money {
+    Zeny,
+    Vp,
+    /// Whatever the shop's script takes.
+    Script,
+}
+
+/// Asks Vigrid's server about the shop that's open; the answer is a chat line (`shop_money`).
+pub const ASK_MONEY: &str = "@shopinfo";
+
+/// Whether a chat line is the answer to `ASK_MONEY`, and what it says the shop takes, if that's known here:
+/// "[vgshop] npc=... shop=... map=... x=1 y=2 currency=vp discount=0", or "[vgshop] none".
+pub fn shop_money(line: &str) -> Option<Option<Money>> {
+    let fields = line.strip_prefix("[vgshop] ")?;
+    Some(fields.split(' ').find_map(|field| field.strip_prefix("currency=")).and_then(|money| match money {
+        "zeny" => Some(Money::Zeny),
+        "vp" => Some(Money::Vp),
+        "script" => Some(Money::Script),
+        _ => None,
+    }))
 }
 
 /// What a point shop's buyer holds: points (an item shop's: the coins carried), free points, and the buyer's name for the
@@ -373,6 +399,7 @@ impl Shop {
             zeny: u64::MAX,
             whole: false,
             points: None,
+            money: None,
             dealt: false,
             search: String::new(),
             typing: false,
@@ -461,11 +488,14 @@ impl Shop {
         self.vendor.is_none() && self.buying_store.is_none() && self.market.is_none()
     }
 
+    /// Whether it's paid in Vigrid Points. Until the server has said so a shop of costumes is taken to be: Vigrid's all are.
+    fn takes_vp(&self) -> bool {
+        self.money.map_or(self.fitting.is_some(), |money| money == Money::Vp)
+    }
+
     /// What prices are in: a row's unit, and the total's and a tooltip's ("Z" and "Zeny"; a point shop's "Point").
-    // ponytail: the packet doesn't name the money; Vigrid's costume shops all take Vigrid Points. Ask the server if one
-    // ever takes zeny.
     fn units(&self) -> (&'static str, &'static str) {
-        if self.fitting.is_some() {
+        if self.takes_vp() {
             ("VP", "VP")
         } else if self.points.is_some() {
             ("Point", "Point")
@@ -981,8 +1011,9 @@ impl Shop {
             let wanted = if single { 1 } else { amount };
             let amount = wanted.min(30_000 - already.min(30_000));
             let (funds, short) = self.points.as_ref().map_or((self.zeny, NOT_ENOUGH_ZENY), |held| (u64::from(held.points), NOT_ENOUGH_POINTS));
-            // The points for costumes are known to the server alone, which refuses a deal over them.
-            if self.fitting.is_none() && self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
+            // What isn't paid in zeny is known to the server alone, which refuses a deal over it.
+            let known = !self.takes_vp() && self.money != Some(Money::Script);
+            if known && self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
                 return Some((short, None));
             }
             match self.deal.iter_mut().find(|(row, _)| *row == offer) {
@@ -1824,7 +1855,7 @@ impl Confirm {
     pub fn lines(&self, messages: &[String]) -> [String; 3] {
         let message = |id: usize| messages.get(id).cloned().unwrap_or_default();
         let [cost, zeny, press] = CONFIRM_LINES;
-        let unit = if self.shop.fitting.is_some() { self.shop.units().1.to_owned() } else { message(zeny) };
+        let unit = if self.shop.takes_vp() { self.shop.units().1.to_owned() } else { message(zeny) };
         [message(cost), format!("{} {unit}", group(self.shop.total())), message(press)]
     }
 

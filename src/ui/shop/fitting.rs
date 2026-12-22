@@ -111,9 +111,11 @@ pub(super) fn window_at(local: [f32; 2]) -> usize {
     usize::from((SPLITS[0]..SPLITS[1]).contains(&local[0]))
 }
 
-/// Whether at least half of the offers are costumes, by where they're worn or the item table's flag.
+/// Whether at least half of the offers are costumes, by where they're worn; the item table's flag, which shadow
+/// equipment has too, counts only where the server doesn't say.
 fn mostly_costumes(offers: &[Offer], items: &HashMap<u32, ItemInfo>) -> bool {
-    let costumes = offers.iter().filter(|offer| offer.location & COSTUMES != 0 || items.get(&offer.item).is_some_and(|info| info.costume)).count();
+    let flagged = |offer: &Offer| offer.location == 0 && items.get(&offer.item).is_some_and(|info| info.costume);
+    let costumes = offers.iter().filter(|offer| offer.location & COSTUMES != 0 || flagged(offer)).count();
     costumes > 0 && costumes * 2 >= offers.len()
 }
 
@@ -744,7 +746,11 @@ mod tests {
         assert!(!fits(&mut Shop::new(false, mixed(1)), &none));
         assert!(!fits(&mut Shop::new(false, Vec::new()), &none));
         let flagged = HashMap::from([(4, ItemInfo { costume: true, ..Default::default() })]);
-        assert!(fits(&mut Shop::new(false, mixed(1)), &flagged));
+        let mut unsaid = mixed(1);
+        unsaid[3].location = 0;
+        assert!(fits(&mut Shop::new(false, unsaid), &flagged));
+        // Shadow equipment has the flag and is worn elsewhere.
+        assert!(!fits(&mut Shop::new(false, vec![offer(4, 0x0004_0000, 0)]), &flagged));
         // Never when selling, or in a player's shop, a buying store, a market or a barter.
         assert!(!fits(&mut Shop::new(true, mixed(4)), &none));
         assert!(!fits(&mut Shop::from_vendor(1, 2, String::new(), mixed(4)), &none));
@@ -772,8 +778,31 @@ mod tests {
         assert_eq!(shop.units(), ("VP", "VP"));
         assert_eq!(shop.add_checked(0, 1), None);
         assert_eq!(shop.total(), 70);
+        // Unless the server says it's zeny.
+        shop.money = Some(Money::Zeny);
+        assert_eq!(shop.units(), ("Z", "Zeny"));
+        assert!(shop.add_checked(1, 1).is_some());
+        shop.money = None;
         let messages: Vec<String> = (0..2400).map(|_| "Zeny".to_owned()).collect();
         assert_eq!(Confirm::new(shop, [1024.0, 768.0]).lines(&messages)[1], "70 VP");
+    }
+
+    #[test]
+    fn the_server_says_what_a_shop_takes() {
+        let answer = |money: &str| format!("[vgshop] npc=Vigrid%20Premium%20Shop shop=vds_refine map=amatsu x=239 y=252 currency={money} discount=0");
+        assert_eq!(shop_money(&answer("vp")), Some(Some(Money::Vp)));
+        assert_eq!(shop_money(&answer("zeny")), Some(Some(Money::Zeny)));
+        assert_eq!(shop_money(&answer("script")), Some(Some(Money::Script)));
+        assert_eq!(shop_money(&answer("market")), Some(None));
+        assert_eq!(shop_money("[vgshop] none"), Some(None));
+        assert_eq!(shop_money("Razi : [vgshop] currency=vp"), None);
+        // A plain shop paid in points: its prices say so, and the zeny carried doesn't stop it.
+        let mut shop = Shop::new(false, vec![offer(501, 0, 0)]);
+        shop.zeny = 0;
+        assert_eq!(shop.units(), ("Z", "Zeny"));
+        assert!(shop.add_checked(0, 1).is_some());
+        shop.money = Some(Money::Vp);
+        assert_eq!((shop.units(), shop.add_checked(0, 1)), (("VP", "VP"), None));
     }
 
     #[test]

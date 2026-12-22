@@ -588,6 +588,7 @@ impl App {
                     dress_figure: None,
                     preview_figure: None,
                     shop_figure: None,
+                    shop_money_asked: 0,
                     head_emblems: Vec::new(),
                     bars_drawn: Vec::new(),
                     no_shift: settings_path("noshift").and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.trim() == "1"),
@@ -1625,6 +1626,13 @@ impl App {
                 }
             }
             // In a chat room, talk goes to its window.
+            // The answer to our own question isn't for the log; the last one is about the shop that's open.
+            MapEvent::Chat { id: None, message, .. } if game.shop_money_asked > 0 && shop::shop_money(&message).is_some() => {
+                game.shop_money_asked -= 1;
+                if let (0, Some(store)) = (game.shop_money_asked, game.shop.as_mut().filter(|store| !store.selling)) {
+                    store.money = shop::shop_money(&message).flatten();
+                }
+            }
             MapEvent::Chat { id, message, .. } if game.room.is_some() => {
                 game.room.as_mut().unwrap().lines.push((message, if id.is_none() { chatroom::OWN_LINE } else { chatroom::OTHER_LINE }));
             }
@@ -4576,6 +4584,11 @@ impl App {
                 let mut store = shop::Shop::new(false, offers);
                 store.look_over(&self.items);
                 game.open_shop(store);
+                // During an NPC's talk the server takes no commands and would say it aloud.
+                let vigrid = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
+                if vigrid && game.dialog.is_none() && game.session.chat(&game.me.name, shop::ASK_MONEY).is_ok() {
+                    game.shop_money_asked = game.shop_money_asked.saturating_add(1);
+                }
                 game.auto_deal();
             }
             MapEvent::ShopWants(wants) => {

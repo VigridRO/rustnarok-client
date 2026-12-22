@@ -1574,6 +1574,8 @@ struct Game {
     preview_figure: Option<(Look, Option<SpriteSet>)>,
     /// The costume shop's figure in the clothes tried on.
     shop_figure: Option<(Look, Option<SpriteSet>)>,
+    /// How many times Vigrid's server was asked what the open shop takes (`shop::ASK_MONEY`) and hasn't answered.
+    shop_money_asked: u8,
     /// The emblems drawn over heads this frame: whose, their guild, the box (for the test driver).
     head_emblems: Vec<(String, u32, [f32; 4])>,
     /// The bars drawn under units this frame: whose ("player", a summon's kind, else the unit ID), the box, each row's
