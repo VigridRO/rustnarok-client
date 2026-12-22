@@ -254,8 +254,17 @@ pub struct Assets {
     pub slot: NineSlice,
     /// Hovered slot tile with a warm light-gold rim.
     pub slot_hover: NineSlice,
+    /// Subtle tier-accented slot tiles for enchanted / graded gear on dark glass.
+    pub slot_gold: NineSlice,
+    pub slot_cyan: NineSlice,
     /// Subtle gold-rimmed badge frame for the player's Job Icon on the status panel.
     pub job_frame: NineSlice,
+    /// Character spotlight pedestal for the Glass Equipment window (pre-baked radial glow + floor ring).
+    pub pedestal: Texture,
+    /// Modern pill toggle switches (off, on) for dark glass footers.
+    pub switch: [Texture; 2],
+    /// Sleek 26 px top-rounded glass window header (matches `panel`'s 7 px top corners with a 1 px gold top hairline).
+    pub header: NineSlice,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
     pub button: NineSlice,
     pub button_hover: NineSlice,
@@ -334,6 +343,34 @@ impl Assets {
                     border_top: true,
                 },
             ),
+            slot_gold: NineSlice::bake(
+                gpu,
+                7,
+                SurfaceSpec {
+                    top_fill: [0x12, 0x16, 0x24, 0xA8],
+                    bot_fill: [0x0C, 0x11, 0x1E, 0xB4],
+                    rim: [0xD7, 0xA9, 0x57, 0xB8],
+                    inner_top: [0xF7, 0xE3, 0xAE, 0x26],
+                    sheen_alpha: 14,
+                    radii: [5.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            slot_cyan: NineSlice::bake(
+                gpu,
+                7,
+                SurfaceSpec {
+                    top_fill: [0x0B, 0x18, 0x2B, 0xA8],
+                    bot_fill: [0x08, 0x12, 0x22, 0xB4],
+                    rim: [0x70, 0xC6, 0xFF, 0xB0],
+                    inner_top: [0xA3, 0xF4, 0xFF, 0x24],
+                    sheen_alpha: 14,
+                    radii: [5.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
             job_frame: NineSlice::bake(
                 gpu,
                 7,
@@ -345,6 +382,22 @@ impl Assets {
                     sheen_alpha: 18,
                     radii: [5.0; 4],
                     border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            pedestal: gpu.texture(&bake_pedestal(122, 194), false),
+            switch: [gpu.texture(&bake_switch(false), false), gpu.texture(&bake_switch(true), false)],
+            header: NineSlice::bake(
+                gpu,
+                9,
+                SurfaceSpec {
+                    top_fill: [0x1A, 0x2C, 0x4A, 0xEA],
+                    bot_fill: [0x0D, 0x18, 0x2C, 0xEA],
+                    rim: [0xD7, 0xA9, 0x57, 0xE6],
+                    inner_top: [0xF7, 0xE3, 0xAE, 0x2E],
+                    sheen_alpha: 24,
+                    radii: [7.0, 7.0, 0.0, 0.0],
+                    border_bottom: false,
                     border_top: true,
                 },
             ),
@@ -454,6 +507,44 @@ impl Assets {
         self.track.draw(layer, corner, [width, height]);
         if filled >= 1.0 {
             fill.draw(layer, corner, [filled.min(width), height]);
+        }
+    }
+
+    /// Draws the modern 26 px rounded Glass window header (no 90s square dot on the left): gold-hairlined top bar,
+    /// bold light-gold title, and two 15×15 rounded glass buttons (`−` and `×`) on the right.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_header<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        corner: [f32; 2],
+        width: f32,
+        height: f32,
+        title: &str,
+        minimize: [f32; 4],
+        close: [f32; 4],
+        cursor: [f32; 2],
+    ) {
+        self.header.draw(layer, corner, [width, height]);
+        layer.sprites.push((&self.divider, offset(corner, [1.0, height - 1.0]), [width - 2.0, 1.0]));
+        shadowed(layer, title.to_owned(), offset(corner, [11.0, ((height - 14.0) * 0.5).floor()]), GOLD_TEXT, true);
+
+        // Minimize button (`−`)
+        let min_at = offset(corner, [minimize[0], minimize[1]]);
+        let min_hover = crate::contains(min_at, [minimize[2], minimize[3]], cursor);
+        (if min_hover { &self.button_hover } else { &self.button }).draw(layer, min_at, [minimize[2], minimize[3]]);
+        let bar_y = (minimize[3] * 0.5).floor();
+        layer.sprites.push((&self.arrow, offset(min_at, [4.0, bar_y]), [minimize[2] - 8.0, 1.0]));
+
+        // Close button (`×`)
+        let cls_at = offset(corner, [close[0], close[1]]);
+        let cls_hover = crate::contains(cls_at, [close[2], close[3]], cursor);
+        (if cls_hover { &self.button_hover } else { &self.button }).draw(layer, cls_at, [close[2], close[3]]);
+        let cx = (close[2] * 0.5).floor();
+        let cy = (close[3] * 0.5).floor();
+        for d in -3..=3 {
+            let df = d as f32;
+            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy + df]), [1.0, 1.0]));
+            layer.sprites.push((&self.arrow, offset(cls_at, [cx + df, cy - df]), [1.0, 1.0]));
         }
     }
 }
@@ -629,6 +720,90 @@ fn chrome_text_button(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: Opti
             put(img, 4, 1, edge);
             put(img, 4, 18, edge);
         }
+    })
+}
+
+/// Bakes a character showcase pedestal: rounded dark glass recessed stage with a soft radial spotlight halo and
+/// glowing gold floor ring under the character's feet.
+fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
+    let wf = w as f32;
+    let hf = h as f32;
+    let cx = wf * 0.5;
+    let halo_cy = hf * 0.48;
+    let ring_cy = hf - 36.0;
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = rounded_box_sdf(px, py, wf, hf, [6.0; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x07, 0x0E, 0x1B, 0x8C], [0x05, 0x0A, 0x14, 0xAE], ty);
+
+        // Soft atmospheric blue-slate spotlight behind the character.
+        let hx = (px - cx) / (wf * 0.48);
+        let hy = (py - halo_cy) / (hf * 0.42);
+        let hdist = hx.hypot(hy);
+        if hdist < 1.0 {
+            let s = (1.0 - hdist).powf(1.8);
+            col = over(col, [0x70, 0xA4, 0xE8, (54.0 * s).round() as u8]);
+        }
+
+        // Elliptical golden floor glow + thin ring where the character stands.
+        let rx = (px - cx) / 40.0;
+        let ry = (py - ring_cy) / 9.5;
+        let rdist = rx.hypot(ry);
+        if rdist < 1.08 {
+            let glow = (1.0 - rdist.min(1.0)).powf(1.4);
+            col = over(col, [0xD7, 0xA9, 0x57, (78.0 * glow).round() as u8]);
+            let ring_band = (1.0 - (rdist - 0.94).abs() / 0.14).clamp(0.0, 1.0);
+            if ring_band > 0.0 {
+                col = over(col, [0xF7, 0xE3, 0xAE, (96.0 * ring_band).round() as u8]);
+            }
+        }
+
+        // Subtle 1 px frosted rim.
+        let rim_t = (d + 1.1).clamp(0.0, 1.0);
+        if rim_t > 0.0 {
+            col = over(col, [0xBE, 0xD6, 0xF6, (72.0 * rim_t).round() as u8]);
+        }
+
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
+    })
+}
+
+/// Bakes a compact 28×14 modern pill toggle switch (knob left when off, glowing green knob right when on).
+fn bake_switch(on: bool) -> RgbaImage {
+    let (w, h) = (28u32, 14u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let knob_x = if on { wf - 7.0 } else { 7.0 };
+    let knob_y = hf * 0.5;
+    let fill = if on { [0x2D, 0x9C, 0x58, 0xB8] } else { [0x14, 0x20, 0x36, 0xB0] };
+    let rim = if on { [0x5F, 0xD9, 0x8C, 0xD0] } else { [0xBE, 0xD6, 0xF6, 0x6C] };
+    let knob_col = if on { [0x92, 0xF5, 0xB6, 0xFF] } else { [0xC4, 0xD2, 0xE8, 0xF0] };
+    RgbaImage::from_fn(w, h, |x, y| {
+        let px = x as f32 + 0.5;
+        let py = y as f32 + 0.5;
+        let d = rounded_box_sdf(px, py, wf, hf, [hf * 0.5; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return Rgba([0, 0, 0, 0]);
+        }
+        let mut col = fill;
+        let rim_t = (d + 1.1).clamp(0.0, 1.0);
+        if rim_t > 0.0 {
+            col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * rim_t).round() as u8]);
+        }
+        let kd = (px - knob_x).hypot(py - knob_y) - 4.3;
+        let kcov = (0.5 - kd).clamp(0.0, 1.0);
+        if kcov > 0.0 {
+            col = over(col, [knob_col[0], knob_col[1], knob_col[2], (f32::from(knob_col[3]) * kcov).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        Rgba(col)
     })
 }
 
