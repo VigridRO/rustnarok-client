@@ -193,9 +193,9 @@ fn ordered<T>(mut named: Vec<(T, String)>, order: Order) -> Vec<T> {
     named.into_iter().map(|(item, _)| item).collect()
 }
 
-/// Whether a full name matches a search: a plain, case-sensitive substring.
+/// Whether a full name matches a search: a substring in either case (the game's own client minds the case).
 fn matches_search(name: &str, text: &str) -> bool {
-    name.contains(text)
+    name.to_lowercase().contains(&text.to_lowercase())
 }
 
 pub struct Assets {
@@ -1626,15 +1626,17 @@ mod tests {
         storage.type_text("Potion");
         assert_eq!(storage.listed(&info, names).len(), 2);
         assert!(!Storage::default().search());
-        // The button opens the Search window with the text and empties the box; any tab, case-sensitive.
+        // The button opens the Search window with the text and empties the box; any tab, in either case.
         assert!(storage.search());
         assert!(storage.search.is_empty() && storage.search_window.frame.open);
         assert_eq!(storage.search_window.frame.position, [510.0, 360.0]);
         let found = |storage: &Storage| storage.list(List::Search, &info, names).iter().map(|item| item.id).collect::<Vec<_>>();
         assert_eq!(found(&storage), [501, 502]);
-        storage.type_text("potion");
-        storage.search();
-        assert!(found(&storage).is_empty());
+        for text in ["potion", "POTION"] {
+            storage.type_text(text);
+            storage.search();
+            assert_eq!(found(&storage), [501, 502]);
+        }
         // It filters again as the storage changes; Close shuts it.
         storage.type_text("Jell");
         storage.search();
