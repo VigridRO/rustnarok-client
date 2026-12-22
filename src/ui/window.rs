@@ -1040,7 +1040,7 @@ impl<T> Amount<T> {
                 let btn = if ok { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 let at = offset(corner, place);
                 btn.draw(layer, at, btn_size);
-                let label = if ok { "OK" } else { "CANCEL" };
+                let label = if ok { "OK" } else { "Cancel" };
                 let lx = at[0] + ((btn_size[0] - font.ui_bold_width(label)) * 0.5).floor();
                 let ly = at[1] + ((btn_size[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), [lx, ly], crate::glass::TEXT, true);

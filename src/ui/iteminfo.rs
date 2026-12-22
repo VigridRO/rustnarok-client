@@ -408,8 +408,8 @@ fn highlight_stat_bonuses(pieces: LinkedLine) -> LinkedLine {
 }
 
 /// Builds word-wrapped `(lore_lines, stat_rows)` for the Glass Item Info card.
-/// - Lines before the first `---` separator fill the hero lore block beside the portrait (overflow spills cleanly
-///   into the top of the stats card without bullets).
+/// - Lines before the first `---` separator fill the hero lore block beside the portrait (whole paragraphs that
+///   do not fit go to the top of the stats card without bullets).
 /// - Remaining paragraphs wrap cleanly on word boundaries, putting a cyan diamond bullet ONLY on the first wrapped
 ///   line of each real stat effect, rendering `---` separators as clean hairlines, and formatting base specs
 ///   (`Type`, `Def`, `Weight`, `Required Level`, `Class`, etc.) without noisy bullets.
@@ -437,18 +437,26 @@ fn build_glass_layout(
         }
     };
 
+    // What doesn't fit beside the portrait goes on in the card below, from the start of a paragraph when it can.
     let mut lore_wrapped: Vec<LinkedLine> = Vec::new();
+    let mut spilled: Vec<LinkedLine> = Vec::new();
     for para in &lines[..lore_end] {
         let has_text = para.iter().any(|(_, s, _)| !s.trim().is_empty());
         if !has_text {
             continue;
         }
-        lore_wrapped.extend(wrap_linked_line(para, lore_max_w, measure));
+        let wrapped = wrap_linked_line(para, lore_max_w, measure);
+        if spilled.is_empty() && (lore_wrapped.is_empty() || lore_wrapped.len() + wrapped.len() <= GLASS_LORE_LINES) {
+            lore_wrapped.extend(wrapped);
+        } else {
+            spilled.extend(wrap_linked_line(para, stats_max_w, measure));
+        }
     }
 
     let mut stat_rows: Vec<StatRow> = Vec::new();
-    if lore_wrapped.len() > GLASS_LORE_LINES {
-        for overflow in lore_wrapped.drain(GLASS_LORE_LINES..) {
+    let overflow = lore_wrapped.split_off(lore_wrapped.len().min(GLASS_LORE_LINES));
+    if !overflow.is_empty() || !spilled.is_empty() {
+        for overflow in overflow.into_iter().chain(spilled) {
             stat_rows.push(StatRow::Line { bullet: false, meta: false, pieces: overflow });
         }
         stat_rows.push(StatRow::Divider);
@@ -2083,5 +2091,23 @@ mod tests {
         let mut knife = ItemWindow::new(Shown::of(&InventoryItem { id: 1201, identified: true, kind: net::ITEM_WEAPON, location: 2, ..Default::default() }));
         knife.layout(&db, &[], 0, &HashMap::new());
         assert_eq!(knife.glass_cells, [0, 1]);
+    }
+
+    #[test]
+    fn glass_lore_goes_on_below_from_the_start_of_a_paragraph() {
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let mut color = [0, 0, 0];
+        let mut lines = LinkedLines::new();
+        for line in [
+            "A note worth a lot of Zeny. It can be traded, vended, mailed and stored.",
+            "Use it to turn it back into Zeny. It cannot be used while you carry more than you may hold of Zeny.",
+        ] {
+            lines.extend(cut(line, usize::MAX, &mut color));
+        }
+        let (lore, rows) = build_glass_layout(&lines, 210.0, 280.0, 294.0, &measure);
+        let join = |line: &LinkedLine| line.iter().map(|(_, s, _)| s.as_str()).collect::<String>();
+        assert!(join(lore.last().unwrap()).ends_with("stored."));
+        let Some(StatRow::Line { bullet: false, pieces, .. }) = rows.first() else { panic!("no line below") };
+        assert!(join(pieces).starts_with("Use it"));
     }
 }

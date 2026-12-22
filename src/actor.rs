@@ -436,6 +436,19 @@ pub const BODY_OPTIONS: u32 = WEDDING
     | MADOGEAR
     | OPTION_ORCISH;
 
+/// The body each job shows with an option bit on: its mount, or the Star Gladiator's union.
+const MOUNTED_BODIES: [(u32, &[(u16, u16)]); 9] = [
+    (RIDING, &[(7, 13), (14, 21), (4008, 4014), (4015, 4022), (4030, 4036), (4037, 4044), (4066, 4082), (4073, 4083), (4102, 4110), (4258, 4281)]),
+    (DRAGONS[0], &[(4054, 4080), (4060, 4081), (4096, 4109), (4252, 4280)]),
+    (DRAGONS[1], &[(4054, 4088), (4060, 4089)]),
+    (DRAGONS[2], &[(4054, 4090), (4060, 4091)]),
+    (DRAGONS[3], &[(4054, 4092), (4060, 4093)]),
+    (DRAGONS[4], &[(4054, 4094), (4060, 4095)]),
+    (WOLF_RIDING, &[(4056, 4084), (4062, 4085), (4098, 4111), (4257, 4278)]),
+    (MADOGEAR, &[(4058, 4086), (4064, 4087), (4100, 4112), (4253, 4279)]),
+    (UNION, &[(4047, 4048), (4226, 4238), (4239, 4243), (4241, 4244), (4302, 4316)]),
+];
+
 /// The job whose body a player of `job` is drawn with under `option`: a wedding or holiday outfit (not in the union),
 /// else its mount's or union's body, else its own; then the all-jobs mount's body over that (`ALL_RIDING_LOOK`).
 pub fn sprite_job(job: u16, option: u32) -> u16 {
@@ -447,18 +460,12 @@ pub fn sprite_job(job: u16, option: u32) -> u16 {
     {
         return outfit;
     }
-    let bodies: [(u32, &[(u16, u16)]); 9] = [
-        (RIDING, &[(7, 13), (14, 21), (4008, 4014), (4015, 4022), (4030, 4036), (4037, 4044), (4066, 4082), (4073, 4083), (4102, 4110), (4258, 4281)]),
-        (DRAGONS[0], &[(4054, 4080), (4060, 4081), (4096, 4109), (4252, 4280)]),
-        (DRAGONS[1], &[(4054, 4088), (4060, 4089)]),
-        (DRAGONS[2], &[(4054, 4090), (4060, 4091)]),
-        (DRAGONS[3], &[(4054, 4092), (4060, 4093)]),
-        (DRAGONS[4], &[(4054, 4094), (4060, 4095)]),
-        (WOLF_RIDING, &[(4056, 4084), (4062, 4085), (4098, 4111), (4257, 4278)]),
-        (MADOGEAR, &[(4058, 4086), (4064, 4087), (4100, 4112), (4253, 4279)]),
-        (UNION, &[(4047, 4048), (4226, 4238), (4239, 4243), (4241, 4244), (4302, 4316)]),
-    ];
-    let job = bodies.iter().filter(|(bit, _)| option & bit != 0).flat_map(|(_, pairs)| pairs.iter()).find(|(from, _)| *from == job).map_or(job, |&(_, to)| to);
+    let job = MOUNTED_BODIES
+        .iter()
+        .filter(|(bit, _)| option & bit != 0)
+        .flat_map(|(_, pairs)| pairs.iter())
+        .find(|(from, _)| *from == job)
+        .map_or(job, |&(_, to)| to);
     if option & ALL_RIDING_LOOK == 0 {
         return job;
     }
@@ -1539,7 +1546,7 @@ struct Dressing {
 }
 
 /// Sprite jobs on a Madogear.
-const MADOGEAR_BODIES: [u16; 3] = [4086, 4087, 4112];
+const MADOGEAR_BODIES: [u16; 4] = [4086, 4087, 4112, 4279];
 /// A player's dead action (all eight directions).
 const DEAD_ACTIONS: std::ops::RangeInclusive<usize> = 64..=71;
 
@@ -4280,6 +4287,10 @@ mod tests {
         assert_eq!(sprite_job(4060, DRAGONS[3]), 4093);
         assert_eq!(sprite_job(4056, WOLF_RIDING), 4084);
         assert_eq!(sprite_job(4058, MADOGEAR), 4086);
+        // A body with no line in the table draws nobody at all.
+        for &(from, to) in MOUNTED_BODIES.iter().flat_map(|(_, pairs)| pairs.iter()).chain(&ALL_RIDING_BODIES) {
+            assert!(job_sprites(to).is_some(), "job {from} mounted: no sprites for {to}");
+        }
         assert_eq!(sprite_job(4047, UNION), 4048);
         // Outfits come first: a wedding over everything, holidays unless in the union.
         assert_eq!(sprite_job(7, WEDDING | RIDING), 22);

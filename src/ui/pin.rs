@@ -454,7 +454,7 @@ impl PinPad {
             };
             draw_btn(layer, Self::clear_place(), assets.clear[0].size, "CLR", false, hit == Some(PinButton::Clear));
             draw_btn(layer, Self::at(OK_BUTTON), assets.ok[0].size, "OK", true, hit == Some(PinButton::Ok));
-            draw_btn(layer, Self::at(CANCEL_BUTTON), assets.cancel[0].size, "CANCEL", false, hit == Some(PinButton::Cancel));
+            draw_btn(layer, Self::at(CANCEL_BUTTON), assets.cancel[0].size, "Cancel", false, hit == Some(PinButton::Cancel));
             return;
         }
 

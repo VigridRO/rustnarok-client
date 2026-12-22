@@ -44,7 +44,7 @@ fn draw_pregame_glass_btn<'a>(
     let hovered = contains(at, size, ptr.0);
     let skin = if primary { &glass.tech.btn_primary[usize::from(hovered)] } else { &glass.tech.btn_secondary[usize::from(hovered)] };
     skin.draw(layer, at, size);
-    let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+    let tx = at[0] + ((size[0] - font.label_width(label, primary)) * 0.5).floor();
     let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
     glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { glass::TEXT }, primary);
 }
@@ -445,7 +445,7 @@ impl App {
                     assets.glass.slot.draw(&mut base, [list[0] - 2.0, list[1] - 2.0], [SERVER_ROW[0] + 4.0, (assets.service.size[1] - 54.0).max(58.0)]);
                     assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, *selected as f32 * SERVER_ROW[1]]), SERVER_ROW);
                     draw_glass_btn(&mut base, &assets.glass, font, offset(service, LEFT_BUTTON), assets.ok[0].size, "OK", true, base_pointer);
-                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, base_pointer);
                     for (row, connection) in self.connections.iter().enumerate() {
                         let col = if row == *selected { glass::GOLD_TEXT } else { glass::TEXT };
                         glass::shadowed(&mut base, connection.display.clone(), offset(list, [6.0, row as f32 * SERVER_ROW[1] + 2.0]), col, row == *selected);
@@ -477,7 +477,7 @@ impl App {
                         assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, band]), servers::BAND);
                     }
                     draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::OK), assets.ok[0].size, "OK", true, base_pointer);
-                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::CANCEL), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::CANCEL), assets.cancel[0].size, "Cancel", false, base_pointer);
                     for row in servers::shown(*scroll, accepted.char_servers.len()) {
                         let server = &accepted.char_servers[row];
                         let text = servers::row(&server.name, server.users, server.kind, server.new, &words);
@@ -490,7 +490,7 @@ impl App {
                             let crowd_col = [text.color[0].saturating_add(70), text.color[1].saturating_add(70), text.color[2].saturating_add(70)];
                             glass::shadowed(&mut base, text.crowd.clone(), at, crowd_col, is_sel);
                             if !text.rest.is_empty() {
-                                glass::shadowed(&mut base, text.rest, [at[0] + font.width(&text.crowd), at[1]], main_col, is_sel);
+                                glass::shadowed(&mut base, text.rest, [at[0] + font.label_width(&text.crowd, is_sel), at[1]], main_col, is_sel);
                             }
                         }
                     }
@@ -554,7 +554,7 @@ impl App {
         let (text, buttons) = match &self.scene {
             Scene::Message(text, _) => (Some(text), vec![(RIGHT_BUTTON, &assets.ok, "OK", true)]),
             Scene::Confirm(text, ..) | Scene::Prompt { text, .. } => {
-                (Some(text), vec![(LEFT_BUTTON, &assets.ok, "OK", true), (RIGHT_BUTTON, &assets.cancel, "CANCEL", false)])
+                (Some(text), vec![(LEFT_BUTTON, &assets.ok, "OK", true), (RIGHT_BUTTON, &assets.cancel, "Cancel", false)])
             }
             _ => (None, Vec::new()),
         };
@@ -600,7 +600,7 @@ impl App {
                 let frame_at = [at[0] - 8.0, at[1] - 24.0];
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(&mut overlay, frame_at, frame_size, "CONNECTING", font.width("CONNECTING"));
-                draw_glass_btn(&mut overlay, &assets.glass, font, offset(at, WAIT_CANCEL), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_glass_btn(&mut overlay, &assets.glass, font, offset(at, WAIT_CANCEL), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, text, WAIT_TEXT_WIDTH).into_iter().enumerate() {
                     glass::shadowed(
                         &mut overlay,
@@ -2284,14 +2284,14 @@ impl App {
                 match dialog.button {
                     DialogButton::Next => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.next[0].size, "NEXT", true, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.next[0].size, "Next", true, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.next));
                         }
                     }
                     DialogButton::Close => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.close[0].size, "CLOSE", false, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.close[0].size, "Close", false, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.close));
                         }
@@ -2305,7 +2305,7 @@ impl App {
                 let [ok, cancel] = menu.buttons().map(|place| offset(corner, place));
                 if is_glass {
                     draw_pregame_glass_btn(&mut overlay, &assets.glass, font, ok, assets.ok[0].size, "OK", true, pointer);
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, assets.cancel[0].size, "CANCEL", false, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, assets.cancel[0].size, "Cancel", false, pointer);
                 } else {
                     overlay.sprites.push(button_sprite(pointer, ok, &assets.ok));
                     overlay.sprites.push(button_sprite(pointer, cancel, &assets.cancel));
@@ -3033,9 +3033,9 @@ impl App {
                     let hov = hit == Some(kind);
                     let btn = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                     btn.draw(dst, offset(dialog, place), shop::BUTTON);
-                    let lx = place[0] + ((shop::BUTTON[0] - font.width(label)) * 0.5).floor();
+                    let lx = place[0] + ((shop::BUTTON[0] - font.label_width(label, primary)) * 0.5).floor();
                     let ly = place[1] + ((shop::BUTTON[1] - font.line_height()) * 0.5).floor();
-                    crate::glass::shadowed(dst, label.to_owned(), offset(dialog, [lx, ly]), crate::glass::TEXT, true);
+                    crate::glass::shadowed(dst, label.to_owned(), offset(dialog, [lx, ly]), crate::glass::TEXT, primary);
                 }
             } else {
                 dst.sprites.push((&assets.message, dialog, assets.message.size));
@@ -3316,7 +3316,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PURCHASE", font.width("PURCHASE"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3515,7 +3515,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PARTY INVITE", font.width("PARTY INVITE"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3618,7 +3618,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "CONFIRM", font.width("CONFIRM"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3753,7 +3753,7 @@ impl App {
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, title, font.width(title));
                 for (place, yes) in box_buttons(asked.asks()) {
                     let size = if yes { assets.ok[0].size } else { assets.cancel[0].size };
-                    draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, place), size, if yes { "OK" } else { "CANCEL" }, yes, pointer);
+                    draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, place), size, if yes { "OK" } else { "Cancel" }, yes, pointer);
                 }
                 for (row, line) in message_lines(font, &asked.text(messages), MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);

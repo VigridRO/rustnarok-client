@@ -80,6 +80,25 @@ impl Images {
     }
 }
 
+/// The zoom and shift that keep a picture, placed about a cell's middle, inside the cell.
+fn fit_cell(placed: &[Placed]) -> (f32, [f32; 2]) {
+    let half = CELL / 2.0;
+    // A mirrored image's width is negative: its position is its right edge.
+    let span = |axis: usize| {
+        placed
+            .iter()
+            .flat_map(|(_, position, size, _)| [position[axis], position[axis] + size[axis]])
+            .fold([f32::MAX, f32::MIN], |[low, high], edge| [low.min(edge), high.max(edge)])
+    };
+    if placed.is_empty() {
+        return (1.0, [0.0; 2]);
+    }
+    let spans = [span(0), span(1)];
+    let zoom = spans.iter().fold(1.0f32, |zoom, [low, high]| zoom.min(CELL / (high - low).max(1.0)));
+    let shift = spans.map(|[low, high]| (-half - low * zoom).max(0.0) + (half - high * zoom).min(0.0));
+    (zoom, shift)
+}
+
 /// A saved place, or `HOME` when a window `size` big there wouldn't be wholly on `screen`.
 pub fn restored_place(saved: [f32; 2], size: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
     let fits = saved[0] >= 0.0 && saved[1] >= 0.0 && saved[0] + size[0] <= screen[0] && saved[1] + size[1] <= screen[1];
@@ -262,11 +281,13 @@ impl List {
             if hovered == Some(Hit::Emotion(kind, command)) {
                 layer.sprites.push((&images.hover, at(cell), [CELL; 2]));
             }
-            // The picture with the sprite's origin at the cell's middle.
+            // The picture with the sprite's origin at the cell's middle; one that would leave the cell is shrunk into it.
             if let (Some(sprite), Some(placed)) = (sprite, icons.get(index)) {
                 let middle = at(offset(cell, [CELL / 2.0; 2]));
+                let (zoom, shift) = fit_cell(placed);
                 for (key, position, part, _) in placed {
-                    layer.sprites.push((sprite.texture(*key), offset(middle, *position), *part));
+                    let place = [position[0] * zoom + shift[0], position[1] * zoom + shift[1]];
+                    layer.sprites.push((sprite.texture(*key), offset(middle, place), part.map(|side| side * zoom)));
                 }
             }
         }
@@ -311,5 +332,20 @@ mod tests {
         assert_eq!(restored_place([10.0, 20.0], SIZE, [1024.0, 768.0]), [10.0, 20.0]);
         assert_eq!(restored_place([900.0, 20.0], SIZE, [1024.0, 768.0]), HOME);
         assert_eq!(restored_place([-1.0, 20.0], SIZE, [1024.0, 768.0]), HOME);
+    }
+
+    #[test]
+    fn a_big_picture_shrinks_into_its_cell() {
+        let image = |position: [f32; 2], size: [f32; 2]| -> Placed { (Default::default(), position, size, 0.0) };
+        // One that fits stays as it is.
+        assert_eq!(fit_cell(&[image([-10.0, -12.0], [20.0, 24.0])]), (1.0, [0.0; 2]));
+        // Small but off to a side: only moved.
+        assert_eq!(fit_cell(&[image([10.0, -5.0], [20.0, 10.0])]), (1.0, [-10.0, 0.0]));
+        // Mirrored and twice the cell: half the size, inside it.
+        let (zoom, shift) = fit_cell(&[image([40.0, -70.0], [-80.0, 80.0])]);
+        assert_eq!(zoom, 0.5);
+        assert_eq!([-40.0 * zoom + shift[0], 40.0 * zoom + shift[0]], [-20.0, 20.0]);
+        assert_eq!([-70.0 * zoom + shift[1], 10.0 * zoom + shift[1]], [-20.0, 20.0]);
+        assert_eq!(fit_cell(&[]), (1.0, [0.0; 2]));
     }
 }
