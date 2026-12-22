@@ -599,9 +599,17 @@ impl Shop {
         glass::draw_scroll_bar(layer, glass, &self.fitting_bar(1));
         let (label, total) = ("Total: ", format!("{} {}", group(self.total()), unit.1));
         let label_width = font.ui_bold_width(label).ceil();
-        let place = glass::centred_text(font, at(corner(TOTAL)), extent(TOTAL), &format!("{label}{total}"), true);
+        let mut place = glass::centred_text(font, at(corner(TOTAL)), extent(TOTAL), &format!("{label}{total}"), true);
+        // The points held go on the left, the total then on the right, red past them.
+        let held = self.vp_held();
+        if let Some((held, _)) = &held {
+            let right = at([DEAL_BOX[0] + DEAL_BOX[2], 0.0])[0];
+            place[0] = (right - label_width - font.ui_bold_width(&total)).floor();
+            glass::shadowed(layer, held.clone(), [at([DEAL_BOX[0], 0.0])[0], place[1]], MUTED, false);
+        }
+        let total_color = if held.is_some_and(|(_, short)| short) { SHORT_RED } else { GOLD_TEXT };
         glass::shadowed(layer, label.to_owned(), place, TEXT, true);
-        glass::shadowed(layer, total, offset(place, [label_width, 0.0]), GOLD_TEXT, true);
+        glass::shadowed(layer, total, offset(place, [label_width, 0.0]), total_color, true);
         for (area, label, target) in [(BUY, "BUY", Hit::Deal), (CANCEL, "CANCEL", Hit::Cancel)] {
             glass::draw_label_button(layer, glass, font, at(corner(area)), extent(area), label, target == Hit::Deal, true, hit == Some(target));
         }
@@ -803,6 +811,24 @@ mod tests {
         assert!(shop.add_checked(0, 1).is_some());
         shop.money = Some(Money::Vp);
         assert_eq!((shop.units(), shop.add_checked(0, 1)), (("VP", "VP"), None));
+    }
+
+    #[test]
+    fn a_dealer_says_the_points_held() {
+        assert_eq!(points_said("Your Vigrid Point: 1200"), Some(1200));
+        assert_eq!(points_said("I trade in Vigrid Point - you have ^0000CC1,234^000000."), Some(1234));
+        assert_eq!(points_said("Listed prices are in Vigrid Point."), None);
+        assert_eq!(points_said("Your Vigrid Point balance changed. Nothing was charged."), None);
+        let mut shop = costume_shop();
+        assert_eq!(shop.vp_held(), None);
+        shop.vp = Some(100);
+        shop.add_checked(0, 1);
+        assert_eq!(shop.vp_held(), Some(("You have: 100 VP".to_owned(), false)));
+        shop.add_checked(1, 1);
+        assert!(shop.vp_held().unwrap().1);
+        // Not in a shop that takes zeny.
+        shop.money = Some(Money::Zeny);
+        assert_eq!(shop.vp_held(), None);
     }
 
     #[test]

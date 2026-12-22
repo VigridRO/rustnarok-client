@@ -589,6 +589,7 @@ impl App {
                     preview_figure: None,
                     shop_figure: None,
                     shop_money_asked: 0,
+                    vp_said: None,
                     head_emblems: Vec::new(),
                     bars_drawn: Vec::new(),
                     no_shift: settings_path("noshift").and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.trim() == "1"),
@@ -1743,6 +1744,7 @@ impl App {
             }
             // Each text starts a line, and so does each LF in it; the first after Next wipes the old page.
             MapEvent::NpcSay { npc, text } => {
+                game.vp_said = shop::points_said(&text).or(game.vp_said);
                 let name_of = |item: &links::ItemLink| inventory::item_name(&self.items, item.id, true, item.refine);
                 let text = npc_say::item_names(&npc_say::unescape(&text), |id| inventory::item_name(&self.items, id, true, 0));
                 let text = npc_say::picture_runs(&links::mark(&text, &name_of));
@@ -4583,6 +4585,7 @@ impl App {
                     .collect();
                 let mut store = shop::Shop::new(false, offers);
                 store.look_over(&self.items);
+                store.vp = game.vp_said.take();
                 game.open_shop(store);
                 // During an NPC's talk the server takes no commands and would say it aloud.
                 let vigrid = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);

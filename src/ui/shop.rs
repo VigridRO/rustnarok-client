@@ -27,6 +27,8 @@ const GLASS_SPLIT_X: f32 = 382.0;
 const GLASS_SEARCH_RECT: [f32; 4] = [18.0, 68.0, 344.0, 26.0];
 const GLASS_SEARCH_CLEAR: [f32; 4] = [340.0, 71.0, 20.0, 20.0];
 const GLASS_GOODS_X: f32 = 18.0;
+/// A total over the points held.
+const SHORT_RED: [u8; 3] = [0xFF, 0x8E, 0x8E];
 const GLASS_GOODS_Y: f32 = 102.0;
 const GLASS_GOODS_W: f32 = 344.0;
 const GLASS_GOODS_ROW_H: f32 = 30.0;
@@ -326,6 +328,8 @@ pub struct Shop {
     pub points: Option<Points>,
     /// What Vigrid's server says a buy is paid with, once it has.
     pub money: Option<Money>,
+    /// The Vigrid Points the player has, by what the dealer said before the shop opened (`points_said`).
+    pub vp: Option<u64>,
     /// The Buy / Sell / Cancel box led here (`Game::open_shop`): Esc stops at that box, hidden, while this is open.
     pub dealt: bool,
     /// Glass search query, focus state, and cached matching offer indices when `search` is non-empty.
@@ -358,6 +362,18 @@ pub fn shop_money(line: &str) -> Option<Option<Money>> {
         "script" => Some(Money::Script),
         _ => None,
     }))
+}
+
+/// The player's Vigrid Points in a line of a dealer's talk, as all of Vigrid's say before they open their shop: "Your
+/// Vigrid Point: 120" or "I trade in Vigrid Point - you have ^0000CC120^000000.".
+// ponytail: read out of the talk, since no packet or `ASK_MONEY` tells it; the server can add it to that answer.
+pub fn points_said(line: &str) -> Option<u64> {
+    let after = line.split_once("Vigrid Point")?.1;
+    let number = after.strip_prefix(": ").or_else(|| after.strip_prefix(" - you have "))?;
+    // A colour code's own digits aren't the number.
+    let number = number.strip_prefix('^').and_then(|code| code.get(6..)).unwrap_or(number);
+    let digits: String = number.chars().take_while(|&c| c.is_ascii_digit() || c == ',').filter(|&c| c != ',').collect();
+    digits.parse().ok()
 }
 
 /// What a point shop's buyer holds: points (an item shop's: the coins carried), free points, and the buyer's name for the
@@ -400,6 +416,7 @@ impl Shop {
             whole: false,
             points: None,
             money: None,
+            vp: None,
             dealt: false,
             search: String::new(),
             typing: false,
@@ -491,6 +508,12 @@ impl Shop {
     /// Whether it's paid in Vigrid Points. Until the server has said so a shop of costumes is taken to be: Vigrid's all are.
     fn takes_vp(&self) -> bool {
         self.money.map_or(self.fitting.is_some(), |money| money == Money::Vp)
+    }
+
+    /// The Vigrid Points to show in a shop that takes them, and whether the deal costs more.
+    fn vp_held(&self) -> Option<(String, bool)> {
+        let held = self.vp.filter(|_| self.takes_vp())?;
+        Some((format!("You have: {} VP", group(held)), self.total() > held))
     }
 
     /// What prices are in: a row's unit, and the total's and a tooltip's ("Z" and "Zeny"; a point shop's "Point").
@@ -1625,9 +1648,17 @@ impl Shop {
         let prefix = "Total: ";
         let total_w = font.ui_bold_width(prefix) + font.ui_bold_width(&total_val);
         let tx = GLASS_DEAL_BOX[0] + ((GLASS_DEAL_BOX[2] - total_w) * 0.5).floor().max(0.0);
-        let ty = 308.0;
+        // The points held go over the total, which is red past them.
+        let held = self.vp_held();
+        let ty = if held.is_some() { 316.0 } else { 308.0 };
+        if let Some((held, _)) = &held {
+            let line = [GLASS_DEAL_BOX[0], 299.0];
+            let place = crate::glass::centred_text(font, at(line), [GLASS_DEAL_BOX[2], 16.0], held, false);
+            crate::glass::shadowed(layer, held.clone(), place, crate::glass::MUTED, false);
+        }
+        let total_color = if held.is_some_and(|(_, short)| short) { SHORT_RED } else { crate::glass::GOLD_TEXT };
         crate::glass::shadowed(layer, prefix.to_owned(), at([tx, ty]), crate::glass::TEXT, true);
-        crate::glass::shadowed(layer, total_val, at([tx + font.ui_bold_width(prefix), ty]), crate::glass::GOLD_TEXT, true);
+        crate::glass::shadowed(layer, total_val, at([tx + font.ui_bold_width(prefix), ty]), total_color, true);
 
         // 8. Primary (`BUY` / `SELL` / `EXCHANGE`) + Secondary (`CANCEL`) buttons.
         let deal_lbl = if barter {
