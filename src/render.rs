@@ -346,7 +346,7 @@ impl Gpu {
             return texture.clone();
         }
         let scale = self.ui_scale();
-        let image = if bold { font.render_bold(line, color, size * scale) } else { font.render_sized(line, color, size * scale) };
+        let image = if bold { font.render_ui_bold(line, color, size * scale) } else { font.render_sized(line, color, size * scale) };
         let mut texture = self.texture(&image, scale != 1.0);
         texture.size = [image.width() as f32 / scale, image.height() as f32 / scale];
         texts.insert(key, (texture.clone(), frame));
@@ -374,6 +374,45 @@ impl Gpu {
 
     pub fn texture(&self, image: &RgbaImage, smooth: bool) -> Texture {
         self.texture_with_sampler(image, if smooth { &self.smooth_sampler } else { &self.pixel_sampler })
+    }
+
+    /// Uploads a high-DPI (`scale`×) RGBA image with smooth linear filtering while reporting its logical size (`w/scale, h/scale`).
+    pub fn texture_hd(&self, image: &RgbaImage, scale: f32) -> Texture {
+        let mut tex = self.texture(image, true);
+        tex.size = [image.width() as f32 / scale, image.height() as f32 / scale];
+        tex
+    }
+
+    /// Loads a job icon at HD resolution (`24×24` logical size backed by high-DPI pixels):
+    /// 1. Checks for a custom HD PNG override (`data\texture\vigrid\jobs\<id>.png`, or `bmp_path` with `.png`)
+    ///    so servers/patches can drop native 128×128 / 256×256 job emblems directly into `data/` or their GRF.
+    /// 2. Falls back to the RO `24×24` `.bmp` icon upscaled 4× (`96×96`) with edge-aware pixel-art smoothing so
+    ///    diagonal sword/wing/crest edges render cleanly without jagged 1.33× nearest-neighbor stairsteps.
+    pub fn try_load_job_icon(&self, grf: &Grf, bmp_path: &str, grey: bool) -> Option<Texture> {
+        let mut hd_png = None;
+        for candidate in job_icon_png_candidates(bmp_path) {
+            if let Ok(bytes) = grf.read(&candidate)
+                && let Ok(img) = decode_image(&candidate, &bytes)
+            {
+                let mut rgba = img.to_rgba8();
+                if rgba.pixels().all(|p| p.0[3] == 255) {
+                    rgba = key_out(rgba);
+                }
+                hd_png = Some(rgba);
+                break;
+            }
+        }
+        let (image, scale) = if let Some(png) = hd_png {
+            let s = (png.width().max(png.height()) as f32 / 24.0).max(1.0);
+            (png, s)
+        } else {
+            let bmp = load_image(grf, bmp_path).ok()?;
+            let s = if bmp.width() <= 32 && bmp.height() <= 32 { 4.0 } else { (bmp.width().max(bmp.height()) as f32 / 24.0).max(1.0) };
+            let out = if bmp.width() <= 32 && bmp.height() <= 32 { upscale_pixel_art_4x(&bmp) } else { bmp };
+            (out, s)
+        };
+        let image = if grey { crate::party::greyed(image) } else { image };
+        Some(self.texture_hd(&image, scale))
     }
 
     /// A picture painted anew each frame (a window drawn on the CPU): `old`'s texture rewritten in place when it is the
@@ -642,7 +681,7 @@ impl Gpu {
         // ponytail: the pictures' own pixels then come out a target pixel wider or narrower than their neighbours; a
         // shader that blends only at their seams would even that out.
         let scale = width / screen()[0];
-        let snap = |at: f32| if scale.fract() == 0.0 { at } else { (at * scale).round() / scale };
+        let snap = |at: f32| (at * scale).round() / scale;
         let vertices: Vec<Vertex> = sprites
             .iter()
             .enumerate()
@@ -775,6 +814,112 @@ pub fn key_out(mut image: RgbaImage) -> RgbaImage {
     }
     image
 }
+
+/// Custom HD PNG override paths for a job icon BMP (e.g. `...\icon_jobs_4252.bmp` ->
+/// `data\texture\vigrid\jobs\4252.png` and `...\icon_jobs_4252.png`).
+fn job_icon_png_candidates(bmp_path: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(2);
+    let file = bmp_path.rsplit(['\\', '/']).next().unwrap_or(bmp_path);
+    if let Some(rest) = file.strip_prefix("icon_jobs_")
+        && let Some(stem) = rest.strip_suffix(".bmp").or_else(|| rest.strip_suffix(".BMP"))
+    {
+        out.push(format!("data\\texture\\vigrid\\jobs\\{stem}.png"));
+    }
+    if let Some(stem) = bmp_path.strip_suffix(".bmp").or_else(|| bmp_path.strip_suffix(".BMP")) {
+        out.push(format!("{stem}.png"));
+    }
+    out
+}
+
+/// Edge-aware 2× pixel-art upscaler (EPX / xBRZ-inspired corner beveling that preserves 1px outlines & diagonals
+/// while smoothing staircase diagonals and transparent silhouettes).
+fn upscale_pixel_art_2x(src: &RgbaImage) -> RgbaImage {
+    let (w, h) = (src.width(), src.height());
+    let sample =
+        |x: i32, y: i32| -> [u8; 4] { if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 { [0, 0, 0, 0] } else { src.get_pixel(x as u32, y as u32).0 } };
+    let similar = |a: [u8; 4], b: [u8; 4]| -> bool {
+        if a[3] < 32 && b[3] < 32 {
+            return true;
+        }
+        if a[3] < 32 || b[3] < 32 {
+            return false;
+        }
+        let dr = i32::from(a[0]) - i32::from(b[0]);
+        let dg = i32::from(a[1]) - i32::from(b[1]);
+        let db = i32::from(a[2]) - i32::from(b[2]);
+        // Weighted perceptual RGB distance (tight enough to protect crisp black outlines).
+        2 * dr * dr + 4 * dg * dg + 3 * db * db <= 20_000
+    };
+    let avg = |a: [u8; 4], b: [u8; 4]| -> [u8; 4] {
+        if a[3] == 0 && b[3] == 0 {
+            return [0, 0, 0, 0];
+        }
+        let wa = u32::from(a[3]);
+        let wb = u32::from(b[3]);
+        let sum = (wa + wb).max(1);
+        [
+            ((u32::from(a[0]) * wa + u32::from(b[0]) * wb) / sum) as u8,
+            ((u32::from(a[1]) * wa + u32::from(b[1]) * wb) / sum) as u8,
+            ((u32::from(a[2]) * wa + u32::from(b[2]) * wb) / sum) as u8,
+            ((wa + wb) / 2) as u8,
+        ]
+    };
+    let blend = |base: [u8; 4], target: [u8; 4], weight_num: u32, weight_den: u32| -> [u8; 4] {
+        let inv = weight_den - weight_num;
+        let wa = u32::from(base[3]) * inv;
+        let wb = u32::from(target[3]) * weight_num;
+        let a = (wa + wb) / weight_den;
+        if a == 0 {
+            return [0, 0, 0, 0];
+        }
+        let sum = (wa + wb).max(1);
+        [
+            ((u32::from(base[0]) * wa + u32::from(target[0]) * wb) / sum) as u8,
+            ((u32::from(base[1]) * wa + u32::from(target[1]) * wb) / sum) as u8,
+            ((u32::from(base[2]) * wa + u32::from(target[2]) * wb) / sum) as u8,
+            a as u8,
+        ]
+    };
+    let corner = |p: [u8; 4], n1: [u8; 4], n2: [u8; 4], opp1: [u8; 4], opp2: [u8; 4], diag_keep1: [u8; 4], diag_keep2: [u8; 4]| -> [u8; 4] {
+        if similar(n1, n2) && !similar(n1, opp1) && !similar(n2, opp2) && !similar(p, n1) {
+            let fill = avg(n1, n2);
+            // If P forms a 1px diagonal stroke (matching either perpendicular diagonal), soften gently instead of erasing it.
+            if p[3] >= 128 && (similar(p, diag_keep1) || similar(p, diag_keep2)) { blend(p, fill, 1, 3) } else { fill }
+        } else {
+            p
+        }
+    };
+
+    let mut out = RgbaImage::new(w * 2, h * 2);
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let p = sample(x, y);
+            let a = sample(x, y - 1);
+            let b = sample(x + 1, y);
+            let c = sample(x - 1, y);
+            let d = sample(x, y + 1);
+            let e = sample(x - 1, y - 1);
+            let f = sample(x + 1, y - 1);
+            let g = sample(x - 1, y + 1);
+            let hh = sample(x + 1, y + 1);
+            let tl = corner(p, a, c, d, b, f, g);
+            let tr = corner(p, a, b, d, c, e, hh);
+            let bl = corner(p, d, c, a, b, e, hh);
+            let br = corner(p, d, b, a, c, f, g);
+            let (ox, oy) = (x as u32 * 2, y as u32 * 2);
+            out.put_pixel(ox, oy, image::Rgba(tl));
+            out.put_pixel(ox + 1, oy, image::Rgba(tr));
+            out.put_pixel(ox, oy + 1, image::Rgba(bl));
+            out.put_pixel(ox + 1, oy + 1, image::Rgba(br));
+        }
+    }
+    out
+}
+
+/// 4× edge-aware pixel-art upscaler (`24×24` -> `96×96`) for RO job emblems.
+pub fn upscale_pixel_art_4x(src: &RgbaImage) -> RgbaImage {
+    upscale_pixel_art_2x(&upscale_pixel_art_2x(src))
+}
 /// How often a covered or minimised window draws while nothing happens. Packets, input and control commands each ask
 /// for a frame of their own, so they aren't held back; this only slows the idle animation no one can see.
 const COVERED_FRAME_TIME: Duration = Duration::from_millis(250);
@@ -836,5 +981,27 @@ mod tests {
         let image = image::RgbaImage::from_fn(2, 2, |x, y| image::Rgba([[r, g], [b, w]][y as usize][x as usize]));
         let rows: Vec<Vec<[u8; 4]>> = super::padded(&image).rows().map(|row| row.map(|pixel| pixel.0).collect()).collect();
         assert_eq!(rows, [[r, r, g, g], [r, r, g, g], [b, b, w, w], [b, b, w, w]]);
+    }
+
+    #[test]
+    fn job_icon_png_candidates_check_vigrid_override_then_sibling_png() {
+        let got = super::job_icon_png_candidates("data\\texture\\유저인터페이스\\renewalparty\\icon_jobs_4252.bmp");
+        assert_eq!(got, ["data\\texture\\vigrid\\jobs\\4252.png", "data\\texture\\유저인터페이스\\renewalparty\\icon_jobs_4252.png"]);
+    }
+
+    #[test]
+    fn upscale_pixel_art_4x_quadruples_size_and_bevels_staircase_corners() {
+        let mut src = image::RgbaImage::new(4, 4);
+        let gold = image::Rgba([0xF0, 0xC0, 0x40, 255]);
+        // L-shaped solid corner in top-left -> transparent (1,1) should bevel its top-left subpixel toward gold.
+        src.put_pixel(0, 0, gold);
+        src.put_pixel(1, 0, gold);
+        src.put_pixel(0, 1, gold);
+        let hd = super::upscale_pixel_art_4x(&src);
+        assert_eq!((hd.width(), hd.height()), (16, 16));
+        assert_eq!(hd.get_pixel(2, 2).0, gold.0, "solid interior of top-left pixel stays gold");
+        assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
+        assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
+        assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
     }
 }

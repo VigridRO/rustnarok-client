@@ -133,7 +133,7 @@ impl App {
                     let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, slot.to_string()));
                 }
                 for path in select.job_icons() {
-                    self.icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(&self.grf, &path, false).ok());
+                    self.icons.entry(path.clone()).or_insert_with(|| gpu.try_load_job_icon(&self.grf, &path, false));
                 }
                 select.pose(gpu)
             }
@@ -1852,7 +1852,7 @@ impl App {
         }
         party::load_icons(icons, gpu, grf, game.party.as_ref());
         let my_job_icon = party::job_icon(game.me.job, false);
-        icons.entry(my_job_icon.clone()).or_insert_with(|| gpu.try_load_texture(grf, &my_job_icon, false).ok());
+        icons.entry(my_job_icon.clone()).or_insert_with(|| gpu.try_load_job_icon(grf, &my_job_icon, false));
         roulette::load_grey(icons, gpu, grf, items, game.roulette.as_ref());
         // Online guild members' heads, for the member list.
         if game.guild_window.frame.open {

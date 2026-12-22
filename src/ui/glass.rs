@@ -77,17 +77,18 @@ struct SurfaceSpec {
     border_top: bool,
 }
 
-/// Bakes a rounded glass panel of size `(w, h)` with anti-aliased corners, a 1 px frosted rim, and a subtle top sheen.
+/// Physical-to-logical supersampling factor for all Glass procedural UI textures (2× = 4× pixel density + linear filter).
+const HD: u32 = 2;
+
+/// Bakes a 2× HD rounded glass panel of logical size `(w, h)` with anti-aliased corners, frosted rim, and top sheen.
 fn bake_surface(w: u32, h: u32, spec: SurfaceSpec) -> RgbaImage {
     let wf = w as f32;
     let hf = h as f32;
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = rounded_box_sdf(px, py, wf, hf, spec.radii);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
 
         let ty = (py / hf).clamp(0.0, 1.0);
@@ -117,7 +118,7 @@ fn bake_surface(w: u32, h: u32, spec: SurfaceSpec) -> RgbaImage {
         }
 
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
@@ -137,14 +138,17 @@ impl NineSlice {
         let mid_w = 4;
         let mid_h = 32;
         let full = bake_surface(cap * 2 + mid_w, cap * 2 + mid_h, spec);
-        let xs = [0, cap, cap + mid_w];
-        let ws = [cap, mid_w, cap];
-        let ys = [0, cap, cap + mid_h];
-        let hs = [cap, mid_h, cap];
+        let p_cap = cap * HD;
+        let p_mid_w = mid_w * HD;
+        let p_mid_h = mid_h * HD;
+        let xs = [0, p_cap, p_cap + p_mid_w];
+        let ws = [p_cap, p_mid_w, p_cap];
+        let ys = [0, p_cap, p_cap + p_mid_h];
+        let hs = [p_cap, p_mid_h, p_cap];
         let parts = std::array::from_fn(|i| {
             let row = i / 3;
             let col = i % 3;
-            gpu.texture(&crop(&full, xs[col], ys[row], ws[col], hs[row]), false)
+            gpu.texture_hd(&crop(&full, xs[col], ys[row], ws[col], hs[row]), HD as f32)
         });
         Self { cap: cap as f32, parts }
     }
@@ -276,8 +280,8 @@ impl Assets {
                     border_top: true,
                 },
             ),
-            pedestal: gpu.texture(&bake_pedestal(146, 212), false),
-            switch: [gpu.texture(&bake_switch(false), false), gpu.texture(&bake_switch(true), false)],
+            pedestal: gpu.texture_hd(&bake_pedestal(146, 212), HD as f32),
+            switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
             button: NineSlice::bake(
@@ -353,7 +357,7 @@ impl Assets {
             divider: gpu.solid([0xBE, 0xD6, 0xF6, 0x44]),
             scroll_track: gpu.solid([0x06, 0x0C, 0x18, 0x7E]),
             scroll_thumb: gpu.solid([0xBE, 0xD6, 0xF6, 0x9C]),
-            dot_red: gpu.solid([0xEF, 0x57, 0x57, 0xFF]),
+            dot_red: gpu.texture_hd(&bake_dot_red(), HD as f32),
             dot_ice: gpu.solid([0xA3, 0xF4, 0xFF, 0xFF]),
             arrow: gpu.solid([0xDC, 0xE6, 0xF7, 0xE6]),
             caret: gpu.solid([0xF6, 0xF9, 0xFF, 0xFF]),
@@ -385,11 +389,11 @@ pub struct StatusHud {
     /// Pointed diamond-end gold EXP track and fill.
     pub exp_track: Texture,
     pub exp_fill: Texture,
-    /// Chamfered bottom menu toggle tab (`54×14`).
+    /// Chamfered bottom menu toggle tab (`54×14`) and crisp 2× HD toggle chevrons (`[down, up]`, `10×8`).
     pub menu_tab: Texture,
-    /// Small gold crown accent (`11×9`), mini job crest (`12×12`), weight (`12×12`) & zeny pouch (`12×12`).
+    pub menu_chevron: [Texture; 2],
+    /// Small 2× HD vector accents: gold crown (`11×9`), weight (`12×12`) & zeny pouch (`12×12`).
     pub crown: Texture,
-    pub job_crest: Texture,
     pub icon_weight: Texture,
     pub icon_zeny: Texture,
 }
@@ -398,14 +402,16 @@ pub const STATUS_HUD_WIDTH: f32 = 328.0;
 pub const STATUS_HUD_FULL_H: [f32; 2] = [144.0, 166.0];
 pub const STATUS_HUD_MINI_H: [f32; 2] = [88.0, 108.0];
 
-/// Renders a procedural RGBA texture with 2×2 supersampled anti-aliasing (4× SSAA, premultiplied alpha) so diagonal
-/// gold bevels, hexagonal vertices, chamfered corners and chevron tips look razor-sharp with zero stair-stepping.
+/// Renders a procedural RGBA texture at `HD`× (2×) physical resolution with 2×2 supersampled anti-aliasing (16×
+/// effective subpixel precision per logical pixel) so diagonal gold bevels, hexagonal vertices, chamfered corners,
+/// vector icons, and chevron tips render razor-sharp at any DPI or UI scale.
 fn ssaa_image(w: u32, h: u32, sample: impl Fn(f32, f32) -> [u8; 4]) -> RgbaImage {
     const OFFSETS: [[f32; 2]; 4] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
-    RgbaImage::from_fn(w, h, |x, y| {
+    let inv = 1.0 / HD as f32;
+    RgbaImage::from_fn(w * HD, h * HD, |x, y| {
         let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for [ox, oy] in OFFSETS {
-            let c = sample(x as f32 + ox, y as f32 + oy);
+            let c = sample((x as f32 + ox) * inv, (y as f32 + oy) * inv);
             let af = f32::from(c[3]) / 255.0;
             r += f32::from(c[0]) * af;
             g += f32::from(c[1]) * af;
@@ -471,10 +477,10 @@ fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
             [wf - 4.0, 31.0],
             [wf - 4.0, foot_y - 11.0],
             [wf - 15.0, foot_y],
-            [wf - 22.0, foot_y],
-            [wf - 31.0, hf - 3.0],
-            [42.0, hf - 3.0],
-            [33.0, foot_y],
+            [wf - 18.0, foot_y],
+            [wf - 25.0, hf - 3.0],
+            [36.0, hf - 3.0],
+            [29.0, foot_y],
             [26.0, foot_y],
             [15.0, foot_y - 11.0],
             [15.0, 22.0],
@@ -693,11 +699,13 @@ fn bake_chevron_fill(gpu: &Gpu, left_rgb: [u8; 3], right_rgb: [u8; 3]) -> [Textu
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
         col
     });
-    let cap = 10u32;
+    let cap = 10u32 * HD;
+    let pw = w * HD;
+    let ph = h * HD;
     [
-        gpu.texture(&crop(&full, 0, 0, cap, h), false),
-        gpu.texture(&crop(&full, cap, 0, w - cap * 2, h), false),
-        gpu.texture(&crop(&full, w - cap, 0, cap, h), false),
+        gpu.texture_hd(&crop(&full, 0, 0, cap, ph), HD as f32),
+        gpu.texture_hd(&crop(&full, cap, 0, pw - cap * 2, ph), HD as f32),
+        gpu.texture_hd(&crop(&full, pw - cap, 0, cap, ph), HD as f32),
     ]
 }
 
@@ -748,29 +756,158 @@ fn bake_menu_chevron_tab() -> RgbaImage {
     })
 }
 
-/// Bakes a tiny crisp gold crown (`11 × 9`) for the character nameplate.
+/// Bakes a 2× HD vector SDF beveled gold royal crown (`11 × 9` logical) for nameplates and party/chat leaders.
 fn bake_crown() -> RgbaImage {
-    let pattern = [".....#.....", "....###....", "#...###...#", "##.##.##.##", "###########", ".#########.", ".#########.", ".#########.", "..#######.."];
-    RgbaImage::from_fn(11, 9, |x, y| {
-        let ch = pattern[y as usize].as_bytes()[x as usize];
-        if ch == b'#' {
-            let top = if y < 4 {
-                [0xFF, 0xEC, 0xB3, 0xFF]
-            } else if y < 7 {
-                [0xDF, 0xAF, 0x57, 0xFF]
-            } else {
-                [0xA8, 0x7A, 0x2C, 0xFF]
-            };
-            Rgba(top)
-        } else {
-            Rgba([0, 0, 0, 0])
+    let body = [[1.5, 8.2], [0.8, 2.8], [3.3, 5.0], [5.5, 1.0], [7.7, 5.0], [10.2, 2.8], [9.5, 8.2]];
+    ssaa_image(11, 9, |px, py| {
+        let d = poly_sdf(px, py, &body);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
         }
+        let ty = ((py - 1.0) / 7.2).clamp(0.0, 1.0);
+        let mut col = if ty < 0.48 {
+            lerp_rgba([0xFF, 0xF3, 0xC4, 0xFF], [0xE6, 0xB8, 0x5C, 0xFF], ty / 0.48)
+        } else {
+            lerp_rgba([0xE6, 0xB8, 0x5C, 0xFF], [0xA4, 0x76, 0x26, 0xFF], (ty - 0.48) / 0.52)
+        };
+        // Crisp dark-gold base band + jewel accent at center.
+        if (6.5..=7.8).contains(&py) {
+            col = over(col, [0x78, 0x50, 0x16, 0x90]);
+        }
+        let jewel = (px - 5.5).hypot(py - 5.6);
+        if jewel < 1.1 {
+            let jc = (1.1 - jewel).clamp(0.0, 1.0);
+            col = over(col, [0x7E, 0xDE, 0xFF, (215.0 * jc).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD glowing crimson notification orb (`6 × 6` logical) for the Status HUD menu tab.
+fn bake_dot_red() -> RgbaImage {
+    ssaa_image(6, 6, |px, py| {
+        let d = (px - 3.0).hypot(py - 3.0);
+        if d > 2.8 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = [0, 0, 0, 0];
+        let glow = ((2.8 - d) / 1.1).clamp(0.0, 1.0);
+        if glow > 0.0 {
+            col = over(col, [0xEF, 0x44, 0x44, (110.0 * glow * glow).round() as u8]);
+        }
+        let body = (2.1 - d).clamp(0.0, 1.0);
+        if body > 0.0 {
+            let shade = lerp_rgba([0xFF, 0x7A, 0x7A, 0xFF], [0xD9, 0x2D, 0x38, 0xFF], (d / 2.1).clamp(0.0, 1.0));
+            col = over(col, [shade[0], shade[1], shade[2], (255.0 * body).round() as u8]);
+        }
+        let hi = (0.85 - (px - 2.3).hypot(py - 2.2)).clamp(0.0, 1.0);
+        if hi > 0.0 {
+            col = over(col, [0xFF, 0xE6, 0xE6, (220.0 * hi).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF V-chevron (`10 × 8` logical) pointing down (`!up`) or up (`up`).
+fn bake_menu_chevron(up: bool) -> RgbaImage {
+    ssaa_image(10, 8, |px, py| {
+        let (y0, y1) = if up { (5.6, 2.2) } else { (2.2, 5.6) };
+        let d = seg_dist(px, py, [1.8, y0], [5.0, y1]).min(seg_dist(px, py, [5.0, y1], [8.2, y0]));
+        let cov = (1.1 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = ((py - 1.5) / 5.0).clamp(0.0, 1.0);
+        let col = lerp_rgba([0xF4, 0xF8, 0xFF, 0xFF], [0xA8, 0xC6, 0xE8, 0xFF], ty);
+        [col[0], col[1], col[2], (242.0 * cov).round() as u8]
+    })
+}
+
+/// Bakes a 2× HD vector SDF beveled silver-steel kettlebell weight icon (`12 × 12` logical).
+fn bake_icon_weight() -> RgbaImage {
+    let body = [[3.2, 4.2], [8.8, 4.2], [10.4, 10.2], [9.4, 11.0], [2.6, 11.0], [1.6, 10.2]];
+    ssaa_image(12, 12, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        // Top circular steel handle ring.
+        let r_ring = (px - 6.0).hypot(py - 3.3);
+        let d_ring = (r_ring - 2.0).abs() - 0.62;
+        let rcov = (0.5 - d_ring).clamp(0.0, 1.0);
+        if rcov > 0.0 && py < 5.0 {
+            let rim = lerp_rgba([0xE6, 0xF0, 0xFF, 0xFF], [0x88, 0xA2, 0xC4, 0xFF], ((py - 1.0) / 3.8).clamp(0.0, 1.0));
+            col = over(col, [rim[0], rim[1], rim[2], (255.0 * rcov).round() as u8]);
+        }
+        // Trapezoid steel body with top metallic bevel and subtle grip band.
+        let d = poly_sdf(px, py, &body);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let ty = ((py - 4.2) / 6.8).clamp(0.0, 1.0);
+            let mut bcol = lerp_rgba([0xD4, 0xE4, 0xF8, 0xFF], [0x6E, 0x86, 0xA8, 0xFF], ty);
+            if d > -0.95 {
+                bcol = over(bcol, [0xF2, 0xF8, 0xFF, 0x88]);
+            }
+            if (7.1..=8.1).contains(&py) && d < -1.0 {
+                bcol = over(bcol, [0x2A, 0x3C, 0x58, 0x90]);
+            }
+            bcol[3] = (255.0 * cov).round() as u8;
+            col = over(col, bcol);
+        }
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF glowing gold Zeny coin pouch (`12 × 12` logical).
+fn bake_icon_zeny() -> RgbaImage {
+    let neck_top = [[3.8, 1.2], [8.2, 1.2], [7.2, 3.6], [4.8, 3.6]];
+    ssaa_image(12, 12, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        // Flared cinched pouch top.
+        let dt = poly_sdf(px, py, &neck_top);
+        let tcov = (0.5 - dt).clamp(0.0, 1.0);
+        if tcov > 0.0 {
+            let c = lerp_rgba([0xFF, 0xF2, 0xC2, 0xFF], [0xC9, 0x95, 0x3E, 0xFF], ((py - 1.2) / 2.4).clamp(0.0, 1.0));
+            col = over(col, [c[0], c[1], c[2], (255.0 * tcov).round() as u8]);
+        }
+        // Plump rounded gold coin sack body.
+        let sx = (px - 6.0) / 4.2;
+        let sy = (py - 7.3) / 3.6;
+        let db = (sx.hypot(sy) - 1.0) * 3.8;
+        let bcov = (0.5 - db).clamp(0.0, 1.0);
+        if bcov > 0.0 {
+            let ty = ((py - 3.7) / 7.2).clamp(0.0, 1.0);
+            let mut bcol = lerp_rgba([0xFF, 0xEE, 0xB2, 0xFF], [0xA8, 0x74, 0x24, 0xFF], ty);
+            // Warm specular highlight on upper-left swell.
+            let hi = (1.9 - (px - 4.5).hypot(py - 6.1)).clamp(0.0, 1.0);
+            if hi > 0.0 {
+                bcol = over(bcol, [0xFF, 0xFA, 0xDC, (145.0 * hi).round() as u8]);
+            }
+            // Crisp dark-gold rim definition.
+            if db > -0.75 {
+                bcol = over(bcol, [0x78, 0x4E, 0x16, 0x70]);
+            }
+            // Subtle engraved "Z" coin accent in center.
+            let dz = seg_dist(px, py, [4.7, 6.2], [7.3, 6.2]).min(seg_dist(px, py, [7.3, 6.2], [4.7, 8.6])).min(seg_dist(px, py, [4.7, 8.6], [7.3, 8.6]));
+            let zcov = (0.68 - dz).clamp(0.0, 1.0);
+            if zcov > 0.0 {
+                bcol = over(bcol, [0x6E, 0x46, 0x12, (165.0 * zcov).round() as u8]);
+            }
+            bcol[3] = (255.0 * bcov).round() as u8;
+            col = over(col, bcol);
+        }
+        // Dark-bronze cinched tie cord around pouch neck.
+        let dc = seg_dist(px, py, [4.3, 3.7], [7.7, 3.7]);
+        let ccov = (0.78 - dc).clamp(0.0, 1.0);
+        if ccov > 0.0 {
+            col = over(col, [0x8A, 0x58, 0x18, (235.0 * ccov).round() as u8]);
+        }
+        col
     })
 }
 
 impl StatusHud {
     fn load(gpu: &Gpu) -> Self {
-        let tex = |img: RgbaImage| gpu.texture(&img, false);
+        let tex = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
         Self {
             plate_full: [
                 tex(bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_FULL_H[0] as u32, true)),
@@ -797,61 +934,10 @@ impl StatusHud {
             exp_track: tex(bake_diamond_bar(182, 7, [0x08, 0x11, 0x20], [0x0C, 0x18, 0x2A], Some([0xC8, 0x9E, 0x52, 0xA8]), 0xE6)),
             exp_fill: tex(bake_diamond_bar(178, 5, [0xC9, 0x97, 0x3D], [0xFF, 0xEE, 0xB8], None, 0xFA)),
             menu_tab: tex(bake_menu_chevron_tab()),
+            menu_chevron: [tex(bake_menu_chevron(false)), tex(bake_menu_chevron(true))],
             crown: tex(bake_crown()),
-            job_crest: tex(bake_pixel_icon(
-                [
-                    ".....++.....",
-                    ".....++.....",
-                    ".#..+##+..#.",
-                    "##..+##+..##",
-                    ".##.+##+.##.",
-                    "..########..",
-                    "....+##+....",
-                    "...######...",
-                    ".....++.....",
-                    ".....++.....",
-                    ".....##.....",
-                    "............",
-                ],
-                [0xDF, 0xB2, 0x5C, 0xFF],
-                [0xFF, 0xF2, 0xCC, 0xFF],
-            )),
-            icon_weight: tex(bake_pixel_icon(
-                [
-                    "....++++....",
-                    "...+....+...",
-                    "...+....+...",
-                    "..++++++++..",
-                    ".+########+.",
-                    ".+#++##++#+.",
-                    ".+#+####+#+.",
-                    ".+#++##++#+.",
-                    ".+########+.",
-                    ".++++++++++.",
-                    "............",
-                    "............",
-                ],
-                [0x9A, 0xB2, 0xD0, 0xFF],
-                [0xD8, 0xE6, 0xF8, 0xFF],
-            )),
-            icon_zeny: tex(bake_pixel_icon(
-                [
-                    "....++++....",
-                    "...+####+...",
-                    "....++++....",
-                    "..++####++..",
-                    ".+#++++++#+.",
-                    ".+#+##+##+#.",
-                    ".+#++++++#+.",
-                    ".+#+##+##+#.",
-                    ".+########+.",
-                    "..++++++++..",
-                    "............",
-                    "............",
-                ],
-                [0xD7, 0xA9, 0x57, 0xFF],
-                [0xFF, 0xEE, 0xB8, 0xFF],
-            )),
+            icon_weight: tex(bake_icon_weight()),
+            icon_zeny: tex(bake_icon_zeny()),
         }
     }
 
@@ -1018,34 +1104,17 @@ fn bake_tech_panel_image() -> RgbaImage {
     })
 }
 
-/// Bakes the top-left gold-beveled shield emblem + winged sword (`40×34`) for `TechWindow` banners.
+/// Bakes the 2× HD top-left gold-beveled shield emblem + winged sword (`40×34` logical) for `TechWindow` banners.
 fn bake_banner_left() -> RgbaImage {
     let (w, h) = (40u32, 34u32);
     let (wf, hf) = (w as f32, h as f32);
-    // Right half seamlessly continues the banner bar (y = 5..30).
     let shield = [[19.0, 1.0], [34.0, 6.0], [34.0, 23.0], [19.0, 33.0], [4.0, 23.0], [4.0, 6.0]];
     let shield_in = [[19.0, 4.0], [31.0, 8.0], [31.0, 21.5], [19.0, 29.5], [7.0, 21.5], [7.0, 8.0]];
-    let sword = [
-        "........#........",
-        ".......###.......",
-        ".......###.......",
-        ".#....#####....#.",
-        "###...#####...###",
-        "####..#####..####",
-        ".####.#####.####.",
-        "..#############..",
-        "...###########...",
-        "....#########....",
-        "......#####......",
-        ".....#######.....",
-        ".......###.......",
-        ".......###.......",
-        "........#........",
-    ];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
-        // Banner bar continuation behind the right side of the shield.
+    let blade = [[19.0, 8.5], [20.7, 11.2], [20.3, 21.5], [19.0, 23.8], [17.7, 21.5], [17.3, 11.2]];
+    let guard = [[15.0, 19.6], [23.0, 19.6], [22.2, 21.3], [15.8, 21.3]];
+    let wing_l = [[17.6, 14.0], [10.8, 11.2], [11.6, 14.2], [13.2, 16.5], [16.8, 18.6]];
+    let wing_r = [[20.4, 14.0], [27.2, 11.2], [26.4, 14.2], [24.8, 16.5], [21.2, 18.6]];
+    ssaa_image(w, h, |px, py| {
         let mut col = if px >= 20.0 && (5.0..=30.0).contains(&py) {
             let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
             let mut b = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
@@ -1068,28 +1137,28 @@ fn bake_banner_left() -> RgbaImage {
                 let light = (((19.0 - px) / wf + (16.0 - py) / hf) * 0.8 + 0.5).clamp(0.0, 1.0);
                 lerp_rgba([0x9A, 0x72, 0x2C, 0xFF], [0xFF, 0xF0, 0xC2, 0xFF], light)
             };
-            // Winged sword emblem centered at (11..28, 9..24).
-            if (11..28).contains(&x) && (9..24).contains(&y) {
-                let ch = sword[(y - 9) as usize].as_bytes()[(x - 11) as usize];
-                if ch == b'#' {
-                    let is_blade = (18..=20).contains(&x);
-                    let ec = if is_blade { [0xFF, 0xF4, 0xD2, 0xFF] } else { [0xE5, 0xBB, 0x68, 0xFF] };
-                    sc = over(sc, ec);
-                }
+            let wcov = (0.5 - poly_sdf(px, py, &wing_l).min(poly_sdf(px, py, &wing_r))).clamp(0.0, 1.0);
+            if wcov > 0.0 {
+                let wg = lerp_rgba([0xFA, 0xDF, 0x9C, 0xFF], [0xC9, 0x9B, 0x44, 0xFF], ((py - 11.0) / 8.0).clamp(0.0, 1.0));
+                sc = over(sc, [wg[0], wg[1], wg[2], (255.0 * wcov).round() as u8]);
+            }
+            let bcov = (0.5 - poly_sdf(px, py, &blade).min(poly_sdf(px, py, &guard))).clamp(0.0, 1.0);
+            if bcov > 0.0 {
+                let bc = if px < 19.0 { [0xFF, 0xF8, 0xE2, 0xFF] } else { [0xE6, 0xC4, 0x78, 0xFF] };
+                sc = over(sc, [bc[0], bc[1], bc[2], (255.0 * bcov).round() as u8]);
             }
             sc[3] = (f32::from(sc[3]) * cov).round() as u8;
             col = over(col, sc);
         }
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the middle repeatable slice (`4×34`) of the `TechWindow` title banner.
+/// Bakes the 2× HD middle repeatable slice (`4×34` logical) of the `TechWindow` title banner.
 fn bake_banner_mid() -> RgbaImage {
-    RgbaImage::from_fn(4, 34, |_, y| {
-        let py = y as f32 + 0.5;
+    ssaa_image(4, 34, |_, py| {
         if !(5.0..=30.0).contains(&py) {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
         let mut col = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
@@ -1100,22 +1169,20 @@ fn bake_banner_mid() -> RgbaImage {
         } else if py > 28.2 {
             col = [0xC4, 0x99, 0x4A, 0xFF];
         }
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the pointed-right gold-beveled cap (`22×34`) of the `TechWindow` title banner, with a diamond pip.
+/// Bakes the 2× HD pointed-right gold-beveled cap (`22×34` logical) of the `TechWindow` title banner, with a diamond pip.
 fn bake_banner_right() -> RgbaImage {
     let (w, h) = (22u32, 34u32);
     let pts = [[0.0, 5.0], [9.0, 5.0], [21.0, 17.5], [9.0, 30.0], [0.0, 30.0]];
     let pip = [[11.0, 15.0], [13.5, 17.5], [11.0, 20.0], [8.5, 17.5]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
         let mut col = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
@@ -1134,22 +1201,20 @@ fn bake_banner_right() -> RgbaImage {
             col = over(col, [0xF8, 0xE2, 0xA8, (240.0 * pc).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round() as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes a pointed hexagonal cost badge (`36×17`) with crisp gold-slate metallic rim.
+/// Bakes a 2× HD pointed hexagonal cost badge (`36×17` logical) with crisp gold-slate metallic rim.
 fn bake_cost_pill() -> RgbaImage {
     let (w, h) = (36u32, 17u32);
     let (wf, hf) = (w as f32, h as f32);
     let pts = [[6.0, 1.0], [wf - 6.0, 1.0], [wf - 1.0, hf * 0.5], [wf - 6.0, hf - 1.0], [6.0, hf - 1.0], [1.0, hf * 0.5]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &pts);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let mut col = lerp_rgba([0x14, 0x22, 0x39, 0xEC], [0x09, 0x11, 0x20, 0xF2], (py / hf).clamp(0.0, 1.0));
         let rim = (d + 1.3).clamp(0.0, 1.0);
@@ -1157,11 +1222,11 @@ fn bake_cost_pill() -> RgbaImage {
             col = over(col, [0xB8, 0x9F, 0x6E, (215.0 * rim).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round() as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes an ice-blue glowing raise button (`16×16`) with either a `+` (`triangle == false`) or `▲` (`triangle == true`).
+/// Bakes a 2× HD ice-blue glowing raise button (`16×16` logical) with either a `+` (`triangle == false`) or `▲` (`triangle == true`).
 fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
     let (w, h) = (16u32, 16u32);
     let (wf, hf) = (w as f32, h as f32);
@@ -1171,13 +1236,11 @@ fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
         ([0x3F, 0x94, 0xD4, 0xF6], [0x1A, 0x4E, 0x86, 0xFA], [0x90, 0xD6, 0xFF, 0xEB])
     };
     let tri = [[8.0, 4.2], [12.2, 11.2], [3.8, 11.2]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = rounded_box_sdf(px, py, wf, hf, [3.5; 4]);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let ty = (py / hf).clamp(0.0, 1.0);
         let mut col = lerp_rgba(top, bot, ty);
@@ -1188,7 +1251,6 @@ fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
         if r > 0.0 {
             col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * r).round() as u8]);
         }
-        // Crisp white glyph inside.
         let glyph = if triangle {
             (0.5 - poly_sdf(px, py, &tri)).clamp(0.0, 1.0)
         } else {
@@ -1200,20 +1262,18 @@ fn bake_raise_button(triangle: bool, hovered: bool) -> RgbaImage {
             col = over(col, [0xFA, 0xFC, 0xFF, (255.0 * glyph).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round() as u8;
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes the ornate glowing cyan-gold diamond emblem (`28×12`) for section dividers.
+/// Bakes the 2× HD ornate glowing cyan-gold diamond emblem (`28×12` logical) for section dividers.
 fn bake_diamond_emblem() -> RgbaImage {
     let (w, h) = (28u32, 12u32);
     let center = [[14.0, 1.0], [20.0, 6.0], [14.0, 11.0], [8.0, 6.0]];
     let core = [[14.0, 3.2], [17.4, 6.0], [14.0, 8.8], [10.6, 6.0]];
     let left = [[4.0, 3.5], [7.0, 6.0], [4.0, 8.5], [1.0, 6.0]];
     let right = [[24.0, 3.5], [27.0, 6.0], [24.0, 8.5], [21.0, 6.0]];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let mut col = [0, 0, 0, 0];
         for wing in [&left, &right] {
             let dw = poly_sdf(px, py, wing);
@@ -1238,7 +1298,7 @@ fn bake_diamond_emblem() -> RgbaImage {
             dcol[3] = (f32::from(dcol[3]) * cc).round() as u8;
             col = over(col, dcol);
         }
-        Rgba(col)
+        col
     })
 }
 
@@ -1742,18 +1802,120 @@ fn bake_db_empty_emblem() -> RgbaImage {
     })
 }
 
-/// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
+/// Distance from `(px, py)` to line segment `(ax, ay)-(bx, by)`.
+fn seg_dist(px: f32, py: f32, [ax, ay]: [f32; 2], [bx, by]: [f32; 2]) -> f32 {
+    let (ex, ey) = (bx - ax, by - ay);
+    let denom = ex * ex + ey * ey;
+    let t = if denom > 1e-8 { (((px - ax) * ex + (py - ay) * ey) / denom).clamp(0.0, 1.0) } else { 0.0 };
+    (px - (ax + ex * t)).hypot(py - (ay + ey * t))
+}
+
+/// Bakes a 2× HD vector SDF 8-tooth metallic gear (`12×12` logical).
+fn bake_icon_gear() -> RgbaImage {
+    ssaa_image(12, 12, |px, py| {
+        let (dx, dy) = (px - 6.0, py - 6.0);
+        let r = dx.hypot(dy);
+        let ang = dy.atan2(dx);
+        let tooth = (ang * 8.0).cos().max(0.0).powf(2.0);
+        let outer_r = 3.85 + tooth * 1.45;
+        let d = (r - outer_r).max(1.85 - r);
+        let cov = (0.45 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = lerp_rgba([0xEC, 0xF5, 0xFF, 0xFF], [0x92, 0xAE, 0xD2, 0xFF], (py / 12.0).clamp(0.0, 1.0));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF diagonal expand/resize icon (`⤢`, `12×12` logical).
+fn bake_icon_expand() -> RgbaImage {
+    ssaa_image(12, 12, |px, py| {
+        let d_shaft = seg_dist(px, py, [2.2, 9.8], [9.8, 2.2]) - 0.72;
+        let d_tr = seg_dist(px, py, [6.4, 2.0], [10.0, 2.0]).min(seg_dist(px, py, [10.0, 2.0], [10.0, 5.6])) - 0.72;
+        let d_bl = seg_dist(px, py, [2.0, 6.4], [2.0, 10.0]).min(seg_dist(px, py, [2.0, 10.0], [5.6, 10.0])) - 0.72;
+        let d = d_shaft.min(d_tr).min(d_bl);
+        let cov = (0.45 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = lerp_rgba([0xF2, 0xF8, 0xFF, 0xFF], [0xA4, 0xBE, 0xDF, 0xFF], (py / 12.0).clamp(0.0, 1.0));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF double-down chevron (`︾`, `12×12` logical).
+fn bake_icon_chevrons_down() -> RgbaImage {
+    ssaa_image(12, 12, |px, py| {
+        let d1 = seg_dist(px, py, [2.0, 2.2], [6.0, 5.8]).min(seg_dist(px, py, [6.0, 5.8], [10.0, 2.2])) - 0.8;
+        let d2 = seg_dist(px, py, [2.0, 6.2], [6.0, 9.8]).min(seg_dist(px, py, [6.0, 9.8], [10.0, 6.2])) - 0.8;
+        let cov = (0.45 - d1.min(d2)).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = lerp_rgba([0xF2, 0xF8, 0xFF, 0xFF], [0x9E, 0xBC, 0xE0, 0xFF], (py / 12.0).clamp(0.0, 1.0));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF 4-point beveled antique-gold star (`12×12` logical).
+fn bake_icon_star() -> RgbaImage {
+    let pts = [[6.0, 0.8], [7.3, 4.7], [11.2, 6.0], [7.3, 7.3], [6.0, 11.2], [4.7, 7.3], [0.8, 6.0], [4.7, 4.7]];
+    ssaa_image(12, 12, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.45 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let dist = (px - 6.0).hypot(py - 6.0) / 5.2;
+        let mut col = lerp_rgba([0xFF, 0xF6, 0xD4, 0xFF], [0xDC, 0xAA, 0x4E, 0xFF], dist.clamp(0.0, 1.0));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD vector SDF vertical sort arrows (`↑↓`, `12×12` logical).
+fn bake_icon_sort() -> RgbaImage {
+    ssaa_image(12, 12, |px, py| {
+        let up = seg_dist(px, py, [3.6, 2.2], [3.6, 9.6]).min(seg_dist(px, py, [1.6, 4.4], [3.6, 2.2])).min(seg_dist(px, py, [5.6, 4.4], [3.6, 2.2])) - 0.68;
+        let dn = seg_dist(px, py, [8.4, 2.4], [8.4, 9.8]).min(seg_dist(px, py, [6.4, 7.6], [8.4, 9.8])).min(seg_dist(px, py, [10.4, 7.6], [8.4, 9.8])) - 0.68;
+        let cov = (0.45 - up.min(dn)).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let mut col = lerp_rgba([0xF2, 0xF8, 0xFF, 0xFF], [0xB4, 0xCC, 0xE8, 0xFF], (py / 12.0).clamp(0.0, 1.0));
+        col[3] = (255.0 * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD (`24×24` physical → `12×12` logical) smoothly beveled icon from a 12×12 pattern (`#` = primary, `+` = highlight).
 fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
-    RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
-        b'#' => Rgba(primary),
-        b'+' => Rgba(highlight),
-        _ => Rgba([0, 0, 0, 0]),
+    let at = |ix: i32, iy: i32| -> u8 { if (0..12).contains(&ix) && (0..12).contains(&iy) { rows[iy as usize].as_bytes()[ix as usize] } else { b'.' } };
+    ssaa_image(12, 12, |px, py| {
+        let ix = px.floor() as i32;
+        let iy = py.floor() as i32;
+        let ch = at(ix, iy);
+        if ch == b'.' {
+            return [0, 0, 0, 0];
+        }
+        let fx = px - ix as f32 - 0.5;
+        let fy = py - iy as f32 - 0.5;
+        let nx = if fx < 0.0 { -1 } else { 1 };
+        let ny = if fy < 0.0 { -1 } else { 1 };
+        if at(ix + nx, iy) == b'.' && at(ix, iy + ny) == b'.' && fx.hypot(fy) > 0.56 {
+            return [0, 0, 0, 0];
+        }
+        if ch == b'+' { highlight } else { primary }
     })
 }
 
 impl TechWindow {
     fn load(gpu: &Gpu) -> Self {
-        let tex = |img: RgbaImage| gpu.texture(&img, false);
+        let tex = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
         let panel_img = bake_tech_panel_image();
         let panel = NineSlice { cap: 16.0, parts: slice_nine(gpu, &panel_img, 16) };
         Self {
@@ -1992,24 +2154,7 @@ impl TechWindow {
                     border_top: true,
                 },
             ),
-            icon_star: tex(bake_pixel_icon(
-                [
-                    ".....++.....",
-                    ".....++.....",
-                    "....+##+....",
-                    "....+##+....",
-                    "..++####++..",
-                    "++########++",
-                    "++########++",
-                    "..++####++..",
-                    "....+##+....",
-                    "....+##+....",
-                    ".....++.....",
-                    ".....++.....",
-                ],
-                [0xE6, 0xBA, 0x60, 0xFF],
-                [0xFF, 0xF3, 0xC8, 0xFF],
-            )),
+            icon_star: tex(bake_icon_star()),
             dark_veil: gpu.solid([0x05, 0x0B, 0x17, 0xA8]),
             line_gold: gpu.solid([0xDF, 0xB6, 0x64, 0xDC]),
             line_slate: gpu.solid([0x5A, 0x76, 0x9A, 0xA0]),
@@ -2021,24 +2166,7 @@ impl TechWindow {
             icon_search: tex(bake_search_icon()),
             icon_pouch_cyan: tex(bake_cyan_pouch_icon()),
             icon_lock: [tex(bake_lock_icon(false)), tex(bake_lock_icon(true))],
-            icon_sort: tex(bake_pixel_icon(
-                [
-                    "............",
-                    "...+........",
-                    "..+#+.......",
-                    ".+#.#+..#...",
-                    "...#....#...",
-                    "...#....#...",
-                    "...#....#...",
-                    "...#....#...",
-                    "...#..+#.#+.",
-                    ".......+#+..",
-                    "........+...",
-                    "............",
-                ],
-                [0xC8, 0xDA, 0xF0, 0xFF],
-                [0xF2, 0xF8, 0xFF, 0xFF],
-            )),
+            icon_sort: tex(bake_icon_sort()),
             icon_compare: [
                 tex(bake_pixel_icon(
                     [
@@ -2095,24 +2223,7 @@ impl TechWindow {
                 [0xB4, 0xCA, 0xE6, 0xFF],
                 [0xF2, 0xF8, 0xFF, 0xFF],
             )),
-            icon_gear: tex(bake_pixel_icon(
-                [
-                    ".....##.....",
-                    "..#..##..#..",
-                    ".###++++###.",
-                    "..##+##+##..",
-                    "..#+....+#..",
-                    "###+....+###",
-                    "###+....+###",
-                    "..#+....+#..",
-                    "..##+##+##..",
-                    ".###++++###.",
-                    "..#..##..#..",
-                    ".....##.....",
-                ],
-                [0xA8, 0xC0, 0xDE, 0xFF],
-                [0xEC, 0xF4, 0xFF, 0xFF],
-            )),
+            icon_gear: tex(bake_icon_gear()),
             icon_invite: tex(bake_pixel_icon(
                 [
                     "............",
@@ -2333,48 +2444,14 @@ impl TechWindow {
             ],
             icon_db_empty: tex(bake_db_empty_emblem()),
             dot_online: tex(bake_online_dot()),
-            chat_smoke: tex(bake_chat_smoke()),
+            chat_smoke: gpu.texture(&bake_chat_smoke(), true),
             chat_bar: NineSlice { cap: 10.0, parts: slice_nine(gpu, &bake_chat_bar_image(), 10) },
             chat_pill: [
                 NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(false), 7) },
                 NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(true), 7) },
             ],
-            icon_expand: tex(bake_pixel_icon(
-                [
-                    "............",
-                    "......+++++.",
-                    ".......+###.",
-                    "......+##+#.",
-                    ".....+##..#.",
-                    "....+##.....",
-                    ".....##.....",
-                    ".#..##+.....",
-                    ".#+##+......",
-                    ".###+.......",
-                    ".+++++......",
-                    "............",
-                ],
-                [0xB0, 0xC6, 0xE2, 0xFF],
-                [0xEC, 0xF4, 0xFF, 0xFF],
-            )),
-            icon_chevrons_down: tex(bake_pixel_icon(
-                [
-                    "............",
-                    ".++......++.",
-                    ".+##....##+.",
-                    "..+##..##+..",
-                    "...+####+...",
-                    "....+##+....",
-                    ".++......++.",
-                    ".+##....##+.",
-                    "..+##..##+..",
-                    "...+####+...",
-                    "....+##+....",
-                    "............",
-                ],
-                [0xB0, 0xC6, 0xE2, 0xFF],
-                [0xEC, 0xF4, 0xFF, 0xFF],
-            )),
+            icon_expand: tex(bake_icon_expand()),
+            icon_chevrons_down: tex(bake_icon_chevrons_down()),
         }
     }
 
@@ -2442,18 +2519,19 @@ impl TechWindow {
     }
 }
 
-/// Splits an image into the 9 textures of a `NineSlice` with border `cut`.
+/// Splits a 2× HD image into the 9 textures of a `NineSlice` with logical border `cut`.
 fn slice_nine(gpu: &Gpu, img: &RgbaImage, cut: u32) -> [Texture; 9] {
     let w = img.width();
     let h = img.height();
-    let xs = [0, cut, w - cut];
-    let ws = [cut, w - cut * 2, cut];
-    let ys = [0, cut, h - cut];
-    let hs = [cut, h - cut * 2, cut];
+    let p_cut = cut * HD;
+    let xs = [0, p_cut, w - p_cut];
+    let ws = [p_cut, w - p_cut * 2, p_cut];
+    let ys = [0, p_cut, h - p_cut];
+    let hs = [p_cut, h - p_cut * 2, p_cut];
     std::array::from_fn(|i| {
         let col = i % 3;
         let row = i / 3;
-        gpu.texture(&crop(img, xs[col], ys[row], ws[col], hs[row]), false)
+        gpu.texture_hd(&crop(img, xs[col], ys[row], ws[col], hs[row]), HD as f32)
     })
 }
 
@@ -2647,16 +2725,13 @@ fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
         let pts = [[mx, my - 3.5], [mx + 3.5, my], [mx, my + 3.5], [mx - 3.5, my]];
         (0.5 - poly_sdf(px, py, &pts)).clamp(0.0, 1.0)
     };
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = poly_sdf(px, py, &outer);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         let mut col = if cov > 0.0 {
             let ty = (py / hf).clamp(0.0, 1.0);
             let mut c = lerp_rgba([0x0D, 0x1A, 0x30, 0xDC], [0x06, 0x0E, 0x1C, 0xEC], ty);
 
-            // Soft atmospheric blue spotlight behind the character.
             let hx = (px - cx) / (wf * 0.48);
             let hy = (py - halo_cy) / (hf * 0.42);
             let hdist = hx.hypot(hy);
@@ -2665,7 +2740,6 @@ fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
                 c = over(c, [0x68, 0xB2, 0xEE, (56.0 * s).round() as u8]);
             }
 
-            // Concentric antique-gold + cyan magic floor rings under the character's feet.
             let rx = (px - cx) / 50.0;
             let ry = (py - ring_cy) / 13.0;
             let rdist = rx.hypot(ry);
@@ -2673,24 +2747,20 @@ fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
                 let glow = (1.0 - rdist.min(1.0)).powf(1.5);
                 c = over(c, [0x74, 0xC8, 0xF8, (48.0 * glow).round() as u8]);
                 c = over(c, [0xD7, 0xA9, 0x57, (58.0 * glow).round() as u8]);
-                // Outer ice-blue halo ring.
                 let outer_ring = (1.0 - (rdist - 0.96).abs() / 0.09).clamp(0.0, 1.0);
                 if outer_ring > 0.0 {
                     c = over(c, [0x82, 0xDC, 0xFF, (125.0 * outer_ring).round() as u8]);
                 }
-                // Crisp primary antique-gold ring.
                 let gold_ring = (1.0 - (rdist - 0.78).abs() / 0.08).clamp(0.0, 1.0);
                 if gold_ring > 0.0 {
                     c = over(c, [0xF7, 0xE0, 0xA2, (195.0 * gold_ring).round() as u8]);
                 }
-                // Inner delicate gold compass circle.
                 let inner_ring = (1.0 - (rdist - 0.56).abs() / 0.07).clamp(0.0, 1.0);
                 if inner_ring > 0.0 {
                     c = over(c, [0xDF, 0xB4, 0x60, (125.0 * inner_ring).round() as u8]);
                 }
             }
 
-            // Double antique-gold bevel + subtle inner slate border.
             if d > -1.6 {
                 let t = ((d + 1.6) / 1.6).clamp(0.0, 1.0);
                 c = over(c, [0xE2, 0xBB, 0x6C, (235.0 * t).round() as u8]);
@@ -2705,16 +2775,15 @@ fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
             [0, 0, 0, 0]
         };
 
-        // 4 glowing ice-blue midpoint diamond accents on the stage frame.
         let p = pip(px, py, cx, 3.5).max(pip(px, py, cx, hf - 3.5)).max(pip(px, py, 3.5, cy)).max(pip(px, py, wf - 3.5, cy));
         if p > 0.0 {
             col = over(col, [0x82, 0xDC, 0xFF, (245.0 * p).round() as u8]);
         }
-        Rgba(col)
+        col
     })
 }
 
-/// Bakes a compact 28×14 modern pill toggle switch (knob left when off, glowing ice-blue knob right when on).
+/// Bakes a 2× HD compact 28×14 modern pill toggle switch (knob left when off, glowing ice-blue knob right when on).
 fn bake_switch(on: bool) -> RgbaImage {
     let (w, h) = (28u32, 14u32);
     let (wf, hf) = (w as f32, h as f32);
@@ -2723,13 +2792,11 @@ fn bake_switch(on: bool) -> RgbaImage {
     let fill = if on { [0x17, 0x3F, 0x6B, 0xDC] } else { [0x11, 0x1D, 0x32, 0xCC] };
     let rim = if on { [0x7E, 0xDC, 0xFF, 0xEB] } else { [0x6E, 0x90, 0xB8, 0x90] };
     let knob_col = if on { [0x9E, 0xEB, 0xFF, 0xFF] } else { [0xB4, 0xC6, 0xDF, 0xF0] };
-    RgbaImage::from_fn(w, h, |x, y| {
-        let px = x as f32 + 0.5;
-        let py = y as f32 + 0.5;
+    ssaa_image(w, h, |px, py| {
         let d = rounded_box_sdf(px, py, wf, hf, [hf * 0.5; 4]);
         let cov = (0.5 - d).clamp(0.0, 1.0);
         if cov <= 0.0 {
-            return Rgba([0, 0, 0, 0]);
+            return [0, 0, 0, 0];
         }
         let mut col = fill;
         let rim_t = (d + 1.2).clamp(0.0, 1.0);
@@ -2742,7 +2809,7 @@ fn bake_switch(on: bool) -> RgbaImage {
             col = over(col, [knob_col[0], knob_col[1], knob_col[2], (f32::from(knob_col[3]) * kcov).round() as u8]);
         }
         col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
-        Rgba(col)
+        col
     })
 }
 
@@ -2781,14 +2848,15 @@ mod tests {
                 border_top: true,
             },
         );
+        assert_eq!((img.width(), img.height()), (24 * HD, 24 * HD));
         // The outermost corner pixel is transparent.
         assert_eq!(img.get_pixel(0, 0)[3], 0);
-        assert_eq!(img.get_pixel(23, 23)[3], 0);
+        assert_eq!(img.get_pixel(24 * HD - 1, 24 * HD - 1)[3], 0);
         // The interior is visibly translucent (not opaque, not empty).
-        let center = img.get_pixel(12, 12).0;
+        let center = img.get_pixel(12 * HD, 12 * HD).0;
         assert!(center[3] > 120 && center[3] < 210, "expected translucent center, got alpha {}", center[3]);
         // Top-edge rim is brighter than the dark navy interior.
-        let top_rim = img.get_pixel(12, 0).0;
+        let top_rim = img.get_pixel(12 * HD, 0).0;
         assert!(top_rim[2] > center[2], "expected luminous rim at top edge: rim={top_rim:?} center={center:?}");
     }
 
@@ -2796,11 +2864,11 @@ mod tests {
     fn chevron_cap_and_track_keep_pointed_tips_and_transparent_corners() {
         let cap = bake_chevron_cap([0x1F, 0x6E, 0x48], [0x58, 0xD9, 0x92]);
         assert_eq!(cap.get_pixel(0, 0)[3], 0);
-        assert!(cap.get_pixel(2, 9)[3] > 180);
+        assert!(cap.get_pixel(2 * HD, 9 * HD)[3] > 180);
         let track = bake_chevron_track();
         assert_eq!(track.get_pixel(0, 0)[3], 0);
-        assert_eq!(track.get_pixel(245, 0)[3], 0);
-        assert!(track.get_pixel(120, 9)[3] > 200);
+        assert_eq!(track.get_pixel(245 * HD, 0)[3], 0);
+        assert!(track.get_pixel(120 * HD, 9 * HD)[3] > 200);
     }
 
     #[test]
@@ -2820,10 +2888,10 @@ mod tests {
             },
         );
         assert_eq!(img.get_pixel(0, 0)[3], 0);
-        assert!(img.get_pixel(0, 23)[3] > 100);
+        assert!(img.get_pixel(0, 24 * HD - 1)[3] > 100);
         // Bottom middle has no bright rim line, matching interior fill closely.
-        let bot = img.get_pixel(12, 23).0;
-        let mid = img.get_pixel(12, 16).0;
+        let bot = img.get_pixel(12 * HD, 24 * HD - 1).0;
+        let mid = img.get_pixel(12 * HD, 16 * HD).0;
         assert!(bot[2].abs_diff(mid[2]) < 15, "bottom edge should be seamless: bot={bot:?} mid={mid:?}");
     }
 
@@ -2842,25 +2910,25 @@ mod tests {
     fn hex_crest_and_stepped_plate_keep_transparent_corners_and_gold_rim() {
         let hex = bake_hex_crest(62, 68);
         assert_eq!(hex.get_pixel(0, 0)[3], 0);
-        assert!(hex.get_pixel(31, 34)[3] > 220);
+        assert!(hex.get_pixel(31 * HD, 34 * HD)[3] > 220);
         let plate = bake_status_plate(STATUS_HUD_WIDTH as u32, STATUS_HUD_FULL_H[1] as u32, true);
         // Upper-right stepped cutout stays transparent outside the stepped shoulder.
-        assert_eq!(plate.get_pixel(310, 4)[3], 0);
+        assert_eq!(plate.get_pixel(310 * HD, 4 * HD)[3], 0);
         // Interior navy stays rich and opaque enough over bright grass.
-        assert!(plate.get_pixel(150, 90)[3] > 210);
+        assert!(plate.get_pixel(150 * HD, 90 * HD)[3] > 210);
     }
 
     #[test]
     fn tech_window_frame_and_banner_have_chamfered_corners_and_gold_rim() {
         let panel = bake_tech_panel_image();
         assert_eq!(panel.get_pixel(0, 0)[3], 0);
-        assert_eq!(panel.get_pixel(47, 47)[3], 0);
-        assert!(panel.get_pixel(24, 24)[3] > 220);
+        assert_eq!(panel.get_pixel(48 * HD - 1, 48 * HD - 1)[3], 0);
+        assert!(panel.get_pixel(24 * HD, 24 * HD)[3] > 220);
         let left = bake_banner_left();
         assert_eq!(left.get_pixel(0, 0)[3], 0);
-        assert!(left.get_pixel(19, 16)[3] > 240);
+        assert!(left.get_pixel(19 * HD, 16 * HD)[3] > 240);
         let cost = bake_cost_pill();
         assert_eq!(cost.get_pixel(0, 0)[3], 0);
-        assert!(cost.get_pixel(18, 8)[3] > 220);
+        assert!(cost.get_pixel(18 * HD, 8 * HD)[3] > 220);
     }
 }
