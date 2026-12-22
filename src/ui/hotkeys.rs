@@ -11,7 +11,7 @@ use rustnarok_client::text::Font;
 
 use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Frame};
-use crate::{Layer, UI, contains, inventory, offset, screen};
+use crate::{Layer, UI, contains, inventory, screen};
 
 // The game's bar: 290 wide, a 34-high shortcut frame a row (33 apart, overlapping by one), slots 29 apart.
 const WIDTH: f32 = 290.0;
@@ -46,9 +46,22 @@ const SWITCH: [f32; 2] = [3.0, 4.0];
 const SWITCH_SIZE: [f32; 2] = [10.0, 26.0];
 const STEP_BUTTON: [f32; 2] = [11.0, 11.0];
 const DEFAULT_POSITION: [f32; 2] = [230.0, 0.0];
-/// Under the Glass skin, the bar docks along the bottom right of the 600 px chat box.
-const GLASS_DEFAULT_X: f32 = 610.0;
+/// Under the Glass skin: perfectly symmetric Vigrid TechWindow hotbar (4+18+4 left & right, 34×34 square slots, 3 px gap X & Y).
+const GLASS_WIDTH: f32 = 382.0;
+const GLASS_ROW_STEP: f32 = 37.0;
+const GLASS_SLOT_BOX: f32 = 34.0;
+const GLASS_ICON_SIZE: f32 = 28.0;
+const GLASS_SLOT_PAD: f32 = 3.0;
+const GLASS_FIRST_SLOT: [f32; 2] = [29.0, 12.0];
+const GLASS_SLOT_STEP: f32 = 37.0;
+const GLASS_TAB_X: f32 = 4.0;
+const GLASS_TAB_SIZE: [f32; 2] = [18.0, 34.0];
+const GLASS_STEP_X: f32 = 360.0;
+const GLASS_STEP_SIZE: [f32; 2] = [18.0, 16.0];
+const GLASS_DEFAULT_X: f32 = 608.0;
 const GLASS_BOTTOM_MARGIN: f32 = 8.0;
+const GLASS_QUICK_SIZE: [f32; 2] = [90.0, 48.0];
+const GLASS_QUICK_GRIP: f32 = 78.0;
 /// The bar is held to move by its margins: left of x 15, from x 276 on, above y 4.
 const MARGIN_RIGHT: f32 = 276.0;
 const DEFAULT_ROWS: usize = 2;
@@ -119,29 +132,34 @@ pub struct Hotkeys {
 
 /// The hotbar's first position under the Glass skin: docked at the bottom beside the chat box.
 pub fn glass_default_position(screen: [f32; 2]) -> [f32; 2] {
-    let height = ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0;
-    let x = GLASS_DEFAULT_X.min((screen[0] - WIDTH).max(0.0));
+    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0;
+    let x = GLASS_DEFAULT_X.min((screen[0] - GLASS_WIDTH).max(0.0));
     let y = (screen[1] - height - GLASS_BOTTOM_MARGIN).max(0.0);
     [x, y]
 }
 
-/// The quick-slot window's first position under the Glass skin: beside the bottom hotbar, clear of the minimap.
+/// The quick-slot window's first position under the Glass skin: beside the hotbar on wide screens, or neatly above its
+/// right corner on narrow screens so it never clips off-screen.
 pub fn glass_quick_position(screen: [f32; 2]) -> [f32; 2] {
     let bar = glass_default_position(screen);
-    let height = ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0;
-    let x = (bar[0] + WIDTH + 6.0).min((screen[0] - QUICK_SIZE[0] - 8.0).max(0.0));
-    let y = (bar[1] + height - QUICK_SIZE[1]).max(0.0);
-    [x, y]
+    let height = GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0;
+    if bar[0] + GLASS_WIDTH + 6.0 + GLASS_QUICK_SIZE[0] <= screen[0] {
+        [bar[0] + GLASS_WIDTH + 6.0, (bar[1] + height - GLASS_QUICK_SIZE[1]).max(0.0)]
+    } else {
+        [(bar[0] + GLASS_WIDTH - GLASS_QUICK_SIZE[0]).max(0.0), (bar[1] - GLASS_QUICK_SIZE[1] - 4.0).max(0.0)]
+    }
 }
 
 impl Default for Hotkeys {
     fn default() -> Self {
         let is_glass = crate::window::glass();
         let start = if is_glass { glass_default_position(screen()) } else { DEFAULT_POSITION };
-        let mut frame = Frame::new(start, WIDTH);
+        let width = if is_glass { GLASS_WIDTH } else { WIDTH };
+        let mut frame = Frame::new(start, width);
         frame.open = true;
         let quick_start = if is_glass { glass_quick_position(screen()) } else { [screen()[0] - QUICK_FROM_RIGHT, 0.0] };
-        let mut quick_window = Frame::new(quick_start, QUICK_SIZE[0]);
+        let quick_w = if is_glass { GLASS_QUICK_SIZE[0] } else { QUICK_SIZE[0] };
+        let mut quick_window = Frame::new(quick_start, quick_w);
         quick_window.open = true;
         Self {
             frame,
@@ -157,9 +175,24 @@ impl Default for Hotkeys {
 }
 
 impl Hotkeys {
-    /// 33 a row plus 10.
+    /// Keeps the hotbar and quick-slot frame widths synced with the active skin.
+    pub fn sync_skin(&mut self) {
+        let is_glass = crate::window::glass();
+        self.frame.set_width(if is_glass { GLASS_WIDTH } else { WIDTH });
+        self.quick_window.set_width(if is_glass { GLASS_QUICK_SIZE[0] } else { QUICK_SIZE[0] });
+    }
+
+    fn width(&self) -> f32 {
+        if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
+    }
+
+    fn quick_size(&self) -> [f32; 2] {
+        if crate::window::glass() { GLASS_QUICK_SIZE } else { QUICK_SIZE }
+    }
+
+    /// 33 a row plus 10 (or 37 a row plus 15 under Glass: 9 px top & bottom bezel + 34 px slots + 3 px row gap).
     pub fn height(&self) -> f32 {
-        ROW_HEIGHT * self.rows as f32 + 10.0
+        if crate::window::glass() { GLASS_ROW_STEP * self.rows as f32 + 15.0 } else { ROW_HEIGHT * self.rows as f32 + 10.0 }
     }
 
     /// The bar's slots showing: key index and icon corner in the bar, row by row.
@@ -169,53 +202,98 @@ impl Hotkeys {
 
     /// The quick slot window's two slots while it's open: key index and icon corner on screen (also its hover box).
     fn quick_slots(&self) -> Vec<(usize, [f32; 2])> {
-        let slots =
-            QUICK.into_iter().enumerate().map(|(column, index)| (index, self.quick_window.at([QUICK_FIRST[0] + column as f32 * SLOT_STEP, QUICK_FIRST[1]])));
+        let (first, step) = if crate::window::glass() { ([10.0, 10.0], 37.0) } else { (QUICK_FIRST, SLOT_STEP) };
+        let slots = QUICK.into_iter().enumerate().map(|(column, index)| (index, self.quick_window.at([first[0] + column as f32 * step, first[1]])));
         slots.filter(|_| self.quick_window.open).collect()
     }
 
-    /// Where the minus and plus buttons sit: by the last row.
+    /// Where the minus and plus buttons sit: flush with the top and bottom of the last row (`16 + 2 + 16 = 34`).
     fn step_buttons(&self) -> [[f32; 2]; 2] {
-        let bottom = ROW_HEIGHT * self.rows as f32;
-        [[277.0, bottom - 28.0], [277.0, bottom - 13.0]]
+        if crate::window::glass() {
+            let last_slot_y = (GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD) + (self.rows - 1) as f32 * GLASS_ROW_STEP;
+            [[GLASS_STEP_X, last_slot_y], [GLASS_STEP_X, last_slot_y + 18.0]]
+        } else {
+            let bottom = ROW_HEIGHT * self.rows as f32;
+            [[277.0, bottom - 28.0], [277.0, bottom - 13.0]]
+        }
+    }
+
+    fn step_button_size(&self) -> [f32; 2] {
+        if crate::window::glass() { GLASS_STEP_SIZE } else { STEP_BUTTON }
+    }
+
+    fn quick_grip(&self) -> f32 {
+        if crate::window::glass() { GLASS_QUICK_GRIP } else { QUICK_GRIP }
+    }
+
+    fn switch_rect(&self) -> [f32; 4] {
+        if crate::window::glass() {
+            [GLASS_TAB_X, GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+        } else {
+            [SWITCH[0], SWITCH[1], SWITCH_SIZE[0], SWITCH_SIZE[1]]
+        }
     }
 
     /// The slot (row by row) or button under the pointer; the quick slot window first, drawn over the bar.
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        if let Some(local) = self.quick_window.local(cursor, QUICK_SIZE[1]) {
-            let slot = self.quick_slots().into_iter().find(|&(_, corner)| contains(corner, SLOT, cursor));
-            return Some(slot.map_or(if local[0] > QUICK_GRIP { Hit::QuickGrip } else { Hit::Window }, |(index, _)| Hit::Slot(index)));
+        let qsize = self.quick_size();
+        let is_glass = crate::window::glass();
+        if let Some(local) = self.quick_window.local(cursor, qsize[1]) {
+            let slot = self.quick_slots().into_iter().find(|&(_, corner)| {
+                if is_glass {
+                    contains([corner[0] - GLASS_SLOT_PAD, corner[1] - GLASS_SLOT_PAD], [GLASS_SLOT_BOX, GLASS_SLOT_BOX], cursor)
+                } else {
+                    contains(corner, SLOT, cursor)
+                }
+            });
+            return Some(slot.map_or(if local[0] > self.quick_grip() { Hit::QuickGrip } else { Hit::Window }, |(index, _)| Hit::Slot(index)));
         }
         let local = self.frame.local(cursor, self.height())?;
         let [minus, plus] = self.step_buttons();
-        if contains(minus, STEP_BUTTON, local) {
+        let bsize = self.step_button_size();
+        if contains(minus, bsize, local) {
             return Some(Hit::Minus);
         }
-        if contains(plus, STEP_BUTTON, local) {
+        if contains(plus, bsize, local) {
             return Some(Hit::Plus);
         }
-        if contains(SWITCH, SWITCH_SIZE, local) {
+        let [sx, sy, sw, sh] = self.switch_rect();
+        if contains([sx, sy], [sw, sh], local) {
             return Some(Hit::Switch);
         }
-        Some(self.shown().into_iter().find(|&(_, corner)| contains(hover_corner(corner), SLOT, local)).map_or(Hit::Window, |(index, _)| Hit::Slot(index)))
+        let slot_hit = if is_glass {
+            self.shown()
+                .into_iter()
+                .find(|&(_, corner)| contains([corner[0] - GLASS_SLOT_PAD, corner[1] - GLASS_SLOT_PAD], [GLASS_SLOT_BOX, GLASS_SLOT_BOX], local))
+        } else {
+            self.shown().into_iter().find(|&(_, corner)| contains(hover_corner(corner), SLOT, local))
+        };
+        Some(slot_hit.map_or(Hit::Window, |(index, _)| Hit::Slot(index)))
     }
 
     /// Whether a press here moves the bar: on its margins (left of the slots, right of them or above them), not on a
     /// slot or a button.
     pub fn grabbed(&self, cursor: [f32; 2]) -> bool {
-        let Some(local) = self.frame.local(cursor, self.height()).filter(|_| self.quick_window.local(cursor, QUICK_SIZE[1]).is_none()) else {
+        let qsize = self.quick_size();
+        let Some(local) = self.frame.local(cursor, self.height()).filter(|_| self.quick_window.local(cursor, qsize[1]).is_none()) else {
             return false;
         };
-        self.hit(cursor) == Some(Hit::Window) && (local[0] < FIRST_SLOT[0] - 1.0 || local[0] >= MARGIN_RIGHT || local[1] < FIRST_SLOT[1])
+        let (left_edge, right_edge, top_edge) = if crate::window::glass() {
+            (GLASS_FIRST_SLOT[0] - GLASS_SLOT_PAD, GLASS_STEP_X - 2.0, GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD)
+        } else {
+            (FIRST_SLOT[0] - 1.0, MARGIN_RIGHT, FIRST_SLOT[1])
+        };
+        self.hit(cursor) == Some(Hit::Window) && (local[0] < left_edge || local[0] >= right_edge || local[1] < top_edge)
     }
 
     /// Moves the bar right of `other` (x, y, width, height) when they overlap and the bar still fits on a screen `screen_width`
     /// wide that way; false when it stayed.
     pub fn clear_of(&mut self, other: [f32; 4], screen_width: f32) -> bool {
         let [x, y] = self.frame.position;
-        let overlaps = x < other[0] + other[2] && other[0] < x + WIDTH && y < other[1] + other[3] && other[1] < y + self.height();
+        let width = self.width();
+        let overlaps = x < other[0] + other[2] && other[0] < x + width && y < other[1] + other[3] && other[1] < y + self.height();
         let clear = (other[0] + other[2] + CLEARANCE).ceil();
-        if !self.frame.open || self.frame.dragging() || !overlaps || clear + WIDTH > screen_width {
+        if !self.frame.open || self.frame.dragging() || !overlaps || clear + width > screen_width {
             return false;
         }
         self.frame.position[0] = clear;
@@ -319,27 +397,41 @@ impl Hotkeys {
         keys: &crate::shortcuts::Shortcuts,
     ) {
         let is_glass = crate::window::glass();
+        let tech = &glass.tech;
         if self.frame.open {
             if is_glass {
-                glass.panel.draw(layer, self.frame.at([0.0, 0.0]), [WIDTH, self.height()]);
+                let w = self.width();
+                let h = self.height();
+                // Chamfered Vigrid TechWindow frame + subtle glowing ice-blue top center accent.
+                tech.panel.draw(layer, self.frame.at([0.0, 0.0]), [w, h]);
+                let glow_w = 56.0;
+                layer.sprites.push((&tech.cyan_accent, self.frame.at([((w - glow_w) * 0.5).floor(), 1.0]), [glow_w, 2.0]));
+
+                // Left protruding 2×2 SSAA chamfered row tabs (`1`..`4`): exact 34 px height, flush with each row's slots.
                 for row in 0..self.rows {
-                    let top = row as f32 * ROW_HEIGHT;
-                    if row > 0 {
-                        let number = ((self.rotation() + row) % ROWS + 1).to_string();
-                        crate::glass::shadowed(layer, number, self.frame.at([ROW_NUMBER[0], top + ROW_NUMBER[1]]), crate::glass::MUTED, false);
-                    }
+                    let tab_y = (GLASS_FIRST_SLOT[1] - GLASS_SLOT_PAD) + row as f32 * GLASS_ROW_STEP;
+                    let tab_at = [GLASS_TAB_X, tab_y];
+                    let number =
+                        if row == 0 { if self.tab == 0 { "1".to_owned() } else { "2".to_owned() } } else { ((self.rotation() + row) % ROWS + 1).to_string() };
+                    let hovered = row == 0 && contains(self.frame.at(tab_at), GLASS_TAB_SIZE, cursor);
+                    layer.sprites.push((&tech.hotbar_tab[usize::from(hovered)], self.frame.at(tab_at), GLASS_TAB_SIZE));
+                    let nx = tab_at[0] + ((GLASS_TAB_SIZE[0] - font.width(&number)) * 0.5).floor();
+                    let ny = tab_y + ((GLASS_TAB_SIZE[1] - font.line_height()) * 0.5).floor();
+                    let col = if hovered { crate::glass::TEXT } else { [0xC6, 0xD4, 0xE8] };
+                    crate::glass::shadowed(layer, number, self.frame.at([nx, ny]), col, hovered);
                 }
-                let sw_hover = contains(self.frame.at(SWITCH), SWITCH_SIZE, cursor);
-                (if sw_hover { &glass.button_hover } else { &glass.button }).draw(layer, self.frame.at(SWITCH), SWITCH_SIZE);
-                let tab_label = if self.tab == 0 { "1" } else { "2" };
-                crate::glass::shadowed(layer, tab_label.to_owned(), self.frame.at([SWITCH[0] + 2.0, SWITCH[1] + 6.0]), crate::glass::GOLD_TEXT, true);
+
+                // Right column: compact chamfered gold-rimmed `−` and `+` row steppers with crisp 2 px strokes.
                 let [minus, plus] = self.step_buttons();
+                let bsize = self.step_button_size();
                 for (place, is_plus) in [(minus, false), (plus, true)] {
-                    let hovered = contains(self.frame.at(place), STEP_BUTTON, cursor);
-                    (if hovered { &glass.button_hover } else { &glass.button }).draw(layer, self.frame.at(place), STEP_BUTTON);
-                    layer.sprites.push((&glass.arrow, self.frame.at([place[0] + 2.0, place[1] + 5.0]), [7.0, 1.0]));
+                    let hovered = contains(self.frame.at(place), bsize, cursor);
+                    (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, self.frame.at(place), bsize);
+                    let cx = place[0] + (bsize[0] * 0.5).floor();
+                    let cy = place[1] + (bsize[1] * 0.5).floor();
+                    layer.sprites.push((&glass.arrow, self.frame.at([cx - 4.0, cy - 1.0]), [8.0, 2.0]));
                     if is_plus {
-                        layer.sprites.push((&glass.arrow, self.frame.at([place[0] + 5.0, place[1] + 2.0]), [1.0, 7.0]));
+                        layer.sprites.push((&glass.arrow, self.frame.at([cx - 1.0, cy - 4.0]), [2.0, 8.0]));
                     }
                 }
             } else {
@@ -354,18 +446,19 @@ impl Hotkeys {
                 layer.sprites.push((&assets.minus, self.frame.at(minus), STEP_BUTTON));
                 layer.sprites.push((&assets.plus, self.frame.at(plus), STEP_BUTTON));
             }
-            if contains(self.frame.at(SWITCH), SWITCH_SIZE, cursor) {
+            let [sx, sy, sw, sh] = self.switch_rect();
+            if contains(self.frame.at([sx, sy]), [sw, sh], cursor) {
                 let text = messages.get(SWITCH_TIP).map_or("", String::as_str);
                 if !text.is_empty() {
-                    window::tooltip(tooltip, chrome, font, text, self.frame.at(offset(SWITCH, [0.0, -20.0])), [255; 3]);
+                    window::tooltip(tooltip, chrome, font, text, self.frame.at([sx, sy - 20.0]), [255; 3]);
                 }
             }
         }
         if self.quick_window.open {
             if is_glass {
-                glass.panel.draw(layer, self.quick_window.at([0.0, 0.0]), QUICK_SIZE);
+                tech.panel.draw(layer, self.quick_window.at([0.0, 0.0]), GLASS_QUICK_SIZE);
                 for dot in 0..3 {
-                    layer.sprites.push((&glass.divider, self.quick_window.at([QUICK_GRIP + 7.0, 9.0 + dot as f32 * 6.0]), [3.0, 2.0]));
+                    layer.sprites.push((&tech.line_gold, self.quick_window.at([GLASS_QUICK_GRIP + 3.0, 12.0 + dot as f32 * 7.0]), [3.0, 2.0]));
                 }
             } else {
                 layer.sprites.push((&assets.quick, self.quick_window.at([0.0, 0.0]), QUICK_SIZE));
@@ -390,57 +483,74 @@ impl Hotkeys {
             let key = self.keys.get(index).and_then(|key| *key);
             let pressed = keyed.then(|| keys.hotbar_key(bar, index).unwrap_or_default());
             // The slot under the pointer: a box under its icon, and its tooltip.
-            let pointed = contains(hover, SLOT, cursor);
+            let pointed = if is_glass {
+                contains([corner[0] - GLASS_SLOT_PAD, corner[1] - GLASS_SLOT_PAD], [GLASS_SLOT_BOX, GLASS_SLOT_BOX], cursor)
+            } else {
+                contains(hover, SLOT, cursor)
+            };
+            let occupied = match key {
+                Some(Hotkey { skill: true, id, .. }) => u16::try_from(id).ok().is_some_and(|id| skills.contains_key(&id)),
+                Some(Hotkey { skill: false, id, .. }) => {
+                    items.contains_key(&id) && inventory.iter().any(|item| item.id == id && item.worn == 0 && item.amount > 0)
+                }
+                None => false,
+            };
             if is_glass {
-                let tile = [corner[0] - 2.0, corner[1] - 2.0];
-                (if pointed { &glass.slot_hover } else { &glass.slot }).draw(layer, tile, [SLOT[0] + 4.0, SLOT[1] + 4.0]);
+                let tile = [corner[0] - GLASS_SLOT_PAD, corner[1] - GLASS_SLOT_PAD];
+                if pointed {
+                    glass.slot_hover.draw(layer, tile, [GLASS_SLOT_BOX, GLASS_SLOT_BOX]);
+                } else {
+                    layer.sprites.push((&tech.hotbar_slot[usize::from(occupied)], tile, [GLASS_SLOT_BOX, GLASS_SLOT_BOX]));
+                }
             } else if pointed {
                 let image = if crate::window::look() == crate::window::Look::VIGRID { &assets.hover_vigrid } else { &assets.hover };
                 layer.sprites.push((image, hover, SLOT));
             }
+            let draw_empty_key = |layer: &mut Layer<'a>| {
+                if is_glass && let Some(label) = pressed.as_deref().filter(|s| !s.is_empty() && s.len() <= 3) {
+                    crate::glass::shadowed(layer, label.to_owned(), [corner[0], corner[1] - 1.0], crate::glass::MUTED, false);
+                }
+            };
             let mut tip = |skill: Option<(&str, u16, i32)>, item: Option<(&str, u32)>| {
                 if let Some(text) = slot_tip(messages, pressed.as_deref(), skill, item).filter(|_| pointed) {
                     window::tooltip(tooltip, chrome, font, &text, tip_corner, [255; 3]);
                 }
             };
-            // A skill: its icon; on hover its name, the level it's used at (no higher than learnt) and that level's SP.
+            // A skill: its icon (28×28 inside the 34×34 beveled Glass slot); on hover its name, use level and SP.
+            let icon_draw = if is_glass { [GLASS_ICON_SIZE; 2] } else { SLOT };
             if let Some(Hotkey { skill: true, id, count }) = key.as_ref()
                 && let Some(info) = u16::try_from(*id).ok().and_then(|id| skills.get(&id))
             {
                 if let Some(Some(icon)) = icons.get(&crate::skills::icon_path(info)) {
-                    layer.sprites.push((icon, corner, icon.size));
+                    layer.sprites.push((icon, corner, if is_glass { icon_draw } else { icon.size }));
                 }
+                cooling.draw(layer, *id as u16, corner, icon_draw);
                 // The level it's used at, bottom right, as an item's amount; a clock while it's blocked.
                 count_text(layer, font, corner, &count.to_string());
-                cooling.draw(layer, *id as u16, corner, [24.0, 24.0]);
                 let used = learnt.iter().find(|skill| u32::from(skill.id) == *id).map(|skill| u16::try_from(*count).unwrap_or(0).min(skill.level).max(1));
                 let sp = |level: u16| info.sp_amount.get(usize::from(level) - 1).copied().unwrap_or(0);
                 tip(used.map(|level| (info.name.as_str(), level, sp(level))), None);
                 continue;
             }
             let Some(Hotkey { skill: false, id, .. }) = key else {
-                if is_glass && let Some(label) = pressed.as_deref().filter(|s| !s.is_empty() && s.len() <= 3) {
-                    crate::glass::shadowed(layer, label.to_owned(), [corner[0] + 1.0, corner[1] - 1.0], crate::glass::MUTED, false);
-                }
+                draw_empty_key(layer);
                 tip(None, None);
                 continue;
             };
             // An item none of is carried (worn ones don't count) is drawn as an empty slot but stays on it.
             let amount: u32 = inventory.iter().filter(|item| item.id == id && item.worn == 0).map(|item| u32::from(item.amount)).sum();
             let Some(info) = items.get(&id).filter(|_| amount > 0) else {
-                if is_glass && let Some(label) = pressed.as_deref().filter(|s| !s.is_empty() && s.len() <= 3) {
-                    crate::glass::shadowed(layer, label.to_owned(), [corner[0] + 1.0, corner[1] - 1.0], crate::glass::MUTED, false);
-                }
+                draw_empty_key(layer);
                 tip(None, None);
                 continue;
             };
             if let Some(Some(icon)) = icons.get(&inventory::icon_path(info, true)) {
-                layer.sprites.push((icon, corner, icon.size));
+                layer.sprites.push((icon, corner, if is_glass { icon_draw } else { icon.size }));
             }
             // A graded item carries its grade's mark.
             let grade = inventory.iter().find(|item| item.id == id).map_or(0, |item| item.grade);
             if let Some(mark) = usize::from(grade).checked_sub(1).and_then(|index| assets.grades.get(index)) {
-                layer.sprites.push((mark, [corner[0], corner[1] + 12.0], mark.size));
+                layer.sprites.push((mark, [corner[0], corner[1] + icon_draw[1] - 12.0], mark.size));
             }
             // How many are carried, bottom right.
             count_text(layer, font, corner, &amount.to_string());
@@ -474,8 +584,12 @@ impl Hotkeys {
             (name, [x, y, size[0], size[1]])
         };
         let [minus, plus] = self.step_buttons();
-        let bar = [("hotkey_minus", minus, STEP_BUTTON), ("hotkey_plus", plus, STEP_BUTTON), ("hotkey_switch", SWITCH, SWITCH_SIZE)];
-        let grip = ("quick_slot_grip", [QUICK_GRIP + 1.0, 0.0], [QUICK_SIZE[0] - QUICK_GRIP - 1.0, QUICK_SIZE[1]]);
+        let bsize = self.step_button_size();
+        let [sx, sy, sw, sh] = self.switch_rect();
+        let bar = [("hotkey_minus", minus, bsize), ("hotkey_plus", plus, bsize), ("hotkey_switch", [sx, sy], [sw, sh])];
+        let qsize = self.quick_size();
+        let qgrip = self.quick_grip();
+        let grip = ("quick_slot_grip", [qgrip + 1.0, 0.0], [qsize[0] - qgrip - 1.0, qsize[1]]);
         let bar = bar.into_iter().filter(|_| self.frame.open).map(|button| place(&self.frame, button));
         bar.chain([grip].into_iter().filter(|_| self.quick_window.open).map(|button| place(&self.quick_window, button))).collect()
     }
@@ -509,13 +623,14 @@ fn count_place(corner: [f32; 2], width: f32) -> [f32; 2] {
     [corner[0] + 27.0 - width, corner[1] + 17.0]
 }
 
-/// A number at a slot's bottom right: shadowed white under Glass, else black outlined in white on four sides.
+/// A number at a slot's bottom right: tucked cleanly inside the 28×28 icon area of the 34×34 Glass slot.
 fn count_text(layer: &mut Layer<'_>, font: &Font, corner: [f32; 2], text: &str) {
-    let place = count_place(corner, font.width(text));
     if crate::window::glass() {
-        crate::glass::shadowed(layer, text.to_owned(), place, crate::glass::TEXT, false);
+        let w = font.width(text);
+        crate::glass::shadowed(layer, text.to_owned(), [corner[0] + GLASS_ICON_SIZE - w, corner[1] + GLASS_ICON_SIZE - 13.0], crate::glass::TEXT, true);
         return;
     }
+    let place = count_place(corner, font.width(text));
     for nudge in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
         layer.texts.push((text.to_owned(), [place[0] + nudge[0], place[1] + nudge[1]], [255; 3]));
     }
@@ -524,7 +639,11 @@ fn count_text(layer: &mut Layer<'_>, font: &Font, corner: [f32; 2], text: &str) 
 
 /// A slot's icon corner inside the bar.
 fn slot_corner(slot: usize) -> [f32; 2] {
-    [FIRST_SLOT[0] + (slot % PER_ROW) as f32 * SLOT_STEP, (slot / PER_ROW) as f32 * ROW_HEIGHT + FIRST_SLOT[1]]
+    if crate::window::glass() {
+        [GLASS_FIRST_SLOT[0] + (slot % PER_ROW) as f32 * GLASS_SLOT_STEP, (slot / PER_ROW) as f32 * GLASS_ROW_STEP + GLASS_FIRST_SLOT[1]]
+    } else {
+        [FIRST_SLOT[0] + (slot % PER_ROW) as f32 * SLOT_STEP, (slot / PER_ROW) as f32 * ROW_HEIGHT + FIRST_SLOT[1]]
+    }
 }
 
 /// A bar slot's tooltip corner, from its icon's corner in the bar: at the slot's column, 17 px above the slot's own
@@ -562,11 +681,11 @@ mod tests {
     #[test]
     fn glass_hotbar_docks_bottom_beside_chat_on_normal_and_narrow_screens() {
         let pos = glass_default_position([1522.0, 717.0]);
-        assert_eq!(pos[0], 610.0);
-        assert!(pos[1] > 600.0 && pos[1] + ROW_HEIGHT * DEFAULT_ROWS as f32 + 10.0 < 717.0);
+        assert_eq!(pos[0], GLASS_DEFAULT_X);
+        assert!(pos[1] > 600.0 && pos[1] + GLASS_ROW_STEP * DEFAULT_ROWS as f32 + 15.0 < 717.0);
         // On a narrow 800 px screen, clamps right edge inside the screen.
         let narrow = glass_default_position([800.0, 600.0]);
-        assert!(narrow[0] + WIDTH <= 800.0);
+        assert!(narrow[0] + GLASS_WIDTH <= 800.0);
     }
 
     #[test]

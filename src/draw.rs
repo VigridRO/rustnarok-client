@@ -2155,6 +2155,7 @@ impl App {
         }
         game.status_window.sync_skin();
         game.skill_window.sync_skin();
+        game.hotkeys.sync_skin();
         game.status_height = game.status_window.height();
         // Our own HP in the party window comes from our status.
         let own_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|kind| game.status.get(&kind).copied().unwrap_or(0) as i32);
