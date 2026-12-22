@@ -2158,6 +2158,7 @@ impl App {
         game.hotkeys.sync_skin();
         game.inventory.sync_skin();
         game.party_window.sync_skin();
+        game.guild_window.sync_skin();
         if !game.inventory.search.is_empty() {
             game.inventory.refresh_filter(items);
         }
@@ -2357,6 +2358,7 @@ impl App {
                             &mut layer,
                             &assets.chrome,
                             &assets.guild,
+                            &assets.glass,
                             icons,
                             font,
                             messages,

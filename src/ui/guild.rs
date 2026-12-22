@@ -170,6 +170,40 @@ const RED: [u8; 3] = [0xFF, 0x00, 0x00];
 /// An emblem's BMP is under 2 KB; more than this is no emblem.
 const EMBLEM_BYTES: u64 = 64 * 1024;
 
+/// Under the Glass skin: Vigrid TechWindow chamfered Guild window (`560×356`, 6 chamfered tabs, dual Info cards, dark tables).
+const GLASS_WIDTH: f32 = 560.0;
+const GLASS_HEIGHT: f32 = 356.0;
+const GLASS_MARGIN_X: f32 = 18.0;
+const GLASS_TAB_Y: f32 = 46.0;
+const GLASS_TAB_SIZE: [f32; 2] = [84.0, 26.0];
+const GLASS_TAB_GAP: f32 = 4.0;
+const GLASS_BODY: [f32; 4] = [18.0, 80.0, 524.0, 230.0];
+const GLASS_INFO_CARD: [f32; 4] = [26.0, 88.0, 256.0, 214.0];
+const GLASS_EMBLEM_CARD: [f32; 4] = [290.0, 88.0, 244.0, 82.0];
+const GLASS_EMBLEM_FRAME: [f32; 4] = [302.0, 118.0, 40.0, 40.0];
+const GLASS_EMBLEM_EDIT: [f32; 4] = [352.0, 126.0, 62.0, 24.0];
+const GLASS_ALLY_CARD: [f32; 4] = [290.0, 178.0, 244.0, 58.0];
+const GLASS_ENEMY_CARD: [f32; 4] = [290.0, 244.0, 244.0, 58.0];
+const GLASS_DISBAND: [f32; 4] = [452.0, 318.0, 90.0, 26.0];
+const GLASS_FOOTER_OK: [f32; 4] = [470.0, 318.0, 72.0, 26.0];
+const GLASS_MEMBER_HEADER_Y: f32 = 88.0;
+const GLASS_MEMBER_HEADER_H: f32 = 22.0;
+const GLASS_MEMBER_TOP: f32 = 112.0;
+const GLASS_MEMBER_ROW: f32 = 38.0;
+const GLASS_MEMBER_COLS: [f32; 7] = [26.0, 162.0, 266.0, 344.0, 392.0, 444.0, 534.0];
+const GLASS_LOGIN_BOX: [f32; 4] = [26.0, 323.0, 230.0, 16.0];
+const GLASS_POS_TOP: f32 = 112.0;
+const GLASS_POS_ROW: f32 = 23.0;
+const GLASS_POS_ROWS: usize = 8;
+const GLASS_SKILL_TOP: f32 = 88.0;
+const GLASS_SKILL_ROW: f32 = 36.0;
+const GLASS_SKILL_ROWS: usize = 6;
+const GLASS_SKILL_USE: [f32; 4] = [18.0, 318.0, 74.0, 26.0];
+const GLASS_SKILL_CLOSE: [f32; 4] = [98.0, 318.0, 74.0, 26.0];
+const GLASS_NOTICE_SUBJECT: [f32; 4] = [80.0, 96.0, 446.0, 24.0];
+const GLASS_NOTICE_TEXT: [f32; 4] = [26.0, 146.0, 508.0, 148.0];
+const GLASS_NOTICE_SEND: [f32; 4] = [462.0, 318.0, 80.0, 26.0];
+
 pub struct Assets {
     footer: [Texture; 3],
     strip: Texture,
@@ -649,9 +683,18 @@ pub struct GuildWindow {
 }
 
 impl GuildWindow {
+    /// Keeps `frame.width` synchronized with the active skin (Glass TechWindow vs classic guild window).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(if crate::window::glass() { GLASS_WIDTH } else { WIDTH });
+    }
+
     /// Where the list of emblems to pick drops, on screen.
     pub fn emblem_list_at(&self) -> [f32; 2] {
-        self.frame.at(EMBLEM_LIST_AT)
+        if crate::window::glass() {
+            self.frame.at([GLASS_EMBLEM_EDIT[0], GLASS_EMBLEM_EDIT[1] + GLASS_EMBLEM_EDIT[3] + 2.0])
+        } else {
+            self.frame.at(EMBLEM_LIST_AT)
+        }
     }
 }
 
@@ -1003,7 +1046,7 @@ impl PositionPart {
 
 impl GuildWindow {
     pub fn height(&self) -> f32 {
-        HEIGHT
+        if crate::window::glass() { GLASS_HEIGHT } else { HEIGHT }
     }
 
     /// Whether a skill's row has the level up button: the master's, with points left, on an upgradable skill.
@@ -1015,7 +1058,8 @@ impl GuildWindow {
     /// screen: then at (0, 34) on Guild Info.
     pub fn open(&mut self, screen: [f32; 2]) {
         self.frame.open = true;
-        if !on_screen(self.frame.position, [WIDTH, HEIGHT], screen) {
+        let size = if crate::window::glass() { [GLASS_WIDTH, GLASS_HEIGHT] } else { [WIDTH, HEIGHT] };
+        if !on_screen(self.frame.position, size, screen) {
             self.frame.position = POSITION;
             self.show_tab(0);
         }
@@ -1154,6 +1198,9 @@ impl GuildWindow {
     }
 
     pub fn hit(&self, cursor: [f32; 2], guild: &Guild) -> Option<Hit> {
+        if crate::window::glass() {
+            return self.glass_hit(cursor, guild);
+        }
         let local = self.frame.local(cursor, HEIGHT)?;
         // The title bar has the close button only.
         match self.frame.title_hit(local) {
@@ -1259,6 +1306,149 @@ impl GuildWindow {
         Some(Hit::Window)
     }
 
+    /// Glass TechWindow hit testing across all 6 guild tabs.
+    fn glass_hit(&self, cursor: [f32; 2], guild: &Guild) -> Option<Hit> {
+        if !self.frame.open {
+            return None;
+        }
+        if !contains(self.frame.position, [GLASS_WIDTH, GLASS_HEIGHT], cursor) {
+            return None;
+        }
+        let local = [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]];
+        let [_, close_btn] = crate::glass::tech_title_buttons(GLASS_WIDTH);
+        if contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
+            return Some(Hit::Title(TitleHit::Close));
+        }
+        if local[1] < crate::glass::TECH_HEADER_H {
+            return Some(Hit::Title(TitleHit::Title));
+        }
+        for tab in 0..TABS.len() {
+            let [tx, ty, tw, th] = glass_guild_tab_rect(tab);
+            if tab != self.tab && tab_allowed(tab, self.menu) && contains([tx, ty], [tw, th], local) {
+                return Some(Hit::Tab(tab));
+            }
+        }
+        match self.tab {
+            0 => {
+                if guild.master && contains([GLASS_DISBAND[0], GLASS_DISBAND[1]], [GLASS_DISBAND[2], GLASS_DISBAND[3]], local) {
+                    return Some(Hit::Disband);
+                }
+                if guild.master && contains([GLASS_EMBLEM_EDIT[0], GLASS_EMBLEM_EDIT[1]], [GLASS_EMBLEM_EDIT[2], GLASS_EMBLEM_EDIT[3]], local) {
+                    return Some(Hit::EmblemEdit);
+                }
+                for (column, relations) in columns(&guild.relations).into_iter().enumerate() {
+                    for (row, relation) in relations.into_iter().enumerate() {
+                        let [rx, ry, rw, rh] = glass_relation_rect(column, row);
+                        if contains([rx, ry], [rw, rh], local) {
+                            return Some(Hit::Relation(relation.id, relation.antagonist));
+                        }
+                    }
+                }
+            }
+            MEMBERS => {
+                let order = member_order(&guild.members, self.sort, self.online_first);
+                if guild.master {
+                    if let Some((index, scroll)) = self.drop
+                        && let Some(row) = order.iter().skip(self.scroll).take(MEMBER_ROWS).position(|&shown| shown == index)
+                    {
+                        let ids = position_ids(guild);
+                        let shown = ids.len().saturating_sub(scroll).min(DROP_ROWS);
+                        let corner = glass_member_drop_list(row);
+                        if contains(corner, [DROP_LIST_WIDTH, shown as f32 * DROP_ROW], local) {
+                            let picked = ((local[1] - corner[1]) / DROP_ROW) as usize + scroll;
+                            return ids.get(picked).map(|&id| Hit::PickPosition(id));
+                        }
+                    }
+                    for (row, &index) in order.iter().skip(self.scroll).take(MEMBER_ROWS).enumerate() {
+                        let [dx, dy, dw, dh] = glass_member_drop_btn(row);
+                        if contains([dx, dy], [dw, dh], local) {
+                            return Some(Hit::Drop(index));
+                        }
+                    }
+                    if !self.pending.is_empty() && contains([GLASS_FOOTER_OK[0], GLASS_FOOTER_OK[1]], [GLASS_FOOTER_OK[2], GLASS_FOOTER_OK[3]], local) {
+                        return Some(Hit::MovesOk);
+                    }
+                }
+                if (GLASS_MEMBER_HEADER_Y..GLASS_MEMBER_HEADER_Y + GLASS_MEMBER_HEADER_H).contains(&local[1])
+                    && let Some(col) = (0..6).find(|&c| (GLASS_MEMBER_COLS[c]..GLASS_MEMBER_COLS[c + 1]).contains(&local[0]))
+                {
+                    return Some(Hit::SortBy(col));
+                }
+                if contains([GLASS_LOGIN_BOX[0], GLASS_LOGIN_BOX[1]], [GLASS_LOGIN_BOX[2], GLASS_LOGIN_BOX[3]], local) {
+                    return Some(Hit::LoginStatus);
+                }
+                if (GLASS_MEMBER_COLS[0]..GLASS_MEMBER_COLS[6]).contains(&local[0])
+                    && (GLASS_MEMBER_TOP..GLASS_MEMBER_TOP + GLASS_MEMBER_ROW * MEMBER_ROWS as f32).contains(&local[1])
+                {
+                    let row = ((local[1] - GLASS_MEMBER_TOP) / GLASS_MEMBER_ROW) as usize;
+                    if let Some(&index) = order.get(self.scroll + row) {
+                        return Some(Hit::Member(index));
+                    }
+                }
+                if contains([GLASS_BODY[0], GLASS_BODY[1]], [GLASS_BODY[2], GLASS_BODY[3]], local) {
+                    return Some(Hit::MemberPage);
+                }
+            }
+            POSITIONS => {
+                if guild.master {
+                    for (row, position) in guild.position_info.iter().skip(self.scroll).take(GLASS_POS_ROWS).enumerate() {
+                        if let Some((part, ..)) = glass_position_parts(row).into_iter().find(|(_, corner, size)| contains(*corner, *size, local)) {
+                            return Some(part.hit(position.id));
+                        }
+                    }
+                    if !self.position_edits.is_empty() && contains([GLASS_FOOTER_OK[0], GLASS_FOOTER_OK[1]], [GLASS_FOOTER_OK[2], GLASS_FOOTER_OK[3]], local) {
+                        return Some(Hit::PositionsOk);
+                    }
+                }
+                if (GLASS_BODY[0] + 8.0..GLASS_BODY[0] + GLASS_BODY[2] - 8.0).contains(&local[0])
+                    && (GLASS_POS_TOP..GLASS_POS_TOP + GLASS_POS_ROW * GLASS_POS_ROWS as f32).contains(&local[1])
+                {
+                    let row = ((local[1] - GLASS_POS_TOP) / GLASS_POS_ROW) as usize + self.scroll;
+                    if row < guild.position_info.len() {
+                        return Some(Hit::ListRow(row));
+                    }
+                }
+            }
+            SKILLS => {
+                for (row, skill) in guild.skills.iter().skip(self.scroll).take(GLASS_SKILL_ROWS).enumerate() {
+                    let y = GLASS_SKILL_TOP + row as f32 * GLASS_SKILL_ROW;
+                    if self.levels_up(guild, skill) && contains([GLASS_BODY[0] + GLASS_BODY[2] - 40.0, y + 8.0], [20.0, 20.0], local) {
+                        return Some(Hit::LevelUp(skill.id));
+                    }
+                    if contains([26.0, y], [508.0, GLASS_SKILL_ROW - 4.0], local) {
+                        return Some(Hit::Skill(skill.id));
+                    }
+                }
+                if contains([GLASS_SKILL_USE[0], GLASS_SKILL_USE[1]], [GLASS_SKILL_USE[2], GLASS_SKILL_USE[3]], local) {
+                    return Some(Hit::SkillUse);
+                }
+                if contains([GLASS_SKILL_CLOSE[0], GLASS_SKILL_CLOSE[1]], [GLASS_SKILL_CLOSE[2], GLASS_SKILL_CLOSE[3]], local) {
+                    return Some(Hit::SkillClose);
+                }
+            }
+            EXPELLED => {
+                if (GLASS_BODY[0] + 8.0..GLASS_BODY[0] + GLASS_BODY[2] - 8.0).contains(&local[0])
+                    && (GLASS_POS_TOP..GLASS_POS_TOP + GLASS_POS_ROW * GLASS_POS_ROWS as f32).contains(&local[1])
+                {
+                    let row = ((local[1] - GLASS_POS_TOP) / GLASS_POS_ROW) as usize + self.scroll;
+                    if row < guild.expelled.len() {
+                        return Some(Hit::ListRow(row));
+                    }
+                }
+            }
+            _ => {
+                if guild.master {
+                    for (hit, r) in [(Hit::NoticeSubject, GLASS_NOTICE_SUBJECT), (Hit::NoticeText, GLASS_NOTICE_TEXT), (Hit::NoticeSend, GLASS_NOTICE_SEND)] {
+                        if contains([r[0], r[1]], [r[2], r[3]], local) {
+                            return Some(hit);
+                        }
+                    }
+                }
+            }
+        }
+        Some(Hit::Window)
+    }
+
     /// The relations on the info page, named after their guilds.
     pub fn relation_boxes(&self, guild: &Guild) -> Vec<(String, [f32; 4])> {
         if !self.frame.open || self.frame.minimized || self.tab != 0 {
@@ -1268,6 +1458,15 @@ impl GuildWindow {
             .into_iter()
             .enumerate()
             .flat_map(|(column, relations)| relations.into_iter().enumerate().map(move |(row, relation)| (column, row, relation)));
+        if crate::window::glass() {
+            return rows
+                .map(|(column, row, relation)| {
+                    let [rx, ry, rw, rh] = glass_relation_rect(column, row);
+                    let [x, y] = self.frame.at([rx, ry]);
+                    (relation.name.clone(), [x, y, rw, rh])
+                })
+                .collect();
+        }
         rows.map(|(column, row, relation)| {
             let (corner, size) = relation_box(column, row);
             let [x, y] = self.frame.at(corner);
@@ -1281,6 +1480,9 @@ impl GuildWindow {
     pub fn button_boxes(&self, guild: &Guild) -> Vec<(String, [f32; 4])> {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
+        }
+        if crate::window::glass() {
+            return self.glass_button_boxes(guild);
         }
         let place = |corner: [f32; 2], size: [f32; 2]| {
             let [x, y] = self.frame.at(corner);
@@ -1377,6 +1579,16 @@ impl GuildWindow {
             self.scroll = (self.scroll as i32 + rows).clamp(0, guild.members.len().saturating_sub(MEMBER_ROWS) as i32) as usize;
             return;
         }
+        if crate::window::glass() {
+            let (total, shown) = match self.tab {
+                SKILLS => (guild.skills.len(), GLASS_SKILL_ROWS),
+                POSITIONS => (guild.position_info.len(), GLASS_POS_ROWS),
+                EXPELLED => (guild.expelled.len(), GLASS_POS_ROWS),
+                _ => (0, 1),
+            };
+            self.scroll = (self.scroll as i32 + rows).clamp(0, total.saturating_sub(shown) as i32) as usize;
+            return;
+        }
         let total = match self.tab {
             MEMBERS => guild.members.len(),
             SKILLS => guild.skills.len().saturating_sub(SKILL_ROWS - ROWS.min(SKILL_ROWS)),
@@ -1396,12 +1608,90 @@ impl GuildWindow {
         guild.skills.iter().filter_map(|skill| info.get(&skill.id).map(skills::icon_path)).collect()
     }
 
+    fn glass_button_boxes(&self, guild: &Guild) -> Vec<(String, [f32; 4])> {
+        let place = |[x, y, w, h]: [f32; 4]| {
+            let [sx, sy] = self.frame.at([x, y]);
+            [sx, sy, w, h]
+        };
+        let mut boxes: Vec<(String, [f32; 4])> =
+            ["guild_tab:info", "guild_tab:member", "guild_tab:position", "guild_tab:skill", "guild_tab:expel", "guild_tab:notice"]
+                .into_iter()
+                .enumerate()
+                .filter(|&(tab, _)| tab_allowed(tab, self.menu))
+                .map(|(tab, name)| (name.to_owned(), place(glass_guild_tab_rect(tab))))
+                .collect();
+        match self.tab {
+            0 if guild.master => {
+                boxes.push(("guild_disband".to_owned(), place(GLASS_DISBAND)));
+                boxes.push(("guild_emblem_edit".to_owned(), place(GLASS_EMBLEM_EDIT)));
+            }
+            POSITIONS if guild.master => {
+                boxes.extend(
+                    guild.position_info.iter().skip(self.scroll).take(GLASS_POS_ROWS).enumerate().flat_map(|(row, position)| {
+                        glass_position_parts(row).map(|(part, [cx, cy], [cw, ch])| (part.name(position.id), place([cx, cy, cw, ch])))
+                    }),
+                );
+                if !self.position_edits.is_empty() {
+                    boxes.push(("positions_ok".to_owned(), place(GLASS_FOOTER_OK)));
+                }
+            }
+            NOTICE if guild.master => {
+                boxes.push(("notice_subject".to_owned(), place(GLASS_NOTICE_SUBJECT)));
+                boxes.push(("notice_text".to_owned(), place(GLASS_NOTICE_TEXT)));
+                boxes.push(("notice_send".to_owned(), place(GLASS_NOTICE_SEND)));
+            }
+            SKILLS => {
+                for (row, skill) in guild.skills.iter().skip(self.scroll).take(GLASS_SKILL_ROWS).enumerate() {
+                    let y = GLASS_SKILL_TOP + row as f32 * GLASS_SKILL_ROW;
+                    boxes.push((format!("skill:{}", skill.id), place([26.0, y, 508.0, GLASS_SKILL_ROW - 4.0])));
+                    if self.levels_up(guild, skill) {
+                        boxes.push((format!("skill_up:{}", skill.id), place([GLASS_BODY[0] + GLASS_BODY[2] - 40.0, y + 8.0, 20.0, 20.0])));
+                    }
+                }
+                boxes.push(("skill_use".to_owned(), place(GLASS_SKILL_USE)));
+                boxes.push(("skill_close".to_owned(), place(GLASS_SKILL_CLOSE)));
+            }
+            MEMBERS => {
+                let order = member_order(&guild.members, self.sort, self.online_first);
+                for (row, &index) in order.iter().skip(self.scroll).take(MEMBER_ROWS).enumerate() {
+                    let top = GLASS_MEMBER_TOP + row as f32 * GLASS_MEMBER_ROW;
+                    boxes.push((format!("member:{}", guild.members[index].name), place([GLASS_MEMBER_COLS[0], top, 508.0, GLASS_MEMBER_ROW - 3.0])));
+                }
+                for (col, name) in ["name", "position", "job", "level", "tax", "contribution"].into_iter().enumerate() {
+                    boxes.push((
+                        format!("sort:{name}"),
+                        place([GLASS_MEMBER_COLS[col], GLASS_MEMBER_HEADER_Y, GLASS_MEMBER_COLS[col + 1] - GLASS_MEMBER_COLS[col], GLASS_MEMBER_HEADER_H]),
+                    ));
+                }
+                boxes.push(("login_status".to_owned(), place(GLASS_LOGIN_BOX)));
+                if guild.master {
+                    for (row, &index) in order.iter().skip(self.scroll).take(MEMBER_ROWS).enumerate() {
+                        boxes.push((format!("drop:{}", guild.members[index].name), place(glass_member_drop_btn(row))));
+                        if self.drop.is_some_and(|(open, _)| open == index) {
+                            let scroll = self.drop.map_or(0, |(_, scroll)| scroll);
+                            for (line, id) in position_ids(guild).into_iter().skip(scroll).take(DROP_ROWS).enumerate() {
+                                let corner = offset(glass_member_drop_list(row), [0.0, line as f32 * DROP_ROW]);
+                                boxes.push((format!("position:{id}"), place([corner[0], corner[1], DROP_LIST_WIDTH, DROP_ROW])));
+                            }
+                        }
+                    }
+                    if !self.pending.is_empty() {
+                        boxes.push(("moves_ok".to_owned(), place(GLASS_FOOTER_OK)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        boxes
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &self,
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         font: &Font,
         messages: &[String],
@@ -1413,6 +1703,9 @@ impl GuildWindow {
     ) {
         if !self.frame.open {
             return;
+        }
+        if crate::window::glass() {
+            return self.draw_glass(layer, chrome, assets, glass, icons, font, messages, guild, (job_names, skill_info), agit_names, emblem, pointer);
         }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let at = |local: [f32; 2]| self.frame.at(local);
@@ -1712,6 +2005,488 @@ impl GuildWindow {
             }
         }
     }
+
+    /// Draws the redesigned Vigrid TechWindow Guild window across all 6 tabs under the Glass skin.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        font: &Font,
+        messages: &[String],
+        guild: &Guild,
+        (job_names, skill_info): (&HashMap<u16, String>, &HashMap<u16, SkillInfo>),
+        agit_names: &HashMap<u8, String>,
+        emblem: Option<&'a Texture>,
+        pointer: ([f32; 2], bool),
+    ) {
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let tech = &glass.tech;
+        let hud = &glass.status_hud;
+        let cursor = pointer.0;
+        let hit = self.hit(cursor, guild);
+
+        tech.draw_frame(layer, glass, at([0.0, 0.0]), [GLASS_WIDTH, GLASS_HEIGHT], "GUILD", font.width("GUILD"), false, cursor);
+
+        // 6 chamfered category tabs (`GUILD INFO`, `MEMBER`, `POSITION`, `GUILD SKILL`, `EXPEL LIST`, `NOTICE`).
+        let fallbacks = ["GUILD INFO", "MEMBER", "POSITION", "GUILD SKILL", "EXPEL LIST", "NOTICE"];
+        for (tab, &label_id) in TABS.iter().enumerate() {
+            let [tx, ty, tw, th] = glass_guild_tab_rect(tab);
+            let allowed = tab_allowed(tab, self.menu);
+            let open = tab == self.tab;
+            let hovered = allowed && contains(at([tx, ty]), [tw, th], cursor);
+            let mid_y = ty + (th * 0.5).floor() - 1.0;
+            if open {
+                tech.btn_primary[usize::from(hovered)].draw(layer, at([tx, ty]), [tw, th]);
+                layer.sprites.push((&tech.line_cyan, at([tx + 4.0, mid_y]), [3.0, 3.0]));
+                layer.sprites.push((&tech.line_cyan, at([tx + tw - 7.0, mid_y]), [3.0, 3.0]));
+            } else {
+                (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([tx, ty]), [tw, th]);
+            }
+            let raw = message(label_id);
+            let label = if raw.is_empty() || raw.eq_ignore_ascii_case("info") || raw.eq_ignore_ascii_case("notice") {
+                fallbacks[tab].to_owned()
+            } else {
+                raw.to_uppercase()
+            };
+            let label = window::fit(font, &label, tw - 14.0);
+            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let ly = ty + ((th - font.line_height()) * 0.5).floor();
+            let col = if open {
+                crate::glass::TEXT
+            } else if !allowed {
+                [0x50, 0x62, 0x7A]
+            } else if hovered {
+                crate::glass::GOLD_TEXT
+            } else {
+                [0xC4, 0xD2, 0xE6]
+            };
+            crate::glass::shadowed(layer, label, at([lx, ly]), col, open);
+        }
+
+        // Main content container panel.
+        tech.row_bar.draw(layer, at([GLASS_BODY[0], GLASS_BODY[1]]), [GLASS_BODY[2], GLASS_BODY[3]]);
+
+        let draw_btn = |layer: &mut Layer<'a>, rect: [f32; 4], label: &str, primary: bool, danger: bool, hovered: bool| {
+            let [bx, by, bw, bh] = rect;
+            if danger {
+                tech.btn_danger[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
+            } else if primary {
+                tech.btn_primary[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
+            } else {
+                tech.btn_secondary[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
+            }
+            let lx = bx + ((bw - font.width(label)) * 0.5).floor();
+            let ly = by + ((bh - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, label.to_owned(), at([lx, ly]), crate::glass::TEXT, true);
+        };
+
+        match self.tab {
+            // Tab 0: GUILD INFO — Dual gold-trimmed cards (`GUILD INFORMATION` left, `Guild Emblem` + `ALLIANCES` + `ANTAGONISTS` right, `DISBAND` footer).
+            0 => {
+                let info = guild.info.clone().unwrap_or_default();
+                let [ix, iy, iw, ih] = GLASS_INFO_CARD;
+                tech.tab_gold.draw(layer, at([ix, iy]), [iw, ih]);
+                layer.sprites.push((&tech.icon_guild, at([ix + 10.0, iy + 8.0]), tech.icon_guild.size));
+                crate::glass::shadowed(layer, "GUILD INFORMATION".to_owned(), at([ix + 26.0, iy + 8.0]), crate::glass::GOLD_TEXT, true);
+                layer.sprites.push((&tech.line_cyan, at([ix + 10.0, iy + 24.0]), [3.0, 3.0]));
+                layer.sprites.push((&tech.rule_line, at([ix + 15.0, iy + 25.0]), [iw - 25.0, 1.0]));
+
+                let castles = castle_names(&guild.castles, agit_names);
+                let castle_value = if castles.is_empty() {
+                    if info.territory.is_empty() { "0".to_owned() } else { info.territory.clone() }
+                } else {
+                    castles.len().to_string()
+                };
+                let rows = [
+                    ("Guild Name:", guild.name.clone(), false),
+                    ("Guild Level:", info.level.to_string(), false),
+                    ("Guild Master:", info.master.clone(), false),
+                    ("Members:", format!("{} / {}", guild.members.len(), info.max_members), true),
+                    ("Avg. Level:", info.average_level.to_string(), false),
+                    ("Castles Owned:", castle_value, false),
+                ];
+                for (row, (label, value, show_online)) in rows.into_iter().enumerate() {
+                    let ry = iy + 30.0 + row as f32 * 21.0;
+                    if row % 2 == 0 {
+                        layer.sprites.push((&tech.grid_line, at([ix + 8.0, ry]), [iw - 16.0, 19.0]));
+                    }
+                    layer.texts.push((label.to_owned(), at([ix + 12.0, ry + 3.0]), [0x9E, 0xB6, 0xD6]));
+                    if show_online {
+                        let badge_label = format!("ON {}", info.members);
+                        let bw = (font.width(&badge_label) + 12.0).max(34.0);
+                        let bx = ix + iw - 12.0 - bw;
+                        tech.badge_green.draw(layer, at([bx, ry + 1.0]), [bw, 17.0]);
+                        let blx = bx + ((bw - font.width(&badge_label)) * 0.5).floor();
+                        crate::glass::shadowed(layer, badge_label, at([blx, ry + 3.0]), [0xB4, 0xFF, 0xCC], true);
+                        let vx = bx - 6.0 - font.width(&value);
+                        crate::glass::shadowed(layer, value, at([vx, ry + 3.0]), crate::glass::TEXT, true);
+                    } else {
+                        let fit = window::fit(font, &value, iw - 120.0);
+                        let vx = ix + iw - 12.0 - font.width(&fit);
+                        crate::glass::shadowed(layer, fit, at([vx, ry + 3.0]), crate::glass::TEXT, true);
+                    }
+                }
+
+                // Bottom EXP section + golden progress track.
+                let exp_top = iy + 162.0;
+                layer.sprites.push((&tech.rule_line, at([ix + 10.0, exp_top]), [iw - 20.0, 1.0]));
+                let exp_col = if info.level >= RED_EXP_LEVEL { [0xFF, 0x7A, 0x7A] } else { crate::glass::TEXT };
+                layer.texts.push(("EXP:".to_owned(), at([ix + 12.0, exp_top + 10.0]), [0x9E, 0xB6, 0xD6]));
+                crate::glass::shadowed(layer, info.exp.to_string(), at([ix + 40.0, exp_top + 10.0]), exp_col, true);
+                let denom = info.next_exp.max(100);
+                let pct = ((u64::from(info.exp) * 100) / u64::from(denom)).min(100);
+                let pct_text = format!("{} / {} ({pct}%)", info.exp, denom);
+                let px = ix + iw - 12.0 - font.width(&pct_text);
+                layer.texts.push((pct_text, at([px, exp_top + 10.0]), [0xC6, 0xD6, 0xEC]));
+                let bar_w = iw - 24.0;
+                layer.sprites.push((&hud.exp_track, at([ix + 12.0, exp_top + 31.0]), [bar_w, 7.0]));
+                let share = (info.exp as f32 / denom as f32).clamp(0.0, 1.0);
+                if share > 0.0 {
+                    layer.sprites.push((&hud.exp_fill, at([ix + 14.0, exp_top + 32.0]), [((bar_w - 4.0) * share).max(4.0), 5.0]));
+                }
+
+                // Right Top Card: `Guild Emblem` + gold emblem frame + `EDIT` button.
+                let [ex, ey, ew, eh] = GLASS_EMBLEM_CARD;
+                tech.tab_gold.draw(layer, at([ex, ey]), [ew, eh]);
+                crate::glass::shadowed(layer, "Guild Emblem".to_owned(), at([ex + 12.0, ey + 8.0]), crate::glass::TEXT, true);
+                let [fx, fy, fw, fh] = GLASS_EMBLEM_FRAME;
+                layer.sprites.push((&tech.hotbar_slot[1], at([fx, fy]), [fw, fh]));
+                if let Some(emblem) = emblem {
+                    layer.sprites.push((emblem, at([fx + 6.0, fy + 6.0]), [28.0, 28.0]));
+                } else {
+                    layer.sprites.push((&tech.icon_guild, at([fx + 10.0, fy + 10.0]), [20.0, 20.0]));
+                }
+                if guild.master {
+                    draw_btn(layer, GLASS_EMBLEM_EDIT, "EDIT", true, false, hit == Some(Hit::EmblemEdit));
+                }
+
+                // Right Middle & Bottom Cards: `ALLIANCES` & `ANTAGONISTS`.
+                for (column, (card, heading, empty_note, relations)) in
+                    [(GLASS_ALLY_CARD, "ALLIANCES", "No Alliances"), (GLASS_ENEMY_CARD, "ANTAGONISTS", "No Antagonists")]
+                        .into_iter()
+                        .zip(columns(&guild.relations))
+                        .map(|((card, h, e), r)| (card, h, e, r))
+                        .enumerate()
+                {
+                    let [rx, ry, rw, rh] = card;
+                    tech.tab_gold.draw(layer, at([rx, ry]), [rw, rh]);
+                    layer.sprites.push((&tech.icon_star, at([rx + 10.0, ry + 7.0]), tech.icon_star.size));
+                    crate::glass::shadowed(layer, heading.to_owned(), at([rx + 26.0, ry + 7.0]), crate::glass::GOLD_TEXT, true);
+                    layer.sprites.push((&tech.rule_line, at([rx + 10.0, ry + 23.0]), [rw - 20.0, 1.0]));
+                    if relations.is_empty() {
+                        let nx = rx + ((rw - font.width(empty_note)) * 0.5).floor();
+                        layer.texts.push((empty_note.to_owned(), at([nx, ry + 32.0]), crate::glass::MUTED));
+                    } else {
+                        for (row, relation) in relations.into_iter().take(2).enumerate() {
+                            let [bx, by, bw, bh] = glass_relation_rect(column, row);
+                            if self.selected == Some((relation.id, relation.antagonist)) {
+                                glass.slot_hover.draw(layer, at([bx, by]), [bw, bh]);
+                            }
+                            let name = window::fit(font, &relation.name, bw - 8.0);
+                            crate::glass::shadowed(layer, name, at([bx + 4.0, by + 1.0]), crate::glass::TEXT, false);
+                        }
+                    }
+                }
+
+                // Master crimson-gold `DISBAND` button.
+                if guild.master {
+                    draw_btn(layer, GLASS_DISBAND, "DISBAND", false, true, hit == Some(Hit::Disband));
+                }
+            }
+
+            // Tab 1: MEMBER — Dark glass sortable member table + master position dropdown + login status checkbox.
+            MEMBERS => {
+                tech.section_bar.draw(layer, at([GLASS_MEMBER_COLS[0], GLASS_MEMBER_HEADER_Y]), [508.0, GLASS_MEMBER_HEADER_H]);
+                let col_labels = [(407, "Name"), (503, "Position"), (504, "Job"), (408, "Level"), (506, "Tax"), (507, "Contribution")];
+                for (col, (msg_id, fallback)) in col_labels.into_iter().enumerate() {
+                    let cx = GLASS_MEMBER_COLS[col];
+                    let cw = GLASS_MEMBER_COLS[col + 1] - cx;
+                    let sorted = self.sort.is_some_and(|(c, _)| c == col);
+                    if sorted {
+                        tech.tab_gold.draw(layer, at([cx + 1.0, GLASS_MEMBER_HEADER_Y + 1.0]), [cw - 2.0, GLASS_MEMBER_HEADER_H - 2.0]);
+                    }
+                    let raw = message(msg_id);
+                    let lbl = if raw.is_empty() { fallback } else { raw };
+                    let fit = window::fit(font, lbl, cw - 12.0);
+                    let col_rgb = if sorted { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
+                    crate::glass::shadowed(layer, fit, at([cx + 6.0, GLASS_MEMBER_HEADER_Y + 4.0]), col_rgb, sorted);
+                }
+
+                let order = member_order(&guild.members, self.sort, self.online_first);
+                for (row, &index) in order.iter().skip(self.scroll).take(MEMBER_ROWS).enumerate() {
+                    let member = &guild.members[index];
+                    let top = GLASS_MEMBER_TOP + row as f32 * GLASS_MEMBER_ROW;
+                    let selected = self.member == Some(member.character);
+                    let hovered = hit == Some(Hit::Member(index));
+                    if selected {
+                        tech.tab_gold.draw(layer, at([GLASS_MEMBER_COLS[0], top]), [508.0, GLASS_MEMBER_ROW - 3.0]);
+                    } else {
+                        tech.tab_dark.draw(layer, at([GLASS_MEMBER_COLS[0], top]), [508.0, GLASS_MEMBER_ROW - 3.0]);
+                    }
+                    if hovered {
+                        glass.slot_hover.draw(layer, at([GLASS_MEMBER_COLS[0], top]), [508.0, GLASS_MEMBER_ROW - 3.0]);
+                    }
+                    let status_bar = if member.online { &tech.line_cyan } else { &tech.line_slate };
+                    layer.sprites.push((status_bar, at([GLASS_MEMBER_COLS[0] + 2.0, top + 4.0]), [2.0, GLASS_MEMBER_ROW - 11.0]));
+
+                    if member.online
+                        && let Some(Some(head)) = icons.get(&head_key(member))
+                    {
+                        layer.sprites.push((head, at([GLASS_MEMBER_COLS[0] + 8.0, top + 2.0]), [28.0, 28.0]));
+                    }
+                    let name = if member.name.is_empty() { message(NAMELESS).to_owned() } else { member.name.clone() };
+                    let name_col = if member.online { crate::glass::TEXT } else { crate::glass::MUTED };
+                    crate::glass::shadowed(layer, window::fit(font, &name, 114.0), at([GLASS_MEMBER_COLS[0] + 40.0, top + 4.0]), name_col, member.online);
+                    let date = format_date(member.last_login, message(DATE_FORMAT));
+                    let date_line = rustnarok_client::messages::fill(message(ACCESS_DATE), &[&date]);
+                    layer.texts.push((window::fit(font, &date_line, 120.0), at([GLASS_MEMBER_COLS[0] + 40.0, top + 20.0]), crate::glass::MUTED));
+
+                    let shown_pos = self.pending.iter().find(|&&(_, character, _)| character == member.character).map_or(member.position, |&(.., pos)| pos);
+                    let pos_name = guild.positions.get(&shown_pos).cloned().unwrap_or_default();
+                    let pos_max = if guild.master { 80.0 } else { 96.0 };
+                    crate::glass::shadowed(layer, window::fit(font, &pos_name, pos_max), at([GLASS_MEMBER_COLS[1] + 6.0, top + 11.0]), name_col, false);
+                    if guild.master {
+                        let [dx, dy, dw, dh] = glass_member_drop_btn(row);
+                        let dhov = hit == Some(Hit::Drop(index));
+                        tech.btn_secondary[usize::from(dhov)].draw(layer, at([dx, dy]), [dw, dh]);
+                        layer.sprites.push((&glass.arrow, at([dx + 4.0, dy + 6.0]), [8.0, 2.0]));
+                    }
+
+                    let job = job_names.get(&member.job).cloned().unwrap_or_else(|| member.job.to_string());
+                    layer.texts.push((window::fit(font, &job, 70.0), at([GLASS_MEMBER_COLS[2] + 6.0, top + 11.0]), name_col));
+                    let lv = member.level.to_string();
+                    crate::glass::shadowed(layer, lv.clone(), at([GLASS_MEMBER_COLS[4] - 8.0 - font.width(&lv), top + 11.0]), name_col, false);
+                    let tax = "0%".to_owned();
+                    layer.texts.push((tax.clone(), at([GLASS_MEMBER_COLS[5] - 8.0 - font.width(&tax), top + 11.0]), crate::glass::MUTED));
+                    let contrib = member.contribution.to_string();
+                    let contrib_col = if member.contribution >= i32::MAX as u32 { [0xFF, 0x7A, 0x7A] } else { crate::glass::GOLD_TEXT };
+                    crate::glass::shadowed(layer, contrib.clone(), at([GLASS_MEMBER_COLS[6] - 8.0 - font.width(&contrib), top + 11.0]), contrib_col, false);
+                }
+
+                // Open position dropdown over member rows.
+                if guild.master
+                    && let Some((index, scroll)) = self.drop
+                    && let Some(row) = order.iter().skip(self.scroll).take(MEMBER_ROWS).position(|&shown| shown == index)
+                {
+                    let ids = position_ids(guild);
+                    let corner = glass_member_drop_list(row);
+                    let shown = ids.len().saturating_sub(scroll).min(DROP_ROWS);
+                    tech.tab_gold.draw(layer, at(corner), [DROP_LIST_WIDTH, shown as f32 * DROP_ROW + 4.0]);
+                    for (line, id) in ids.iter().skip(scroll).take(DROP_ROWS).enumerate() {
+                        let top = corner[1] + 2.0 + line as f32 * DROP_ROW;
+                        if hit == Some(Hit::PickPosition(*id)) {
+                            glass.slot_hover.draw(layer, at([corner[0] + 2.0, top]), [DROP_LIST_WIDTH - 4.0, DROP_ROW]);
+                        }
+                        let name = guild.positions.get(id).cloned().unwrap_or_default();
+                        crate::glass::shadowed(
+                            layer,
+                            window::fit(font, &name, DROP_LIST_WIDTH - 10.0),
+                            at([corner[0] + 5.0, top + 1.0]),
+                            crate::glass::TEXT,
+                            false,
+                        );
+                    }
+                }
+
+                // Footer login status toggle + OK button.
+                let [lx, ly, _, _] = GLASS_LOGIN_BOX;
+                layer.sprites.push((&glass.switch[usize::from(self.online_first)], at([lx, ly + 1.0]), glass.switch[0].size));
+                let login_lbl = message(LOGIN_STATUS);
+                let login_lbl = if login_lbl.is_empty() { "Show online members first" } else { login_lbl };
+                layer.texts.push((login_lbl.to_owned(), at([lx + 34.0, ly + 1.0]), [0xC6, 0xD6, 0xEC]));
+                if guild.master && !self.pending.is_empty() {
+                    draw_btn(layer, GLASS_FOOTER_OK, "OK", true, false, hit == Some(Hit::MovesOk));
+                }
+            }
+
+            // Tab 2: POSITION — Dark glass editable rank/title/rights/tax table.
+            POSITIONS => {
+                tech.section_bar.draw(layer, at([26.0, GLASS_MEMBER_HEADER_Y]), [508.0, GLASS_MEMBER_HEADER_H]);
+                let hdrs = [("Rank", 34.0), ("Title", 84.0), ("Invite", 268.0), ("Expel", 332.0), ("Storage", 394.0), ("Tax %", 472.0)];
+                for (lbl, x) in hdrs {
+                    crate::glass::shadowed(layer, lbl.to_owned(), at([x, GLASS_MEMBER_HEADER_Y + 4.0]), crate::glass::GOLD_TEXT, true);
+                }
+                for (row, known) in guild.position_info.iter().skip(self.scroll).take(GLASS_POS_ROWS).enumerate() {
+                    let y = GLASS_POS_TOP + row as f32 * GLASS_POS_ROW;
+                    let selected = self.list_row == Some(row + self.scroll);
+                    (if selected { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([26.0, y]), [508.0, GLASS_POS_ROW - 2.0]);
+                    let (position, title) = self.shown_position(guild, known.id);
+                    crate::glass::shadowed(layer, position.rank.to_string(), at([36.0, y + 4.0]), crate::glass::TEXT, false);
+                    let [(_, title_at, title_sz), rights @ .., (_, tax_at, tax_sz)] = glass_position_parts(row);
+                    if guild.master {
+                        let title_focused = self.typing == Some(GuildTyping::Title(known.id));
+                        (if title_focused { &tech.tab_gold } else { &tech.row_bar }).draw(layer, at(title_at), title_sz);
+                        let shown = if title_focused { format!("{title}|") } else { title };
+                        crate::glass::shadowed(
+                            layer,
+                            window::fit(font, &shown, title_sz[0] - 8.0),
+                            at([title_at[0] + 4.0, y + 4.0]),
+                            crate::glass::TEXT,
+                            false,
+                        );
+                        for (part, corner, size) in rights {
+                            let PositionPart::Permission(bit) = part else { continue };
+                            let on = position.mode & bit != 0;
+                            (if on { &tech.btn_primary[0] } else { &tech.row_bar }).draw(layer, at(corner), size);
+                            if on {
+                                layer.sprites.push((&tech.line_cyan, at([corner[0] + 4.0, corner[1] + 4.0]), [6.0, 6.0]));
+                            }
+                        }
+                        let tax_focused = self.typing == Some(GuildTyping::Tax(known.id));
+                        (if tax_focused { &tech.tab_gold } else { &tech.row_bar }).draw(layer, at(tax_at), tax_sz);
+                        let tax_str = if tax_focused { format!("{}|", position.tax) } else { position.tax.to_string() };
+                        crate::glass::shadowed(layer, tax_str, at([tax_at[0] + 4.0, y + 4.0]), crate::glass::TEXT, false);
+                        layer.texts.push(("%".to_owned(), at([tax_at[0] + tax_sz[0] + 4.0, y + 4.0]), crate::glass::MUTED));
+                    } else {
+                        crate::glass::shadowed(layer, window::fit(font, &title, 160.0), at([84.0, y + 4.0]), crate::glass::TEXT, false);
+                        for (part, corner, size) in rights {
+                            let PositionPart::Permission(bit) = part else { continue };
+                            let on = position.mode & bit != 0;
+                            (if on { &tech.btn_primary[0] } else { &tech.row_bar }).draw(layer, at(corner), size);
+                        }
+                        layer.texts.push((format!("{} %", position.tax), at([472.0, y + 4.0]), crate::glass::TEXT));
+                    }
+                }
+                if guild.master && !self.position_edits.is_empty() {
+                    draw_btn(layer, GLASS_FOOTER_OK, "OK", true, false, hit == Some(Hit::PositionsOk));
+                }
+            }
+
+            // Tab 3: GUILD SKILL — Dark glass skill cards + real RO icons + glowing `+` level up + Skill Points pill.
+            SKILLS => {
+                let passive = message(PASSIVE);
+                for (row, skill) in guild.skills.iter().skip(self.scroll).take(GLASS_SKILL_ROWS).enumerate() {
+                    let y = GLASS_SKILL_TOP + row as f32 * GLASS_SKILL_ROW;
+                    let selected = self.skill == Some(skill.id);
+                    let hovered = hit == Some(Hit::Skill(skill.id));
+                    (if selected { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([26.0, y]), [508.0, GLASS_SKILL_ROW - 4.0]);
+                    if hovered {
+                        glass.slot_hover.draw(layer, at([26.0, y]), [508.0, GLASS_SKILL_ROW - 4.0]);
+                    }
+                    let info = skill_info.get(&skill.id);
+                    if let Some(Some(icon)) = info.map(skills::icon_path).and_then(|path| icons.get(&path)) {
+                        layer.sprites.push((icon, at([34.0, y + 4.0]), [24.0, 24.0]));
+                    }
+                    let name = info.map_or_else(|| skill.id.to_string(), |info| info.name.clone());
+                    let col = if skill.level == 0 { crate::glass::MUTED } else { crate::glass::TEXT };
+                    crate::glass::shadowed(layer, window::fit(font, &name, 260.0), at([68.0, y + 9.0]), col, skill.level > 0);
+                    if skill.level > 0 {
+                        crate::glass::shadowed(layer, format!("Lv. {}", skill.level), at([340.0, y + 9.0]), [0x7E, 0xDC, 0xFF], true);
+                        layer.texts.push((skill_sp_text(skill, passive), at([404.0, y + 9.0]), [0xC4, 0xD2, 0xE6]));
+                    }
+                    if self.levels_up(guild, skill) {
+                        let up_hov = hit == Some(Hit::LevelUp(skill.id));
+                        layer.sprites.push((&tech.plus_btn[usize::from(up_hov)], at([GLASS_BODY[0] + GLASS_BODY[2] - 38.0, y + 8.0]), [16.0, 16.0]));
+                    }
+                }
+                draw_btn(layer, GLASS_SKILL_USE, "USE", true, false, hit == Some(Hit::SkillUse));
+                draw_btn(layer, GLASS_SKILL_CLOSE, "CLOSE", false, false, hit == Some(Hit::SkillClose));
+                let sp_pill = [410.0, 318.0, 132.0, 26.0];
+                tech.gold_pill.draw(layer, at([sp_pill[0], sp_pill[1]]), [sp_pill[2], sp_pill[3]]);
+                let sp_str = format!("Skill Points: {}", guild.skill_points);
+                let sx = sp_pill[0] + ((sp_pill[2] - font.width(&sp_str)) * 0.5).floor();
+                crate::glass::shadowed(layer, sp_str, at([sx, sp_pill[1] + 6.0]), crate::glass::GOLD_TEXT, true);
+            }
+
+            // Tab 4: EXPEL LIST — Dark glass 2-column list.
+            EXPELLED => {
+                tech.section_bar.draw(layer, at([26.0, GLASS_MEMBER_HEADER_Y]), [508.0, GLASS_MEMBER_HEADER_H]);
+                crate::glass::shadowed(layer, "Name".to_owned(), at([36.0, GLASS_MEMBER_HEADER_Y + 4.0]), crate::glass::GOLD_TEXT, true);
+                crate::glass::shadowed(layer, "Reason".to_owned(), at([196.0, GLASS_MEMBER_HEADER_Y + 4.0]), crate::glass::GOLD_TEXT, true);
+                if guild.expelled.is_empty() {
+                    let msg = "No Expelled Members";
+                    let mx = 26.0 + ((508.0 - font.width(msg)) * 0.5).floor();
+                    layer.texts.push((msg.to_owned(), at([mx, 186.0]), crate::glass::MUTED));
+                } else {
+                    for (row, (name, reason)) in guild.expelled.iter().skip(self.scroll).take(GLASS_POS_ROWS).enumerate() {
+                        let y = GLASS_POS_TOP + row as f32 * GLASS_POS_ROW;
+                        let selected = self.list_row == Some(row + self.scroll);
+                        (if selected { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([26.0, y]), [508.0, GLASS_POS_ROW - 2.0]);
+                        crate::glass::shadowed(layer, window::fit(font, name, 150.0), at([36.0, y + 4.0]), crate::glass::TEXT, false);
+                        layer.texts.push((window::fit(font, reason, 326.0), at([196.0, y + 4.0]), [0xC4, 0xD2, 0xE6]));
+                    }
+                }
+            }
+
+            // Tab 5: NOTICE — Dark glass announcement composer.
+            _ => {
+                let (subject, body) = &self.notice_draft;
+                crate::glass::shadowed(layer, "Title:".to_owned(), at([28.0, 101.0]), crate::glass::GOLD_TEXT, true);
+                let subj_focused = self.typing == Some(GuildTyping::NoticeSubject);
+                (if subj_focused { &tech.tab_gold } else { &tech.tab_dark }).draw(
+                    layer,
+                    at([GLASS_NOTICE_SUBJECT[0], GLASS_NOTICE_SUBJECT[1]]),
+                    [GLASS_NOTICE_SUBJECT[2], GLASS_NOTICE_SUBJECT[3]],
+                );
+                let shown_subj = if subj_focused { format!("{subject}|") } else { subject.clone() };
+                crate::glass::shadowed(
+                    layer,
+                    window::fit(font, &shown_subj, GLASS_NOTICE_SUBJECT[2] - 14.0),
+                    at([GLASS_NOTICE_SUBJECT[0] + 7.0, GLASS_NOTICE_SUBJECT[1] + 5.0]),
+                    crate::glass::TEXT,
+                    false,
+                );
+
+                crate::glass::shadowed(layer, "Contents:".to_owned(), at([28.0, 127.0]), crate::glass::GOLD_TEXT, true);
+                let body_focused = self.typing == Some(GuildTyping::NoticeText);
+                (if body_focused { &tech.tab_gold } else { &tech.tab_dark }).draw(
+                    layer,
+                    at([GLASS_NOTICE_TEXT[0], GLASS_NOTICE_TEXT[1]]),
+                    [GLASS_NOTICE_TEXT[2], GLASS_NOTICE_TEXT[3]],
+                );
+                let shown_body = if body_focused { format!("{body}|") } else { body.clone() };
+                let lines = window::wrap(font, &shown_body, GLASS_NOTICE_TEXT[2] - 16.0, 7);
+                for (line, words) in lines.iter().enumerate() {
+                    crate::glass::shadowed(
+                        layer,
+                        words.clone(),
+                        at([GLASS_NOTICE_TEXT[0] + 8.0, GLASS_NOTICE_TEXT[1] + 8.0 + line as f32 * LINE]),
+                        crate::glass::TEXT,
+                        false,
+                    );
+                }
+                let count = format!("[{}/{TEXT_MOST}]", body.chars().count());
+                layer.texts.push((count, at([28.0, 323.0]), crate::glass::MUTED));
+                if guild.master {
+                    draw_btn(layer, GLASS_NOTICE_SEND, "SEND", true, false, hit == Some(Hit::NoticeSend));
+                }
+            }
+        }
+        let _ = (chrome, assets);
+    }
+}
+
+fn glass_guild_tab_rect(tab: usize) -> [f32; 4] {
+    [GLASS_MARGIN_X + tab as f32 * (GLASS_TAB_SIZE[0] + GLASS_TAB_GAP), GLASS_TAB_Y, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+}
+
+fn glass_relation_rect(column: usize, row: usize) -> [f32; 4] {
+    let card = if column == 0 { GLASS_ALLY_CARD } else { GLASS_ENEMY_CARD };
+    [card[0] + 10.0, card[1] + 26.0 + row as f32 * 15.0, card[2] - 20.0, 14.0]
+}
+
+fn glass_member_drop_btn(row: usize) -> [f32; 4] {
+    [GLASS_MEMBER_COLS[2] - 20.0, GLASS_MEMBER_TOP + row as f32 * GLASS_MEMBER_ROW + 10.0, 16.0, 16.0]
+}
+
+fn glass_member_drop_list(row: usize) -> [f32; 2] {
+    [GLASS_MEMBER_COLS[1] + 4.0, GLASS_MEMBER_TOP + row as f32 * GLASS_MEMBER_ROW + 28.0]
+}
+
+fn glass_position_parts(row: usize) -> [(PositionPart, [f32; 2], [f32; 2]); 5] {
+    let y = GLASS_POS_TOP + row as f32 * GLASS_POS_ROW + 3.0;
+    [
+        (PositionPart::Title, [80.0, y], [176.0, 16.0]),
+        (PositionPart::Permission(PERMISSIONS[0]), [274.0, y + 1.0], [14.0, 14.0]),
+        (PositionPart::Permission(PERMISSIONS[1]), [338.0, y + 1.0], [14.0, 14.0]),
+        (PositionPart::Permission(PERMISSIONS[2]), [404.0, y + 1.0], [14.0, 14.0]),
+        (PositionPart::Tax, [470.0, y], [34.0, 16.0]),
+    ]
 }
 
 #[cfg(test)]
@@ -2219,5 +2994,15 @@ mod tests {
         assert!(!wears_head_emblem(true, 0, 5, true, false), "hidden");
         assert!(wears_head_emblem(false, 1286, 5, false, false), "a guardian");
         assert!(!wears_head_emblem(false, 1002, 5, false, false), "another monster");
+    }
+
+    #[test]
+    fn glass_guild_tabs_and_cards_are_symmetric() {
+        use super::*;
+        let last_tab = glass_guild_tab_rect(TABS.len() - 1);
+        assert_eq!(GLASS_WIDTH - (last_tab[0] + last_tab[2]), GLASS_MARGIN_X);
+        assert_eq!(GLASS_BODY[0] + GLASS_BODY[2] + GLASS_MARGIN_X, GLASS_WIDTH);
+        assert_eq!(GLASS_INFO_CARD[0] + GLASS_INFO_CARD[2] + 8.0, GLASS_EMBLEM_CARD[0]);
+        assert_eq!(GLASS_EMBLEM_CARD[0] + GLASS_EMBLEM_CARD[2], GLASS_BODY[0] + GLASS_BODY[2] - 8.0);
     }
 }
