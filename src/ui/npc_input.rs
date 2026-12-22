@@ -119,15 +119,25 @@ impl Input {
     }
 
     /// The frame, the number box's label and the field with what's typed and the caret; OK is the caller's.
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets) {
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>) {
         let corner = self.frame.position;
         let [width, height] = self.size();
+        let field = offset(corner, FIELD_AT);
+        let fw = if self.text { TEXT_FIELD } else { NUMBER_FIELD };
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, corner, [width, height]);
+            if !self.text {
+                crate::glass::shadowed(layer, LABEL.to_owned(), offset(corner, LABEL_AT), crate::glass::GOLD_TEXT, true);
+            }
+            glass.slot_cyan.draw(layer, offset(field, [-2.0, -2.0]), [fw + 4.0, FIELD_HEIGHT + 4.0]);
+            crate::glass::shadowed(layer, format!("{}_", self.typed), offset(field, TYPED_AT), crate::glass::TEXT, false);
+            return;
+        }
         pickup::draw_sysbox(layer, chrome, frame, [corner[0], corner[1], width, height]);
         if !self.text {
             layer.texts.push((LABEL.to_owned(), offset(corner, LABEL_AT), [0, 0, 0]));
         }
-        let field = offset(corner, FIELD_AT);
-        layer.sprites.push((&assets.field, field, [if self.text { TEXT_FIELD } else { NUMBER_FIELD }, FIELD_HEIGHT]));
+        layer.sprites.push((&assets.field, field, [fw, FIELD_HEIGHT]));
         layer.texts.push((format!("{}_", self.typed), offset(field, TYPED_AT), [0, 0, 0]));
     }
 }

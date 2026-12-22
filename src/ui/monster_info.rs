@@ -93,8 +93,33 @@ impl MonsterWindow {
         rows
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, font: &Font, messages: &[String], pointer: [f32; 2]) {
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        glass: Option<&'a crate::glass::Assets>,
+        font: &Font,
+        messages: &[String],
+        pointer: [f32; 2],
+    ) {
         let frame = &self.frame;
+        if let Some(glass) = glass {
+            frame.draw_title(layer, chrome, messages.get(TITLE).map_or("Monster Info", String::as_str), pointer);
+            if frame.minimized {
+                return;
+            }
+            let body = HEIGHT - TITLE_HEIGHT;
+            glass.tech.panel.draw(layer, frame.at([0.0, TITLE_HEIGHT - 2.0]), [WIDTH, body + 2.0]);
+            for (row, (label, value)) in self.rows(messages).into_iter().enumerate() {
+                let y = TITLE_HEIGHT + TOP + row as f32 * ROW;
+                if row % 2 == 0 {
+                    glass.tech.row_bar.draw(layer, frame.at([6.0, y - 1.0]), [WIDTH - 12.0, ROW - 1.0]);
+                }
+                crate::glass::shadowed(layer, label, frame.at([LABEL, y]), crate::glass::GOLD_TEXT, false);
+                crate::glass::shadowed(layer, crate::window::fit(font, &value, WIDTH - VALUE - 8.0), frame.at([VALUE, y]), crate::glass::TEXT, row == 0);
+            }
+            return;
+        }
         frame.draw_title(layer, chrome, messages.get(TITLE).map_or("", String::as_str), pointer);
         if frame.minimized {
             return;

@@ -616,6 +616,7 @@ impl ItemWindow {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         images: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         (cards, messages, makers): (&CardNames, &[String], &HashMap<u32, Option<String>>),
@@ -625,22 +626,140 @@ impl ItemWindow {
         pointer: [f32; 2],
     ) -> Vec<([f32; 4], links::Target)> {
         let at = |local: [f32; 2]| offset(self.position, local);
+        let [x, y] = self.position;
+        let info = items.get(&self.shown.item);
+        let item = self.shown.as_item();
+        let (name, maker) = inventory::full_name_maker(items, cards, messages, makers, &item, false);
+        let fitted = crate::window::fit(font, &name, TITLE_WIDTH);
+
+        if let Some(glass) = glass {
+            // 2× HD Vigrid Glass Item Info card: chamfered navy/gold frame (gold highlight on graded gear, cyan on compare).
+            let total_h = self.total();
+            if self.compare {
+                glass.slot_cyan.draw(layer, [x, y], [WIDTH, total_h]);
+            } else if self.shown.grade > 0 {
+                glass.slot_hover.draw(layer, [x, y], [WIDTH, total_h]);
+            } else {
+                glass.tech.panel.draw(layer, [x, y], [WIDTH, total_h]);
+            }
+            // Subtle header tint & gold divider under item title.
+            layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [WIDTH - 12.0, 22.0]));
+            layer.sprites.push((&glass.loading.rule, at([TITLE[0], 26.0]), [WIDTH - TITLE[0] - 10.0, 1.0]));
+
+            // Recessed dark glass showcase card for the item's collection illustration.
+            let pic_box = [PICTURE[0] - 2.0, PICTURE[1] - 2.0];
+            glass.slot.draw(layer, at(pic_box), [79.0, 104.0]);
+            if let Some(Some(picture)) = info.and_then(|info| images.get(&picture_path(info, self.shown.identified))) {
+                layer.sprites.push((picture, at(PICTURE), picture.size));
+            }
+
+            // Bold luminous item title (brightened cleanly for dark navy glass).
+            let mut left = TITLE[0];
+            for (piece, color, _) in title_pieces(&fitted, maker, &item, items) {
+                let col = if color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::glass::adapt_text_color(color) };
+                crate::glass::shadowed(layer, piece.clone(), at([left, TITLE[1] - 1.0]), col, true);
+                left += font.width(&piece);
+            }
+
+            if self.shown.card {
+                let hov = self.hit(pointer) == Some(Hit::View);
+                let vat = at(self.view_at());
+                glass.tech.btn_secondary[usize::from(hov)].draw(layer, vat, VIEW_SIZE);
+                let lbl = "VIEW";
+                let lx = vat[0] + ((VIEW_SIZE[0] - font.width(lbl)) * 0.5).floor();
+                let ly = vat[1] + ((VIEW_SIZE[1] - font.line_height()) * 0.5).floor();
+                crate::glass::shadowed(layer, lbl.to_owned(), [lx, ly], crate::glass::GOLD_TEXT, true);
+            }
+
+            // Crisp Glass close `×` button.
+            let close_hov = self.hit(pointer) == Some(Hit::Close);
+            let cat = at(CLOSE);
+            (if close_hov { &glass.button_hover } else { &glass.button }).draw(layer, [cat[0] - 2.0, cat[1]], [13.0, 13.0]);
+            let cx = cat[0] - 2.0 + ((13.0 - font.width("×")) * 0.5).floor();
+            let cy = cat[1] + ((13.0 - font.line_height()) * 0.5).floor();
+            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], crate::glass::GOLD_TEXT, true);
+
+            // Colored description lines adapted for dark navy readability + glowing cyan links.
+            let mut boxes = Vec::new();
+            for (row, pieces) in lines.iter().skip(self.scroll).take(self.shown_lines()).enumerate() {
+                let mut lx = TEXT[0];
+                let ly = TEXT[1] + row as f32 * LINE;
+                for (color, piece, link) in pieces {
+                    let width = font.width(piece);
+                    let fg = if link.is_some() { [0x76, 0xD8, 0xFF] } else { crate::glass::adapt_text_color(*color) };
+                    crate::glass::shadowed(layer, piece.clone(), at([lx, ly]), fg, false);
+                    if let Some(link) = link {
+                        layer.sprites.push((&glass.tech.line_cyan, at([lx, ly + font.line_height() - 1.0]), [width, 1.0]));
+                        let [left, top] = at([lx, ly]);
+                        boxes.push(([left, top, width, font.line_height()], link.clone()));
+                    }
+                    lx += width;
+                }
+            }
+
+            // Subtle gold corner resize indicator.
+            let grip = at(self.grip_at());
+            for step in 0..3 {
+                let off = step as f32 * 4.0;
+                layer.sprites.push((&glass.tech.line_gold, [grip[0] + 4.0 + off, grip[1] + 12.0 - off], [10.0 - off, 1.0]));
+            }
+
+            // Random option rows in sleek dark-glass strips.
+            for row in 0..self.rows {
+                let ry = self.row_at(row);
+                glass.tech.row_bar.draw(layer, at([6.0, ry + 1.0]), [WIDTH - 12.0, ROW - 2.0]);
+                if let Some(text) = options.get(row) {
+                    crate::glass::shadowed(layer, text.clone(), at(offset([4.0, ry], ROW_TEXT)), [0x9E, 0xDC, 0xFF], false);
+                }
+            }
+
+            if !self.shown.has_strip() {
+                return boxes;
+            }
+            let height = self.total();
+            layer.sprites.push((&glass.tech.rule_line, at([8.0, height - STRIP]), [WIDTH - 16.0, 1.0]));
+            let hovered = self.cell_at(offset(pointer, self.position.map(|value| -value)));
+            for cell in 0..CELLS {
+                let corner = at([CELL_X + cell as f32 * CELL_STEP, height - CELL_UP]);
+                match self.cell(cell, items) {
+                    Some(Cell::Card(card, color)) => {
+                        glass.slot_cyan.draw(layer, corner, [CELL, CELL]);
+                        if let Some(Some(icon)) = items.get(&card).and_then(|info| images.get(&inventory::icon_path(info, true))) {
+                            layer.sprites.push((icon, corner, [CELL, CELL]));
+                        }
+                        if hovered == Some(cell) {
+                            let cname = items.get(&card).map_or("", |info| info.name.as_str());
+                            let place = at([CELL_X + cell as f32 * CELL_STEP, height - CELL_NAME_UP]);
+                            crate::window::tooltip(tooltip, chrome, font, cname, place, color);
+                        }
+                    }
+                    Some(Cell::Open) => {
+                        glass.slot_hover.draw(layer, corner, [CELL, CELL]);
+                        let dot = "◇";
+                        let dx = corner[0] + ((CELL - font.width(dot)) * 0.5).floor();
+                        let dy = corner[1] + ((CELL - font.line_height()) * 0.5).floor();
+                        crate::glass::shadowed(layer, dot.to_owned(), [dx, dy], crate::glass::GOLD_TEXT, false);
+                    }
+                    Some(Cell::Closed) => {
+                        glass.slot.draw(layer, corner, [CELL, CELL]);
+                    }
+                    None => {}
+                }
+            }
+            return boxes;
+        }
+
         // The sys box (its grade's for an enchant grade) with the background on it, and the strip's own box.
         // The compare window has its own.
         let grade = usize::from(self.shown.grade).min(4);
         let (sysbox, background) =
             if self.compare { (&assets.compare_box, &assets.compare_background) } else { (&assets.boxes[grade], &assets.backgrounds[grade]) };
-        let [x, y] = self.position;
         pickup::draw_sysbox(layer, chrome, sysbox, [x, y, WIDTH, self.upper()]);
         layer.sprites.push((background, at([0.0, 0.0]), background.size));
-        let info = items.get(&self.shown.item);
         if let Some(Some(picture)) = info.and_then(|info| images.get(&picture_path(info, self.shown.identified))) {
             layer.sprites.push((picture, at(PICTURE), picture.size));
         }
         // The title, each piece over its shadow, cut to 180 px: the whole name without " [slots]".
-        let item = self.shown.as_item();
-        let (name, maker) = inventory::full_name_maker(items, cards, messages, makers, &item, false);
-        let fitted = crate::window::fit(font, &name, TITLE_WIDTH);
         let mut left = TITLE[0];
         for (piece, color, shadow) in title_pieces(&fitted, maker, &item, items) {
             layer.texts.push((piece.clone(), at([left + 1.0, TITLE[1] + 1.0]), shadow));

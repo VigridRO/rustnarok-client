@@ -1,6 +1,8 @@
 //! Character creation of 2018+ clients (make_character_ver2): race, gender, hairstyle and hair color with the
 //! character turning on its pedestal, and the name; behind it, the client's blurred picture of the select screen.
 
+use std::time::Instant;
+
 use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::LookTables;
 use rustnarok_client::net;
@@ -166,12 +168,24 @@ pub struct Make {
     direction: u8,
     /// The race panels' figures and the preview, rebuilt when the look changes.
     figures: [Option<SpriteSet>; 3],
+    /// When the screen opened, for looping preview animations.
+    opened: Instant,
 }
 
 impl Make {
     pub fn new(grf: &Grf, tables: &LookTables, slot: u8, male: bool) -> Self {
-        let mut make =
-            Self { slot, doram: false, male, hair: 1, color: 0, name: String::new(), preedit: String::new(), direction: 0, figures: [None, None, None] };
+        let mut make = Self {
+            slot,
+            doram: false,
+            male,
+            hair: 1,
+            color: 0,
+            name: String::new(),
+            preedit: String::new(),
+            direction: 0,
+            figures: [None, None, None],
+            opened: Instant::now(),
+        };
         make.dress(grf, tables);
         make
     }
@@ -179,7 +193,18 @@ impl Make {
     /// A make window with no figures, for tests.
     #[cfg(test)]
     pub fn blank(slot: u8) -> Self {
-        Self { slot, doram: false, male: true, hair: 1, color: 0, name: String::new(), preedit: String::new(), direction: 0, figures: [None, None, None] }
+        Self {
+            slot,
+            doram: false,
+            male: true,
+            hair: 1,
+            color: 0,
+            name: String::new(),
+            preedit: String::new(),
+            direction: 0,
+            figures: [None, None, None],
+            opened: Instant::now(),
+        }
     }
 
     pub fn job(&self) -> u16 {
@@ -287,16 +312,16 @@ impl Make {
 
     /// Decodes the figures' frames: the race panels' and the preview's.
     pub fn pose(&mut self, gpu: &Gpu) -> [Option<Vec<Placed>>; 3] {
+        let elapsed_ms = self.opened.elapsed().as_secs_f32() * 1000.0;
         let direction = self.direction;
         let [human, doram, model] = &mut self.figures;
         [
-            human.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, 0, 0, Timing::Loop(0.0))),
-            doram.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, 0, 0, Timing::Loop(0.0))),
-            model.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, direction, 0, Timing::Loop(0.0))),
+            human.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, 0, 0, Timing::Loop(elapsed_ms))),
+            doram.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, 0, 0, Timing::Loop(elapsed_ms))),
+            model.as_mut().map(|figure| figure.flat_frame(gpu, crate::actor::IDLE, direction, 0, Timing::Loop(elapsed_ms))),
         ]
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
         &'a self,
@@ -518,6 +543,7 @@ mod tests {
             preedit: String::new(),
             direction: 0,
             figures: [None, None, None],
+            opened: Instant::now(),
         };
         make.type_text("ab");
         assert_eq!(name_action(&make.name), Some(Action::Refused(SHORT_NAME_MESSAGE)));
@@ -555,6 +581,7 @@ mod tests {
             preedit: String::new(),
             direction: 0,
             figures: [None, None, None],
+            opened: Instant::now(),
         };
         let inside = |place: [f32; 2]| offset(Make::at(place), [2.0, 2.0]);
         assert_eq!(make.hit(inside(TURNS[1])), Some(Hit::Turn(-1)));

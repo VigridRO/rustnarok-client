@@ -436,10 +436,15 @@ impl SayWindow {
     }
 
     /// The frame, the panel and the scrollbar; the text and the button are the caller's.
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets) {
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>) {
         let [x, y] = self.frame.position;
-        pickup::draw_sysbox(layer, chrome, frame, [x, y, self.size[0], self.size[1]]);
-        layer.sprites.push((&assets.panel, self.at([PANEL[0], PANEL[1]]), [self.panel_width(), self.panel_height()]));
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, [x, y], self.size);
+            glass.slot.draw(layer, self.at([PANEL[0] - 2.0, PANEL[1] - 2.0]), [self.panel_width() + 4.0, self.panel_height() + 4.0]);
+        } else {
+            pickup::draw_sysbox(layer, chrome, frame, [x, y, self.size[0], self.size[1]]);
+            layer.sprites.push((&assets.panel, self.at([PANEL[0], PANEL[1]]), [self.panel_width(), self.panel_height()]));
+        }
         self.bar().draw(layer, chrome);
     }
 

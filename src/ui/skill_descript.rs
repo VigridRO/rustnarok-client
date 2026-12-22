@@ -207,6 +207,7 @@ impl SkillDescription {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
         font: &Font,
         pointer: [f32; 2],
         cooling: &Cooling,
@@ -214,6 +215,50 @@ impl SkillDescription {
     ) {
         let [x, y] = self.corner;
         let [w, h] = self.size();
+        if let Some(glass) = glass {
+            glass.tech.panel.draw(layer, [x, y], [w, h]);
+            if self.closable {
+                let cat = [x + ESC[0] - 1.0, y + ESC[1] - 1.0];
+                (if self.on_close(pointer) { &glass.button_hover } else { &glass.button }).draw(layer, cat, [13.0, 13.0]);
+                crate::glass::shadowed(layer, "×".to_owned(), [cat[0] + 3.0, cat[1] - 1.0], crate::glass::GOLD_TEXT, true);
+            }
+            if self.active {
+                let [bx, by] = [x + DELAY[0], y + DELAY[1]];
+                glass.tech.btn_secondary[usize::from(self.on_delay(pointer))].draw(layer, [bx, by], DELAY_SIZE);
+                let color = if self.on_delay(pointer) { [0x9E, 0xDC, 0xFF] } else { crate::glass::TEXT };
+                crate::glass::shadowed(layer, DELAY_LABEL.to_owned(), [bx + ((DELAY_SIZE[0] - font.width(DELAY_LABEL)) / 2.0).floor(), by + 1.0], color, false);
+            }
+            if self.delays {
+                let name = |skill: u16| skill_info.get(&skill).map_or_else(|| skill.to_string(), |info| info.name.clone());
+                let mut rows: Vec<(String, f32)> = cooling.cooldowns.blocked(cooling.now).map(|(skill, left)| (name(skill), left.as_secs_f32())).collect();
+                rows.sort_by(|a, b| a.0.cmp(&b.0));
+                rows.truncate(DELAYS_ROWS);
+                let [dx, dy, dw, dh] = self.delays_box();
+                glass.tech.panel.draw(layer, [dx, dy], [dw, dh]);
+                crate::glass::shadowed(layer, DELAY_TITLE.to_owned(), [dx + 8.0, dy + 6.0], crate::glass::GOLD_TEXT, true);
+                if rows.is_empty() {
+                    crate::glass::shadowed(layer, DELAY_NONE.to_owned(), [dx + 8.0, dy + 6.0 + LINE], [0x98, 0xB0, 0xCC], false);
+                }
+                for (row, (name, left)) in rows.into_iter().enumerate() {
+                    let top = dy + 6.0 + LINE * (row + 1) as f32;
+                    let time = format!("{left:.1}s");
+                    crate::glass::shadowed(layer, window::fit(font, &name, dw - 60.0), [dx + 8.0, top], crate::glass::TEXT, false);
+                    crate::glass::shadowed(layer, time.clone(), [dx + dw - 8.0 - font.width(&time), top], [0x76, 0xD8, 0xFF], true);
+                }
+            }
+            let header = self.lines.iter().take(self.header);
+            let body = self.lines.iter().skip(self.header).skip(self.scroll).take(self.shown_body());
+            for (row, line) in header.chain(body).enumerate() {
+                let mut left = x + HEADER[0] + 4.0;
+                let top = y + HEADER[1] + 2.0 + row as f32 * LINE;
+                for (color, text) in line {
+                    let fg = if row == 0 && *color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::glass::adapt_text_color(*color) };
+                    crate::glass::shadowed(layer, text.clone(), [left, top], fg, row == 0);
+                    left += font.width(text);
+                }
+            }
+            return;
+        }
         // A rounded grey box with a rounded white one 2 px inside.
         let framed = |layer: &mut Layer<'a>, [x, y, w, h]: [f32; 4]| {
             for [px, py, pw, ph] in window::rounded_fill([w, h]) {
