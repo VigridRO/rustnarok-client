@@ -337,6 +337,11 @@ impl Gpu {
         self.text_styled(font, line, color, text::SIZE, true)
     }
 
+    /// A line of UI text in bold at a custom logical size (e.g. loading screen map titles).
+    pub fn bold_text_sized(&self, font: &Font, line: &str, color: [u8; 3], size: f32) -> Texture {
+        self.text_styled(font, line, color, size, true)
+    }
+
     fn text_styled(&self, font: &Font, line: &str, color: [u8; 3], size: f32, bold: bool) -> Texture {
         let frame = self.frame.get();
         let mut texts = self.texts.borrow_mut();

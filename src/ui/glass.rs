@@ -197,6 +197,8 @@ pub struct Assets {
     pub status_hud: StatusHud,
     /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
     pub tech: TechWindow,
+    /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
+    pub loading: LoadingAssets,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
     pub button: NineSlice,
     pub button_hover: NineSlice,
@@ -284,6 +286,7 @@ impl Assets {
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
+            loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
                 gpu,
                 6,
@@ -364,6 +367,211 @@ impl Assets {
             selection: gpu.solid([0x58, 0x9E, 0xE0, 0x99]),
         }
     }
+}
+
+/// Pre-baked 2× HD assets for the animated Glass loading screen and smooth map arrival fade.
+pub struct LoadingAssets {
+    /// Bottom dark-navy vignette (`16×128`, linear-filtered) keeping text legible over any loading illustration.
+    pub vignette: Texture,
+    /// Diamond-chamfered gold-rimmed progress bar trough (`cap = 10`).
+    pub bar_track: NineSlice,
+    /// Luminous sapphire-to-cyan-to-gold pointed progress bar fill (`[left, mid, right]`).
+    pub bar_fill: [Texture; 3],
+    /// Diagonal specular light ribbon swept smoothly across the filled progress bar.
+    pub bar_shimmer: Texture,
+    /// Glowing antique-gold + ice-cyan diamond crest (`18×18` logical).
+    pub crest: Texture,
+    /// Horizontal hairline fading from antique gold on the left to soft ice-cyan on the right.
+    pub rule: Texture,
+    /// Deep midnight-navy curtain for smooth map arrival fade-out.
+    pub fade: Texture,
+}
+
+impl LoadingAssets {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
+        Self {
+            vignette: gpu.texture(&bake_loading_vignette(), true),
+            bar_track: NineSlice { cap: 6.0, parts: slice_nine(gpu, &bake_loading_track(), 6) },
+            bar_fill: bake_loading_fill(gpu),
+            bar_shimmer: tex(bake_loading_shimmer()),
+            crest: tex(bake_loading_crest()),
+            rule: gpu.texture(&bake_loading_rule(), true),
+            fade: gpu.solid([0x04, 0x09, 0x14, 0xFF]),
+        }
+    }
+
+    /// Draws the diamond-chamfered Glass loading progress bar at `corner` (`[width, height]`), filled to `progress`
+    /// (`0.0..=1.0`), with an animated cyan-white specular shimmer sweeping across the filled segment (`phase` in `0..1`).
+    pub fn draw_bar<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2], progress: f32, phase: f32) {
+        self.bar_track.draw(layer, corner, [width, height]);
+        let share = progress.clamp(0.0, 1.0);
+        let pad_x = 3.0;
+        let pad_y = 2.0;
+        let inner_w = (width - pad_x * 2.0).max(0.0);
+        let fill_h = (height - pad_y * 2.0).max(4.0);
+        let fill_w = (inner_w * share).round();
+        if fill_w < 2.0 {
+            return;
+        }
+        let fx = corner[0] + pad_x;
+        let fy = corner[1] + pad_y;
+        let cap = (fill_h * 0.65).min(fill_w * 0.5).floor().max(1.0);
+        let mid_w = (fill_w - cap * 2.0).max(0.0);
+        layer.sprites.push((&self.bar_fill[0], [fx, fy], [cap, fill_h]));
+        if mid_w > 0.0 {
+            layer.sprites.push((&self.bar_fill[1], [fx + cap, fy], [mid_w, fill_h]));
+        }
+        layer.sprites.push((&self.bar_fill[2], [fx + fill_w - cap, fy], [cap, fill_h]));
+
+        // Smooth diagonal shimmer ribbon clipped strictly inside the filled bar segment.
+        let shimmer_w = self.bar_shimmer.size[0];
+        let travel = inner_w + shimmer_w * 1.4;
+        let sx = fx - shimmer_w + (phase.fract() * travel);
+        layer.clipped(Some([fx, fy, fill_w, fill_h]));
+        layer.sprites.push((&self.bar_shimmer, [sx, fy], [shimmer_w, fill_h]));
+        layer.clipped(None);
+    }
+}
+
+/// Bakes a smooth vertical midnight-navy vignette (`16 × 128`) fading from transparent top to deep cinematic navy base.
+fn bake_loading_vignette() -> RgbaImage {
+    let (w, h) = (16u32, 128u32);
+    RgbaImage::from_fn(w, h, |_x, y| {
+        let v = (y as f32 + 0.5) / h as f32;
+        // Subtle top vignette (0..0.14) + cinematic bottom gradient (0.46..1.0).
+        let smooth = |t: f32| {
+            let c = t.clamp(0.0, 1.0);
+            c * c * (3.0 - 2.0 * c)
+        };
+        let top = (1.0 - smooth(v / 0.16)) * 0.34;
+        let bot = smooth((v - 0.44) / 0.56) * 0.90;
+        let a = (top.max(bot) * 255.0).round().clamp(0.0, 255.0) as u8;
+        Rgba([0x05, 0x0C, 0x1A, a])
+    })
+}
+
+/// Bakes a 2× HD diamond-chamfered midnight-navy gold-rimmed loading bar trough (`40 × 14`, `cap = 6`).
+fn bake_loading_track() -> RgbaImage {
+    let (w, h) = (40u32, 14u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let tip = 5.5;
+    let pts = [[tip, 0.8], [wf - tip, 0.8], [wf - 0.8, hf * 0.5], [wf - tip, hf - 0.8], [tip, hf - 0.8], [0.8, hf * 0.5]];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x05, 0x0C, 0x18, 0xEC], [0x0C, 0x1A, 0x30, 0xEE], ty);
+        if d > -1.35 {
+            let gold = lerp_rgba([0xFA, 0xE6, 0xB4, 0xFF], [0xB4, 0x86, 0x38, 0xFF], ty);
+            col = over(col, [gold[0], gold[1], gold[2], 0xE4]);
+        } else if d > -2.3 {
+            col = over(col, [0x04, 0x08, 0x12, 0xC8]);
+        } else if py < 4.0 {
+            col = over(col, [0x74, 0xC4, 0xF8, 0x24]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2× HD 3-slice luminous sapphire-to-ice-cyan diamond-ended progress bar fill (`[left, mid, right]`).
+fn bake_loading_fill(gpu: &Gpu) -> [Texture; 3] {
+    let (w, h) = (64u32, 10u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let tip = 5.0;
+    let pts = [[tip, 0.5], [wf - tip, 0.5], [wf - 0.5, hf * 0.5], [wf - tip, hf - 0.5], [tip, hf - 0.5], [0.5, hf * 0.5]];
+    let full = ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let tx = (px / wf).clamp(0.0, 1.0);
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if tx < 0.72 {
+            lerp_rgba([0x1A, 0x6A, 0xB8, 0xFA], [0x58, 0xD8, 0xFF, 0xFA], tx / 0.72)
+        } else {
+            lerp_rgba([0x58, 0xD8, 0xFF, 0xFA], [0xF6, 0xE6, 0xB4, 0xFF], (tx - 0.72) / 0.28)
+        };
+        if ty < 0.48 {
+            let s = 1.0 - ty / 0.48;
+            col = over(col, [0xFF, 0xFF, 0xFF, (108.0 * s).round() as u8]);
+        } else if ty > 0.78 {
+            col = over(col, [0x88, 0xE8, 0xFF, 44]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    });
+    let cap = 7u32 * HD;
+    let pw = w * HD;
+    let ph = h * HD;
+    [
+        gpu.texture_hd(&crop(&full, 0, 0, cap, ph), HD as f32),
+        gpu.texture_hd(&crop(&full, cap, 0, pw - cap * 2, ph), HD as f32),
+        gpu.texture_hd(&crop(&full, pw - cap, 0, cap, ph), HD as f32),
+    ]
+}
+
+/// Bakes a 2× HD diagonal bright cyan-white shimmer ribbon (`72 × 10` logical) swept across the loading fill.
+fn bake_loading_shimmer() -> RgbaImage {
+    let (w, h) = (72u32, 10u32);
+    let (wf, hf) = (w as f32, h as f32);
+    ssaa_image(w, h, |px, py| {
+        // Slanted ribbon centered around wf * 0.5 with gentle 35-degree lean.
+        let center = wf * 0.5 + (hf * 0.5 - py) * 1.1;
+        let dist = ((px - center) / (wf * 0.34)).abs();
+        if dist >= 1.0 {
+            return [0, 0, 0, 0];
+        }
+        let bell = (1.0 - dist * dist).powf(2.2);
+        let a = (175.0 * bell).round().clamp(0.0, 255.0) as u8;
+        [0xE6, 0xFA, 0xFF, a]
+    })
+}
+
+/// Bakes a 2× HD glowing gold-and-cyan Vigrid diamond rune crest (`18 × 18` logical) for the loading title plate.
+fn bake_loading_crest() -> RgbaImage {
+    let outer = [[9.0, 1.2], [16.8, 9.0], [9.0, 16.8], [1.2, 9.0]];
+    let inner = [[9.0, 4.4], [13.6, 9.0], [9.0, 13.6], [4.4, 9.0]];
+    ssaa_image(18, 18, |px, py| {
+        let mut col = [0, 0, 0, 0];
+        let d_out = poly_sdf(px, py, &outer);
+        let ocov = (0.5 - d_out).clamp(0.0, 1.0);
+        if ocov > 0.0 {
+            let ty = ((py - 1.2) / 15.6).clamp(0.0, 1.0);
+            let mut base = lerp_rgba([0x12, 0x26, 0x44, 0xF0], [0x09, 0x14, 0x28, 0xF4], ty);
+            if d_out > -1.65 {
+                let gold = lerp_rgba([0xFF, 0xF0, 0xBE, 0xFF], [0xBA, 0x8A, 0x38, 0xFF], ty);
+                base = over(base, gold);
+            }
+            base[3] = (f32::from(base[3]) * ocov).round() as u8;
+            col = over(col, base);
+        }
+        let d_in = poly_sdf(px, py, &inner);
+        let icov = (0.5 - d_in).clamp(0.0, 1.0);
+        if icov > 0.0 {
+            let core = lerp_rgba([0xE6, 0xFA, 0xFF, 0xFF], [0x48, 0xC4, 0xF8, 0xFF], ((py - 4.4) / 9.2).clamp(0.0, 1.0));
+            col = over(col, [core[0], core[1], core[2], (245.0 * icov).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a smooth horizontal antique-gold to soft-cyan fade rule (`128 × 1`) for the loading title divider.
+fn bake_loading_rule() -> RgbaImage {
+    RgbaImage::from_fn(128, 1, |x, _| {
+        let u = (x as f32 + 0.5) / 128.0;
+        let col = if u < 0.55 {
+            lerp_rgba([0xF5, 0xDF, 0xA6, 0xD8], [0xC6, 0x98, 0x48, 0x98], u / 0.55)
+        } else {
+            lerp_rgba([0xC6, 0x98, 0x48, 0x98], [0x68, 0xC8, 0xF8, 0x00], (u - 0.55) / 0.45)
+        };
+        Rgba(col)
+    })
 }
 
 /// Pre-baked assets for the Hexagonal Crest + stepped navy/gold Status HUD (`basic_info.rs`).

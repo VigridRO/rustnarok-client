@@ -29,31 +29,122 @@ fn world_body(actor: &actor::Actor, scale: f32) -> world_str::Body {
     world_str::Body { rot: actor.rot, ..world_str::Body::of_job(actor.drawn_job(), scale, rides, actor::is_doram(actor.job)) }
 }
 
-impl App {
-    /// The loading screen: the picture over everything and an empty progress bar.
-    pub(crate) fn draw_loading(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(gpu), Some(assets), Some(loading)) = (&mut self.gpu, &self.assets, &mut self.loading) else { return };
-        let mut layer = Layer::default();
+/// Scales an artwork texture proportionally to cover the entire canvas without black sidebars, centered.
+fn cover_place([iw, ih]: [f32; 2], [sw, sh]: [f32; 2]) -> ([f32; 2], [f32; 2]) {
+    let scale = (sw / iw.max(1.0)).max(sh / ih.max(1.0));
+    let [w, h] = [(iw * scale).ceil(), (ih * scale).ceil()];
+    ([((sw - w) * 0.5).floor(), ((sh - h) * 0.5).floor()], [w, h])
+}
+
+/// Renders one animated frame of the loading screen (either cinematic 2× HD Glass or Classic progress bar).
+fn render_loading_frame(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: bool, loading: &Loading, capture: Option<&str>) {
+    let [sw, sh] = screen();
+    let progress = loading.progress.clamp(0.0, 1.0);
+    let pct = (progress * 100.0).round() as u32;
+    let title_shadow = is_glass.then(|| gpu.bold_text_sized(font, &loading.title, [4, 8, 16], 22.0));
+    let title_tex = is_glass.then(|| gpu.bold_text_sized(font, &loading.title, [0xFC, 0xEE, 0xC4], 22.0));
+    let mut layer = Layer::default();
+
+    if is_glass {
+        if let Some(image) = &loading.image {
+            let (at, size) = cover_place(image.size, [sw, sh]);
+            layer.sprites.push((image, at, size));
+        } else {
+            layer.sprites.push((&assets.glass.loading.fade, [0.0, 0.0], [sw, sh]));
+        }
+        // Cinematic dark-navy vignette over the lower portion so typography and progress bar pop cleanly.
+        layer.sprites.push((&assets.glass.loading.vignette, [0.0, 0.0], [sw, sh]));
+
+        let bar_w = (sw * 0.62).clamp(360.0, 680.0).floor();
+        let bar_h = 14.0;
+        let bar_x = ((sw - bar_w) * 0.5).floor();
+        let bar_y = (sh - 78.0).floor();
+
+        // Map title header plate above the bar: Vigrid diamond crest + bold 22px gold title + subtle map ID + gold hairline.
+        let crest = &assets.glass.loading.crest;
+        layer.sprites.push((crest, [bar_x, bar_y - 54.0], crest.size));
+        let title_x = bar_x + crest.size[0] + 10.0;
+        let title_y = bar_y - 59.0;
+        if let (Some(sh_tex), Some(fg_tex)) = (title_shadow.as_ref(), title_tex.as_ref()) {
+            layer.sprites.push((sh_tex, [title_x + 1.0, title_y + 1.0], sh_tex.size));
+            layer.sprites.push((fg_tex, [title_x, title_y], fg_tex.size));
+            if !loading.map_id.is_empty() && loading.map_id != loading.title {
+                let tag = format!("[{}]", loading.map_id);
+                let tag_x = title_x + fg_tex.size[0] + 10.0;
+                if tag_x + font.width(&tag) <= bar_x + bar_w {
+                    glass::shadowed(&mut layer, tag, [tag_x, bar_y - 48.0], [0x8E, 0xAC, 0xCE], false);
+                }
+            }
+        }
+        layer.sprites.push((&assets.glass.loading.rule, [bar_x, bar_y - 29.0], [bar_w, 1.0]));
+
+        // Stage label (left) and crisp bold percentage (right) immediately above the progress bar.
+        glass::shadowed(&mut layer, loading.stage.to_owned(), [bar_x + 2.0, bar_y - 20.0], [0xC2, 0xD8, 0xF2], false);
+        let pct_text = format!("{pct}%");
+        let pct_x = (bar_x + bar_w - font.width(&pct_text) - 4.0).floor();
+        glass::shadowed(&mut layer, pct_text, [pct_x, bar_y - 20.0], [0xFF, 0xEA, 0xB4], true);
+
+        // Diamond-chamfered 2× HD progress bar with continuous diagonal shimmer animation.
+        let phase = (loading.started.elapsed().as_secs_f32() * 0.95
+            + if progress > 0.0 && loading.started.elapsed().as_secs_f32() < 0.05 { 0.35 } else { 0.0 })
+        .fract();
+        assets.glass.loading.draw_bar(&mut layer, [bar_x, bar_y], [bar_w, bar_h], progress, phase);
+
+        // Centered gameplay tip below the progress bar.
+        let tip_w = font.width(loading.tip);
+        let tip_x = ((sw - tip_w) * 0.5).floor().max(12.0);
+        glass::shadowed(&mut layer, loading.tip.to_owned(), [tip_x, bar_y + 22.0], [0xA4, 0xBC, 0xD8], false);
+    } else {
         if let Some(image) = &loading.image {
             let (at, size) = picture_place();
             layer.sprites.push((image, at, size));
         }
         let [width, height] = LOADING_BAR;
-        let corner = [((screen()[0] - width) / 2.0).floor(), (screen()[1] * 0.75).floor()];
+        let corner = [((sw - width) / 2.0).floor(), (sh * 0.75).floor()];
         layer.sprites.push((&assets.loading_bar[0], corner, LOADING_BAR));
         layer.sprites.push((&assets.loading_bar[1], offset(corner, [1.0, 1.0]), [width - 2.0, height - 2.0]));
-        let percent = "0%";
-        layer.texts.push((percent.to_owned(), [((screen()[0] - self.font.width(percent)) / 2.0).floor(), corner[1] + 1.0], [255, 255, 0]));
-        let composed = compose(gpu, &self.font, vec![layer]);
-        let (sprites, alphas) = flatten(&composed);
+        let fill_w = ((width - 2.0) * progress).round();
+        if fill_w >= 1.0 {
+            layer.sprites.push((&assets.loading_bar[0], offset(corner, [1.0, 1.0]), [fill_w, height - 2.0]));
+        }
+        let percent = format!("{pct}%");
+        layer.texts.push((percent.clone(), [((sw - font.width(&percent)) / 2.0).floor(), corner[1] + 1.0], [255, 255, 0]));
+    }
+
+    let composed = compose(gpu, font, vec![layer]);
+    let (sprites, alphas) = flatten(&composed);
+    if let Some(path) = capture {
+        gpu.capture(None, &sprites, &alphas, path);
+    } else {
+        gpu.draw(None, &sprites, &alphas);
+    }
+}
+
+/// Updates loading progress and redraws at up to 60 FPS (always drawing the final 100% frame).
+pub(crate) fn update_loading_progress(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: bool, loading: &mut Loading, progress: f32, stage: &'static str) {
+    loading.progress = progress.clamp(loading.progress, 1.0);
+    loading.stage = stage;
+    let now = Instant::now();
+    if progress >= 1.0 || now.saturating_duration_since(loading.last_draw) >= FRAME_TIME {
+        loading.last_draw = now;
+        render_loading_frame(gpu, assets, font, is_glass, loading, None);
+    }
+}
+
+impl App {
+    /// The loading screen: animated 2× HD Glass progress screen (or classic bar) before map loading begins.
+    pub(crate) fn draw_loading(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(gpu), Some(assets), Some(loading)) = (&mut self.gpu, &self.assets, &mut self.loading) else { return };
+        let is_glass = self.graphics.skin == "Glass";
         // Screenshots wait for the game itself, unless RUSTNAROK_CLIENT_SHOT_LOADING asks for this screen.
         match &self.screenshot {
             Some(path) if std::env::var_os("RUSTNAROK_CLIENT_SHOT_LOADING").is_some() => {
-                gpu.capture(None, &sprites, &alphas, path);
+                render_loading_frame(gpu, assets, &self.font, is_glass, loading, Some(path));
                 event_loop.exit();
             }
-            _ => gpu.draw(None, &sprites, &alphas),
+            _ => render_loading_frame(gpu, assets, &self.font, is_glass, loading, None),
         }
+        loading.last_draw = Instant::now();
         loading.shown = true;
     }
 }
@@ -3303,8 +3394,35 @@ impl App {
         if let Some(id) = game.special_popup {
             special_popup::draw(&mut popup_layer, &assets.chrome, &assets.pickup, id);
         }
+        // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin.
+        let mut fade_layer = Layer::over();
+        if self.graphics.skin == "Glass"
+            && let Some(started) = self.map_fade
+        {
+            let t = (now.saturating_duration_since(started).as_secs_f32() / 0.28).clamp(0.0, 1.0);
+            if t < 1.0 {
+                let opacity = (1.0 - t) * (1.0 - t);
+                fade_layer.faded = 1.0 - opacity;
+                fade_layer.sprites.push((&assets.glass.loading.fade, [0.0, 0.0], screen()));
+                gpu.window.request_redraw();
+            } else {
+                self.map_fade = None;
+            }
+        }
         // Bottom to top. `Game::top_at` lists the windows in this order, top first: presses and clicks go by it.
-        layers.extend([catalog_layer, shop_layer, navi_layer, popup_layer, minimap_layer, overlay, menu_layer, tooltip, minimap_tooltip, world_layer]);
+        layers.extend([
+            catalog_layer,
+            shop_layer,
+            navi_layer,
+            popup_layer,
+            minimap_layer,
+            overlay,
+            menu_layer,
+            tooltip,
+            minimap_tooltip,
+            world_layer,
+            fade_layer,
+        ]);
         let mut composed = compose(gpu, font, layers);
         order_windows(&mut composed, &mut game.front);
         // What F11 hid isn't drawn; one that closed since is forgotten, to show when it opens again.
