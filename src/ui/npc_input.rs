@@ -17,6 +17,9 @@ const TEXT_FIELD: f32 = 269.0;
 const FIELD_FILL: [u8; 4] = [0xE8, 0xE8, 0xE8, 0xFF];
 /// Where the typed text starts in the field.
 const TYPED_AT: [f32; 2] = [2.0, 1.0];
+/// In the Glass look the box is as wide as the say window, which it hangs under.
+const GLASS_SIZE: [f32; 2] = [500.0, 54.0];
+const GLASS_OK: [f32; 2] = [88.0, 28.0];
 const NUMBER_OK: [f32; 2] = [121.0, 14.0];
 const OK_SIZE: [f32; 2] = [42.0, 20.0];
 const TEXT_OK: [f32; 2] = [291.0, 14.0];
@@ -78,16 +81,41 @@ impl Input {
     /// Whether a press at `cursor` drags the box: on it, but not on the field or OK.
     pub fn grips(&self, cursor: [f32; 2]) -> bool {
         let Some(local) = self.frame.local(cursor, self.height()) else { return false };
-        let field = [if self.text { TEXT_FIELD } else { NUMBER_FIELD }, FIELD_HEIGHT];
-        !contains(FIELD_AT, field, local) && !contains(self.ok_at(), OK_SIZE, local)
+        let [x, y, width, height] = self.field();
+        !contains([x, y], [width, height], local) && !contains(self.ok_at(), self.ok_size(), local)
     }
 
-    fn size(&self) -> [f32; 2] {
+    /// The edit field inside the box.
+    fn field(&self) -> [f32; 4] {
+        if crate::window::glass() {
+            return [16.0, 14.0, GLASS_SIZE[0] - 44.0 - GLASS_OK[0], 26.0];
+        }
+        [FIELD_AT[0], FIELD_AT[1], if self.text { TEXT_FIELD } else { NUMBER_FIELD }, FIELD_HEIGHT]
+    }
+
+    /// OK's size.
+    pub fn ok_size(&self) -> [f32; 2] {
+        if crate::window::glass() { GLASS_OK } else { OK_SIZE }
+    }
+
+    /// Puts the box at `corner`, under the say window.
+    pub fn dock(&mut self, corner: [f32; 2]) {
+        self.frame.position = corner;
+        self.frame.set_width(self.size()[0]);
+    }
+
+    pub fn size(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            return GLASS_SIZE;
+        }
         if self.text { TEXT_SIZE } else { NUMBER_SIZE }
     }
 
     /// OK's corner inside the box.
     fn ok_at(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            return [GLASS_SIZE[0] - 14.0 - GLASS_OK[0], 13.0];
+        }
         if self.text { TEXT_OK } else { NUMBER_OK }
     }
 
@@ -122,15 +150,18 @@ impl Input {
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>) {
         let corner = self.frame.position;
         let [width, height] = self.size();
-        let field = offset(corner, FIELD_AT);
-        let fw = if self.text { TEXT_FIELD } else { NUMBER_FIELD };
+        let [fx, fy, fw, fh] = self.field();
+        let field = offset(corner, [fx, fy]);
         if let Some(glass) = glass {
             glass.tech.panel.draw(layer, corner, [width, height]);
-            if !self.text {
-                crate::glass::shadowed(layer, LABEL.to_owned(), offset(corner, LABEL_AT), crate::glass::GOLD_TEXT, true);
-            }
-            glass.slot_cyan.draw(layer, offset(field, [-2.0, -2.0]), [fw + 4.0, FIELD_HEIGHT + 4.0]);
-            crate::glass::shadowed(layer, format!("{}_", self.typed), offset(field, TYPED_AT), crate::glass::TEXT, false);
+            glass.slot_cyan.draw(layer, field, [fw, fh]);
+            // An empty text field says what it's for.
+            let (typed, color) = if self.typed.is_empty() {
+                ("_ Type your answer...".to_owned(), crate::glass::MUTED)
+            } else {
+                (format!("{}_", self.typed), crate::glass::TEXT)
+            };
+            crate::glass::shadowed(layer, typed, offset(field, [10.0, 6.0]), color, false);
             return;
         }
         pickup::draw_sysbox(layer, chrome, frame, [corner[0], corner[1], width, height]);

@@ -33,6 +33,52 @@ pub const SCROLL_STEP: f32 = 30.0;
 pub const BUTTON_AT: [f32; 2] = [234.0, 156.0];
 pub const BUTTON: [f32; 2] = [42.0, 20.0];
 /// Next, a clicked Close and the menu's OK are each ignored until this long after the last of them went through.
+/// In the Glass look the window is wider, breaks lines between words and grows with its text: its least width, the
+/// panel's corner, how tall the panel gets, what's under it, the text's margin and the button.
+const GLASS_WIDTH: f32 = 500.0;
+const GLASS_PANEL_AT: [f32; 2] = [16.0, 46.0];
+const GLASS_PANEL_HEIGHT: [f32; 2] = [96.0, 290.0];
+const GLASS_UNDER: f32 = 52.0;
+const GLASS_PAD: f32 = 12.0;
+const GLASS_BUTTON: [f32; 2] = [104.0, 28.0];
+/// Between the window and the menu or input box under it.
+const DOCK_GAP: f32 = 4.0;
+
+/// Glass: the words a script marks, mostly in a dark blue made for white paper, are gold; other colours are made
+/// readable as everywhere.
+pub fn glass_color(color: [u8; 3]) -> [u8; 3] {
+    let [red, green, blue] = color;
+    if blue >= 0x80 && red < 0x40 && green < 0x70 { [0xF2, 0xC4, 0x62] } else { crate::glass::adapt_text_color(color) }
+}
+
+/// Glass: the extra gap between two paragraphs.
+pub const PARAGRAPH_GAP: f32 = 10.0;
+
+/// Whether a script's line, wrapped, shows nothing.
+pub fn blank(rows: &links::LinkedLines) -> bool {
+    rows.iter().flatten().all(|(_, piece, target)| target.is_none() && piece.trim().is_empty())
+}
+
+/// Glass: the gap over each row but the first, given how many rows each of the script's lines takes (0 for a blank
+/// one, which still has its row). A line of more than one row is a paragraph and stands apart, unless the script left
+/// a blank line there itself; short lines, as in a list, stay together.
+pub fn paragraph_gaps(rows: &[usize]) -> Vec<f32> {
+    let mut gaps = Vec::new();
+    for (index, &count) in rows.iter().enumerate() {
+        let apart = index > 0 && count.min(rows[index - 1]) > 0 && count.max(rows[index - 1]) > 1;
+        gaps.extend((0..count.max(1)).map(|row| if row == 0 && apart { PARAGRAPH_GAP } else { 0.0 }));
+    }
+    gaps
+}
+
+/// Glass: a row that reaches this near the panel's bottom is dimmed while more text follows.
+const FADE: f32 = 24.0;
+
+/// Where the Glass window first opens: in the middle, with room for a menu under it.
+fn glass_position([width, height]: [f32; 2]) -> [f32; 2] {
+    [((width - GLASS_WIDTH) / 2.0).floor(), (height * 0.16).floor()]
+}
+
 pub const THROTTLE: Duration = Duration::from_millis(300);
 
 /// The server's text: the two-character `\r`, `\n` and `\"` as CR, LF and `"`.
@@ -215,6 +261,36 @@ pub fn item_names(text: &str, name: impl Fn(u32) -> String) -> String {
     out
 }
 
+/// The text of a line without its `^RRGGBB` codes.
+fn plain(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find('^') {
+        out.push_str(&rest[..at]);
+        let code = &rest[at + 1..];
+        let color = code.len() >= 6 && code.as_bytes()[..6].iter().all(u8::is_ascii_hexdigit);
+        if !color {
+            out.push('^');
+        }
+        rest = if color { &code[6..] } else { code };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The name a page opens with, as nearly every script writes it ("[Healer & Buffer]"), and the lines without it: the
+/// Glass window has it for its title.
+pub fn speaker(lines: &[String]) -> (Option<String>, Vec<&String>) {
+    let name_in = |line: &String| {
+        let line = plain(line);
+        let name = line.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
+        (!name.is_empty() && !name.contains(['[', ']'])).then(|| name.to_owned())
+    };
+    let Some(name) = lines.first().and_then(name_in) else { return (None, lines.iter().collect()) };
+    let rest = lines.iter().filter(|line| name_in(line).as_ref() != Some(&name)).collect();
+    (Some(name), rest)
+}
+
 /// The part of `area` inside `to` (both x, y, width, height), if any.
 pub fn cut(area: [f32; 4], to: [f32; 4]) -> Option<[f32; 4]> {
     let [left, top] = [area[0].max(to[0]), area[1].max(to[1])];
@@ -327,48 +403,121 @@ pub struct SayWindow {
     pub drawn: Vec<(String, [f32; 4])>,
     pub throttle: Throttle,
     size: [f32; 2],
+    /// Glass: the tallest text of this talk. The window doesn't shrink from page to page.
+    tallest: f32,
+    /// Glass: a menu or an input box waits for the answer, so the window has no button and no room for one.
+    pub answering: bool,
 }
 
 impl Default for SayWindow {
     fn default() -> Self {
-        let mut frame = Frame::new(DEFAULT_POSITION, SIZE[0]);
+        let glass = crate::window::glass();
+        let mut frame = Frame::new(if glass { glass_position(crate::screen()) } else { DEFAULT_POSITION }, if glass { GLASS_WIDTH } else { SIZE[0] });
         frame.open = true;
-        Self { frame, scroll: 0.0, text_height: 0.0, thumb: Thumb::default(), drawn: Vec::new(), throttle: Throttle::default(), size: SIZE }
+        Self {
+            frame,
+            scroll: 0.0,
+            text_height: 0.0,
+            thumb: Thumb::default(),
+            drawn: Vec::new(),
+            throttle: Throttle::default(),
+            size: SIZE,
+            tallest: 0.0,
+            answering: false,
+        }
     }
 }
 
 impl SayWindow {
     pub fn size(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            return [self.size[0].max(GLASS_WIDTH), GLASS_PANEL_AT[1] + self.panel_height() + if self.answering { GLASS_PANEL_AT[0] } else { GLASS_UNDER }];
+        }
         self.size
     }
 
+    /// The panel's corner in the window, and the text's.
+    fn corners(&self) -> [[f32; 2]; 2] {
+        if crate::window::glass() { [GLASS_PANEL_AT, GLASS_PANEL_AT.map(|at| at + GLASS_PAD)] } else { [[PANEL[0], PANEL[1]], TEXT_AT] }
+    }
+
+    /// The text now shown is this tall.
+    pub fn set_text_height(&mut self, height: f32) {
+        self.text_height = if crate::window::glass() { height + 2.0 * GLASS_PAD - LINE_GAP } else { height };
+        self.tallest = self.tallest.max(self.text_height);
+        self.frame.set_width(self.size()[0]);
+        self.scroll_by(0.0);
+    }
+
+    /// Where a box of `size` goes that belongs to the talk (Glass): under the window, `shown` or not, else over it or
+    /// beside it, wherever the screen has room.
+    pub fn dock(&self, shown: bool, size: [f32; 2]) -> [f32; 2] {
+        let ([x, y], screen) = (self.frame.position, crate::screen());
+        let [width, height] = if shown { self.size() } else { [0.0, -DOCK_GAP] };
+        let under = y + height + DOCK_GAP;
+        if under + size[1] <= screen[1] {
+            [x, under]
+        } else if y - DOCK_GAP >= size[1] {
+            [x, y - DOCK_GAP - size[1]]
+        } else {
+            let top = y.min(screen[1] - size[1]).max(0.0);
+            let right = x + width + DOCK_GAP;
+            if right + size[0] <= screen[0] {
+                [right, top]
+            } else if x - DOCK_GAP >= size[0] {
+                [x - DOCK_GAP - size[0], top]
+            } else {
+                // No room anywhere: over the window's lower part, the text's start stays readable.
+                [x, (screen[1] - size[1]).max(0.0)]
+            }
+        }
+    }
+
     fn panel_height(&self) -> f32 {
+        if crate::window::glass() {
+            // A script's own size counts for the panel as far as it's over the default.
+            let [least, most] = GLASS_PANEL_HEIGHT;
+            return self.tallest.clamp(least, most).max(self.size[1] - SIZE[1] + least).ceil();
+        }
         (self.size[1] - (SIZE[1] - PANEL[3])).max(40.0)
     }
 
     fn panel_width(&self) -> f32 {
+        if crate::window::glass() {
+            return self.size()[0] - 2.0 * GLASS_PANEL_AT[0];
+        }
         self.size[0] - (SIZE[0] - PANEL[2])
     }
 
-    /// Where a line of text breaks: 215 px, whatever size a script gives the window.
+    /// Where a line of text breaks: 215 px, whatever size a script gives the window; in Glass at the panel's edge.
     pub fn wrap_width(&self) -> f32 {
+        if crate::window::glass() {
+            return self.panel_width() - 2.0 * GLASS_PAD - ScrollBar::WIDTH;
+        }
         WRAP_WIDTH
     }
 
     fn button_at(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            let [width, height] = self.size();
+            return [width - GLASS_PANEL_AT[0] - GLASS_BUTTON[0], height - 12.0 - GLASS_BUTTON[1]];
+        }
         [self.size[0] - (SIZE[0] - BUTTON_AT[0]), self.size[1] - (SIZE[1] - BUTTON_AT[1])]
     }
 
     /// The scroll bar, in pixels of text: it shows the panel's height of the text's, from the scroll offset.
     fn bar(&self) -> ScrollBar {
-        let at = self.at([self.size[0] - (SIZE[0] - SCROLLBAR[0]), SCROLLBAR[1]]);
+        let mut at = self.at([self.size[0] - (SIZE[0] - SCROLLBAR[0]), SCROLLBAR[1]]);
         let height = self.panel_height();
+        if crate::window::glass() {
+            at = self.at([GLASS_PANEL_AT[0] + self.panel_width() - ScrollBar::WIDTH - 2.0, GLASS_PANEL_AT[1]]);
+        }
         ScrollBar { at, height, shown: height as usize, rows: self.text_height.ceil() as usize, first: self.scroll as usize, size: ScrollBar::WIDTH }
     }
 
     /// The text panel on screen: what the text is cut to.
     pub fn panel_box(&self) -> [f32; 4] {
-        let [x, y] = self.at([PANEL[0], PANEL[1]]);
+        let [x, y] = self.at(self.corners()[0]);
         [x, y, self.panel_width(), self.panel_height()]
     }
 
@@ -381,13 +530,14 @@ impl SayWindow {
     }
 
     pub fn contains(&self, cursor: [f32; 2]) -> bool {
-        contains(self.frame.position, self.size, cursor)
+        contains(self.frame.position, self.size(), cursor)
     }
 
     /// The button's box on screen.
     pub fn button_box(&self) -> [f32; 4] {
         let [x, y] = self.at(self.button_at());
-        [x, y, BUTTON[0], BUTTON[1]]
+        let [width, height] = if crate::window::glass() { GLASS_BUTTON } else { BUTTON };
+        [x, y, width, height]
     }
 
     pub fn on_button(&self, cursor: [f32; 2]) -> bool {
@@ -428,19 +578,38 @@ impl SayWindow {
         }
     }
 
+    /// Glass: whether the row at `top` is the last one seen of a text that goes on, which is drawn dimmer.
+    pub fn fades(&self, top: f32, line_height: f32) -> bool {
+        let [_, y, _, height] = self.panel_box();
+        self.scroll + 1.0 < self.range() && top + line_height > y + height - FADE
+    }
+
     /// Where a text line goes on screen, `above` under the text's top and `line_height` tall, while any of it is
     /// inside the panel (the drawing is cut to `panel_box`).
     pub fn line_at(&self, above: f32, line_height: f32) -> Option<[f32; 2]> {
-        let top = TEXT_AT[1] + above - self.scroll;
-        (top < PANEL[1] + self.panel_height() && top + line_height > PANEL[1]).then(|| self.at([TEXT_AT[0], top]))
+        let [panel, text] = self.corners();
+        let top = text[1] + above - self.scroll;
+        (top < panel[1] + self.panel_height() && top + line_height > panel[1]).then(|| self.at([text[0], top]))
     }
 
-    /// The frame, the panel and the scrollbar; the text and the button are the caller's.
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, frame: &'a pickup::Assets, assets: &'a Assets, glass: Option<&'a crate::glass::Assets>) {
+    /// The frame, the panel and the scrollbar, in Glass with the speaker's name for a `title` (and its width); the text
+    /// and the button are the caller's.
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        frame: &'a pickup::Assets,
+        assets: &'a Assets,
+        glass: Option<&'a crate::glass::Assets>,
+        (title, title_width): (&str, f32),
+    ) {
         let [x, y] = self.frame.position;
         if let Some(glass) = glass {
-            glass.tech.panel.draw(layer, [x, y], self.size);
-            glass.slot.draw(layer, self.at([PANEL[0] - 2.0, PANEL[1] - 2.0]), [self.panel_width() + 4.0, self.panel_height() + 4.0]);
+            glass.tech.draw_panel_frame(layer, [x, y], self.size(), title, title_width);
+            let [x, y, width, height] = self.panel_box();
+            glass.slot.draw(layer, [x, y], [width, height]);
+            crate::glass::draw_scroll_bar(layer, glass, &self.bar());
+            return;
         } else {
             pickup::draw_sysbox(layer, chrome, frame, [x, y, self.size[0], self.size[1]]);
             layer.sprites.push((&assets.panel, self.at([PANEL[0], PANEL[1]]), [self.panel_width(), self.panel_height()]));
@@ -458,14 +627,14 @@ impl SayWindow {
         let width = if width > 0 { width as f32 } else { SIZE[0] };
         let height = if height > 0 { height as f32 } else { SIZE[1] };
         self.size = [width.max(SIZE[0]), height.max(SIZE[1])];
-        self.frame.set_width(self.size[0]);
+        self.frame.set_width(self.size()[0]);
         self.scroll_by(0.0);
     }
 
     /// ZC_DIALOG_WINDOW_POS, or the percent form. Kept on the screen.
     pub fn move_to(&mut self, x: i32, y: i32, percent: bool) {
         let screen = crate::screen();
-        let [w, h] = self.size;
+        let [w, h] = self.size();
         let (x, y) = if percent {
             let share = |value: i32, span: f32, length: f32| (span - length).max(0.0) * (value.clamp(0, 100) as f32) / 100.0;
             (share(x, screen[0], w), share(y, screen[1], h))
@@ -479,7 +648,9 @@ impl SayWindow {
     pub fn end_talk(&mut self) {
         self.throttle.forget();
         self.size = SIZE;
-        self.frame.set_width(SIZE[0]);
+        self.tallest = 0.0;
+        self.answering = false;
+        self.frame.set_width(self.size()[0]);
         self.scroll = 0.0;
     }
 }
@@ -637,6 +808,66 @@ mod tests {
         assert_eq!(window.frame.position, [screen[0] - SIZE[0], 0.0]);
         window.end_talk();
         assert_eq!((window.size(), window.frame.position), (SIZE, [screen[0] - SIZE[0], 0.0]));
+    }
+
+    #[test]
+    fn the_glass_window_grows_with_its_text_and_keeps_its_boxes_near() {
+        crate::window::TEST_GLASS.set(true);
+        let mut window = SayWindow::default();
+        let small = window.size();
+        window.set_text_height(200.0);
+        assert_eq!(window.size(), [small[0], GLASS_PANEL_AT[1] + 200.0 + 24.0 - LINE_GAP + GLASS_UNDER]);
+        assert!(window.bar_boxes().is_none());
+        // The next page is short: the window stays, till the talk ends.
+        let grown = window.size();
+        window.set_text_height(20.0);
+        assert_eq!(window.size(), grown);
+        // Past its tallest it scrolls.
+        window.set_text_height(900.0);
+        assert_eq!(window.panel_box()[3], GLASS_PANEL_HEIGHT[1]);
+        assert!(window.bar_boxes().is_some());
+        let [x, y, width, height] = window.button_box();
+        assert!(window.on_button([x + 1.0, y + 1.0]) && window.contains([x + width, y + height]));
+        // With a menu under it the button's room goes.
+        window.answering = true;
+        assert_eq!(window.size()[1], GLASS_PANEL_AT[1] + GLASS_PANEL_HEIGHT[1] + GLASS_PANEL_AT[0]);
+        window.answering = false;
+        // A box goes under it, or over it at the screen's bottom.
+        let size = [500.0, 100.0];
+        let [left, top] = window.frame.position;
+        assert_eq!(window.dock(true, size), [left, top + window.size()[1] + DOCK_GAP]);
+        window.frame.position[1] = crate::screen()[1] - window.size()[1];
+        assert_eq!(window.dock(true, size), [left, window.frame.position[1] - DOCK_GAP - 100.0]);
+        window.end_talk();
+        assert_eq!(window.size(), small);
+        crate::window::TEST_GLASS.set(false);
+    }
+
+    #[test]
+    fn marked_words_are_gold_in_glass() {
+        let gold = glass_color([0, 0, 0xCC]);
+        assert_eq!([glass_color([0, 0x55, 0xFF]), glass_color([0, 0, 0xFF])], [gold; 2]);
+        for other in [[0xFF, 0, 0], [0, 0x64, 0], [0, 0, 0], [0x77; 3]] {
+            assert_eq!(glass_color(other), crate::glass::adapt_text_color(other));
+        }
+    }
+
+    #[test]
+    fn paragraphs_stand_apart_and_lists_do_not() {
+        assert_eq!(paragraph_gaps(&[1, 1, 2, 1]), [0.0, 0.0, PARAGRAPH_GAP, 0.0, PARAGRAPH_GAP]);
+        assert_eq!(paragraph_gaps(&[2, 1, 1]), [0.0, 0.0, PARAGRAPH_GAP, 0.0]);
+        assert_eq!(paragraph_gaps(&[2, 0, 2]), [0.0; 5]);
+    }
+
+    #[test]
+    fn takes_the_speakers_name_off_the_page() {
+        let lines = ["^0000FF[Healer & Buffer]^000000", "Welcome!", "[Healer & Buffer]", "[Note] stays"].map(str::to_owned);
+        let (name, rest) = speaker(&lines);
+        assert_eq!(name.as_deref(), Some("Healer & Buffer"));
+        assert_eq!(rest, ["Welcome!", "[Note] stays"]);
+        let lines = ["Hello [you]", "[Healer]"].map(str::to_owned);
+        assert_eq!(speaker(&lines), (None, lines.iter().collect()));
+        assert_eq!(plain("a^FF0000b^nItemID^c"), "ab^nItemID^c");
     }
 
     #[test]

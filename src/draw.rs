@@ -2251,27 +2251,38 @@ impl App {
         if let Some(dialog) = &game.dialog {
             // The say window, once something was said: a menu or an input box alone has none, nor has a warp list.
             if dialog.say_window() {
-                let lines: links::LinkedLines = dialog
-                    .lines
-                    .iter()
-                    .flat_map(|line| wrap_linked_by(font, &npc_say::font_tags(line), game.say.wrap_width(), true, links::Target::npc_color))
+                game.say.answering = dialog.button == DialogButton::None && (dialog.menu.is_some() || dialog.input.is_some());
+                // Glass has the speaker's name for its title, and breaks lines between words.
+                let (speaker, said) = if is_glass { npc_say::speaker(&dialog.lines) } else { (None, dialog.lines.iter().collect()) };
+                let title = speaker.unwrap_or_else(|| {
+                    let name = game.units.get(&dialog.npc).map_or("", |unit| unit.name.split('#').next().unwrap_or_default().trim());
+                    if name.is_empty() { "NPC".to_owned() } else { name.to_owned() }
+                });
+                let title = window::fit(font, &title.to_uppercase(), game.say.size()[0] - 160.0);
+                let wrapped: Vec<links::LinkedLines> = said
+                    .into_iter()
+                    .map(|line| wrap_linked_by(font, &npc_say::font_tags(line), game.say.wrap_width(), !is_glass, links::Target::npc_color))
                     .collect();
+                let gaps = npc_say::paragraph_gaps(&wrapped.iter().map(|rows| if npc_say::blank(rows) { 0 } else { rows.len() }).collect::<Vec<_>>());
+                let gap = |row: usize| if is_glass { gaps[row] } else { 0.0 };
+                let lines: links::LinkedLines = wrapped.into_iter().flatten().collect();
                 let heights: Vec<f32> = lines.iter().map(|pieces| npc_say::line_height(font.line_height(), pieces)).collect();
-                game.say.text_height = heights.iter().map(|height| height + npc_say::LINE_GAP).sum();
-                game.say.scroll_by(0.0);
-                game.say.draw(&mut overlay, &assets.chrome, &assets.pickup, &assets.say, glass_ref);
+                game.say.set_text_height(heights.iter().enumerate().map(|(row, height)| gap(row) + height + npc_say::LINE_GAP).sum());
+                game.say.draw(&mut overlay, &assets.chrome, &assets.pickup, &assets.say, glass_ref, (&title, font.ui_bold_width(&title)));
                 // The text is cut at the panel's edges: a line half out shows its inside part, and only that part of
                 // a link or a picture takes a click.
                 let panel = game.say.panel_box();
                 overlay.clipped(Some(panel));
                 let mut drawn = Vec::new();
                 let mut above = 0.0;
-                for (pieces, height) in lines.iter().zip(heights) {
+                for (row, (pieces, height)) in lines.iter().zip(heights).enumerate() {
+                    above += gap(row);
                     let place = game.say.line_at(above, height);
                     above += height + npc_say::LINE_GAP;
                     let Some([mut x, top]) = place else { continue };
                     let left = x;
                     let y = top + height - font.line_height();
+                    let faded = is_glass && game.say.fades(top, height);
                     for (color, piece, item) in pieces {
                         // An item's picture: its icon in a box of its own, pointed and right-clicked like an item.
                         if let Some(links::Target::Picture(id)) = item {
@@ -2302,7 +2313,8 @@ impl App {
                         }
                         let width = font.width(piece);
                         if is_glass {
-                            let fg = if item.is_some() { [0x76, 0xD8, 0xFF] } else { glass::adapt_text_color(*color) };
+                            let fg = if item.is_some() { [0x76, 0xD8, 0xFF] } else { npc_say::glass_color(*color) };
+                            let fg = if faded { fg.map(|part| (f32::from(part) * 0.55) as u8) } else { fg };
                             glass::shadowed(&mut overlay, piece.clone(), [x, y], fg, false);
                         } else {
                             overlay.texts.push((piece.clone(), [x, y], *color));
@@ -2329,18 +2341,18 @@ impl App {
                 }
                 game.say.drawn = drawn;
                 overlay.clipped(None);
-                let [x, y, _, _] = game.say.button_box();
+                let [x, y, width, height] = game.say.button_box();
                 match dialog.button {
                     DialogButton::Next => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.next[0].size, "Next", true, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], [width, height], "NEXT  »", true, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.next));
                         }
                     }
                     DialogButton::Close => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.close[0].size, "Close", false, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], [width, height], "CLOSE", false, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.close));
                         }
@@ -2348,13 +2360,18 @@ impl App {
                     DialogButton::None => {}
                 }
             }
+        }
+        if is_glass && let Some(dialog) = &mut game.dialog {
+            dialog.dock(&game.say);
+        }
+        if let Some(dialog) = &game.dialog {
             if let Some(menu) = &dialog.menu {
                 let corner = menu.frame(&game.npc_menu).position;
                 menu.draw(overlay.window(), &assets.chrome, &assets.pickup, &assets.npc_menu, glass_ref, corner, font);
                 let [ok, cancel] = menu.buttons().map(|place| offset(corner, place));
                 if is_glass {
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, ok, assets.ok[0].size, "OK", true, pointer);
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, assets.cancel[0].size, "Cancel", false, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, ok, menu.button_size(), "OK", true, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, menu.button_size(), "CANCEL", false, pointer);
                 } else {
                     overlay.sprites.push(button_sprite(pointer, ok, &assets.ok));
                     overlay.sprites.push(button_sprite(pointer, cancel, &assets.cancel));
@@ -2363,7 +2380,7 @@ impl App {
             if let Some(input) = &dialog.input {
                 input.draw(overlay.window(), &assets.chrome, &assets.pickup, &assets.npc_input, glass_ref);
                 if is_glass {
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, input.ok_on(), assets.ok[0].size, "OK", true, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, input.ok_on(), input.ok_size(), "OK", true, pointer);
                 } else {
                     overlay.sprites.push(button_sprite(pointer, input.ok_on(), &assets.ok));
                 }

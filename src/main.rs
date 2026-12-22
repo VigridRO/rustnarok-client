@@ -2908,6 +2908,17 @@ struct Dialog {
 }
 
 impl Dialog {
+    /// Glass: the menu and the input box hang under the say window and go where it goes.
+    fn dock(&mut self, say: &npc_say::SayWindow) {
+        let shown = self.say_window();
+        if let Some(menu) = &mut self.menu {
+            menu.dock(say.dock(shown, menu.size()));
+        }
+        if let Some(input) = &mut self.input {
+            input.dock(say.dock(shown, input.size()));
+        }
+    }
+
     fn new(npc: u32) -> Self {
         Self { npc, talking: false, lines: Vec::new(), wipe: false, button: DialogButton::None, menu: None, input: None, warp: None, said: false }
     }

@@ -39,6 +39,17 @@ const WHEEL_ROWS: i64 = 3;
 /// A second press on the same row this soon, the pointer not moved, picks it.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
+/// In the Glass look an NPC's menu is as wide as its say window, which it hangs under, with taller rows and buttons and no
+/// empty rows. The warp list keeps its own place, and room for its heading.
+const GLASS_WIDTH: f32 = 500.0;
+const GLASS_WARP_WIDTH: f32 = 320.0;
+const GLASS_ROW: f32 = 24.0;
+const GLASS_ROWS: [usize; 2] = [2, 12];
+const GLASS_MARGIN: f32 = 14.0;
+const GLASS_HEADING: f32 = 20.0;
+const GLASS_UNDER: f32 = 50.0;
+const GLASS_BUTTON: [f32; 2] = [88.0, 28.0];
+
 /// The window's place, kept with the other windows.
 pub fn frame() -> Frame {
     let mut frame = Frame::new(DEFAULT_POSITION, WIDTH);
@@ -48,7 +59,15 @@ pub fn frame() -> Frame {
 
 /// How many rows show for `count` items.
 fn rows(count: usize) -> usize {
+    if crate::window::glass() {
+        return count.clamp(GLASS_ROWS[0], GLASS_ROWS[1]);
+    }
     count.clamp(MIN_ROWS, MAX_ROWS)
+}
+
+/// How tall a row is.
+fn row_height() -> f32 {
+    if crate::window::glass() { GLASS_ROW } else { ROW }
 }
 
 /// The window's size for `count` items.
@@ -113,12 +132,14 @@ pub struct Menu {
     last_press: Option<(Instant, [f32; 2], usize)>,
     /// The warp list: its heading and its own place, which isn't kept. It never grows past four rows.
     warp: Option<(String, Frame)>,
+    /// Glass: the place under the say window (`dock`), which isn't kept.
+    docked: Option<Frame>,
 }
 
 impl Menu {
     /// A new menu has its first item selected.
     pub fn new(items: Vec<String>) -> Self {
-        Self { items, selected: 0, first: 0, thumb: Thumb::default(), last_press: None, warp: None }
+        Self { items, selected: 0, first: 0, thumb: Thumb::default(), last_press: None, warp: None, docked: None }
     }
 
     /// The Warp Portal and Teleport list under its `heading`, opened on a `screen`.
@@ -130,11 +151,25 @@ impl Menu {
 
     /// The window's place: the warp list's own, an NPC menu's the `kept` one.
     pub fn frame<'a>(&'a self, kept: &'a Frame) -> &'a Frame {
-        self.warp.as_ref().map_or(kept, |(_, frame)| frame)
+        self.warp.as_ref().map(|(_, frame)| frame).or(self.docked.as_ref()).unwrap_or(kept)
     }
 
     pub fn frame_mut<'a>(&'a mut self, kept: &'a mut Frame) -> &'a mut Frame {
-        self.warp.as_mut().map_or(kept, |(_, frame)| frame)
+        self.warp.as_mut().map(|(_, frame)| frame).or(self.docked.as_mut()).unwrap_or(kept)
+    }
+
+    /// Puts an NPC's menu at `corner`, to go where its say window goes.
+    pub fn dock(&mut self, corner: [f32; 2]) {
+        if self.warp.is_none() {
+            let mut frame = Frame::new(corner, self.size()[0]);
+            frame.open = true;
+            self.docked = Some(frame);
+        }
+    }
+
+    /// Whether it hangs under the say window: a press then drags that.
+    pub fn is_docked(&self) -> bool {
+        self.docked.is_some()
     }
 
     /// The item count the window is sized for: the warp list's stays at four rows.
@@ -143,18 +178,41 @@ impl Menu {
     }
 
     pub fn size(&self) -> [f32; 2] {
+        if crate::window::glass() {
+            let [_, y, _, height] = self.list();
+            return [if self.warp.is_some() { GLASS_WARP_WIDTH } else { GLASS_WIDTH }, y + height + GLASS_UNDER];
+        }
         size(self.sized())
+    }
+
+    /// The list's box inside the window.
+    fn list(&self) -> [f32; 4] {
+        if crate::window::glass() {
+            let (width, heading) = if self.warp.is_some() { (GLASS_WARP_WIDTH, GLASS_HEADING) } else { (GLASS_WIDTH, 0.0) };
+            return [GLASS_MARGIN, GLASS_MARGIN + heading, width - 2.0 * GLASS_MARGIN, rows(self.sized()) as f32 * GLASS_ROW];
+        }
+        list_box(self.sized())
+    }
+
+    /// OK's and Cancel's size.
+    pub fn button_size(&self) -> [f32; 2] {
+        if crate::window::glass() { GLASS_BUTTON } else { BUTTON }
     }
 
     /// Where OK and Cancel go inside the window.
     pub fn buttons(&self) -> [[f32; 2]; 2] {
+        if crate::window::glass() {
+            let [width, height] = self.size();
+            let (cancel, y) = (width - GLASS_MARGIN - GLASS_BUTTON[0], height - 11.0 - GLASS_BUTTON[1]);
+            return [[cancel - 8.0 - GLASS_BUTTON[0], y], [cancel, y]];
+        }
         buttons(self.sized())
     }
 
     /// The scroll bar at the list's right edge, as tall as the list, for a window at `corner`: it shows while there
     /// are more items than rows.
     fn bar(&self, corner: [f32; 2]) -> ScrollBar {
-        let [x, y, width, height] = list_box(self.sized());
+        let [x, y, width, height] = self.list();
         let at = [corner[0] + x + width - ScrollBar::WIDTH, corner[1] + y];
         ScrollBar { at, height, shown: rows(self.sized()), rows: self.items.len(), first: self.first, size: ScrollBar::WIDTH }
     }
@@ -196,30 +254,30 @@ impl Menu {
 
     /// The item under `local`, a point inside the window.
     pub fn row_at(&self, local: [f32; 2]) -> Option<usize> {
-        let [x, y, width, height] = list_box(self.sized());
+        let [x, y, width, height] = self.list();
         if !contains([x, y], [width, height], local) {
             return None;
         }
-        let row = ((local[1] - y) / ROW) as usize;
+        let row = ((local[1] - y) / row_height()) as usize;
         let index = self.first + row;
         (row < rows(self.sized()) && index < self.items.len()).then_some(index)
     }
 
     /// The rows shown: each one's item and its box inside the window, where `row_at` finds that item.
     pub fn row_boxes(&self) -> Vec<(usize, [f32; 4])> {
-        let [x, y, width, _] = list_box(self.sized());
+        let [x, y, width, _] = self.list();
         let width = width - self.bar_width();
         (0..rows(self.sized()))
             .map(|row| (self.first + row, row))
             .filter(|(index, _)| *index < self.items.len())
-            .map(|(index, row)| (index, [x, y + row as f32 * ROW, width, ROW]))
+            .map(|(index, row)| (index, [x, y + row as f32 * row_height(), width, row_height()]))
             .collect()
     }
 
     /// Whether a press at `local` drags the window: anywhere but the list and the buttons.
     pub fn grips(&self, local: [f32; 2]) -> bool {
-        let [x, y, width, height] = list_box(self.sized());
-        !contains([x, y], [width, height], local) && !buttons(self.sized()).iter().any(|&place| contains(place, BUTTON, local))
+        let [x, y, width, height] = self.list();
+        !contains([x, y], [width, height], local) && !self.buttons().iter().any(|&place| contains(place, self.button_size(), local))
     }
 
     /// A press at `local`: on the scroll bar, an arrow moves one row, the track three and the thumb is held
@@ -255,30 +313,34 @@ impl Menu {
         font: &Font,
     ) {
         let [width, height] = self.size();
-        let [lx, ly, list_width, list_height] = list_box(self.sized());
+        let [lx, ly, list_width, list_height] = self.list();
         let [x, y] = [corner[0] + lx, corner[1] + ly];
         if let Some(glass) = glass {
             glass.tech.panel.draw(layer, corner, [width, height]);
             if let Some((heading, _)) = &self.warp {
-                crate::glass::shadowed(layer, heading.clone(), [corner[0] + HEADING_AT[0], corner[1] + HEADING_AT[1]], crate::glass::GOLD_TEXT, true);
+                crate::glass::shadowed(layer, heading.clone(), [x + 2.0, corner[1] + 11.0], crate::glass::GOLD_TEXT, true);
             }
-            glass.slot.draw(layer, [x - 2.0, y - 2.0], [list_width + 4.0, list_height + 4.0]);
-            for (index, line) in item_lines(&self.items, font, list_width - TEXT_X - self.bar_width()).into_iter().enumerate() {
+            glass.slot.draw(layer, [x, y], [list_width, list_height]);
+            let row_width = list_width - self.bar_width();
+            let text_y = ((GLASS_ROW - font.line_height()) * 0.5).floor();
+            for (index, line) in item_lines(&self.items, font, row_width - 24.0).into_iter().enumerate() {
                 let Some(row) = index.checked_sub(self.first).filter(|&row| row < rows(self.sized())) else { continue };
-                let top = y + row as f32 * ROW;
-                let is_sel = index == self.selected;
-                if is_sel {
-                    glass.slot_cyan.draw(layer, [x, top - 1.0], [list_width, BAND + 1.0]);
+                let top = y + row as f32 * GLASS_ROW;
+                let selected = index == self.selected;
+                if selected {
+                    glass.slot_cyan.draw(layer, [x + 2.0, top + 1.0], [row_width - 4.0, GLASS_ROW - 2.0]);
+                } else if row > 0 && index != self.selected + 1 {
+                    layer.sprites.push((&glass.tech.rule_line, [x + 10.0, top], [row_width - 20.0, 1.0]));
                 }
-                let mut left = x + TEXT_X;
+                let mut left = x + 12.0;
                 for (color, piece) in line {
-                    let width = font.width(&piece);
-                    let fg = if is_sel && color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::glass::adapt_text_color(color) };
-                    crate::glass::shadowed(layer, piece, [left, top], fg, is_sel);
+                    let width = font.label_width(&piece, selected);
+                    let color = if selected && color == [0, 0, 0] { crate::glass::GOLD_TEXT } else { crate::npc_say::glass_color(color) };
+                    crate::glass::shadowed(layer, piece, [left, top + text_y], color, selected);
                     left += width;
                 }
             }
-            self.bar(corner).draw(layer, chrome);
+            crate::glass::draw_scroll_bar(layer, glass, &self.bar(corner));
             return;
         }
         pickup::draw_sysbox(layer, chrome, frame, [corner[0], corner[1], width, height]);
@@ -318,6 +380,32 @@ mod tests {
     fn the_list_is_grey_and_the_band_is_the_chips_colour() {
         assert_eq!(fills(Some([0x10, 0x20, 0xC0, 0x00])), [LIST_FILL, [0x10, 0x20, 0xC0, 0xFF]]);
         assert_eq!(fills(None), [LIST_FILL, [255; 4]]);
+    }
+
+    #[test]
+    fn in_glass_every_row_and_button_is_where_a_press_finds_it() {
+        crate::window::TEST_GLASS.set(true);
+        let mut menu = Menu::new((0..20).map(|n| n.to_string()).collect());
+        menu.wheel(1);
+        let boxes = menu.row_boxes();
+        assert_eq!((boxes.len(), boxes[0].0), (12, 3));
+        for (index, [x, y, width, height]) in boxes {
+            assert_eq!(menu.row_at([x + width / 2.0, y + 1.0]), Some(index));
+            assert_eq!(menu.row_at([x + width / 2.0, y + height - 1.0]), Some(index));
+        }
+        let ([width, height], size) = (menu.size(), menu.button_size());
+        for [x, y] in menu.buttons() {
+            assert!(x + size[0] < width && y + size[1] < height && y > menu.list()[1] + menu.list()[3]);
+            assert!(!menu.grips([x + 1.0, y + 1.0]));
+        }
+        // It hangs where it's put; the warp list keeps its own place.
+        let kept = frame();
+        menu.dock([7.0, 9.0]);
+        assert_eq!((menu.frame(&kept).position, menu.is_docked()), ([7.0, 9.0], true));
+        let mut warp = Menu::warp_list(vec!["a".into(); 5], "Warp".into(), [1024.0, 768.0]);
+        warp.dock([7.0, 9.0]);
+        assert!(!warp.is_docked());
+        crate::window::TEST_GLASS.set(false);
     }
 
     #[test]

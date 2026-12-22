@@ -248,7 +248,8 @@ impl Game {
         let mut boxes = Vec::new();
         if let Some(input) = &dialog.input {
             let [x, y] = input.ok_on();
-            boxes.push(("npc_input_ok".to_owned(), [x, y, ok[0], ok[1]]));
+            let [width, height] = if crate::window::glass() { input.ok_size() } else { ok };
+            boxes.push(("npc_input_ok".to_owned(), [x, y, width, height]));
         }
         let name = match dialog.button {
             DialogButton::Next => Some("npc_next"),
@@ -270,6 +271,7 @@ impl Game {
                 boxes.push((format!("npc_menu:{index}"), [x, y, width, height]));
             }
             boxes.extend(bar("npc_menu", menu.bar_boxes(menu.frame(&self.npc_menu).position)));
+            let [ok, cancel] = if crate::window::glass() { [menu.button_size(); 2] } else { [ok, cancel] };
             let [ok_at, cancel_at] = menu.buttons().map(|place| menu.frame(&self.npc_menu).at(place));
             boxes.push(("npc_menu_ok".to_owned(), [ok_at[0], ok_at[1], ok[0], ok[1]]));
             boxes.push(("npc_menu_cancel".to_owned(), [cancel_at[0], cancel_at[1], cancel[0], cancel[1]]));
@@ -1094,7 +1096,8 @@ impl Game {
             ("homunculus", &mut self.homunculus_window.frame),
             ("homunculus_skills", &mut self.homunculus_skill_list.frame),
             ("minimap", &mut self.minimap_window.frame),
-            ("npc_say", &mut self.say.frame),
+            // The Glass look has a wider one, in the middle of the screen.
+            (if crate::window::glass() { "npc_talk" } else { "npc_say" }, &mut self.say.frame),
             ("npc_menu", &mut self.npc_menu),
             ("vigrid_quick", &mut self.vigrid_quick.frame),
         ]
@@ -4267,7 +4270,7 @@ impl Game {
         }
         if let Some(input) = self.dialog.as_mut().and_then(|dialog| dialog.input.as_mut()) {
             let height = input.height();
-            frames.push(own(&mut input.frame, height));
+            frames.push(own(&mut input.frame, height).shown(!crate::window::glass()));
         }
         if let Some(window) = &mut self.refine {
             frames.push(own(&mut window.frame, refine::SIZE[1]));
@@ -4444,7 +4447,8 @@ impl Game {
             self.roulette.as_ref().and_then(|window| kept(&window.frame, roulette::HEIGHT)),
             self.deal_confirm.as_ref().and_then(|confirm| kept(&confirm.frame, shop::CONFIRM_SIZE[1])),
             // A `Game` field: the NPC menu's place (or the warp list's own).
-            menu.and_then(|menu| kept(menu.frame(&self.npc_menu), menu.size()[1])),
+            // Not while it hangs under the say window: that would catch on it.
+            menu.filter(|menu| !menu.is_docked()).and_then(|menu| kept(menu.frame(&self.npc_menu), menu.size()[1])),
         ];
         if let Some(window) = &self.navi_window {
             kept_rects.extend(window.side_frames().map(|(frame, height)| kept(frame, height)));
@@ -5836,6 +5840,8 @@ mod tests {
         // Its side windows go with it.
         ("navi_window", 0, 2),
         ("npc_input", 1, 0),
+        // In Glass it hangs under the say window (`Dialog::dock`), and a press on it drags that.
+        ("npc_menu", 0, 1),
         ("npc_say", 1, 0),
         ("package", 1, 0),
         // The window docked right of the party window.
@@ -5941,10 +5947,10 @@ mod tests {
         // The storage's Search window is a second `Category`, Change Material and Upgrade share one window type, and
         // another player's equipment is a second `Equipment`.
         assert_eq!(entries, FRAMES.iter().map(|&(_, here, _)| here).sum::<usize>() + 1 + 2 + 1);
-        // The frames their modules move are docked to too: one `kept` each in `dock_rects`, and the NPC menu's (a
-        // `Game` field).
+        // The frames their modules move are docked to too: one `kept` each in `dock_rects`. The NPC menu's is
+        // for the place it has now.
         let docked = &source[source.find("pub(crate) fn dock_rects(").unwrap()..source.find("pub(crate) fn esc_open(").unwrap()];
-        assert_eq!(docked.matches("kept(").count(), FRAMES.iter().map(|&(_, _, own)| own).sum::<usize>() + 1, "a frame its module moves isn't in `dock_rects`");
+        assert_eq!(docked.matches("kept(").count(), FRAMES.iter().map(|&(_, _, own)| own).sum::<usize>(), "a frame its module moves isn't in `dock_rects`");
     }
 
     use super::*;

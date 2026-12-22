@@ -2017,16 +2017,22 @@ impl App {
             Scene::Game(game) if game.dialog.is_some() && (on(Top::NpcDialog) || game.talk_blocks()) => {
                 // NPC windows take the click; the map doesn't react while talking.
                 let dialog = game.dialog.as_mut().unwrap();
-                if dialog.input.as_ref().is_some_and(|input| hit(input.ok_on(), &assets.ok)) {
+                if dialog
+                    .input
+                    .as_ref()
+                    .is_some_and(|input| if window::glass() { contains(input.ok_on(), input.ok_size(), cursor) } else { hit(input.ok_on(), &assets.ok) })
+                {
                     game.submit_input();
                 } else if dialog.button != DialogButton::None && dialog.say_window() && game.say.on_button(cursor) {
                     game.press_dialog_button(true);
                 } else if let Some(menu) = &dialog.menu {
                     // Rows go on the press; the buttons on the click.
                     let [ok, cancel] = menu.buttons().map(|place| menu.frame(&game.npc_menu).at(place));
-                    if hit(ok, &assets.ok) {
+                    let glass = window::glass().then(|| menu.button_size());
+                    let pressed = |at, images| glass.map_or_else(|| hit(at, images), |size| contains(at, size, cursor));
+                    if pressed(ok, &assets.ok) {
                         game.menu_ok(false);
-                    } else if hit(cancel, &assets.cancel) {
+                    } else if pressed(cancel, &assets.cancel) {
                         game.choose(true);
                     }
                 }
@@ -3635,7 +3641,8 @@ impl App {
             && input.contains(cursor)
         {
             if input.grips(cursor) {
-                input.frame.start_drag(cursor);
+                // In Glass it hangs under the say window, and drags that.
+                if window::glass() { &mut game.say.frame } else { &mut input.frame }.start_drag(cursor);
             }
             return;
         }
@@ -3647,7 +3654,7 @@ impl App {
             && let Some(local) = menu.frame(&game.npc_menu).local(cursor, menu.size()[1])
         {
             if menu.grips(local) {
-                menu.frame_mut(&mut game.npc_menu).start_drag(cursor);
+                if menu.is_docked() { &mut game.say.frame } else { menu.frame_mut(&mut game.npc_menu) }.start_drag(cursor);
             } else if menu.press(local, Instant::now()) {
                 game.menu_ok(false);
             }
