@@ -16,6 +16,22 @@ const WIDTH: f32 = 280.0;
 /// The window's height, title bar and background, with the trait panel shut and open.
 const SHUT_HEIGHT: f32 = 141.0;
 const OPEN_HEIGHT: f32 = 241.0;
+/// Glass Status window dimensions: wide Vigrid tech-fantasy chamfered frame matching the Nano Banana layout.
+const GLASS_WIDTH: f32 = 544.0;
+const GLASS_SHUT_HEIGHT: f32 = 246.0;
+const GLASS_OPEN_HEIGHT: f32 = 380.0;
+const GLASS_ROW_H: f32 = 19.0;
+const GLASS_ROW_STEP: f32 = 21.0;
+const GLASS_STAT_TOP: f32 = 68.0;
+const GLASS_TRAIT_BAR: [f32; 4] = [14.0, 216.0, 516.0, 20.0];
+const GLASS_TRAIT_TOP: f32 = 240.0;
+const GLASS_RAISE_X: f32 = 182.0;
+const GLASS_RAISE_SIZE: [f32; 2] = [16.0, 16.0];
+const GLASS_COL1_X: f32 = 250.0;
+const GLASS_COL2_X: f32 = 394.0;
+const GLASS_COL_W: f32 = 136.0;
+const GLASS_BONUS_BLUE: [u8; 3] = [0x74, 0xC8, 0xF8];
+const GLASS_LABEL_TEXT: [u8; 3] = [0xDC, 0xE6, 0xF5];
 const ROW: f32 = 16.0;
 /// Str to Luk: text tops from y 23, the value at x 36, the bonus at x 49 (from a value of 100 at x 54, 2 lower), the
 /// raise arrow at (78, 24 + 16 a row), what raising costs right-aligned to x 101.
@@ -157,6 +173,84 @@ fn label_at(local: [f32; 2], traits_open: bool) -> Option<([f32; 2], usize)> {
     STAT_LABELS.iter().chain(panel).find(|(corner, _)| contains(*corner, LABEL_SIZE, local)).map(|&(corner, id)| (offset(corner, LABEL_TIP), id))
 }
 
+/// The label under a window-local point in the Glass Status window: tooltip corner and GRF message ID.
+fn glass_label_at(local: [f32; 2], traits_open: bool) -> Option<([f32; 2], usize)> {
+    for row in 0..6usize {
+        let y = GLASS_STAT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([14.0, y], [164.0, GLASS_ROW_H], local) {
+            return Some(([14.0, y - 16.0], 3112 + row));
+        }
+    }
+    let derived_left = [(0, 3118), (1, 3124), (2, 3120), (3, 3121)];
+    for (row, id) in derived_left {
+        let y = GLASS_STAT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([GLASS_COL1_X, y], [GLASS_COL_W, GLASS_ROW_H], local) {
+            return Some(([GLASS_COL1_X, y - 16.0], id));
+        }
+    }
+    let derived_right = [(0, 3119), (1, 3125), (2, 3126), (3, 3127)];
+    for (row, id) in derived_right {
+        let y = GLASS_STAT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([GLASS_COL2_X, y], [GLASS_COL_W, GLASS_ROW_H], local) {
+            return Some(([GLASS_COL2_X, y - 16.0], id));
+        }
+    }
+    if contains([GLASS_COL1_X, GLASS_STAT_TOP + 4.0 * GLASS_ROW_STEP], [GLASS_COL_W, 22.0], local) {
+        return Some(([GLASS_COL1_X, GLASS_STAT_TOP + 4.0 * GLASS_ROW_STEP - 16.0], 3123));
+    }
+    if contains([GLASS_COL2_X, GLASS_STAT_TOP + 4.0 * GLASS_ROW_STEP], [GLASS_COL_W, 22.0], local) {
+        return Some(([GLASS_COL2_X, GLASS_STAT_TOP + 4.0 * GLASS_ROW_STEP - 16.0], 3122));
+    }
+    if !traits_open {
+        return None;
+    }
+    for row in 0..TRAIT_ROWS {
+        let y = GLASS_TRAIT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([14.0, y], [164.0, GLASS_ROW_H], local) {
+            return Some(([14.0, y - 16.0], 3614 + row));
+        }
+    }
+    let trait_left = [(0, 3620), (1, 3621), (2, 3624)];
+    for (row, id) in trait_left {
+        let y = GLASS_TRAIT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([GLASS_COL1_X, y], [GLASS_COL_W, GLASS_ROW_H], local) {
+            return Some(([GLASS_COL1_X, y - 16.0], id));
+        }
+    }
+    let trait_right = [(0, 3622), (1, 3623), (2, 3625)];
+    for (row, id) in trait_right {
+        let y = GLASS_TRAIT_TOP + row as f32 * GLASS_ROW_STEP;
+        if contains([GLASS_COL2_X, y], [GLASS_COL_W, GLASS_ROW_H], local) {
+            return Some(([GLASS_COL2_X, y - 16.0], id));
+        }
+    }
+    if contains([GLASS_COL1_X, GLASS_TRAIT_TOP + 3.0 * GLASS_ROW_STEP], [GLASS_COL_W, 22.0], local) {
+        return Some(([GLASS_COL1_X, GLASS_TRAIT_TOP + 3.0 * GLASS_ROW_STEP - 16.0], 3626));
+    }
+    None
+}
+
+/// Comma-grouped integer formatting for clean combat stat display (`3,083`, `1,845`, `-12`).
+fn grouped(value: i64) -> String {
+    let digits = value.unsigned_abs().to_string();
+    let mut out = String::new();
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if value < 0 { format!("-{out}") } else { out }
+}
+
+fn glass_raise_corner(row: u16) -> [f32; 2] {
+    [GLASS_RAISE_X, GLASS_STAT_TOP + f32::from(row) * GLASS_ROW_STEP + 1.0]
+}
+
+fn glass_trait_raise_corner(row: u16) -> [f32; 2] {
+    [GLASS_RAISE_X, GLASS_TRAIT_TOP + f32::from(row) * GLASS_ROW_STEP + 1.0]
+}
+
 /// Where a trait's "+" sits in the window (by row, POW first).
 fn trait_plus(row: u16) -> [f32; 2] {
     [ARROW, TRAIT_TOP + 1.0 + f32::from(row) * ROW]
@@ -212,11 +306,37 @@ fn bar_image(open: bool, pressed: bool) -> usize {
 }
 
 impl StatusWindow {
+    /// Keeps the window frame width aligned with the active skin (classic 280 px vs Glass 544 px).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(if crate::window::glass() { GLASS_WIDTH } else { WIDTH });
+    }
+
     pub fn height(&self) -> f32 {
-        if self.traits_open { OPEN_HEIGHT } else { SHUT_HEIGHT }
+        if crate::window::glass() {
+            if self.frame.minimized {
+                crate::glass::TECH_HEADER_H
+            } else if self.traits_open {
+                GLASS_OPEN_HEIGHT
+            } else {
+                GLASS_SHUT_HEIGHT
+            }
+        } else if self.traits_open {
+            OPEN_HEIGHT
+        } else {
+            SHUT_HEIGHT
+        }
+    }
+
+    fn glass_local(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        let h = self.height();
+        (self.frame.open && contains(self.frame.position, [GLASS_WIDTH, h], cursor))
+            .then(|| [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]])
     }
 
     pub fn hit(&self, cursor: [f32; 2], status: &HashMap<u16, i64>) -> Option<Hit> {
+        if crate::window::glass() {
+            return self.hit_glass(cursor, status);
+        }
         let local = self.frame.local(cursor, self.height())?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(Hit::Title(hit));
@@ -240,16 +360,52 @@ impl StatusWindow {
         Some(Hit::Window)
     }
 
+    fn hit_glass(&self, cursor: [f32; 2], status: &HashMap<u16, i64>) -> Option<Hit> {
+        let local = self.glass_local(cursor)?;
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_WIDTH);
+        if contains([close[0], close[1]], [close[2], close[3]], local) {
+            return Some(Hit::Title(TitleHit::Close));
+        }
+        if contains([minimize[0], minimize[1]], [minimize[2], minimize[3]], local) {
+            return Some(Hit::Title(TitleHit::Minimize));
+        }
+        if local[1] < crate::glass::TECH_HEADER_H {
+            return Some(Hit::Title(TitleHit::Title));
+        }
+        if self.frame.minimized {
+            return Some(Hit::Window);
+        }
+        if contains([GLASS_TRAIT_BAR[0], GLASS_TRAIT_BAR[1]], [GLASS_TRAIT_BAR[2], GLASS_TRAIT_BAR[3]], local) {
+            return Some(Hit::Traits);
+        }
+        if self.traits_open {
+            for row in 0..TRAIT_ROWS as u16 {
+                if trait_raise_sends(status, TRAIT_POW + row) && contains(glass_trait_raise_corner(row), GLASS_RAISE_SIZE, local) {
+                    return Some(Hit::RaiseTrait(TRAIT_POW + row));
+                }
+            }
+        }
+        for row in 0..6u16 {
+            let stat = STATUS_STR + row;
+            if can_raise(status, stat) && contains(glass_raise_corner(row), GLASS_RAISE_SIZE, local) {
+                return Some(Hit::Raise(stat));
+            }
+        }
+        Some(Hit::Window)
+    }
+
     /// The arrows on screen that raise a stat now (for the test driver), named `raise_str` to `raise_luk`.
     pub fn raise_boxes(&self, status: &HashMap<u16, i64>) -> Vec<(String, [f32; 4])> {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        let glass = crate::window::glass();
         (0..6u16)
             .filter(|&row| can_raise(status, STATUS_STR + row))
             .map(|row| {
-                let [x, y] = self.frame.at(arrow_corner(row));
-                (format!("raise_{}", STATS[usize::from(row)]), [x, y, ARROW_BOX[0], ARROW_BOX[1]])
+                let (corner, size) = if glass { (glass_raise_corner(row), GLASS_RAISE_SIZE) } else { (arrow_corner(row), ARROW_BOX) };
+                let [x, y] = self.frame.at(corner);
+                (format!("raise_{}", STATS[usize::from(row)]), [x, y, size[0], size[1]])
             })
             .collect()
     }
@@ -260,12 +416,15 @@ impl StatusWindow {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
-        let [x, y] = self.frame.at(BAR);
-        let mut boxes = vec![("traits".to_owned(), [x, y, BAR_SIZE[0], BAR_SIZE[1]])];
+        let glass = crate::window::glass();
+        let (bar_at, bar_size) = if glass { ([GLASS_TRAIT_BAR[0], GLASS_TRAIT_BAR[1]], [GLASS_TRAIT_BAR[2], GLASS_TRAIT_BAR[3]]) } else { (BAR, BAR_SIZE) };
+        let [x, y] = self.frame.at(bar_at);
+        let mut boxes = vec![("traits".to_owned(), [x, y, bar_size[0], bar_size[1]])];
         if self.traits_open {
             boxes.extend((0..TRAIT_ROWS as u16).filter(|&row| can_raise_trait(status, TRAIT_POW + row)).map(|row| {
-                let [x, y] = self.frame.at(trait_plus(row));
-                (format!("raise_{}", TRAITS[usize::from(row)].to_lowercase()), [x, y, ARROW_BOX[0], ARROW_BOX[1]])
+                let (corner, size) = if glass { (glass_trait_raise_corner(row), GLASS_RAISE_SIZE) } else { (trait_plus(row), ARROW_BOX) };
+                let [x, y] = self.frame.at(corner);
+                (format!("raise_{}", TRAITS[usize::from(row)].to_lowercase()), [x, y, size[0], size[1]])
             }));
         }
         boxes
@@ -293,6 +452,7 @@ impl StatusWindow {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         status: &HashMap<u16, i64>,
@@ -300,6 +460,10 @@ impl StatusWindow {
         pointer: ([f32; 2], bool),
     ) {
         if !self.frame.open {
+            return;
+        }
+        if crate::window::glass() {
+            self.draw_glass(layer, tooltip, chrome, glass, font, messages, status, guild, pointer.0);
             return;
         }
         let at = |local: [f32; 2]| self.frame.at(local);
@@ -377,6 +541,179 @@ impl StatusWindow {
         for (id, place) in (TRAIT_STATS..).zip(TRAIT_STAT_PLACES) {
             right(layer, trait_stat(status, id).to_string(), place);
         }
+    }
+
+    /// Vigrid 2026 Glass Status window: chamfered navy+gold frame, shield banner, `ATTRIBUTES & COMBAT` + `TRAIT STATUS`
+    /// cards with ice-blue `+`/`▲` buttons, hexagonal cost badges, diamond divider, and gold point pills.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        status: &HashMap<u16, i64>,
+        guild: &str,
+        cursor: [f32; 2],
+    ) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let value = |id: u16| status.get(&id).copied().unwrap_or(0);
+        let tech = &glass.tech;
+        let text =
+            |layer: &mut Layer<'a>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool| crate::glass::shadowed(layer, text, at(place), colour, bold);
+
+        let raw_title = messages.get(TITLE_MESSAGE).filter(|s| !s.is_empty()).map_or("STATUS", String::as_str);
+        let title = raw_title.to_uppercase();
+        tech.draw_frame(layer, glass, at([0.0, 0.0]), [GLASS_WIDTH, self.height()], &title, font.width(&title), self.frame.minimized, cursor);
+        if self.frame.minimized {
+            return;
+        }
+
+        // Hover description tooltip for any stat or trait card.
+        if let Some((corner, id)) = self.glass_local(cursor).and_then(|local| glass_label_at(local, self.traits_open)) {
+            let mut color = [255; 3];
+            let lines: Vec<_> = messages
+                .get(id)
+                .map_or("", String::as_str)
+                .split("\\n")
+                .flat_map(|line| crate::wrap_plain(font, line, f32::INFINITY, 0.0, &mut color, false))
+                .collect();
+            crate::window::tooltip_lines(tooltip, chrome, font, &lines, at(corner));
+        }
+
+        // Section 1: ATTRIBUTES & COMBAT
+        tech.section_bar.draw(layer, at([14.0, 44.0]), [516.0, 20.0]);
+        layer.sprites.push((&tech.icon_swords, at([20.0, 48.0]), tech.icon_swords.size));
+        text(layer, "ATTRIBUTES & COMBAT".to_owned(), [37.0, 47.0], crate::glass::TEXT, true);
+
+        // Primary 6 stats (STR..LUK): recessed row bar, base + ice-blue bonus, glowing `+` button, hexagonal cost pill.
+        for row in 0..6u16 {
+            let stat = STATUS_STR + row;
+            let y = GLASS_STAT_TOP + f32::from(row) * GLASS_ROW_STEP;
+            tech.row_bar.draw(layer, at([14.0, y]), [188.0, GLASS_ROW_H]);
+            text(layer, STATS[usize::from(row)].to_uppercase(), [22.0, y + 3.0], GLASS_LABEL_TEXT, true);
+            let base = value(stat);
+            let bonus = value(stat + STATUS_BONUS);
+            let base_s = base.to_string();
+            text(layer, base_s.clone(), [86.0, y + 3.0], crate::glass::TEXT, false);
+            if bonus != 0 {
+                let bonus_s = if bonus > 0 { format!(" + {bonus}") } else { format!(" - {}", bonus.unsigned_abs()) };
+                text(layer, bonus_s, [86.0 + font.width(&base_s), y + 3.0], GLASS_BONUS_BLUE, false);
+            }
+            if can_raise(status, stat) {
+                let btn_at = glass_raise_corner(row);
+                let hover = contains(at(btn_at), GLASS_RAISE_SIZE, cursor);
+                layer.sprites.push((&tech.plus_btn[usize::from(hover)], at(btn_at), GLASS_RAISE_SIZE));
+            }
+            let cost_at = [206.0, y + 1.0];
+            layer.sprites.push((&tech.cost_pill, at(cost_at), tech.cost_pill.size));
+            let cost_s = value(STATUS_STR_COST + row).to_string();
+            let cx = cost_at[0] + ((tech.cost_pill.size[0] - font.width(&cost_s)) * 0.5).floor();
+            text(layer, cost_s, [cx, y + 3.0], crate::glass::TEXT, false);
+        }
+
+        // Helper for derived combat & trait stat cards (`LABEL` left, `base` white + `+ bonus` ice-blue right-aligned).
+        let draw_card = |layer: &mut Layer<'a>, x: f32, y: f32, label: &str, base: i64, bonus: Option<i64>| {
+            tech.row_bar.draw(layer, at([x, y]), [GLASS_COL_W, GLASS_ROW_H]);
+            crate::glass::shadowed(layer, label.to_owned(), at([x + 8.0, y + 3.0]), GLASS_LABEL_TEXT, true);
+            let right_edge = x + GLASS_COL_W - 8.0;
+            let base_s = grouped(base);
+            if let Some(b) = bonus {
+                let bonus_s = if b >= 0 { format!(" + {}", grouped(b)) } else { format!(" - {}", grouped(b.abs())) };
+                let bw = font.width(&bonus_s);
+                let base_w = font.width(&base_s);
+                crate::glass::shadowed(layer, bonus_s, at([right_edge - bw, y + 3.0]), GLASS_BONUS_BLUE, false);
+                crate::glass::shadowed(layer, base_s, at([right_edge - bw - base_w, y + 3.0]), crate::glass::TEXT, false);
+            } else {
+                let bw = font.width(&base_s);
+                crate::glass::shadowed(layer, base_s, at([right_edge - bw, y + 3.0]), crate::glass::TEXT, false);
+            }
+        };
+
+        let [atk, atk2, matk1, matk2, def, def2, mdef, mdef2, hit_rate, flee, flee2, critical, aspd] =
+            std::array::from_fn(|place| value(STATUS_ATK + place as u16));
+        let row_y = |row: usize| GLASS_STAT_TOP + row as f32 * GLASS_ROW_STEP;
+        draw_card(layer, GLASS_COL1_X, row_y(0), "ATK", atk, Some(atk2));
+        draw_card(layer, GLASS_COL1_X, row_y(1), "MATK", matk2, Some(matk1));
+        draw_card(layer, GLASS_COL1_X, row_y(2), "HIT", hit_rate, None);
+        draw_card(layer, GLASS_COL1_X, row_y(3), "CRITICAL", critical, None);
+        draw_card(layer, GLASS_COL2_X, row_y(0), "DEF", def, Some(def2));
+        draw_card(layer, GLASS_COL2_X, row_y(1), "MDEF", mdef, Some(mdef2));
+        draw_card(layer, GLASS_COL2_X, row_y(2), "FLEE", flee, Some(flee2));
+        draw_card(layer, GLASS_COL2_X, row_y(3), "ASPD", shown_aspd(aspd), None);
+
+        // Status Point gold pill + Guild crest card on row 4.
+        let pts_y = row_y(4);
+        tech.gold_pill.draw(layer, at([GLASS_COL1_X, pts_y]), [GLASS_COL_W, 22.0]);
+        text(layer, format!("Status Point: {}", value(STATUS_POINTS)), [GLASS_COL1_X + 8.0, pts_y + 4.0], crate::glass::GOLD_TEXT, true);
+
+        tech.row_bar.draw(layer, at([GLASS_COL2_X, pts_y]), [GLASS_COL_W, 22.0]);
+        layer.sprites.push((&tech.icon_guild, at([GLASS_COL2_X + 7.0, pts_y + 5.0]), tech.icon_guild.size));
+        let guild_label = if guild.is_empty() { "Guild: -".to_owned() } else { format!("Guild: {guild}") };
+        let guild_fit = crate::window::fit(font, &guild_label, GLASS_COL_W - 28.0);
+        text(layer, guild_fit, [GLASS_COL2_X + 23.0, pts_y + 4.0], crate::glass::TEXT, false);
+
+        // Ornate centered diamond divider between primary stats and Trait Status.
+        tech.draw_diamond_divider(layer, at([18.0, 200.0]), GLASS_WIDTH - 36.0);
+
+        // Section 2: TRAIT STATUS (clickable bar to collapse / expand).
+        tech.section_bar.draw(layer, at([GLASS_TRAIT_BAR[0], GLASS_TRAIT_BAR[1]]), [GLASS_TRAIT_BAR[2], GLASS_TRAIT_BAR[3]]);
+        layer.sprites.push((&tech.icon_chevrons, at([20.0, GLASS_TRAIT_BAR[1] + 4.0]), tech.icon_chevrons.size));
+        let trait_title = messages.get(TRAIT_STATUS).filter(|s| !s.is_empty()).map_or("TRAIT STATUS".to_owned(), |s| s.to_uppercase());
+        text(layer, trait_title, [37.0, GLASS_TRAIT_BAR[1] + 3.0], crate::glass::TEXT, true);
+        // Right-aligned chevron toggle indicator.
+        let chev_x = GLASS_TRAIT_BAR[0] + GLASS_TRAIT_BAR[2] - 15.0;
+        let chev_y = GLASS_TRAIT_BAR[1] + 8.0;
+        for step in 0..4 {
+            let s = step as f32;
+            let ry = if self.traits_open { chev_y + s } else { chev_y + 3.0 - s };
+            let span = 3.0 - s;
+            layer.sprites.push((&glass.arrow, at([chev_x - span, ry]), [span * 2.0 + 1.0, 1.0]));
+        }
+
+        if !self.traits_open {
+            return;
+        }
+
+        // 6 Traits (POW..CRT): recessed row bar, base + positive ice-blue bonus, glowing `▲` button, hexagonal cost pill.
+        for row in 0..TRAIT_ROWS as u16 {
+            let trait_id = TRAIT_POW + row;
+            let y = GLASS_TRAIT_TOP + f32::from(row) * GLASS_ROW_STEP;
+            tech.row_bar.draw(layer, at([14.0, y]), [188.0, GLASS_ROW_H]);
+            text(layer, TRAITS[usize::from(row)].to_owned(), [22.0, y + 3.0], GLASS_LABEL_TEXT, true);
+            let base = value(trait_id);
+            let bonus = value(trait_id + STATUS_BONUS).max(0);
+            let base_s = base.to_string();
+            text(layer, base_s.clone(), [86.0, y + 3.0], crate::glass::TEXT, false);
+            if bonus > 0 {
+                text(layer, format!(" + {bonus}"), [86.0 + font.width(&base_s), y + 3.0], GLASS_BONUS_BLUE, false);
+            }
+            if can_raise_trait(status, trait_id) {
+                let btn_at = glass_trait_raise_corner(row);
+                let hover = contains(at(btn_at), GLASS_RAISE_SIZE, cursor);
+                layer.sprites.push((&tech.up_btn[usize::from(hover)], at(btn_at), GLASS_RAISE_SIZE));
+            }
+            let cost_at = [206.0, y + 1.0];
+            layer.sprites.push((&tech.cost_pill, at(cost_at), tech.cost_pill.size));
+            let cost_s = value(TRAIT_COST + row).to_string();
+            let cx = cost_at[0] + ((tech.cost_pill.size[0] - font.width(&cost_s)) * 0.5).floor();
+            text(layer, cost_s, [cx, y + 3.0], crate::glass::TEXT, false);
+        }
+
+        // Derived trait stats: P.ATK, S.MATK, H.PLUS on middle column; RES, MRES, C.RATE on right column; T.Status Point pill.
+        let trait_y = |row: usize| GLASS_TRAIT_TOP + row as f32 * GLASS_ROW_STEP;
+        draw_card(layer, GLASS_COL1_X, trait_y(0), "P.ATK", trait_stat(status, TRAIT_STATS), None);
+        draw_card(layer, GLASS_COL1_X, trait_y(1), "S.MATK", trait_stat(status, TRAIT_STATS + 1), None);
+        draw_card(layer, GLASS_COL1_X, trait_y(2), "H.PLUS", trait_stat(status, TRAIT_STATS + 4), None);
+        draw_card(layer, GLASS_COL2_X, trait_y(0), "RES", trait_stat(status, RES), None);
+        draw_card(layer, GLASS_COL2_X, trait_y(1), "MRES", trait_stat(status, MRES), None);
+        draw_card(layer, GLASS_COL2_X, trait_y(2), "C.RATE", trait_stat(status, TRAIT_STATS + 5), None);
+
+        let tpts_y = trait_y(3);
+        tech.gold_pill.draw(layer, at([GLASS_COL1_X, tpts_y]), [GLASS_COL_W, 22.0]);
+        text(layer, format!("T.Status Point: {}", value(TRAIT_POINTS)), [GLASS_COL1_X + 8.0, tpts_y + 4.0], crate::glass::GOLD_TEXT, true);
     }
 }
 
@@ -485,5 +822,17 @@ mod tests {
         assert_eq!(trait_bonus_text(100, 2, 144.0), Some(("+2".to_owned(), [54.0, 146.0])));
         let status = HashMap::from([(RES, -5), (MRES, -1), (TRAIT_STATS, -5)]);
         assert_eq!([trait_stat(&status, RES), trait_stat(&status, MRES), trait_stat(&status, TRAIT_STATS)], [0, 0, -5]);
+    }
+
+    #[test]
+    fn glass_status_formats_numbers_and_maps_label_tooltips() {
+        assert_eq!(grouped(0), "0");
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(3083), "3,083");
+        assert_eq!(grouped(-1234567), "-1,234,567");
+        assert_eq!(glass_label_at([24.0, GLASS_STAT_TOP + 5.0], true).map(|(_, id)| id), Some(3112));
+        assert_eq!(glass_label_at([GLASS_COL1_X + 10.0, GLASS_STAT_TOP + 5.0], true).map(|(_, id)| id), Some(3118));
+        assert_eq!(glass_label_at([GLASS_COL2_X + 10.0, GLASS_TRAIT_TOP + 5.0], true).map(|(_, id)| id), Some(3622));
+        assert_eq!(glass_label_at([GLASS_COL2_X + 10.0, GLASS_TRAIT_TOP + 5.0], false), None);
     }
 }
