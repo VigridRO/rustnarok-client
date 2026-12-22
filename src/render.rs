@@ -1093,7 +1093,7 @@ pub fn upscale_pixel_art_4x(src: &RgbaImage) -> RgbaImage {
 
 /// Alpha-weighted 2×2 box downsample for 3D texture mipmaps so transparent cutout borders never bleed black halos
 /// into sakura petals, leaves, or iron fences at distance.
-fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
+pub(crate) fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
     let (sw, sh) = (src.width(), src.height());
     let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
     RgbaImage::from_fn(dw, dh, |x, y| {

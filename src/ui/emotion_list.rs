@@ -473,7 +473,10 @@ impl List {
         for &(entry, cell) in &cells {
             let (kind, command) = self.entries[entry];
             glass.tech.cell[usize::from(hit == Some(Hit::Emotion(kind, command)))].draw(layer, at(cell), GLASS_CELL);
-            draw_picture(layer, sprite, icons.get(entry), at(offset(cell, GLASS_CELL.map(|side| side / 2.0))));
+            match emotion::sprite_action(kind).and_then(|action| glass.emoji(action)) {
+                Some(emoji) => layer.sprites.push((emoji, at(cell), crate::glass::EMOJI_SIZE)),
+                None => draw_picture(layer, sprite, icons.get(entry), at(offset(cell, GLASS_CELL.map(|side| side / 2.0)))),
+            }
         }
         if cells.is_empty() {
             let words = match self.tab {

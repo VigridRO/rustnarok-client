@@ -1521,6 +1521,7 @@ impl App {
         };
         // Emotions play once over heads.
         let mut shown = Vec::new();
+        let mut emoji_shown = Vec::new();
         if let Some(sprite) = &mut game.emotion_sprite {
             game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), sprite.index_ms(*action).unwrap_or(emotion::SHOWN_MS)));
             for (unit, (action, start)) in &game.emotions {
@@ -1532,6 +1533,10 @@ impl App {
                     },
                 };
                 let elapsed = now.duration_since(*start).as_secs_f32() * 1000.0;
+                if let Some(emoji) = assets.glass.emoji(*action) {
+                    emoji_shown.push((feet, emoji, glass::emoji_pose(elapsed, sprite.index_ms(*action).unwrap_or(emotion::SHOWN_MS))));
+                    continue;
+                }
                 shown.push((feet, sprite.frame_at(gpu, *action, 0, Timing::Loop(elapsed))));
             }
         }
@@ -1586,6 +1591,20 @@ impl App {
                 })
             }));
         }
+        // Vigrid's own emoji spring up from the tail of their bubble.
+        billboards.extend(emoji_shown.into_iter().map(|(feet, emoji, (scale, solid))| {
+            let size = glass::EMOJI_SIZE.map(|side| side * scale);
+            let place = [-size[0] / 2.0, glass::EMOJI_SIZE[1] / 2.0 - size[1]];
+            (
+                emoji,
+                head_marks::anchor(feet, head_marks::ANCHOR),
+                place,
+                size,
+                [1.0, 1.0, 1.0, solid],
+                0.0,
+                DepthLayer { nudge: IN_FRONT, ..DepthLayer::default() },
+            )
+        }));
         if let Some(sprite) = &game.emotion_sprite {
             billboards.extend(quest_shown.into_iter().flat_map(|(anchor, placements)| {
                 placements.into_iter().enumerate().map(move |(layer, (key, position, size, angle))| {

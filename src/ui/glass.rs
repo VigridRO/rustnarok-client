@@ -2,6 +2,8 @@
 //! recessed icon/hotkey slots, attached tabs, and smooth gradient pill bars. Every texture is baked once on the CPU at
 //! startup (`Assets::load`) so runtime drawing is plain GPU quads with zero per-frame CPU work.
 
+use std::collections::HashMap;
+
 use image::{Rgba, RgbaImage};
 
 use crate::render::{Gpu, Texture};
@@ -254,10 +256,48 @@ pub struct Assets {
     /// Status buff bottom progress strip (ice-cyan normal, warm coral-red in final 60s).
     pub buff_bar_ok: Texture,
     pub buff_bar_low: Texture,
+    /// Vigrid's own emoji by the emotion sprite's action, an `EMOJI_SIZE` cell each; an action without one keeps the
+    /// game's picture.
+    emoji: HashMap<usize, Texture>,
+}
+
+/// A drawn emoji's cell.
+pub const EMOJI_SIZE: [f32; 2] = [74.0, 42.0];
+/// The emotions (ET_*) in `assets/emoji.png`, five a row (tools/emoji/make.py's `KINDS`).
+const EMOJI: [u8; 30] = [0, 1, 2, 3, 14, 4, 5, 6, 7, 8, 9, 11, 10, 12, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30];
+/// The pixels a logical one has in `assets/emoji.png`.
+const EMOJI_SCALE: u32 = 4;
+
+/// The drawn emoji, by the emotion sprite's action.
+fn emoji_images() -> Vec<(usize, RgbaImage)> {
+    let sheet = image::load_from_memory(include_bytes!("../../assets/emoji.png")).expect("the emoji sheet").into_rgba8();
+    let [w, h] = EMOJI_SIZE.map(|side| side as u32 * EMOJI_SCALE);
+    let cell = |place: u32| image::imageops::crop_imm(&sheet, place % 5 * w, place / 5 * h, w, h).to_image();
+    EMOJI.iter().zip(0..).filter_map(|(&kind, place)| Some((crate::emotion::sprite_action(kind)?, cell(place)))).collect()
+}
+
+/// How a drawn emoji over a head looks `elapsed` ms into its `length`: its size (it springs up) and how solid it is (it
+/// fades at the end).
+pub fn emoji_pose(elapsed: f32, length: f32) -> (f32, f32) {
+    let rise = (elapsed / 220.0).clamp(0.0, 1.0);
+    // Ease out past the full size and back.
+    let back = rise - 1.0;
+    let size = 1.0 + 2.7 * back * back * back + 1.7 * back * back;
+    (size.max(0.05), ((length - elapsed) / 250.0).clamp(0.0, 1.0))
 }
 
 impl Assets {
+    /// The drawn emoji for an action of the emotion sprite, in the Glass look.
+    pub fn emoji(&self, action: usize) -> Option<&Texture> {
+        crate::window::glass().then(|| self.emoji.get(&action)).flatten()
+    }
+
     pub fn load(gpu: &Gpu) -> Self {
+        // Twice the logical size is right up to a 2x screen; past that the whole drawing.
+        let emoji = |image: RgbaImage| match gpu.ui_scale() {
+            scale if scale > 2.0 => gpu.texture_hd(&image, EMOJI_SCALE as f32),
+            _ => gpu.texture_hd(&crate::render::downsample_2x_alpha_aware(&image), EMOJI_SCALE as f32 / 2.0),
+        };
         let rim = [0xBE, 0xD6, 0xF6, 0x7A];
         let rim_soft = [0xBE, 0xD6, 0xF6, 0x52];
         let rim_gold = [0xF7, 0xE3, 0xAE, 0xCC];
@@ -422,6 +462,7 @@ impl Assets {
             combo_fill: gpu.solid([0xF5, 0xC8, 0x5B, 0xFF]),
             buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
             buff_bar_low: gpu.solid([0xFF, 0x66, 0x4A, 0xFF]),
+            emoji: emoji_images().into_iter().map(|(action, image)| (action, emoji(image))).collect(),
         }
     }
 }
@@ -3553,6 +3594,29 @@ fn chrome_text_button_hd(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_emoji_in_the_sheet_is_drawn_whole_and_has_an_action() {
+        let emoji = emoji_images();
+        assert_eq!(emoji.iter().map(|(action, _)| action).collect::<std::collections::HashSet<_>>().len(), EMOJI.len());
+        for (action, image) in &emoji {
+            let (w, h) = image.dimensions();
+            assert_eq!([w, h], EMOJI_SIZE.map(|side| side as u32 * EMOJI_SCALE));
+            assert!(image.pixels().filter(|pixel| pixel.0[3] > 200).count() > 2000, "action {action} is empty");
+            let cut = image.enumerate_pixels().any(|(x, y, pixel)| (x == 0 || y == 0 || x == w - 1 || y == h - 1) && pixel.0[3] > 40);
+            assert!(!cut, "action {action} runs over its cell");
+        }
+        // The list's first page is the sheet, in its order.
+        assert!(crate::emotion::list().iter().map(|&(kind, _)| kind).take(EMOJI.len()).eq(EMOJI));
+    }
+
+    #[test]
+    fn an_emoji_springs_up_and_fades_out() {
+        assert!(emoji_pose(0.0, 2500.0).0 < 0.1);
+        assert!(emoji_pose(130.0, 2500.0).0 > 1.0);
+        assert_eq!(emoji_pose(1000.0, 2500.0), (1.0, 1.0));
+        assert_eq!(emoji_pose(2500.0, 2500.0).1, 0.0);
+    }
 
     #[test]
     fn a_tech_window_drags_by_its_header_but_not_by_its_buttons() {
