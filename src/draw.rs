@@ -2157,6 +2157,7 @@ impl App {
         game.skill_window.sync_skin();
         game.hotkeys.sync_skin();
         game.inventory.sync_skin();
+        game.party_window.sync_skin();
         if !game.inventory.search.is_empty() {
             game.inventory.refresh_filter(items);
         }
@@ -2381,6 +2382,7 @@ impl App {
                         &mut tooltip,
                         &assets.chrome,
                         &assets.party,
+                        &assets.glass,
                         icons,
                         font,
                         messages,
