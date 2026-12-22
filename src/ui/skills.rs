@@ -35,7 +35,7 @@ const GLASS_BUTTON_SIZE: [f32; 2] = [106.0, 26.0];
 const GLASS_LIST_BUTTON_SIZE: [f32; 2] = [76.0, 24.0];
 const GLASS_APPLY_AT: [f32; 2] = [534.0, 450.0];
 const GLASS_RESET_AT: [f32; 2] = [648.0, 450.0];
-const GLASS_ARROWS: [[f32; 2]; 2] = [[-17.0, 29.0], [30.0, 29.0]];
+const GLASS_ARROWS: [[f32; 2]; 2] = [[-21.0, 29.0], [34.0, 29.0]];
 const GLASS_ICE: [u8; 3] = [0x78, 0xD2, 0xFA];
 const GLASS_SILVER: [u8; 3] = [0xC6, 0xD4, 0xE8];
 const GLASS_DIM: [u8; 3] = [0x7E, 0x90, 0xAC];
@@ -1431,7 +1431,7 @@ impl SkillWindow {
 
             let mid_x = corner[0] + ICON * 0.5;
             let name = skill_info.map_or_else(|| id.to_string(), |info| info.name.clone());
-            let fit_name = window::fit(font, &name, 64.0);
+            let fit_name = short_name(&name, 64.0, |text| font.width(text));
             text(
                 layer,
                 fit_name.clone(),
@@ -1441,7 +1441,7 @@ impl SkillWindow {
             );
 
             // Level pill (`5 / 5` or `use / lv`).
-            let pill_w = 42.0;
+            let pill_w = 46.0;
             let pill_at = [(mid_x - pill_w * 0.5).floor(), corner[1] + ICON + 4.0];
             tech.tag_pill.draw(layer, at(pill_at), [pill_w, 14.0]);
             let (lv_text, lv_col) = if let Some(step_lv) = sheet.steppable(id).filter(|_| self.pending.is_empty()) {
@@ -1475,7 +1475,7 @@ impl SkillWindow {
         let [ix, iy, iw, ih] = GLASS_INSPECTOR_BOX;
         tech.panel.draw(layer, at([ix, iy]), [iw, ih]);
         let hdr = "SKILL INSPECTOR";
-        let hdr_w = font.width(hdr);
+        let hdr_w = font.ui_bold_width(hdr);
         let hdr_x = ix + ((iw - hdr_w - 16.0) * 0.5).floor();
         layer.sprites.push((&tech.icon_swords, at([hdr_x, iy + 11.0]), tech.icon_swords.size));
         text(layer, hdr.to_owned(), [hdr_x + 16.0, iy + 10.0], crate::glass::GOLD_TEXT, true);
@@ -1800,6 +1800,30 @@ pub fn refusal_lines(skill: u16, btype: i32, cause: u8, skill_fail: bool) -> Vec
         116 | 117 => vec![(4377, Fill::Number(btype))],
         _ => Vec::new(),
     }
+}
+
+/// A skill's name for a narrow cell: whole if it fits, else its first words as initials ("Servant Weapon" as
+/// "S. Weapon"), else its last word alone, so skills of one family still read apart; cut with "..." past that.
+fn short_name(name: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(name) <= room {
+        return name.to_owned();
+    }
+    let words: Vec<&str> = name.split_whitespace().filter(|word| word.contains(char::is_alphanumeric)).collect();
+    for initials in 1..words.len() {
+        let first = words[..initials].iter().filter_map(|word| word.chars().next()).map(|letter| format!("{letter}. ")).collect::<String>();
+        let short = format!("{first}{}", words[initials..].join(" "));
+        if width(&short) <= room {
+            return short;
+        }
+    }
+    let mut short = words.last().map_or(name, |word| word).to_owned();
+    if width(&short) <= room {
+        return short;
+    }
+    while !short.is_empty() && width(&format!("{short}...")) > room {
+        short.pop();
+    }
+    format!("{}...", short.trim_end())
 }
 
 #[cfg(test)]
@@ -2215,5 +2239,15 @@ mod tests {
         // Right-aligned Glass tier tabs stay inside the window width.
         let last = glass_tab_corner(3, 4, GLASS_WIDTH);
         assert_eq!(last[0] + GLASS_TAB_SIZE[0], GLASS_WIDTH - 14.0);
+    }
+
+    #[test]
+    fn long_names_keep_the_word_that_tells_them_apart() {
+        let short = |name: &str| short_name(name, 11.0, |text| text.chars().count() as f32);
+        assert_eq!(short("Vigor"), "Vigor");
+        assert_eq!(short("Servant Weapon"), "S. Weapon");
+        assert_eq!(short("Two Hand Defending"), "Defending");
+        assert_eq!(short("Servant Weapon - Sign"), "S. W. Sign");
+        assert_eq!(short("Incomprehensible"), "Incompre...");
     }
 }
