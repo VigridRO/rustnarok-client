@@ -2539,7 +2539,7 @@ impl Chat {
                     }
                 }
                 let label = crate::window::fit(font, self.tabs[tab].label.text(messages), self.label_room());
-                let x = (left + (width - font.width(&label)) / 2.0).round();
+                let x = (left + (width - font.label_width(&label, is_glass && shown)) / 2.0).round();
                 let y = top + if shown { 1.0 } else { 2.0 };
                 if is_glass {
                     crate::glass::shadowed(layer, label, [x, y], if shown { crate::glass::TEXT } else { crate::glass::MUTED }, shown);

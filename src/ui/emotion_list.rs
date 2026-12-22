@@ -240,8 +240,8 @@ impl List {
             layer.sprites.push((image, at(place), image.size));
         }
         let title = messages.get(TITLE).map_or("", String::as_str);
-        layer.texts.push((title.to_owned(), at([LEFT + 18.0, 2.0]), [255, 255, 255]));
-        layer.texts.push((title.to_owned(), at([LEFT + 17.0, 1.0]), [0, 0, 0]));
+        layer.texts.push((title.to_owned(), at([LEFT + 18.0, 2.0]), chrome.look.title_shadow));
+        layer.texts.push((title.to_owned(), at([LEFT + 17.0, 1.0]), chrome.look.title));
         for (tab, images) in images.tabs.iter().enumerate() {
             let image = &images[usize::from(tab == self.tab)];
             layer.sprites.push((image, at([0.0, TABS_TOP + tab as f32 * TAB[1]]), image.size));

@@ -776,7 +776,7 @@ impl Select {
             glass.tech.row_bar.draw(layer, strip_at, strip_size);
             let name_top = strip_at[1] + ((strip_size[1] - font.line_height()) * 0.5).floor();
             let fitted = window::fit(font, &character.name, strip_size[0] - 10.0);
-            let x = (CELL[0] - font.width(&fitted)) * 0.5;
+            let x = (CELL[0] - font.label_width(&fitted, slot == self.selected)) * 0.5;
             let col = if slot == self.selected { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
             crate::glass::shadowed(layer, fitted, [cell[0] + x.floor(), name_top], col, slot == self.selected);
             let color = match self.deletion(character.id) {
@@ -786,7 +786,7 @@ impl Select {
             };
             let at = self.deletable_at.get(&character.id).copied().unwrap_or_default();
             for (line, top) in date_lines(messages, at, local_offset()).into_iter().zip(DATE_LINES) {
-                let left = (DATE_CENTER - font.width(&line) / 2.0).floor();
+                let left = (DATE_CENTER - font.ui_bold_width(&line) / 2.0).floor();
                 crate::glass::shadowed(layer, line, offset(cell, [left, top]), color, true);
             }
         }
@@ -855,7 +855,7 @@ impl Select {
         }
         let play_text = message(START_MESSAGE);
         let play_label = if play_text.is_empty() { "PLAY" } else { play_text };
-        let px = start_btn_at[0] + ((start_btn_size[0] - font.width(play_label)) * 0.5).floor();
+        let px = start_btn_at[0] + ((start_btn_size[0] - font.ui_bold_width(play_label)) * 0.5).floor();
         let py = start_btn_at[1] + ((start_btn_size[1] - font.line_height()) * 0.5).floor();
         crate::glass::shadowed(layer, play_label.to_owned(), [px, py], if self.startable() { [0xFF, 0xF4, 0xD2] } else { [0x78, 0x8E, 0xAC] }, true);
 
@@ -867,7 +867,7 @@ impl Select {
         crate::glass::shadowed(
             layer,
             page_line.clone(),
-            Self::at([(LIST_CENTER - font.width(&page_line) / 2.0).floor(), PAGE_LINE_TOP]),
+            Self::at([(LIST_CENTER - font.ui_bold_width(&page_line) / 2.0).floor(), PAGE_LINE_TOP]),
             crate::glass::GOLD_TEXT,
             true,
         );

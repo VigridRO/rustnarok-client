@@ -444,7 +444,7 @@ impl Make {
                 let size = assets.button[0].size;
                 let bg = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 bg.draw(layer, at, size);
-                let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+                let tx = at[0] + ((size[0] - font.label_width(label, primary)) * 0.5).floor();
                 let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { crate::glass::TEXT }, primary);
             };

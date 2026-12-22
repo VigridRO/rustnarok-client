@@ -46,6 +46,18 @@ impl Framed<'_> {
     /// Whether a press at `cursor` on top window `top` takes hold of this window.
     pub fn grabbed(&self, top: Option<Top>, cursor: [f32; 2]) -> bool {
         let Grab::Title(key) = self.grab else { return false };
+        // The Glass windows with a taller header: the usual strip would take a press on the top of their buttons.
+        if window::glass() && top == Some(key) {
+            match key {
+                // `App::press` drags it by its own `hit`.
+                Top::Esc(escape::WindowId::CashShop) => return false,
+                Top::Esc(escape::WindowId::OtherEquipment) => {
+                    let [x, y, width, _] = self.frame.rect(self.height);
+                    return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
+                }
+                _ => {}
+            }
+        }
         top == Some(key) && self.frame.local(cursor, self.height).is_some_and(|local| self.frame.title_hit(local) == Some(window::TitleHit::Title))
     }
 

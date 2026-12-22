@@ -40,8 +40,8 @@ const GLASS_DEAL_ROWS: usize = 6;
 const GLASS_DEAL_BAR_X: f32 = 610.0;
 const GLASS_BTN_DEAL: [f32; 4] = [398.0, 338.0, 108.0, 30.0];
 const GLASS_BTN_CANCEL: [f32; 4] = [514.0, 338.0, 108.0, 30.0];
-const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 50.0, 8.0, 20.0, 20.0];
-const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 26.0, 8.0, 20.0, 20.0];
+const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 45.0, 10.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 25.0, 10.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
 const GLASS_WHOLE_RECT: [f32; 4] = [18.0, 368.0, 220.0, 18.0];
 /// Rows each window shows at first: the goods (280×312) and the deal (280×152).
 pub const ROWS: [usize; 2] = [8, 3];
@@ -1314,15 +1314,8 @@ impl Shop {
         crate::glass::shadowed(layer, fitted_hdr, at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
         // Top-right minimize (`_`) and close (`×`) buttons.
-        for (rect, glyph, target) in [(GLASS_MIN_BTN, "—", Hit::Title(0, TitleHit::Minimize)), (GLASS_CLOSE_BTN, "×", Hit::Title(0, TitleHit::Close))] {
-            let hov = hit == Some(target);
-            let pos = at([rect[0], rect[1]]);
-            if hov {
-                glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
-            }
-            let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
-            let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+        for (rect, close, target) in [(GLASS_MIN_BTN, false, Hit::Title(0, TitleHit::Minimize)), (GLASS_CLOSE_BTN, true, Hit::Title(0, TitleHit::Close))] {
+            crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hit == Some(target));
         }
 
         if frame.minimized {
@@ -1806,7 +1799,7 @@ impl Confirm {
                 let hov = hit == Some(buy);
                 let btn = if buy { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 btn.draw(layer, frame.at(place), BUTTON);
-                let lx = place[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
+                let lx = place[0] + ((BUTTON[0] - font.ui_bold_width(label)) * 0.5).floor();
                 let ly = place[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), frame.at([lx, ly]), crate::glass::TEXT, true);
             }

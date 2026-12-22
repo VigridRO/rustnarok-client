@@ -618,8 +618,8 @@ impl SkillList {
         chrome.draw_title_bar(layer, at([0.0, 0.0]), LIST_WIDTH);
         let close = chrome.button(2, contains(at(frame.close_button()), [11.0, 11.0], pointer.0));
         layer.sprites.push((close, at(frame.close_button()), close.size));
-        layer.texts.push((message(self.title).to_owned(), at(TITLE_SHADOW), [255; 3]));
-        layer.texts.push((message(self.title).to_owned(), at(TITLE_AT), TEXT));
+        layer.texts.push((message(self.title).to_owned(), at(TITLE_SHADOW), chrome.look.title_shadow));
+        layer.texts.push((message(self.title).to_owned(), at(TITLE_AT), chrome.look.title));
         layer.sprites.push((&chrome.white, at([0.0, TITLE_HEIGHT]), [LIST_WIDTH, self.height - TITLE_HEIGHT]));
         layer.sprites.push((&chrome.border, at([0.0, TITLE_HEIGHT]), [1.0, self.height - TITLE_HEIGHT]));
         layer.sprites.push((&chrome.border, at([LIST_WIDTH - 1.0, TITLE_HEIGHT]), [1.0, self.height - TITLE_HEIGHT]));

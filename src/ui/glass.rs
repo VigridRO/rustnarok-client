@@ -1350,6 +1350,11 @@ pub fn tech_title_buttons(width: f32) -> [[f32; 4]; 2] {
     [[width - 45.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]], [width - 25.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]]]
 }
 
+/// Whether `local`, in a `TechWindow` of `width`, is on its header but not on its buttons: where a press drags it.
+pub fn on_tech_title(width: f32, local: [f32; 2]) -> bool {
+    crate::contains([0.0, 0.0], [width, TECH_HEADER_H], local) && !tech_title_buttons(width).iter().any(|&[x, y, w, h]| crate::contains([x, y], [w, h], local))
+}
+
 /// Draws a boxed title bar button: `×` for `close`, else `−`.
 pub fn draw_title_button<'a>(layer: &mut Layer<'a>, glass: &'a Assets, place: [f32; 2], [width, height]: [f32; 2], close: bool, hover: bool) {
     (if hover { &glass.button_hover } else { &glass.button }).draw(layer, place, [width, height]);
@@ -3178,6 +3183,17 @@ fn chrome_text_button_hd(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tech_window_drags_by_its_header_but_not_by_its_buttons() {
+        let [minimize, close] = tech_title_buttons(500.0);
+        assert!(on_tech_title(500.0, [100.0, 20.0]));
+        // The very top of a button is the button's too, though the classic title bar reaches down there.
+        assert!(!on_tech_title(500.0, [close[0] + 7.0, close[1] + 1.0]));
+        assert!(!on_tech_title(500.0, [minimize[0] + 7.0, minimize[1] + 1.0]));
+        assert!(!on_tech_title(500.0, [100.0, TECH_HEADER_H + 1.0]));
+        assert!(!on_tech_title(500.0, [501.0, 20.0]));
+    }
 
     #[test]
     fn rounded_surface_clears_outer_corners_and_keeps_translucent_interior() {

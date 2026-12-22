@@ -1077,7 +1077,7 @@ impl Equipment {
             let raw = message(TAB_LABELS[tab]);
             let fallback = ["GENERAL", "COSTUME", "TITLE"][tab];
             let label = window::fit(font, &if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() }, tw - 22.0);
-            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let lx = tx + ((tw - font.label_width(&label, open)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
             let colour = if open {
                 crate::glass::TEXT
@@ -1099,7 +1099,7 @@ impl Equipment {
             tech.gold_pill.draw(layer, at([wx, wy]), [ww, wh]);
             let worn_text = self.titles.iter().find(|(id, _)| *id == self.title).map_or(message(NO_TITLE), |(_, name)| name.as_str());
             let worn_fit = window::fit(font, worn_text, ww - 16.0);
-            let lx = wx + ((ww - font.width(&worn_fit)) * 0.5).floor();
+            let lx = wx + ((ww - font.ui_bold_width(&worn_fit)) * 0.5).floor();
             crate::glass::shadowed(layer, worn_fit, at([lx, wy + 7.0]), crate::glass::GOLD_TEXT, true);
 
             let [lx, ly, lw, lh] = GLASS_TITLES_LIST;
@@ -1236,7 +1236,7 @@ impl Equipment {
             tech.btn_primary[usize::from(swap_hover)].draw(layer, at([sx, sy]), [sw, sh]);
         }
         let swap_lbl = if self.swapping { "BACK" } else { "SWAP" };
-        let slx = sx + ((sw - font.width(swap_lbl)) * 0.5).floor();
+        let slx = sx + ((sw - font.ui_bold_width(swap_lbl)) * 0.5).floor();
         crate::glass::shadowed(layer, swap_lbl.to_owned(), at([slx, sy + 6.0]), if self.swapping { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
         tip_id(tooltip, GLASS_SWAP_BTN, SWAP_TITLE);
 
@@ -1252,7 +1252,7 @@ impl Equipment {
             }
             let raw = message(CHANGE_LABEL);
             let label = window::fit(font, &if raw.is_empty() { "SWITCH ALL".to_owned() } else { raw.to_uppercase() }, cw - 12.0);
-            let lx = cx + ((cw - font.width(&label)) * 0.5).floor();
+            let lx = cx + ((cw - font.label_width(&label, !cooling)) * 0.5).floor();
             crate::glass::shadowed(layer, label, at([lx, cy + 6.0]), if cooling { crate::glass::MUTED } else { crate::glass::GOLD_TEXT }, !cooling);
             return;
         }
@@ -1277,7 +1277,7 @@ impl Equipment {
             layer.sprites.push((&tech.dark_veil, at([ux + 1.0, uy + 1.0]), [uw - 2.0, uh - 2.0]));
         }
         let ulbl = "UNEQUIP";
-        let ulx = ux + ((uw - font.width(ulbl)) * 0.5).floor();
+        let ulx = ux + ((uw - font.ui_bold_width(ulbl)) * 0.5).floor();
         crate::glass::shadowed(
             layer,
             ulbl.to_owned(),

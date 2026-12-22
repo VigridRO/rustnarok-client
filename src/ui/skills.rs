@@ -1294,7 +1294,7 @@ impl SkillWindow {
                 TIER_NAMES.get(tier - 1).map_or_else(|| format!("{tier}TH"), |name| name.to_uppercase())
             };
             (if active { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at(corner), GLASS_TAB_SIZE);
-            let tx = corner[0] + ((GLASS_TAB_SIZE[0] - font.width(&label)) * 0.5).floor();
+            let tx = corner[0] + ((GLASS_TAB_SIZE[0] - font.label_width(&label, active)) * 0.5).floor();
             text(layer, label, [tx, corner[1] + 3.0], if active { GLASS_ICE } else { GLASS_DIM }, active);
         }
 
@@ -1327,7 +1327,7 @@ impl SkillWindow {
             if !has_pending {
                 layer.sprites.push((&tech.dark_veil, at(offset(at_pos, [1.0, 1.0])), [btn_size[0] - 2.0, btn_size[1] - 2.0]));
             }
-            let lx = at_pos[0] + ((btn_size[0] - font.width(label)) * 0.5).floor();
+            let lx = at_pos[0] + ((btn_size[0] - font.ui_bold_width(label)) * 0.5).floor();
             let ly = at_pos[1] + ((btn_size[1] - 14.0) * 0.5).floor();
             let col = if has_pending { crate::glass::TEXT } else { GLASS_DIM };
             text(layer, label.to_owned(), [lx, ly], col, true);
@@ -1504,7 +1504,7 @@ impl SkillWindow {
         // Centered bold skill name + level subtitle.
         let name = skill_info.map_or_else(|| format!("Skill #{id}"), |info| info.name.clone());
         let fit_title = window::fit(font, &name, iw - 20.0);
-        text(layer, fit_title.clone(), [ix + ((iw - font.width(&fit_title)) * 0.5).floor(), iy + 90.0], crate::glass::TEXT, true);
+        text(layer, fit_title.clone(), [ix + ((iw - font.ui_bold_width(&fit_title)) * 0.5).floor(), iy + 90.0], crate::glass::TEXT, true);
 
         let lv_sub = if max_lv > 0 && learned >= max_lv {
             format!("Level {learned} / {max_lv} (MAX)")

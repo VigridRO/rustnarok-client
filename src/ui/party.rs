@@ -1594,7 +1594,7 @@ impl PartyWindow {
             let raw = message(msg_id);
             let label = if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() };
             let label = window::fit(font, &label, tw - 18.0);
-            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let lx = tx + ((tw - font.label_width(&label, open)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
             let col = if open {
                 crate::glass::TEXT
@@ -1724,7 +1724,7 @@ impl PartyWindow {
                 } else {
                     tech.tab_dark.draw(layer, at([badge[0], badge[1]]), [badge[2], badge[3]]);
                 }
-                let bx = badge[0] + ((badge[2] - font.width(tag)) * 0.5).floor();
+                let bx = badge[0] + ((badge[2] - font.ui_bold_width(tag)) * 0.5).floor();
                 let by = badge[1] + ((badge[3] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, tag.to_owned(), at([bx, by]), tag_col, true);
             } else {

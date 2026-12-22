@@ -35,7 +35,7 @@ const GLASS_CELL: f32 = 34.0;
 const GLASS_CELL_STEP: f32 = 42.0;
 const GLASS_CELL_X: f32 = 18.0;
 const GLASS_CELL_UP: f32 = 42.0;
-const GLASS_CLOSE: [f32; 2] = [GLASS_WIDTH - 28.0, 7.0];
+const GLASS_CLOSE: [f32; 2] = [GLASS_WIDTH - 25.0, 9.0];
 
 fn win_width() -> f32 {
     if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
@@ -1032,7 +1032,7 @@ impl ItemWindow {
         if !contains([0.0; 2], [w, self.total()], local) {
             return None;
         }
-        let close_hit = if crate::window::glass() { contains(GLASS_CLOSE, [20.0, 20.0], local) } else { contains(CLOSE, [11.0, 11.0], local) };
+        let close_hit = if crate::window::glass() { contains(GLASS_CLOSE, crate::glass::TECH_BTN_SIZE, local) } else { contains(CLOSE, [11.0, 11.0], local) };
         let grip_drag = if crate::window::glass() { local[1] < GLASS_HEADER_H } else { local[1] < DRAG_BAND[1] && local[0] > DRAG_BAND[0] };
         Some(if close_hit {
             Hit::Close
@@ -1242,15 +1242,7 @@ impl ItemWindow {
 
             // Crisp top-right `×` close button.
             if !self.compare {
-                let close_hov = self.hit(pointer) == Some(Hit::Close);
-                let cat = at(GLASS_CLOSE);
-                if close_hov {
-                    glass.button_hover.draw(layer, cat, [20.0, 20.0]);
-                }
-                let cx = cat[0] + ((20.0 - font.width("×")) * 0.5).floor();
-                let cy = cat[1] + ((20.0 - font.line_height()) * 0.5).floor();
-                let xcol = if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
-                crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], xcol, true);
+                crate::glass::draw_title_button(layer, glass, at(GLASS_CLOSE), crate::glass::TECH_BTN_SIZE, true, self.hit(pointer) == Some(Hit::Close));
             }
 
             // 3. Hero Showcase Row: chamfered gold-rimmed portrait box (left) + category/grade + lore (right).
@@ -1271,7 +1263,7 @@ impl ItemWindow {
                 let vat = at(self.view_at());
                 glass.tech.btn_secondary[usize::from(hov)].draw(layer, vat, VIEW_SIZE);
                 let lbl = "VIEW";
-                let lx = vat[0] + ((VIEW_SIZE[0] - font.width(lbl)) * 0.5).floor();
+                let lx = vat[0] + ((VIEW_SIZE[0] - font.ui_bold_width(lbl)) * 0.5).floor();
                 let ly = vat[1] + ((VIEW_SIZE[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, lbl.to_owned(), [lx, ly], crate::glass::GOLD_TEXT, true);
             }
@@ -1662,8 +1654,8 @@ impl CardView {
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, images: &'a HashMap<String, Option<Texture>>, pointer: [f32; 2]) {
         let at = |local: [f32; 2]| offset(self.position, local);
         chrome.draw_title_bar(layer, at([0.0, 0.0]), CARD_VIEW[0]);
-        layer.texts.push((self.name.clone(), at(offset(CARD_NAME, [1.0, 1.0])), [255; 3]));
-        layer.texts.push((self.name.clone(), at(CARD_NAME), [0, 0, 0]));
+        layer.texts.push((self.name.clone(), at(offset(CARD_NAME, [1.0, 1.0])), chrome.look.title_shadow));
+        layer.texts.push((self.name.clone(), at(CARD_NAME), chrome.look.title));
         let close = &assets.close[usize::from(self.hit(pointer) == Some(ViewHit::Close))];
         layer.sprites.push((close, at(CARD_CLOSE), close.size));
         layer.sprites.push((&chrome.white, at(CARD_PICTURE), [CARD_VIEW[0], CARD_VIEW[1] - CARD_PICTURE[1]]));

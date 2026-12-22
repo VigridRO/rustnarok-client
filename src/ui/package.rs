@@ -257,8 +257,8 @@ impl PackagePick {
         // The title: the box's name, black over a white shadow.
         let title = items.get(&self.item).map_or_else(String::new, |info| info.name(true).to_owned());
         let title_at = self.frame.at(offset(TITLE_AT, [0.0, ((TITLE_HEIGHT - font.line_height()) / 2.0).trunc()]));
-        layer.texts.push((title.clone(), offset(title_at, [1.0, 1.0]), [255; 3]));
-        layer.texts.push((title, title_at, TEXT));
+        layer.texts.push((title.clone(), offset(title_at, [1.0, 1.0]), chrome.look.title_shadow));
+        layer.texts.push((title, title_at, chrome.look.title));
         // The sets: the picked one pressed, the name left in it and centred in its height.
         // ponytail: the name is cut to whole letters, not clipped at the 148 px box's edge.
         for (row, set) in self.sets.iter().enumerate().skip(self.set_first).take(SHOWN) {

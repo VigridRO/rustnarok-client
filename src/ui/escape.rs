@@ -681,7 +681,7 @@ impl Menu {
                     Choice::SavePoint => "Return to Save Point",
                     Choice::Resurrect => "Resurrect Here",
                 };
-                let tx = at[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
+                let tx = at[0] + ((BUTTON[0] - font.label_width(label, is_return || is_exit)) * 0.5).floor();
                 let ty = at[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if is_return { [0xFF; 3] } else { crate::glass::TEXT }, is_return || is_exit);
             }

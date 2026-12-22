@@ -291,6 +291,11 @@ impl Font {
         }
     }
 
+    /// How wide a label is as it's drawn: `ui_bold_width` for a `bold` one, else `width`.
+    pub fn label_width(&self, text: &str, bold: bool) -> f32 {
+        if bold { self.ui_bold_width(text) } else { self.width(text) }
+    }
+
     /// One line of text, `line_height` tall and at least 1px wide.
     pub fn render(&self, text: &str, color: [u8; 3]) -> RgbaImage {
         self.render_sized(text, color, SIZE)

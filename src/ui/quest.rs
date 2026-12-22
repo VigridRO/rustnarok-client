@@ -824,7 +824,7 @@ impl QuestWindow {
         let base = chrome.button(0, contains(at(BASE_BUTTON), window::BUTTON_SIZE, pointer.0));
         layer.sprites.push((base, at(BASE_BUTTON), base.size));
         let title_top = ((window::TITLE_HEIGHT - font.line_height()) / 2.0).floor();
-        layer.texts.push((message(TITLE).to_owned(), at([BAR[0] + BAR_TITLE, title_top]), [0, 0, 0]));
+        layer.texts.push((message(TITLE).to_owned(), at([BAR[0] + BAR_TITLE, title_top]), chrome.look.title));
         layer.sprites.push((&assets.background, at(BACKGROUND), assets.background.size));
         layer.sprites.push((&assets.search, at(SEARCH_BAR), assets.search.size));
         // The filters (one on), with their tooltips; the see-through box, its rim and text; the search button.
@@ -936,7 +936,7 @@ impl QuestWindow {
         let base = chrome.button(0, contains(at(DETAIL_BASE), window::BUTTON_SIZE, pointer.0));
         layer.sprites.push((base, at(DETAIL_BASE), base.size));
         let title_top = ((window::TITLE_HEIGHT - font.line_height()) / 2.0).floor();
-        layer.texts.push((message(TITLE).to_owned(), at([BAR_TITLE, title_top]), [0, 0, 0]));
+        layer.texts.push((message(TITLE).to_owned(), at([BAR_TITLE, title_top]), chrome.look.title));
         layer.sprites.push((&assets.detail, at(DETAIL_BACKGROUND), assets.detail.size));
         let title = if text.title.is_empty() { id.to_string() } else { text.title.clone() };
         let title = window::fit(font, &title, DETAIL_WIDTH - 8.0);

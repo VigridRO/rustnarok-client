@@ -418,8 +418,10 @@ impl PinPad {
             let box_corner = Self::at(INPUT_BOX.0);
             glass.slot_cyan.draw(layer, offset(box_corner, [-2.0, -2.0]), [INPUT_BOX.1[0] + 4.0, INPUT_BOX.1[1] + 4.0]);
             let stars = "•".repeat(self.input.len());
-            let stars_pos =
-                [box_corner[0] + ((INPUT_BOX.1[0] - font.width(&stars)) / 2.0).floor(), box_corner[1] + ((INPUT_BOX.1[1] - font.line_height()) / 2.0).floor()];
+            let stars_pos = [
+                box_corner[0] + ((INPUT_BOX.1[0] - font.ui_bold_width(&stars)) / 2.0).floor(),
+                box_corner[1] + ((INPUT_BOX.1[1] - font.line_height()) / 2.0).floor(),
+            ];
             crate::glass::shadowed(layer, stars, stars_pos, crate::glass::GOLD_TEXT, true);
             if self.step == PinStep::Ask {
                 let change_corner = Self::at(CHANGE_BUTTON.0);
@@ -441,13 +443,13 @@ impl PinPad {
                 let bg = if hov { &glass.button_hover } else { &glass.button };
                 bg.draw(layer, at, size);
                 let dstr = shown_digit.to_string();
-                let pos = [at[0] + ((size[0] - font.width(&dstr)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
+                let pos = [at[0] + ((size[0] - font.ui_bold_width(&dstr)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
                 crate::glass::shadowed(layer, dstr, pos, crate::glass::TEXT, true);
             }
             let draw_btn = |layer: &mut Layer<'a>, at: [f32; 2], size: [f32; 2], label: &str, primary: bool, hov: bool| {
                 let bg = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 bg.draw(layer, at, size);
-                let pos = [at[0] + ((size[0] - font.width(label)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
+                let pos = [at[0] + ((size[0] - font.label_width(label, primary)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
                 crate::glass::shadowed(layer, label.to_owned(), pos, if primary { [0xFF; 3] } else { crate::glass::TEXT }, primary);
             };
             draw_btn(layer, Self::clear_place(), assets.clear[0].size, "CLR", false, hit == Some(PinButton::Clear));

@@ -121,7 +121,7 @@ impl Captcha {
         chrome.draw_title_bar(layer, corner, SIZE[0]);
         chrome.draw_body(layer, corner, SIZE);
         chrome.draw_footer(layer, at([0.0, SIZE[1]]), SIZE[0], 21.0);
-        layer.texts.push((window::fit(font, message(TITLE), SIZE[0] - 20.0), at([16.0, 2.0]), [0, 0, 0]));
+        layer.texts.push((window::fit(font, message(TITLE), SIZE[0] - 20.0), at([16.0, 2.0]), chrome.look.title));
         if let Some(picture) = &self.picture {
             layer.sprites.push((picture, at(PICTURE_AT), PICTURE_SIZE));
         }

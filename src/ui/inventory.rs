@@ -1429,7 +1429,7 @@ impl Inventory {
             let fallback = ["USE", "EQP", "ETC", "FAV"][tab];
             let label = if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() };
             let label = window::fit(font, &label, tw - 18.0);
-            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let lx = tx + ((tw - font.label_width(&label, open)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
             let col = if open {
                 crate::glass::TEXT

@@ -2084,7 +2084,7 @@ impl GuildWindow {
             } else {
                 tech.btn_secondary[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
             }
-            let lx = bx + ((bw - font.width(label)) * 0.5).floor();
+            let lx = bx + ((bw - font.ui_bold_width(label)) * 0.5).floor();
             let ly = by + ((bh - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, label.to_owned(), at([lx, ly]), crate::glass::TEXT, true);
         };
@@ -2125,7 +2125,7 @@ impl GuildWindow {
                         let bw = (font.width(&badge_label) + 12.0).max(34.0);
                         let bx = ix + iw - 12.0 - bw;
                         tech.badge_green.draw(layer, at([bx, ry + 1.0]), [bw, 17.0]);
-                        let blx = bx + ((bw - font.width(&badge_label)) * 0.5).floor();
+                        let blx = bx + ((bw - font.ui_bold_width(&badge_label)) * 0.5).floor();
                         crate::glass::shadowed(layer, badge_label, at([blx, ry + 3.0]), [0xB4, 0xFF, 0xCC], true);
                         let vx = bx - 6.0 - font.width(&value);
                         crate::glass::shadowed(layer, value, at([vx, ry + 3.0]), crate::glass::TEXT, true);
@@ -2393,7 +2393,7 @@ impl GuildWindow {
                 let sp_pill = [410.0, 318.0, 132.0, 26.0];
                 tech.gold_pill.draw(layer, at([sp_pill[0], sp_pill[1]]), [sp_pill[2], sp_pill[3]]);
                 let sp_str = format!("Skill Points: {}", guild.skill_points);
-                let sx = sp_pill[0] + ((sp_pill[2] - font.width(&sp_str)) * 0.5).floor();
+                let sx = sp_pill[0] + ((sp_pill[2] - font.ui_bold_width(&sp_str)) * 0.5).floor();
                 crate::glass::shadowed(layer, sp_str, at([sx, sp_pill[1] + 6.0]), crate::glass::GOLD_TEXT, true);
             }
 
