@@ -14,6 +14,7 @@ use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
 use crate::{Layer, UI, contains, offset};
 
 mod fitting;
+pub use fitting::cut_out_key;
 
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 32.0;
@@ -461,8 +462,16 @@ impl Shop {
     }
 
     /// What prices are in: a row's unit, and the total's and a tooltip's ("Z" and "Zeny"; a point shop's "Point").
+    // ponytail: the packet doesn't name the money; Vigrid's costume shops all take Vigrid Points. Ask the server if one
+    // ever takes zeny.
     fn units(&self) -> (&'static str, &'static str) {
-        if self.points.is_some() { ("Point", "Point") } else { ("Z", "Zeny") }
+        if self.fitting.is_some() {
+            ("VP", "VP")
+        } else if self.points.is_some() {
+            ("Point", "Point")
+        } else {
+            ("Z", "Zeny")
+        }
     }
 
     /// Windows held by their title bars follow the pointer; one held by its corner grip takes the size it asks
@@ -972,7 +981,8 @@ impl Shop {
             let wanted = if single { 1 } else { amount };
             let amount = wanted.min(30_000 - already.min(30_000));
             let (funds, short) = self.points.as_ref().map_or((self.zeny, NOT_ENOUGH_ZENY), |held| (u64::from(held.points), NOT_ENOUGH_POINTS));
-            if self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
+            // The points for costumes are known to the server alone, which refuses a deal over them.
+            if self.fitting.is_none() && self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
                 return Some((short, None));
             }
             match self.deal.iter_mut().find(|(row, _)| *row == offer) {
@@ -1814,7 +1824,8 @@ impl Confirm {
     pub fn lines(&self, messages: &[String]) -> [String; 3] {
         let message = |id: usize| messages.get(id).cloned().unwrap_or_default();
         let [cost, zeny, press] = CONFIRM_LINES;
-        [message(cost), format!("{} {}", group(self.shop.total()), message(zeny)), message(press)]
+        let unit = if self.shop.fitting.is_some() { self.shop.units().1.to_owned() } else { message(zeny) };
+        [message(cost), format!("{} {unit}", group(self.shop.total())), message(press)]
     }
 
     /// Buy and Cancel on screen (for the test driver).

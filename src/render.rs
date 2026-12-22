@@ -945,6 +945,126 @@ pub fn load_image(grf: &Grf, path: &str) -> Result<RgbaImage, String> {
     Ok(key_out(decode_image(path, &bytes).map_err(|error| format!("{path}: {error}"))?.to_rgba8()))
 }
 
+/// An item's picture off its white paper: the white around it and in its holes goes, and what fades into it (a soft
+/// shadow, a glow, the edge's blend) keeps only its own colour. White the drawing encloses stays.
+pub fn cut_out(mut image: RgbaImage) -> RgbaImage {
+    const PAPER: u8 = 248;
+    /// The darkest a faded pixel may be, the most a fade changes from one pixel to the next, and how much of flat white
+    /// makes a hole in the drawing (less is an eye or a shine).
+    const LIGHT: u8 = 200;
+    const STEP: u8 = 6;
+    const HOLE: usize = 120;
+    /// The darkest a shadow on its own gets, and how many pixels the drawing's edge takes to turn solid.
+    const SHADOW: u8 = 170;
+    const SOFT: u8 = 4;
+    let (w, h) = image.dimensions();
+    let source = image.clone();
+    let index = |x: u32, y: u32| (y * w + x) as usize;
+    // A pixel's least channel: 255 is white, and nothing drawn.
+    let least: Vec<u8> = source.pixels().map(|p| if p.0[3] == 0 { 255 } else { p.0[0].min(p.0[1]).min(p.0[2]) }).collect();
+    let near = |x: u32, y: u32, reach: &'static [(i32, i32)]| {
+        reach.iter().filter_map(move |&(dx, dy)| Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?))).filter(move |&(x, y)| x < w && y < h)
+    };
+    const SIDES: &[(i32, i32)] = &[(-1, 0), (1, 0), (0, -1), (0, 1)];
+    const ALL: &[(i32, i32)] = &[(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+
+    // Whether something is drawn inside a patch, as the eyes in a white face are; a hole is empty.
+    let surrounds = |patch: &[(u32, u32)]| {
+        // Everything reachable from outside the patch.
+        let mut reached = vec![false; least.len()];
+        patch.iter().for_each(|&(x, y)| reached[index(x, y)] = true);
+        let mut open: Vec<(u32, u32)> = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).flat_map(|y| [(0, y), (w - 1, y)])).collect();
+        while let Some((x, y)) = open.pop() {
+            if !std::mem::replace(&mut reached[index(x, y)], true) {
+                open.extend(near(x, y, ALL).filter(|&(x, y)| !reached[index(x, y)]));
+            }
+        }
+        reached.contains(&false)
+    };
+
+    // The paper: flat white from the picture's edge, and the holes.
+    let mut paper = vec![false; least.len()];
+    let mut seen = vec![false; least.len()];
+    let mut fading = Vec::new();
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        if seen[index(x, y)] || least[index(x, y)] < PAPER {
+            continue;
+        }
+        seen[index(x, y)] = true;
+        let (mut patch, mut next, mut edge) = (vec![(x, y)], 0, false);
+        while let Some(&(x, y)) = patch.get(next) {
+            next += 1;
+            edge |= x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            for (x, y) in near(x, y, SIDES) {
+                if !seen[index(x, y)] && least[index(x, y)] >= PAPER {
+                    seen[index(x, y)] = true;
+                    patch.push((x, y));
+                }
+            }
+        }
+        // Bare paper is pure white, a drawn white seldom is.
+        let bare = patch.iter().filter(|&&(x, y)| least[index(x, y)] == 255).count() * 10 >= patch.len() * 9;
+        if edge || (patch.len() >= HOLE && bare && !surrounds(&patch)) {
+            patch.iter().for_each(|&(x, y)| paper[index(x, y)] = true);
+            fading.extend(patch);
+        }
+    }
+    // What fades out of it, only ever darker, so it doesn't climb into a light drawing.
+    while let Some((x, y)) = fading.pop() {
+        let here = least[index(x, y)];
+        for (x, y) in near(x, y, SIDES) {
+            let there = least[index(x, y)];
+            if !paper[index(x, y)] && there >= LIGHT && there <= here.saturating_add(1) && here.saturating_sub(there) <= STEP {
+                paper[index(x, y)] = true;
+                fading.push((x, y));
+            }
+        }
+    }
+    // A shadow or a glint on its own, with nothing dark in it, fades as a whole.
+    let mut seen = paper.clone();
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        if seen[index(x, y)] {
+            continue;
+        }
+        seen[index(x, y)] = true;
+        let (mut patch, mut next, mut darkest) = (vec![(x, y)], 0, 255);
+        while let Some(&(x, y)) = patch.get(next) {
+            next += 1;
+            darkest = darkest.min(least[index(x, y)]);
+            for (x, y) in near(x, y, ALL) {
+                if !seen[index(x, y)] {
+                    seen[index(x, y)] = true;
+                    patch.push((x, y));
+                }
+            }
+        }
+        if darkest >= SHADOW {
+            patch.iter().for_each(|&(x, y)| paper[index(x, y)] = true);
+        }
+    }
+    // How far into the drawing each pixel is, up to SOFT; a dark outline closes what is behind it.
+    let mut depth: Vec<u8> = paper.iter().map(|&paper| if paper { 0 } else { SOFT }).collect();
+    for ring in 1..SOFT {
+        let rim: Vec<usize> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| depth[index(x, y)] == SOFT && near(x, y, SIDES).any(|(x, y)| depth[index(x, y)] == ring - 1 && least[index(x, y)] >= SHADOW))
+            .map(|(x, y)| index(x, y))
+            .collect();
+        rim.into_iter().for_each(|pixel| depth[pixel] = ring);
+    }
+
+    for (x, y, pixel) in image.enumerate_pixels_mut().filter(|(.., pixel)| pixel.0[3] > 0) {
+        // Without the paper's white a pixel is as solid as it's dark; the drawing's edge goes from that to solid.
+        let own = f32::from(255 - least[index(x, y)]) / 255.0;
+        let opacity = own + (1.0 - own) * f32::from(depth[index(x, y)]) / f32::from(SOFT);
+        for channel in 0..3 {
+            pixel.0[channel] = ((f32::from(pixel.0[channel]) - 255.0 * (1.0 - opacity)) / opacity.max(0.01)).clamp(0.0, 255.0) as u8;
+        }
+        pixel.0[3] = (opacity * 255.0).round() as u8;
+    }
+    image
+}
+
 /// Decodes an image file of the data by its contents, or, for TGA, which has no magic number to recognize it by, by
 /// its name.
 pub fn decode_image(path: &str, bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
@@ -1264,6 +1384,33 @@ mod tests {
         assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
         assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
         assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
+    }
+
+    #[test]
+    fn cutting_out_takes_the_paper_and_leaves_the_white_inside() {
+        // A black ring with white in it on white paper, and a light grey shadow beside it.
+        let image = image::RgbaImage::from_fn(16, 12, |x, y| {
+            let ring = (3..9).contains(&x) && (3..9).contains(&y);
+            let inside = (4..8).contains(&x) && (4..8).contains(&y);
+            let grey = if x == 12 && y == 6 { 245 } else { 255 };
+            image::Rgba(if ring && !inside { [0, 0, 0, 255] } else { [grey, grey, grey, 255] })
+        });
+        let cut = super::cut_out(image);
+        assert_eq!(cut.get_pixel(0, 0).0[3], 0);
+        assert_eq!(cut.get_pixel(3, 3).0, [0, 0, 0, 255]);
+        assert_eq!(cut.get_pixel(5, 5).0, [255; 4]);
+        // The shadow is a faint black, not a light spot.
+        let [r, _, _, a] = cut.get_pixel(12, 6).0;
+        assert!(r < 10 && (5..20).contains(&a), "{r} {a}");
+        // A big white middle is a hole, unless something is drawn in it.
+        let framed = |eye: bool| {
+            super::cut_out(image::RgbaImage::from_fn(24, 24, |x, y| {
+                let ring = (3..21).contains(&x) && (3..21).contains(&y) && !((5..19).contains(&x) && (5..19).contains(&y));
+                image::Rgba(if ring || (eye && (x, y) == (10, 10)) { [0, 0, 0, 255] } else { [255; 4] })
+            }))
+        };
+        assert_eq!(framed(false).get_pixel(12, 12).0[3], 0);
+        assert_eq!(framed(true).get_pixel(12, 12).0, [255; 4]);
     }
 
     #[test]

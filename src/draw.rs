@@ -2169,7 +2169,11 @@ impl App {
         let style_rows =
             game.stylist.as_ref().map(|window| stylist::list(&self.styling_shop, style_job, window.picks, style_zeny, style_has)).unwrap_or_default();
         let mut shop_icons = game.shop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default();
-        shop_icons.extend(game.shop.as_ref().and_then(|shop| shop.picture(items, pointer.0)));
+        if let Some(path) = game.shop.as_ref().and_then(|shop| shop.picture(items, pointer.0)) {
+            icons
+                .entry(shop::cut_out_key(&path))
+                .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&crate::render::cut_out(image), true)));
+        }
         shop_icons.extend(game.stylist.as_ref().map(|window| window.icons(items, &style_rows)).unwrap_or_default());
         shop_icons.extend(game.cashshop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default());
         let mut pick_icons = game.pick.as_ref().map(|(list, _)| list.icons(items, skill_info)).unwrap_or_default();
