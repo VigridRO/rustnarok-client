@@ -546,11 +546,12 @@ impl Equipment {
     /// Another player's equipment, open, at the game's place for the screen size.
     pub fn of(name: String, screen: [f32; 2]) -> Self {
         let width = if crate::window::glass() { GLASS_WIDTH } else { WIDTH };
-        let [x, mut y] = crate::escape::menu_origin(screen);
-        // The Glass window is taller than the game's: up, to end on the screen.
-        if crate::window::glass() {
-            y = y.min(screen[1] - GLASS_OTHERS_HEIGHT).max(0.0);
-        }
+        // The game's place, or in the middle under Glass: its bigger window would cover the hotbar.
+        let [x, y] = if crate::window::glass() {
+            [(screen[0] - GLASS_WIDTH) * 0.5, (screen[1] - GLASS_OTHERS_HEIGHT) * 0.5].map(|side| side.floor().max(0.0))
+        } else {
+            crate::escape::menu_origin(screen)
+        };
         let mut frame = Frame::new([x, y], width).collapsing();
         frame.open = true;
         Self { frame, owner: Some(name), ..Self::default() }
@@ -1380,7 +1381,10 @@ impl Equipment {
         // Center character spotlight stage + animated character sprites.
         let [px, py, pw, ph] = GLASS_PEDESTAL;
         layer.sprites.push((&glass.pedestal, at([px, py]), [pw, ph]));
-        layer.sprites.extend(preview);
+        // A big costume reaches over the tabs and the items' names: cut to the stage.
+        let [x, y] = at([px + 2.0, py + 2.0]);
+        layer.clipped(Some([x, y, pw - 4.0, ph - 4.0])).sprites.extend(preview);
+        layer.clipped(None);
 
         // Eligible drop targets while dragging an inventory item over General.
         let drop_targets = dropping.filter(|_| self.tab == 0 && contains(at([0.0, 0.0]), [GLASS_WIDTH, height], cursor)).map(drop_slots).unwrap_or_default();
