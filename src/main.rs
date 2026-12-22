@@ -93,7 +93,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use actor::{Actor, Digits, Look, SpriteSet, Timing};
+use actor::{Actor, Look, SpriteSet, Timing};
 use basic_info::BasicInfo;
 use equipment::Equipment;
 use image::{Rgba, RgbaImage};
@@ -1241,9 +1241,10 @@ struct Game {
     sphere: Option<Texture>,
     shield: Option<Texture>,
     coin_sprite: Option<SpriteSet>,
-    digits: Option<Digits>,
     /// The message sprite: a critical hit's burst and Lucky (`actor::BURST_ACTION`, `LUCKY_ACTION`).
     message_sprite: Option<SpriteSet>,
+    /// The damage look `message_sprite` was loaded for.
+    message_look: u8,
     /// The NPC conversation on screen.
     dialog: Option<Dialog>,
     /// The NPC say window's place, scroll and button throttle.

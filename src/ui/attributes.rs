@@ -5,7 +5,7 @@ use rustnarok_client::lua::gear::{Line, Piece, Section, Totals, Worn};
 use rustnarok_client::net::InventoryItem;
 use rustnarok_client::text::Font;
 
-use crate::glass::{self, GOLD_TEXT, HEAVY_TEXT, MUTED, TEXT, shadowed};
+use crate::glass::{self, CardIcon, GOLD_TEXT, HEAVY_TEXT, MUTED, SettingsArt, TEXT, shadowed};
 use crate::window::{self, Chrome, Frame, ScrollBar, Thumb, TitleHit};
 use crate::{Layer, contains, offset};
 
@@ -33,7 +33,8 @@ const STEP: f32 = 10.0;
 const COLUMN: f32 = 292.0;
 const COLUMN_X: [f32; 2] = [0.0, 308.0];
 /// Inside a card: its heading's height with the space under it, a line's height, and the space at its bottom.
-const HEAD: f32 = 30.0;
+const HEAD: f32 = 36.0;
+const STRIP: f32 = 28.0;
 const ROW: f32 = 20.0;
 const FOOT: f32 = 10.0;
 const GAP: f32 = 10.0;
@@ -106,6 +107,15 @@ fn heading(section: Section) -> &'static str {
     }
 }
 
+fn icon(section: Section) -> CardIcon {
+    match section {
+        Section::Ability => CardIcon::Gear,
+        Section::Battle | Section::Size | Section::Class | Section::Race => CardIcon::Target,
+        Section::Element => CardIcon::Theme,
+        Section::Stats | Section::Skill | Section::Granted | Section::Special => CardIcon::Sparkle,
+    }
+}
+
 /// The lines to show: the six stats first, "+0" where gear gives none, and a granted skill's words cut to its name.
 fn arranged(mut lines: Vec<Line>) -> Vec<Line> {
     for (at, label) in BASE.into_iter().enumerate() {
@@ -127,6 +137,15 @@ impl Window {
         let mut frame = Frame::new(place, SIZE[0]);
         frame.open = true;
         Self { frame, tab: 0, first: 0, thumb: Thumb::default(), worn: None, lines: arranged(Vec::new()), missing: false }
+    }
+
+    /// Moves next to the window at `corner`, `width` wide: to its right, or its left without the room. Where neither
+    /// has any it stays.
+    pub fn stand_beside(&mut self, corner: [f32; 2], width: f32, screen: [f32; 2]) {
+        let sides = [corner[0] + width + 8.0, corner[0] - SIZE[0] - 8.0];
+        if let Some(x) = sides.into_iter().find(|&x| x >= 0.0 && x + SIZE[0] <= screen[0]) {
+            self.frame.position = [x, corner[1].min(screen[1] - SIZE[1]).max(0.0)];
+        }
     }
 
     /// Adds the lines up again when what is worn, or its wearer, isn't what they were added up for. `add` gives none
@@ -236,7 +255,17 @@ impl Window {
         boxes
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, tooltip: &mut Layer<'a>, chrome: &'a Chrome, glass: &'a glass::Assets, font: &Font, pointer: [f32; 2]) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        glass: &'a glass::Assets,
+        art: &'a SettingsArt,
+        font: &Font,
+        pointer: [f32; 2],
+    ) {
         let at = |local: [f32; 2]| self.frame.at(local);
         glass.tech.draw_frame(layer, glass, at([0.0; 2]), SIZE, TITLE, font.ui_bold_width(TITLE), self.frame.minimized, pointer);
         if self.frame.minimized {
@@ -267,10 +296,15 @@ impl Window {
             }
             glass.tech.row_bar.draw(layer, at([x, top]), [card.size[0], bottom - top]);
             if whole(y, HEAD) {
-                glass.tech.section_bar.draw(layer, at([x, y]), [card.size[0], 23.0]);
-                let gem = &glass.tech.bullet_diamond;
-                layer.sprites.push((gem, at([x + 9.0, y + 8.0]), gem.size));
-                shadowed(layer, heading(card.section).to_owned(), at([x + 22.0, y + 5.0]), GOLD_TEXT, true);
+                let middle = |height: f32| y + ((STRIP - height) * 0.5).floor();
+                glass.tech.section_bar.draw(layer, at([x, y]), [card.size[0], STRIP]);
+                let (icon, words) = (art.icon(icon(card.section)), heading(card.section));
+                layer.sprites.push((icon, at([x + 9.0, middle(icon.size[1])]), icon.size));
+                shadowed(layer, words.to_owned(), at([x + 32.0, middle(font.line_height())]), GOLD_TEXT, true);
+                let (gem, left) = (&glass.tech.bullet_diamond, x + 40.0 + font.label_width(words, true).ceil());
+                layer.sprites.push((gem, at([left, middle(gem.size[1])]), gem.size));
+                let rule = left + gem.size[0].ceil() + 2.0;
+                layer.sprites.push((&glass.tech.line_gold, at([rule, y + STRIP * 0.5]), [(x + card.size[0] - 10.0 - rule).max(0.0), 1.0]));
             }
             for &(line, corner, width) in &card.lines {
                 let corner = place(corner);
@@ -443,6 +477,19 @@ mod tests {
         window.frame.minimized = true;
         assert_eq!(window.hit(window.frame.at([100.0, 60.0])), None);
         assert!(window.button_boxes().is_empty());
+    }
+
+    #[test]
+    fn opens_beside_the_equipment_window() {
+        let beside = |corner: [f32; 2], screen: [f32; 2]| {
+            let mut window = with(Vec::new());
+            window.stand_beside(corner, 538.0, screen);
+            window.frame.position
+        };
+        assert_eq!(beside([187.0, 300.0], [1908.0, 1000.0]), [733.0, 300.0]);
+        assert_eq!(beside([1200.0, 900.0], [1908.0, 1000.0]), [552.0, 560.0]);
+        // No room at either side.
+        assert_eq!(beside([200.0, 300.0], [1024.0, 768.0]), HOME);
     }
 
     #[test]

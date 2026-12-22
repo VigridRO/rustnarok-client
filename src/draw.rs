@@ -949,8 +949,8 @@ impl App {
                 actor.rot = (actor.rot + turned).rem_euclid(360.0);
             }
             let seen = seen_direction(actor.rot, yaw, rounds_facing(actor.drawn_job(), action));
-            // NPC names show under them; players' and monsters' on hover (below).
-            if !silhouette && !actor.hidden && (actor.kind == NPC || actor.sprites.is_none()) {
+            // A unit with no picture shows its name; the others', NPCs' too, on hover (below).
+            if !silhouette && !actor.hidden && actor.kind != NPC && actor.sprites.is_none() {
                 labels.push((actor.name.clone(), feet, name_color(actor.kind, actor.job, actor.level, our_summons.contains(&Some(id)), own_level)));
             }
             if !silhouette && let Some(cart) = &mut actor.cart {
@@ -1120,6 +1120,12 @@ impl App {
             game.hit_boxes.push(picking::Target { owner: Owner::Unit(id), kind, sprite, area: picking::area(sprite, picking::UNIT_MIN), depth });
         }
 
+        // The Damage tab's choice, for its window and for the message sprite.
+        let look = self.graphics.damage_look;
+        game.equipment.set_damage(look, self.graphics.damage_side);
+        if game.message_look != look {
+            (game.message_sprite, game.message_look) = (SpriteSet::at(grf, &actor::message_path(look)), look);
+        }
         // The message sprite's frames for critical bursts and Lucky, posed while the sprite can still decode them.
         let message_frames: Vec<Vec<actor::Placed>> = match &mut game.message_sprite {
             Some(sprite) => game
@@ -1651,7 +1657,7 @@ impl App {
         // over the attacker; heals rise slowly; a multi-hit's total pops up high (the newest only); a critical's burst
         // follows its number; Lucky plays once over the dodger. Heals take the depth test; the rest draw over walls.
         let mut over_numbers: Vec<Billboard> = Vec::new();
-        if let Some(digits) = &game.digits {
+        if let Some(digits) = assets.equipment.digits(look).filter(|_| look != actor::NO_NUMBERS) {
             let mut newest_combo: HashMap<Option<u32>, Instant> = HashMap::new();
             for damage in game.damages.iter().filter(|damage| damage.start <= now && damage.kind == DamageKind::Combo) {
                 let newest = newest_combo.entry(damage.target).or_insert(damage.start);
@@ -1674,7 +1680,7 @@ impl App {
                 }
                 let ticks = elapsed / 0.024;
                 let at = |motion: &actor::NumberMotion| {
-                    let [east, north] = damage.drift.map(|sign| sign * motion.drift);
+                    let [east, north] = actor::drift_to(self.graphics.damage_side, damage.drift, yaw).map(|sign| sign * motion.drift);
                     [feet[0] + east, feet[1] + motion.height, feet[2] + north]
                 };
                 let extended_damage = self.graphics.extended_damage;
@@ -1763,7 +1769,7 @@ impl App {
         if self.graphics.kill_exp {
             game.exp_shown.prepare(gpu, font);
         }
-        if let (true, Some(digits), Some(labels)) = (self.graphics.kill_exp, &game.digits, &game.exp_shown.labels) {
+        if let (true, Some(digits), Some(labels)) = (self.graphics.kill_exp, assets.equipment.digits(look), &game.exp_shown.labels) {
             for &(at, start, base, job) in game.exp_shown.shown.iter().filter(|(_, start, ..)| *start <= now) {
                 let elapsed = now.duration_since(start);
                 if elapsed >= crate::exp_shown::SHOWN {
@@ -1814,7 +1820,7 @@ impl App {
             _ => Vec::new(),
         };
 
-        // A monster or another player under the pointer shows its name at its feet (NPCs show theirs always). A
+        // A unit under the pointer shows its name at its feet. A
         // player's is a block: `[Title] Name (Party)` over `Guild [Position]` (in /showname's type 1 the position over
         // the name), their guild's (or our clan's) emblem left of the lines (drawn with the names below); the server
         // tells those each time the pointer comes onto them, as what it sends unasked can be stale.
@@ -1834,8 +1840,7 @@ impl App {
             Some(Owner::Unit(id)) => game
                 .units
                 .get(&id)
-                // A hidden NPC has no name under it: it shows on hover.
-                .filter(|actor| hidden_npc(actor) || (!actor.hidden && actor.kind != NPC && actor.sprites.is_some()))
+                .filter(|actor| hidden_npc(actor) || (!actor.hidden && (actor.kind == NPC || actor.sprites.is_some())))
                 .zip(feet_of.get(&id))
                 .map(|(actor, &feet)| (id, actor, feet)),
             Some(Owner::Player) => Some((game.account_id, &game.player, player_feet)),
@@ -2927,7 +2932,8 @@ impl App {
                     items,
                     messages,
                     font,
-                    pointer.0,
+                    // Under another window it isn't pointed at.
+                    if game.top_at(pointer.0, assets.message.size) == Some(Top::Panel(Panel::Equipment)) { pointer.0 } else { [-1.0; 2] },
                     &game.inventory.items,
                     preview.take().unwrap_or_default(),
                     (card_names, &game.char_names),
@@ -3245,7 +3251,8 @@ impl App {
             );
         }
         if let Some(window) = &game.attributes {
-            window.draw(shop_layer.esc(W::Attributes), &mut tooltip, &assets.chrome, &assets.glass, font, pointer.0);
+            let over = if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attributes)) { pointer.0 } else { [-1.0; 2] };
+            window.draw(shop_layer.esc(W::Attributes), &mut tooltip, &assets.chrome, &assets.glass, &assets.game_settings.art, font, over);
         }
         if let Some(window) = &game.macro_window {
             // Each row's label is the key that sends its line, "Alt + 1" while none does.

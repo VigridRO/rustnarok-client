@@ -225,7 +225,7 @@ pub struct Assets {
     apply: [Texture; 3],
     close: [Texture; 3],
     /// The Glass look's own pictures.
-    art: SettingsArt,
+    pub art: SettingsArt,
 }
 
 impl Assets {

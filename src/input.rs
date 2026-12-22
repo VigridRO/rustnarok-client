@@ -1704,8 +1704,21 @@ impl App {
                                 }
                             }
                         }
+                        // The Damage tab: how this client draws its numbers, kept with its settings.
+                        if let equipment::Hit::DamageLook(look) = hit {
+                            self.graphics.damage_look = look;
+                            self.graphics.save();
+                        }
+                        if let equipment::Hit::DamageSide(side) = hit {
+                            self.graphics.damage_side = side;
+                            self.graphics.save();
+                        }
                         if hit == equipment::Hit::Attributes {
                             game.toggle_attributes();
+                            let (equipment, room) = (game.equipment.frame.position, screen());
+                            if let Some(window) = &mut game.attributes {
+                                window.stand_beside(equipment, equipment::GLASS_WIDTH, room);
+                            }
                         }
                         if hit == equipment::Hit::CartItems {
                             game.cart.frame.toggle();

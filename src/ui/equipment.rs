@@ -10,7 +10,7 @@ use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::net::InventoryItem;
 use rustnarok_client::text::Font;
 
-use crate::actor::Look;
+use crate::actor::{DAMAGE_LOOKS, Digits, Look, NO_NUMBERS};
 use crate::inventory;
 use crate::render::{self, Gpu, Sprite, Texture};
 use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
@@ -25,7 +25,7 @@ const OTHERS_HEIGHT: f32 = 167.0;
 const SWAP_HEIGHT: f32 = 194.0;
 /// Under the Glass skin: Vigrid TechWindow chamfered navy/gold frame with shield banner, 3 chamfered tabs,
 /// wide gear cards flanking the gold-rimmed character pedestal stage, ice-blue toggle switch, and SWAP/UNEQUIP controls.
-const GLASS_WIDTH: f32 = 538.0;
+pub const GLASS_WIDTH: f32 = 538.0;
 const GLASS_HEIGHT: f32 = 336.0;
 const GLASS_OTHERS_HEIGHT: f32 = 298.0;
 const GLASS_SWAP_HEIGHT: f32 = 336.0;
@@ -44,6 +44,11 @@ const GLASS_DISMOUNT: [f32; 4] = [298.0, 242.0, 36.0, 36.0];
 const GLASS_TITLES_WORN: [f32; 4] = [16.0, 72.0, 506.0, 28.0];
 const GLASS_TITLES_LIST: [f32; 4] = [16.0, 106.0, 506.0, 178.0];
 const GLASS_TITLE_ROW: f32 = 20.0;
+/// The Damage tab: the sides' row, its label's room, and the looks' cards.
+const GLASS_SIDES: [f32; 4] = [16.0, 72.0, 506.0, 24.0];
+const GLASS_SIDES_LABEL: f32 = 82.0;
+const GLASS_LOOKS: [f32; 4] = [16.0, 106.0, 506.0, 184.0];
+const GLASS_LOOKS_NOTE_Y: f32 = 302.0;
 const GLASS_FOOTER_DIVIDER_Y: f32 = 291.0;
 const GLASS_SHOW_BOX: [f32; 4] = [16.0, 297.0, 152.0, 26.0];
 const GLASS_SWITCH_AT: [f32; 2] = [18.0, 303.0];
@@ -113,6 +118,9 @@ const TAB_TOOLTIPS: [usize; 3] = [3158, 3159, 3160];
 /// Tab widths until the labels are measured (`set_tab_labels`).
 const TAB_WIDTHS: [f32; 3] = [60.0, 62.0, 42.0];
 const TITLES_TAB: usize = 2;
+/// Glass only: how damage numbers look, on the player's own window.
+const DAMAGE_TAB: usize = 3;
+const DAMAGE_SIDES: [&str; 4] = ["Default", "Left", "Center", "Right"];
 /// "Disable Title", first in the titles' list, and the list's rows.
 const NO_TITLE: usize = 2686;
 const TITLE_ROW: f32 = 18.0;
@@ -226,6 +234,8 @@ pub struct Assets {
     /// The drop oval, and the grades' marks (1 to 4).
     oval: Texture,
     grades: Vec<Option<Texture>>,
+    /// Each damage look's digits.
+    numbers: Vec<Option<Digits>>,
 }
 
 impl Assets {
@@ -255,7 +265,13 @@ impl Assets {
             change: ["normal", "over", "disable"].map(|look| image(format!("{UI}swap_equipment\\btn_change2_{look}.bmp"))),
             oval: image(format!("{basic}item_invert.bmp")),
             grades: (1..=4).map(|grade| gpu.try_load_texture(grf, &format!("{UI}grade_enchant\\grade_icon{grade}.bmp"), false).ok()).collect(),
+            numbers: (0..NO_NUMBERS).map(|look| Digits::load(gpu, grf, look)).collect(),
         }
+    }
+
+    /// A look's digits, or the usual ones where the data has none of its own (or it shows none).
+    pub fn digits(&self, look: u8) -> Option<&Digits> {
+        self.numbers.get(usize::from(look)).and_then(Option::as_ref).or(self.numbers[0].as_ref())
     }
 }
 
@@ -278,6 +294,9 @@ pub enum Hit {
     /// A title to wear (0: none).
     WearTitle(u32),
     TakeOffAll,
+    /// The Damage tab: a look, or a side the numbers fly to.
+    DamageLook(u8),
+    DamageSide(u8),
     /// The swap button: the Swap Equipment view and back.
     Swap,
     /// Glass: the Equipment Attributes window.
@@ -309,6 +328,8 @@ pub struct Equipment {
     pub costumes_shown: bool,
     /// What was worn when Unequip All was last pressed: it stays greyed until that changes.
     unequipped: Option<Vec<(u16, u32)>>,
+    /// The damage look and side in use (`set_damage`).
+    damage: (u8, u8),
     /// The player's option bits, job and cart, for the dismount and Cart Items buttons.
     pub option: u32,
     pub job: u16,
@@ -359,6 +380,7 @@ impl Default for Equipment {
             tab_widths: TAB_WIDTHS,
             costumes_shown: true,
             unequipped: None,
+            damage: (0, 0),
             option: 0,
             job: 0,
             cart: false,
@@ -393,6 +415,17 @@ fn glass_tab_boxes(count: usize) -> Vec<[f32; 4]> {
             [x, y, w, h]
         })
         .collect()
+}
+
+/// The Damage tab's boxes: a look's card, and a side's button.
+fn glass_look_box(look: usize) -> [f32; 4] {
+    let [x, y, _, height] = GLASS_LOOKS;
+    [x + look as f32 * 129.0, y, 119.0, height]
+}
+
+fn glass_side_box(side: usize) -> [f32; 4] {
+    let [x, y, _, height] = GLASS_SIDES;
+    [x + GLASS_SIDES_LABEL + side as f32 * 108.0, y, 100.0, height]
 }
 
 /// One Glass gear card's box `[x, y, w, h]` for `(column, row)`.
@@ -581,7 +614,7 @@ impl Equipment {
             let picked = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id)).nth(row);
             return Some(picked.map_or(Hit::Window, Hit::WearTitle));
         }
-        let footer = self.owner.is_none() && self.tab != TITLES_TAB;
+        let footer = self.owner.is_none() && self.tab < TITLES_TAB;
         if footer && contains(SWAP, TAKE_OFF, local) {
             return Some(Hit::Swap);
         }
@@ -640,7 +673,12 @@ impl Equipment {
             let picked = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id)).nth(row);
             return Some(picked.map_or(Hit::Window, Hit::WearTitle));
         }
-        let footer = self.owner.is_none() && self.tab != TITLES_TAB;
+        if self.tab == DAMAGE_TAB {
+            let look = (0..4).find(|&look| in_box(glass_look_box(look))).map(|look| Hit::DamageLook(look as u8));
+            let side = (0..4).find(|&side| in_box(glass_side_box(side))).map(|side| Hit::DamageSide(side as u8));
+            return Some(look.or(side).unwrap_or(Hit::Window));
+        }
+        let footer = self.owner.is_none() && self.tab < TITLES_TAB;
         if footer && in_box(GLASS_SWAP_BTN) {
             return Some(Hit::Swap);
         }
@@ -701,6 +739,8 @@ impl Equipment {
             | Hit::Dismount
             | Hit::CartItems
             | Hit::WearTitle(_)
+            | Hit::DamageLook(_)
+            | Hit::DamageSide(_)
             | Hit::TakeOffAll
             | Hit::SwitchAll
             | Hit::Attributes
@@ -758,7 +798,17 @@ impl Equipment {
 
     /// How many tabs show: the titles only on the player's own window, out of the swap view.
     fn tabs(&self) -> usize {
-        if self.owner.is_none() && !self.swapping { TAB_LABELS.len() } else { TITLES_TAB }
+        match self.owner.is_none() && !self.swapping {
+            true if crate::window::glass() => DAMAGE_TAB + 1,
+            true => TAB_LABELS.len(),
+            false => TITLES_TAB,
+        }
+    }
+
+    /// The damage look and side in use, for the Damage tab. The classic skin has no such tab: it's left with the skin.
+    pub fn set_damage(&mut self, look: u8, side: u8) {
+        self.damage = (look, side);
+        self.tab = if self.tab < self.tabs() { self.tab } else { 0 };
     }
 
     /// The tab under a point in the window.
@@ -780,7 +830,7 @@ impl Equipment {
         let tab_list = if is_glass { glass_tab_boxes(self.tabs()) } else { tab_boxes(&self.tab_widths[..self.tabs()]) };
         let mut boxes: Vec<_> =
             tab_list.into_iter().enumerate().map(|(tab, [x, y, width, height])| (format!("equipment_tab:{tab}"), place([x, y], [width, height]))).collect();
-        let footer = self.owner.is_none() && self.tab != TITLES_TAB;
+        let footer = self.owner.is_none() && self.tab < TITLES_TAB;
         let place_rect = |[x, y, w, h]: [f32; 4]| place([x, y], [w, h]);
         if footer {
             boxes.push(("swap".to_owned(), if is_glass { place_rect(GLASS_SWAP_BTN) } else { place(SWAP, TAKE_OFF) }));
@@ -804,6 +854,10 @@ impl Equipment {
         if self.swapping {
             boxes.push(("switch_all".to_owned(), if is_glass { place_rect(GLASS_CHANGE_BTN) } else { place(change_at(), CHANGE) }));
         }
+        if self.tab == DAMAGE_TAB {
+            boxes.extend((0..4).map(|look| (format!("damage_look:{look}"), place_rect(glass_look_box(look)))));
+            boxes.extend((0..4).map(|side| (format!("damage_side:{side}"), place_rect(glass_side_box(side)))));
+        }
         if self.tab == TITLES_TAB {
             let ids = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id));
             let ([x, y, width, height], row_h) = if is_glass { (GLASS_TITLES_LIST, GLASS_TITLE_ROW) } else { (TITLES_LIST, TITLE_ROW) };
@@ -816,7 +870,7 @@ impl Equipment {
     /// Where the character preview stands on screen, while it shows.
     pub fn preview_feet(&self) -> Option<[f32; 2]> {
         let feet = if crate::window::glass() { GLASS_PREVIEW_FEET } else { PREVIEW_FEET };
-        (self.frame.open && !self.frame.minimized && self.tab != TITLES_TAB).then(|| self.frame.at(feet))
+        (self.frame.open && !self.frame.minimized && self.tab < TITLES_TAB).then(|| self.frame.at(feet))
     }
 
     /// The preview's look on this tab (`preview_look`).
@@ -1038,6 +1092,50 @@ impl Equipment {
         }
     }
 
+    /// The Damage tab: the side the numbers fly to, and a card for each look with its own digits.
+    fn draw_damage<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, font: &Font, cursor: [f32; 2]) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let middle = |[x, y, width, _]: [f32; 4], text: &str, down: f32, bold: bool| at([x + ((width - font.label_width(text, bold)) * 0.5).floor(), y + down]);
+        let (look_now, side_now) = self.damage;
+        crate::glass::shadowed(layer, "Direction".to_owned(), at([GLASS_SIDES[0] + 2.0, GLASS_SIDES[1] + 5.0]), crate::glass::GOLD_TEXT, true);
+        for (side, label) in DAMAGE_SIDES.iter().enumerate() {
+            let [x, y, width, height] = glass_side_box(side);
+            let hovered = contains(at([x, y]), [width, height], cursor);
+            crate::glass::draw_tab(layer, glass, font, at([x, y]), [width, height], label, side == usize::from(side_now), hovered);
+        }
+        for (look, (name, ..)) in DAMAGE_LOOKS.iter().enumerate() {
+            let card = glass_look_box(look);
+            let [x, y, width, height] = card;
+            let (open, hovered) = (look == usize::from(look_now), contains(at([x, y]), [width, height], cursor));
+            (if open || hovered { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, at([x, y]), [width, height]);
+            crate::glass::shadowed(
+                layer,
+                (*name).to_owned(),
+                middle(card, name, 12.0, true),
+                if open { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
+                true,
+            );
+            layer.sprites.push((&glass.tech.rule_line, at([x + 10.0, y + 34.0]), [width - 20.0, 1.0]));
+            if look == usize::from(NO_NUMBERS) {
+                crate::glass::shadowed(layer, "No numbers".to_owned(), middle(card, "No numbers", 82.0, false), crate::glass::MUTED, false);
+            } else if let Some(digits) = assets.digits(look as u8) {
+                let centre = at([x + (width * 0.5).floor(), y + 72.0]);
+                layer
+                    .sprites
+                    .extend(digits.place(1234, 2.0, true).into_iter().map(|(digit, corner, size)| (digit, offset(centre, corner).map(f32::floor), size)));
+                let miss = &digits.miss;
+                layer.sprites.push((miss, at([x + ((width - miss.size[0]) * 0.5).floor(), y + 106.0]), miss.size));
+            }
+            if open {
+                let pill = [x + 24.0, y + height - 34.0, width - 48.0, 20.0];
+                glass.tech.gold_pill.draw(layer, at([pill[0], pill[1]]), [pill[2], pill[3]]);
+                crate::glass::shadowed(layer, "In use".to_owned(), middle(pill, "In use", 3.0, true), crate::glass::GOLD_TEXT, true);
+            }
+        }
+        let note = "Click a card to use it. Only your own screen changes.";
+        crate::glass::shadowed(layer, note.to_owned(), at([GLASS_LOOKS[0] + 2.0, GLASS_LOOKS_NOTE_Y]), crate::glass::MUTED, false);
+    }
+
     /// The 2026 Glass Equipment window (Konsep B: Wide Gear Cards flanking a character spotlight pedestal).
     #[allow(clippy::too_many_arguments)]
     fn draw_glass<'a>(
@@ -1075,7 +1173,7 @@ impl Equipment {
             return;
         }
 
-        // Three wide chamfered tabs (`GENERAL`, `COSTUME`, `TITLE`): glowing blue-gold when active, dark navy when inactive.
+        // Wide chamfered tabs (`GENERAL`, `COSTUME`, `TITLE`, `DAMAGE`): glowing blue-gold when active, dark navy when inactive.
         for (tab, [tx, ty, tw, th]) in glass_tab_boxes(self.tabs()).into_iter().enumerate() {
             let open = tab == self.tab;
             let hovered = contains(at([tx, ty]), [tw, th], cursor);
@@ -1089,8 +1187,8 @@ impl Equipment {
             } else {
                 tech.tab_dark.draw(layer, at([tx, ty]), [tw, th]);
             }
-            let raw = message(TAB_LABELS[tab]);
-            let fallback = ["GENERAL", "COSTUME", "TITLE"][tab];
+            let raw = TAB_LABELS.get(tab).map_or("", |&id| message(id));
+            let fallback = ["GENERAL", "COSTUME", "TITLE", "DAMAGE"][tab];
             let label = window::fit(font, &if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() }, tw - 22.0);
             let lx = tx + ((tw - font.label_width(&label, open)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
@@ -1102,7 +1200,7 @@ impl Equipment {
                 [0xC2, 0xCE, 0xE0]
             };
             crate::glass::shadowed(layer, label, at([lx, ly]), colour, open);
-            let tip = message(TAB_TOOLTIPS[tab]);
+            let tip = TAB_TOOLTIPS.get(tab).map_or("Damage Indicator", |&id| message(id));
             if hovered && !tip.is_empty() && tip != raw {
                 window::tooltip(tooltip, chrome, font, tip, at([tx, ty - 20.0]), [255; 3]);
             }
@@ -1136,6 +1234,11 @@ impl Equipment {
                 };
                 crate::glass::shadowed(layer, window::fit(font, &name, lw - 16.0), at([lx + 10.0, ry + 3.0]), colour, active);
             }
+            return;
+        }
+
+        if self.tab == DAMAGE_TAB {
+            self.draw_damage(layer, assets, glass, font, cursor);
             return;
         }
 
@@ -1352,6 +1455,30 @@ pub fn preview_look(base: &Look, costume: bool, worn: &[(u32, u16)]) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_damage_tab_is_glass_only_and_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut window = Equipment::default();
+        window.frame.open = true;
+        window.tab = DAMAGE_TAB;
+        window.set_damage(2, 3);
+        assert_eq!((window.tab, window.damage), (DAMAGE_TAB, (2, 3)));
+        let [left, top] = window.frame.position;
+        let boxes = window.button_boxes();
+        assert_eq!(boxes.len(), 12);
+        for (name, [x, y, width, height]) in boxes {
+            let number = |of: &str| name.strip_prefix(of).and_then(|number| number.parse::<u8>().ok());
+            let wanted = number("damage_look:").map(Hit::DamageLook).or(number("damage_side:").map(Hit::DamageSide));
+            let wanted = wanted.or(number("equipment_tab:").map(|tab| Hit::Tab(tab.into())));
+            assert_eq!(window.hit([x + width / 2.0, y + height / 2.0], &[]), wanted, "{name}");
+            assert!(x + width <= left + GLASS_WIDTH - 16.0 && y + height <= top + GLASS_HEIGHT, "{name}");
+        }
+        // Another look for the interface has no such tab.
+        crate::window::TEST_GLASS.set(false);
+        window.set_damage(2, 3);
+        assert_eq!((window.tab, window.tabs()), (0, 3));
+    }
 
     #[test]
     fn colours_worn_names_by_enchants() {

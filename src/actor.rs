@@ -1659,22 +1659,45 @@ enum Pace {
     Hold(f32),
 }
 
-/// The client's damage numbers (data\sprite\이팩트\숫자.spr), one image per digit then K and M, and its MISS label
-/// (msg.spr).
+/// The damage numbers' looks, as the game's Damage Indicator tab names them: each one's digits and message sprites.
+// ponytail: the game reads these names from DamageSkinInfo.lub; the last look's own sprites are only see-through.
+pub const DAMAGE_LOOKS: [(&str, &str, &str); 4] =
+    [("Normal", "숫자", "msg"), ("Colour", "NewNumber", "NewNumber_MSG"), ("Words", "Han", "Han_MSG"), ("Empty", "숫자", "msg")];
+/// The look that shows no numbers at all.
+pub const NO_NUMBERS: u8 = 3;
+
+/// A look's message sprite (MISS, the critical burst, Lucky).
+pub fn message_path(look: u8) -> String {
+    format!("data\\sprite\\이팩트\\{}", DAMAGE_LOOKS[usize::from(look)].2)
+}
+
+/// The way (world x and z) a number drifts for the Damage tab's side: 0 as the game has it (`usual`), else to the
+/// screen's left, straight up, or to its right, as far. `yaw` is the camera's.
+pub fn drift_to(side: u8, usual: [f32; 2], yaw: f32) -> [f32; 2] {
+    let along = match side {
+        1 => -std::f32::consts::SQRT_2,
+        2 => 0.0,
+        3 => std::f32::consts::SQRT_2,
+        _ => return usual,
+    };
+    [along * yaw.cos(), -along * yaw.sin()]
+}
+
+/// A look's damage numbers, one image per digit then K and M, and its MISS label.
 pub struct Digits {
     digits: Vec<Texture>,
     pub miss: Texture,
 }
 
 impl Digits {
-    pub fn load(gpu: &Gpu, grf: &Grf) -> Option<Self> {
-        let spr = Spr::parse(&grf.read("data\\sprite\\이팩트\\숫자.spr").ok()?).ok()?;
+    pub fn load(gpu: &Gpu, grf: &Grf, look: u8) -> Option<Self> {
+        let spr = Spr::parse(&grf.read(&format!("data\\sprite\\이팩트\\{}.spr", DAMAGE_LOOKS[usize::from(look)].1)).ok()?).ok()?;
         // 0 to 9 must be there; K and M (10, 11) may not.
         let digits: Vec<Texture> = (0..12).map_while(|glyph| spr.image(0, glyph, None).map(|image| gpu.texture(&image, false))).collect();
         if digits.len() < 10 {
             return None;
         }
-        let messages = Spr::parse(&grf.read("data\\sprite\\이팩트\\msg.spr").ok()?).ok()?;
+        let messages = Spr::parse(&grf.read(&format!("{}.spr", message_path(look))).ok()?).ok()?;
         let frame = |index: usize| messages.image(0, index, None).or_else(|| messages.image(1, index, None)).map(|image| gpu.texture(&image, false));
         Some(Self { digits, miss: frame(0)? })
     }
@@ -1683,13 +1706,17 @@ impl Digits {
     /// pixels. Each is centred on its own slot, `DIGIT_STEP` apart, whatever its width.
     pub fn place(&self, number: i32, scale: f32, extended: bool) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
         let digits: Vec<&Texture> = number_glyphs(number.unsigned_abs(), extended).into_iter().filter_map(|glyph| self.digits.get(glyph)).collect();
-        let count = digits.len();
+        // The Words look's million is twice as wide as a digit, and takes two slots.
+        let slots = |texture: &Texture| if texture.size[0] > DIGIT_STEP * 1.8 { 2 } else { 1 };
+        let count = digits.iter().map(|texture| slots(texture)).sum();
+        let mut next = 0;
         digits
             .into_iter()
-            .enumerate()
-            .map(|(index, texture)| {
+            .map(|texture| {
                 let size = texture.size.map(|value| value * scale);
-                let middle = digit_slot(index, count) * scale;
+                let wide = slots(texture);
+                let middle = (digit_slot(next, count) + DIGIT_STEP * (wide - 1) as f32 / 2.0) * scale;
+                next += wide;
                 (texture, [middle - size[0] / 2.0, -size[1] / 2.0], size)
             })
             .collect()
@@ -5539,6 +5566,17 @@ mod tests {
         second.hallucination(true);
         second.step_blur(tick(1), || false);
         assert!(second.hallu_due && second.hallu_age == 1);
+    }
+
+    #[test]
+    fn numbers_drift_to_the_chosen_side_of_the_screen() {
+        let near = |[a, b]: [f32; 2], [c, d]: [f32; 2]| (a - c).abs() < 1e-5 && (b - d).abs() < 1e-5;
+        let far = std::f32::consts::SQRT_2;
+        assert_eq!(drift_to(0, [1.0, -1.0], 0.7), [1.0, -1.0]);
+        // Looking north the screen's right is east; looking east it's south.
+        assert!(near(drift_to(3, [1.0; 2], 0.0), [far, 0.0]) && near(drift_to(1, [1.0; 2], 0.0), [-far, 0.0]));
+        assert!(near(drift_to(3, [1.0; 2], std::f32::consts::FRAC_PI_2), [0.0, -far]));
+        assert!(near(drift_to(2, [1.0; 2], 0.7), [0.0; 2]));
     }
 
     #[test]
