@@ -1378,11 +1378,9 @@ impl Mail {
                     [(false, GLASS_CHECK_TITLE, TITLE_LABEL, "Title"), (true, GLASS_CHECK_SENDER, SENDER_LABEL, "Sender")]
                 {
                     let active = list.by_sender == by_sender;
-                    let box_at = [rect[0], rect[1] + 4.0];
-                    (if active { &glass.slot_cyan } else { &glass.slot }).draw(layer, at(box_at), [14.0, 14.0]);
-                    if active {
-                        crate::glass::shadowed(layer, "✓".to_owned(), at([box_at[0] + 2.0, box_at[1] - 1.0]), [0x82, 0xE6, 0xFF], true);
-                    }
+                    // A radio button: one of the two is always picked.
+                    let radio = &glass.tech.radio[usize::from(active)];
+                    layer.sprites.push((radio, at([rect[0] - 1.0, rect[1] + ((rect[3] - radio.size[1]) * 0.5).floor()]), radio.size));
                     let raw = message(label_id);
                     let lbl = if raw.is_empty() { fallback } else { raw };
                     crate::glass::shadowed(
