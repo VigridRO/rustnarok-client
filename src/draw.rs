@@ -49,6 +49,30 @@ fn draw_pregame_glass_btn<'a>(
     glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { glass::TEXT }, primary);
 }
 
+/// A question's box in the game: the skin's frame (titled `title` in Glass) with OK and Cancel.
+fn question_box<'a>(layer: &mut Layer<'a>, assets: &'a crate::Assets, font: &Font, dialog: [f32; 2], title: &str, pointer: ([f32; 2], bool)) {
+    if window::glass() {
+        let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+        assets.glass.tech.draw_panel_frame(layer, [dialog[0] - 8.0, dialog[1] - 24.0], frame_size, title, font.ui_bold_width(title));
+        draw_pregame_glass_btn(layer, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
+        draw_pregame_glass_btn(layer, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
+    } else {
+        layer.sprites.push((&assets.message, dialog, assets.message.size));
+        layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+        layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+    }
+}
+
+/// A piece of a `question_box`'s text, its color made readable on the skin.
+fn question_text(layer: &mut Layer, text: String, at: [f32; 2], color: [u8; 3]) {
+    if window::glass() {
+        let color = if color == TEXT_COLOR { glass::TEXT } else { glass::adapt_text_color(color) };
+        glass::shadowed(layer, text, at, color, false);
+    } else {
+        layer.texts.push((text, at, color));
+    }
+}
+
 /// Scales an artwork texture proportionally to cover the entire canvas without black sidebars, centered.
 fn cover_place([iw, ih]: [f32; 2], [sw, sh]: [f32; 2]) -> ([f32; 2], [f32; 2]) {
     let scale = (sw / iw.max(1.0)).max(sh / ih.max(1.0));
@@ -3284,24 +3308,22 @@ impl App {
         // ponytail: the question's words are plain English; the client's own aren't identified.
         if let Some((_, _, name, level, job)) = &game.booking_asked {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "PARTY", pointer);
             let job_name = self.pc_job_names.get(job).cloned().unwrap_or_default();
             let lines = [format!("{name} asks to join your party."), format!("Lv.{level} {job_name}")];
             for (row, line) in lines.into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Someone asks for a deal: who, their C-Code and level, OK or cancel.
         if let Some((name, id, level)) = &game.trade_asked {
             let dialog = party::invitation_at(screen());
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "TRADE", pointer);
             let lines = [format!("({name}){}", message(TRADE_ASKS)), format!("C-Code : {}     Lv.{level}", trade::c_code(*id))];
             for (row, line) in lines.into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         if game.cashshop_buy_asked
@@ -3338,11 +3360,10 @@ impl App {
         if let Some(question) = guild_question {
             // The invitation sits where the party's does.
             let dialog = if game.guild_invite.is_some() { party::invitation_at(screen()) } else { dialog_position(&assets.message) };
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "GUILD", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Growing the inventory (which voucher, from how many slots to how many) or a pet question, in the message's
@@ -3369,16 +3390,15 @@ impl App {
         };
         if let Some(question) = colored_question {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "CONFIRM", pointer);
             for (row, pieces) in wrap_colored(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                 let mut x = dialog[0] + MESSAGE_TEXT[0];
                 for (color, piece) in pieces {
                     let width = font.width(&piece);
                     // The message's black is the box's text color.
                     let color = if color == [0, 0, 0] { TEXT_COLOR } else { color };
-                    shop_layer.texts.push((piece, [x, dialog[1] + MESSAGE_TEXT[1] + row as f32 * font.line_height()], color));
+                    question_text(win, piece, [x, dialog[1] + MESSAGE_TEXT[1] + row as f32 * font.line_height()], color);
                     x += width;
                 }
             }
@@ -3386,12 +3406,11 @@ impl App {
         // Someone asks to be friends.
         if let Some((_, _, name)) = &game.friend_asked {
             let dialog = friend_box_position(screen());
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "FRIEND", pointer);
             let question = messages::fill(message(FRIEND_ASKS), &[name]);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Vigrid's Gacha machine: painted on the CPU when its look changes, drawn as one picture.
@@ -3475,11 +3494,10 @@ impl App {
         };
         if let Some(question) = queue_question {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "BATTLE", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Asked to be adopted: who asks, then whether they're sure (what a baby class gives up is in the chat).
@@ -3488,11 +3506,10 @@ impl App {
         if let Some((_, _, name, again)) = &game.adopt_asked {
             let question = if *again { last_sentence(message(ADOPT_ASKS_AGAIN)).to_owned() } else { format!("({name}){}", message(ADOPT_ASKS)) };
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "ADOPTION", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // The Guild Companion and its windows.

@@ -477,7 +477,12 @@ impl Equipment {
     /// Another player's equipment, open, at the game's place for the screen size.
     pub fn of(name: String, screen: [f32; 2]) -> Self {
         let width = if crate::window::glass() { GLASS_WIDTH } else { WIDTH };
-        let mut frame = Frame::new(crate::escape::menu_origin(screen), width).collapsing();
+        let [x, mut y] = crate::escape::menu_origin(screen);
+        // The Glass window is taller than the game's: up, to end on the screen.
+        if crate::window::glass() {
+            y = y.min(screen[1] - GLASS_OTHERS_HEIGHT).max(0.0);
+        }
+        let mut frame = Frame::new([x, y], width).collapsing();
         frame.open = true;
         Self { frame, owner: Some(name), ..Self::default() }
     }

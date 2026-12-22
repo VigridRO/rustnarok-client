@@ -42,10 +42,12 @@ fn tables(plain_table: Option<Vec<u8>>, csv: io::Result<Vec<u8>>, codepage: &'st
             .collect::<Vec<String>>())
     });
     let translated = csv.as_ref().is_ok_and(|table| !korean(table));
-    match plain_table {
+    let table = match plain_table {
         Some(bytes) if !translated => Ok(plain(&bytes, codepage)),
         _ => csv,
-    }
+    };
+    // Some translations escape their apostrophes ("%s\\'s Equipment").
+    table.map(|lines| lines.into_iter().map(|line| line.replace("\\'", "'")).collect())
 }
 
 /// The table is the Korean original: most of its lines hold Hangul.
@@ -122,6 +124,12 @@ pub fn fill(template: &str, args: &[&dyn Display]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_escaped_apostrophe_is_a_plain_one() {
+        let table = tables(Some(b"%s\\'s Equipment#\nIt's fine#\n".to_vec()), Err(io::Error::other("no csv")), encoding_rs::WINDOWS_1252).unwrap();
+        assert_eq!(table[..2], ["%s's Equipment", "It's fine"]);
+    }
 
     #[test]
     fn decodes_base64() {
