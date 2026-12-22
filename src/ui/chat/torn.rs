@@ -305,7 +305,7 @@ impl Torn {
             tech.chat_pill[1].draw(layer, self.at([10.0, 3.0]), [tab_w, 18.0]);
             let upper = self.tab.label.text(messages).to_uppercase();
             let label = crate::window::fit(font, &upper, (tab_w - 14.0).max(16.0));
-            let lx = 10.0 + ((tab_w - font.bold_width(&label)) * 0.5).floor();
+            let lx = 10.0 + ((tab_w - font.ui_bold_width(&label)) * 0.5).floor();
             let ly = 3.0 + ((18.0 - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, label, self.at([lx, ly]), [0xF6, 0xEC, 0xCE], true);
 

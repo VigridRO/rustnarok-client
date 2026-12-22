@@ -121,7 +121,10 @@ fn fit_cell(placed: &[Placed]) -> (f32, [f32; 2]) {
     (zoom, shift)
 }
 
-/// The zoom and shift that put a picture in the middle of a Glass cell, shrunk when it's bigger than the cell.
+/// How much bigger than the game's pixels a Glass cell shows a picture (it's sharpened, `SpriteSet::sharpen`).
+const GLASS_ZOOM: f32 = 1.5;
+
+/// The zoom and shift that put a picture in the middle of a Glass cell, `GLASS_ZOOM` big or as big as fits.
 fn centre_in_cell(placed: &[Placed]) -> (f32, [f32; 2]) {
     let span = |axis: usize| {
         let edges = placed.iter().flat_map(|(_, position, size, _)| [position[axis], position[axis] + size[axis]]);
@@ -131,7 +134,7 @@ fn centre_in_cell(placed: &[Placed]) -> (f32, [f32; 2]) {
         return (1.0, [0.0; 2]);
     }
     let spans = [span(0), span(1)];
-    let zoom = spans.iter().zip(GLASS_CELL).fold(1.0f32, |zoom, ([low, high], side)| zoom.min((side - 4.0) / (high - low).max(1.0)));
+    let zoom = spans.iter().zip(GLASS_CELL).fold(GLASS_ZOOM, |zoom, ([low, high], side)| zoom.min((side - 4.0) / (high - low).max(1.0)));
     (zoom, spans.map(|[low, high]| (-(low + high) / 2.0 * zoom).round()))
 }
 
@@ -473,10 +476,7 @@ impl List {
         for &(entry, cell) in &cells {
             let (kind, command) = self.entries[entry];
             glass.tech.cell[usize::from(hit == Some(Hit::Emotion(kind, command)))].draw(layer, at(cell), GLASS_CELL);
-            match emotion::sprite_action(kind).and_then(|action| glass.emoji(action)) {
-                Some(emoji) => layer.sprites.push((emoji, at(cell), crate::glass::EMOJI_SIZE)),
-                None => draw_picture(layer, sprite, icons.get(entry), at(offset(cell, GLASS_CELL.map(|side| side / 2.0)))),
-            }
+            draw_picture(layer, sprite, icons.get(entry), at(offset(cell, GLASS_CELL.map(|side| side / 2.0))));
         }
         if cells.is_empty() {
             let words = match self.tab {
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!([-70.0 * zoom + shift[1], 10.0 * zoom + shift[1]], [-20.0, 20.0]);
         assert_eq!(fit_cell(&[]), (1.0, [0.0; 2]));
         // The Glass look's cells: always in the middle, shrunk only when too big.
-        assert_eq!(centre_in_cell(&[image([-10.0, -30.0], [20.0, 24.0])]), (1.0, [0.0, 18.0]));
+        assert_eq!(centre_in_cell(&[image([-10.0, -30.0], [20.0, 24.0])]), (1.5, [0.0, 27.0]));
         assert_eq!(centre_in_cell(&[image([0.0, 0.0], [76.0, 76.0])]), (0.5, [-19.0, -19.0]));
     }
 }

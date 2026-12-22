@@ -1091,6 +1091,66 @@ pub fn upscale_pixel_art_4x(src: &RgbaImage) -> RgbaImage {
     upscale_pixel_art_2x(&upscale_pixel_art_2x(src))
 }
 
+/// A sprite frame at 4×, its own drawing with smooth edges: the staircases are bevelled, then each output pixel takes the
+/// colour group its neighbourhood leans to, so outlines become curves and shades run into each other.
+pub fn sharpen_4x(src: &RgbaImage) -> RgbaImage {
+    /// Output pixels a bevelled one is worked out at (halved after), and how far it looks, in bevelled pixels.
+    const FINE: usize = 4;
+    const REACH: i32 = 2;
+    const SIDE: usize = 2 * REACH as usize + 1;
+    /// How wide the leaning is, in bevelled pixels.
+    const SPREAD: f32 = 0.7;
+    let near = |a: [u8; 4], b: [u8; 4]| {
+        let gap = |i: usize| (i32::from(a[i]) - i32::from(b[i])).pow(2);
+        (a[3] == 0) == (b[3] == 0) && 2 * gap(0) + 4 * gap(1) + 3 * gap(2) <= 12_000
+    };
+    let weight: [[f32; SIDE]; FINE] = std::array::from_fn(|sub| {
+        std::array::from_fn(|step| {
+            let away = (sub as f32 + 0.5) / FINE as f32 - 0.5 - (step as f32 - REACH as f32);
+            (-away * away / (2.0 * SPREAD * SPREAD)).exp()
+        })
+    });
+    let bevelled = upscale_pixel_art_2x(src);
+    let (w, h) = bevelled.dimensions();
+    let at = |x: i32, y: i32| match (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+        true => Some(bevelled.get_pixel(x as u32, y as u32).0).filter(|pixel| pixel[3] > 0).unwrap_or_default(),
+        false => [0; 4],
+    };
+    let mut fine = RgbaImage::new(w * FINE as u32, h * FINE as u32);
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        let around: [[[u8; 4]; SIDE]; SIDE] = std::array::from_fn(|j| std::array::from_fn(|i| at(x as i32 + i as i32 - REACH, y as i32 + j as i32 - REACH)));
+        let mut colours: Vec<[u8; 4]> = Vec::with_capacity(SIDE * SIDE);
+        let which = around.map(|row| {
+            row.map(|colour| {
+                colours.iter().position(|&known| known == colour).unwrap_or_else(|| {
+                    colours.push(colour);
+                    colours.len() - 1
+                })
+            })
+        });
+        for (sub_x, sub_y) in (0..FINE).flat_map(|sub_y| (0..FINE).map(move |sub_x| (sub_x, sub_y))) {
+            let mut votes = [0.0f32; SIDE * SIDE];
+            for (j, row) in which.iter().enumerate() {
+                for (i, &colour) in row.iter().enumerate() {
+                    votes[colour] += weight[sub_x][i] * weight[sub_y][j];
+                }
+            }
+            let group = |colour: [u8; 4]| colours.iter().zip(votes).filter(move |(other, _)| near(colour, **other));
+            let lean = |index: usize| group(colours[index]).map(|(_, vote)| vote).sum::<f32>() + votes[index] * 0.01;
+            let best = (0..colours.len()).map(|index| (index, lean(index))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |(index, _)| index);
+            if colours[best][3] == 0 {
+                continue;
+            }
+            let total: f32 = group(colours[best]).map(|(_, vote)| vote).sum();
+            let mixed = std::array::from_fn(|channel| {
+                (group(colours[best]).map(|(colour, vote)| f32::from(colour[channel]) * vote).sum::<f32>() / total).round() as u8
+            });
+            fine.put_pixel(x * FINE as u32 + sub_x as u32, y * FINE as u32 + sub_y as u32, image::Rgba(mixed));
+        }
+    }
+    downsample_2x_alpha_aware(&fine)
+}
+
 /// Alpha-weighted 2×2 box downsample for 3D texture mipmaps so transparent cutout borders never bleed black halos
 /// into sakura petals, leaves, or iron fences at distance.
 pub(crate) fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
@@ -1204,6 +1264,24 @@ mod tests {
         assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
         assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
         assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
+    }
+
+    #[test]
+    fn sharpening_keeps_the_drawing() {
+        let (ink, white) = (image::Rgba([40, 20, 40, 255]), image::Rgba([255, 255, 255, 255]));
+        // A white disc with a one-pixel line across it.
+        let disc = image::RgbaImage::from_fn(24, 24, |x, y| match (x as i32 - 12).pow(2) + (y as i32 - 12).pow(2) {
+            0..100 if y == 12 && (6..18).contains(&x) => ink,
+            0..100 => white,
+            _ => image::Rgba([0; 4]),
+        });
+        let sharp = super::sharpen_4x(&disc);
+        assert_eq!(sharp.dimensions(), (96, 96));
+        assert_eq!([sharp.get_pixel(50, 50).0, sharp.get_pixel(50, 30).0, sharp.get_pixel(1, 1).0], [ink.0, white.0, [0; 4]]);
+        // As much of it is filled as before, and only its rim is part see-through.
+        let filled = |image: &image::RgbaImage| image.pixels().map(|pixel| f32::from(pixel.0[3]) / 255.0).sum::<f32>();
+        assert!((filled(&sharp) / 16.0 / filled(&disc) - 1.0).abs() < 0.03);
+        assert!(sharp.enumerate_pixels().all(|(x, y, pixel)| matches!(pixel.0[3], 0 | 255) || (x as f32 - 50.0).hypot(y as f32 - 50.0) > 32.0));
     }
 
     #[test]

@@ -1435,6 +1435,10 @@ impl App {
             }));
         }
         billboards.extend(in_front);
+        // The Glass look draws the emotions' own frames sharpened, wherever they show.
+        if let Some(sprite) = &mut game.emotion_sprite {
+            sprite.sharpen(crate::window::glass());
+        }
         // The emotion list's pictures, posed while the sprite can still decode them.
         let emotion_icons = match (&game.emotion_list, &mut game.emotion_sprite) {
             (Some(list), Some(sprite)) => list.icons(gpu, sprite),
@@ -1527,13 +1531,8 @@ impl App {
         };
         // Emotions play once over heads.
         let mut shown = Vec::new();
-        let mut emoji_shown = Vec::new();
         if let Some(sprite) = &mut game.emotion_sprite {
-            // The drawn emoji keep their own time, the game's their sprite's.
-            let length = |action: usize| match assets.glass.emoji(action) {
-                Some(_) => glass::EMOJI_MS,
-                None => sprite.index_ms(action).unwrap_or(emotion::SHOWN_MS),
-            };
+            let length = |action: usize| sprite.index_ms(action).unwrap_or(emotion::SHOWN_MS);
             game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), length(*action)));
             for (unit, (action, start)) in &game.emotions {
                 let feet = match unit {
@@ -1544,10 +1543,6 @@ impl App {
                     },
                 };
                 let elapsed = now.duration_since(*start).as_secs_f32() * 1000.0;
-                if let Some(emoji) = assets.glass.emoji_moving(*action, elapsed) {
-                    emoji_shown.push((feet, emoji, glass::emoji_pose(elapsed)));
-                    continue;
-                }
                 shown.push((feet, sprite.frame_at(gpu, *action, 0, Timing::Loop(elapsed))));
             }
         }
@@ -1602,20 +1597,6 @@ impl App {
                 })
             }));
         }
-        // Vigrid's own emoji spring up from the tail of their bubble.
-        billboards.extend(emoji_shown.into_iter().map(|(feet, emoji, (scale, solid))| {
-            let size = glass::EMOJI_SIZE.map(|side| side * scale);
-            let place = [-size[0] / 2.0, glass::EMOJI_SIZE[1] / 2.0 - size[1]];
-            (
-                emoji,
-                head_marks::anchor(feet, head_marks::ANCHOR),
-                place,
-                size,
-                [1.0, 1.0, 1.0, solid],
-                0.0,
-                DepthLayer { nudge: IN_FRONT, ..DepthLayer::default() },
-            )
-        }));
         if let Some(sprite) = &game.emotion_sprite {
             billboards.extend(quest_shown.into_iter().flat_map(|(anchor, placements)| {
                 placements.into_iter().enumerate().map(move |(layer, (key, position, size, angle))| {
@@ -2415,7 +2396,8 @@ impl App {
         game.basic_info.save_if_changed();
         game.chat.save_if_changed();
         game.chat.layout(&|text| font.width(text), &name_of);
-        game.chat.measure_tabs(messages, &|text| font.width(text));
+        // The Glass look writes them in bold capitals.
+        game.chat.measure_tabs(messages, &|text| if crate::window::glass() { font.ui_bold_width(&text.to_uppercase()) } else { font.width(text) });
         game.chat.mode_icon = game.chat_mode.icon();
         game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, pointer.0, &name_of);
         let mut chat_lists = Layer::of(Top::Chat);

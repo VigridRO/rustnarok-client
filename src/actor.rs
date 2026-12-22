@@ -557,9 +557,9 @@ thread_local! {
     static TEXTURES: RefCell<HashMap<TextureKey, Weak<Texture>>> = RefCell::default();
 }
 
-/// An image on the GPU: the SPR and palette it was drawn from (by address: a texture alive keeps a sprite set alive,
+/// An image on the GPU: the SPR (and whether sharpened) and palette it was drawn from (by address: a texture alive keeps a sprite set alive,
 /// which holds both), its kind and index, tint and turn (`ImageKey`'s last three).
-type TextureKey = (usize, usize, u32, usize, [u8; 4], u16);
+type TextureKey = ((usize, bool), usize, u32, usize, [u8; 4], u16);
 
 /// The SPR at `path`, parsed once while any unit wears it.
 fn spr_file(grf: &Grf, path: &str) -> Option<Rc<Spr>> {
@@ -936,6 +936,8 @@ pub struct SpriteSet {
     unmounted: Option<Rc<Act>>,
     /// The action the unit is in and the frame delay it took when it started it (`action_delay`).
     delay: std::cell::Cell<Option<(usize, f32)>>,
+    /// Its frames drawn sharpened (`render::sharpen_4x`): the ones worked out so far, before any tint.
+    sharp: Option<HashMap<(usize, u32, usize), RgbaImage>>,
 }
 
 impl SpriteSet {
@@ -1114,6 +1116,7 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted,
             delay: Default::default(),
+            sharp: None,
         })
     }
 
@@ -1143,6 +1146,7 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         })
     }
 
@@ -1175,7 +1179,16 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         })
+    }
+
+    /// Draws the frames sharpened, or as they are in the files. Their places, sizes and timing stay the ACT's.
+    pub fn sharpen(&mut self, on: bool) {
+        if self.sharp.is_some() != on {
+            self.sharp = on.then(HashMap::new);
+            self.textures.clear();
+        }
     }
 
     /// Colours every layer from here on. None clears the status colour.
@@ -1238,9 +1251,25 @@ impl SpriteSet {
             return;
         }
         let layer = &self.layers[key.0];
-        let file = (Rc::as_ptr(&layer.spr) as usize, layer.palette.as_ref().map_or(0, |palette| Rc::as_ptr(palette) as usize), key.1, key.2, key.3, key.4);
+        let sharp = self.sharp.as_mut();
+        let file = (
+            (Rc::as_ptr(&layer.spr) as usize, sharp.is_some()),
+            layer.palette.as_ref().map_or(0, |palette| Rc::as_ptr(palette) as usize),
+            key.1,
+            key.2,
+            key.3,
+            key.4,
+        );
         let texture = shared(&TEXTURES, &file, || {
-            let mut image = layer.spr.image(key.1, key.2, layer.palette.as_deref())?;
+            let read = || layer.spr.image(key.1, key.2, layer.palette.as_deref());
+            let sharpened = sharp.is_some();
+            let mut image = match sharp {
+                Some(done) => match done.entry((key.0, key.1, key.2)) {
+                    std::collections::hash_map::Entry::Occupied(done) => done.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(place) => place.insert(crate::render::sharpen_4x(&read()?)).clone(),
+                },
+                None => read()?,
+            };
             if key.3 != [255; 4] {
                 for pixel in image.pixels_mut() {
                     for (channel, tint) in pixel.0.iter_mut().zip(key.3) {
@@ -1251,7 +1280,12 @@ impl SpriteSet {
             if key.4 != 0 {
                 image = turn_image(&image, i32::from(key.4 % 360), key.4 >= 360);
             }
-            Some(gpu.sprite_texture(&image))
+            // Twice the logical size is right up to a 2x screen; past that the whole picture.
+            Some(match (sharpened, gpu.ui_scale() > 2.0) {
+                (false, _) => gpu.sprite_texture(&image),
+                (true, true) => gpu.texture_hd(&image, 4.0),
+                (true, false) => gpu.texture_hd(&crate::render::downsample_2x_alpha_aware(&image), 2.0),
+            })
         });
         if let Some(texture) = texture {
             self.textures.insert(key, texture);
@@ -4628,6 +4662,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         };
         // A new cart stands on its leader's spot, facing its way (south, 0).
         let mut cart = Cart::new(sprites, [50.0, 50.0], 0);
@@ -4929,6 +4964,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         }
     }
 
@@ -5037,6 +5073,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: unmounted.map(Rc::new),
             delay: Default::default(),
+            sharp: None,
         }
     }
 
