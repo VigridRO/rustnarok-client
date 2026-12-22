@@ -797,11 +797,11 @@ fn bake_status_plate(w: u32, h: u32, with_footer: bool) -> RgbaImage {
 
         let ty = (py / hf).clamp(0.0, 1.0);
         let mut col = if with_footer && py >= foot_y {
-            lerp_rgba([0x07, 0x0E, 0x1C, 0xEE], [0x05, 0x0A, 0x15, 0xF4], ((py - foot_y) / 22.0).clamp(0.0, 1.0))
+            lerp_rgba([0x07, 0x0E, 0x1C, 0xF9], [0x05, 0x0A, 0x15, 0xFA], ((py - foot_y) / 22.0).clamp(0.0, 1.0))
         } else if py < 66.0 && with_footer {
-            lerp_rgba([0x16, 0x2A, 0x48, 0xE6], [0x0D, 0x19, 0x2E, 0xEA], (py / 66.0).clamp(0.0, 1.0))
+            lerp_rgba([0x16, 0x2A, 0x48, 0xF8], [0x0D, 0x19, 0x2E, 0xF9], (py / 66.0).clamp(0.0, 1.0))
         } else {
-            lerp_rgba([0x12, 0x24, 0x40, 0xE8], [0x09, 0x12, 0x22, 0xF0], ty)
+            lerp_rgba([0x12, 0x24, 0x40, 0xF8], [0x09, 0x12, 0x22, 0xFA], ty)
         };
 
         // Soft luminous cyan-white top sheen across the upper header bar.
@@ -1559,7 +1559,8 @@ fn bake_tech_panel_image() -> RgbaImage {
             return [0, 0, 0, 0];
         }
         let ty = (py / hf).clamp(0.0, 1.0);
-        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xEA], [0x08, 0x10, 0x1F, 0xF0], ty);
+        // Nearly solid: blending is in linear light, where even 8% of a white blossom shows a third as bright through it.
+        let mut col = lerp_rgba([0x10, 0x1E, 0x36, 0xFB], [0x08, 0x10, 0x1F, 0xFC], ty);
 
         // Corner distance for thicker bright gold L-brackets in the 4 corners.
         let near_corner = (px < 15.0 || px > wf - 15.0) && (py < 15.0 || py > hf - 15.0);

@@ -1019,7 +1019,8 @@ impl QuestWindow {
             if filter == 0 {
                 shadowed(layer, "ALL".to_owned(), centred_text(font, at(corner), GLASS_FILTER, "ALL", true), if on || pointed { TEXT } else { MUTED }, true);
             } else {
-                layer.sprites.push((&images[usize::from(on)], at(offset(corner, [3.0, 2.0])), FILTER_SIZE));
+                // The lit picture always: the other is washed out on navy, and the tile's rim says which is on.
+                layer.sprites.push((&images[1], at(offset(corner, [3.0, 2.0])), FILTER_SIZE));
             }
             let tip = &self.filters.tooltips[filter];
             if pointed && !tip.is_empty() {

@@ -324,6 +324,10 @@ impl ShortcutWindow {
             Hit::Cancel => {
                 self.draft = shortcuts.clone();
                 self.picked = None;
+                // The Glass look has no Close besides, so Cancel leaves too.
+                if window::glass() {
+                    return self.click(Hit::Close, shortcuts);
+                }
             }
             Hit::Reset => return Some(Click::Reset),
             Hit::Battle => return Some(Click::BattleMode),
@@ -576,7 +580,9 @@ impl ShortcutWindow {
             } else if let Some(key) = binding.key {
                 let key = window::fit(font, &shortcuts::chord(key, binding.modifier), GLASS_KEY[0] - 8.0);
                 glass.tech.key_cap.draw(layer, key_at, GLASS_KEY);
-                layer.texts.push((key.clone(), centred_text(font, key_at, GLASS_KEY, &key, false), [0x0D, 0x1A, 0x2F]));
+                // Bold: dark ink on a light cap comes out thin and grey otherwise.
+                layer.bold.push(layer.texts.len());
+                layer.texts.push((key.clone(), centred_text(font, key_at, GLASS_KEY, &key, true), [0x05, 0x0B, 0x18]));
             } else {
                 let unset = messages.get(NOT_ASSIGNED.0).filter(|text| !text.trim().is_empty()).map_or(NOT_ASSIGNED.1, |text| text.trim());
                 let unset = window::fit(font, unset, GLASS_KEY[0] - 8.0);
@@ -720,6 +726,7 @@ mod tests {
         let [minimize, close] = crate::glass::tech_title_buttons(GLASS_SIZE[0]).map(|[x, y, ..]| window.frame.at([x + 5.0, y + 5.0]));
         assert_eq!((window.hit(minimize), window.hit(close)), (Some(Hit::Minimize), Some(Hit::Close)));
         assert_eq!(window.hit(window.frame.at([100.0, 30.0])), Some(Hit::Title));
+        assert_eq!(window.click(Hit::Cancel, &shortcuts), Some(Click::Close));
         window.click(Hit::Minimize, &shortcuts);
         assert_eq!(window.hit(window.frame.at([100.0, 60.0])), None);
     }

@@ -20,18 +20,39 @@ struct Screen { size: vec2<f32> };
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 
-struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) alpha: f32 };
+struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) alpha: f32, @location(2) @interpolate(flat) crisp: f32 };
 
-@vertex fn vs(@location(0) pixel: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) alpha: f32) -> VertexOutput {
+@vertex fn vs(@location(0) pixel: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) alpha: f32, @location(3) crisp: f32) -> VertexOutput {
     var out: VertexOutput;
     out.position = vec4(pixel.x / screen.size.x * 2.0 - 1.0, 1.0 - pixel.y / screen.size.y * 2.0, 0.0, 1.0);
     out.uv = uv;
     out.alpha = alpha;
+    out.crisp = crisp;
     return out;
 }
 
 @fragment fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
-    let color = textureSample(image, image_sampler, in.uv);
+    // A picture for the nearest sampler (the game's own art), at a scale that isn't whole: its pixels stay flat and only
+    // the screen pixels their seams cross are blended, so none comes out wider than its neighbour. At a whole scale this
+    // is the nearest sample.
+    let size = vec2<f32>(textureDimensions(image));
+    let at = in.uv * size - 0.5;
+    let step = max(fwidth(at), vec2(1e-4));
+    var color = textureSample(image, image_sampler, in.uv);
+    if in.crisp > 0.5 {
+        let base = floor(at);
+        let part = clamp((at - base - 0.5) / step + 0.5, vec2(0.0), vec2(1.0));
+        let last = vec2<i32>(size) - 1;
+        let low = clamp(vec2<i32>(base), vec2(0), last);
+        let high = clamp(vec2<i32>(base) + 1, vec2(0), last);
+        let a = textureLoad(image, low, 0);
+        let b = textureLoad(image, vec2(high.x, low.y), 0);
+        let c = textureLoad(image, vec2(low.x, high.y), 0);
+        let d = textureLoad(image, high, 0);
+        // Weighed by alpha: a clear pixel's colour doesn't bleed into the edge.
+        let mixed = mix(mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), part.x), mix(vec4(c.rgb * c.a, c.a), vec4(d.rgb * d.a, d.a), part.x), part.y);
+        color = vec4(mixed.rgb / max(mixed.a, 1e-5), mixed.a);
+    }
     return vec4(color.rgb, color.a * in.alpha);
 }
 ";
@@ -42,6 +63,7 @@ struct Vertex {
     pixel: [f32; 2],
     uv: [f32; 2],
     alpha: f32,
+    crisp: f32,
 }
 
 /// A `Texture` that can be painted over (`Gpu::canvas`).
@@ -57,6 +79,8 @@ pub struct Texture {
     /// Where the image sits in the GPU texture it's bound with, in texture coordinates: left, top, width, height (the
     /// whole of it, 0 0 1 1, for an image with a texture of its own).
     rect: [f32; 4],
+    /// Made for the nearest sampler: the UI's shader keeps its pixels even at any scale.
+    crisp: bool,
     /// Its place on an atlas page, given back when the last copy goes.
     _slot: Option<Rc<Slot>>,
 }
@@ -354,7 +378,7 @@ impl Gpu {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32],
                 })],
             },
             primitive: Default::default(),
@@ -544,8 +568,10 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.pixel_sampler) },
             ],
         });
-        let canvas =
-            Canvas { texture, picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None } };
+        let canvas = Canvas {
+            texture,
+            picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: true, _slot: None },
+        };
         self.canvas(Some(canvas), image)
     }
 
@@ -575,7 +601,13 @@ impl Gpu {
             ],
         });
 
-        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
+        Texture {
+            bind_group,
+            size: [image.width() as f32, image.height() as f32],
+            rect: [0.0, 0.0, 1.0, 1.0],
+            crisp: std::ptr::eq(sampler, &self.pixel_sampler),
+            _slot: None,
+        }
     }
 
     /// Uploads a 3D world texture with a full premultiplied-alpha mipmap chain so distant terrain, cobbles, trees, and
@@ -615,7 +647,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         });
-        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
+        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: false, _slot: None }
     }
 
     /// A sprite frame, drawn with the nearest sampler: on an atlas page, or in a texture of its own when it's too big for
@@ -653,6 +685,7 @@ impl Gpu {
             bind_group: page.bind_group.clone(),
             size: [width, height],
             rect: [(x + 1) as f32 / side, (y + 1) as f32 / side, width / side, height / side],
+            crisp: true,
             _slot: Some(Rc::new(Slot { page, id: allocation.id })),
         }
     }
@@ -815,8 +848,7 @@ impl Gpu {
         let [left, top, width, height] = viewport(size);
         // At a scale that isn't whole (a window under 1024×768, the Extras' UI scale) every edge goes to the target's
         // nearest pixel: text, rasterized at that scale, lands on its own pixels, and pictures side by side still meet.
-        // ponytail: the pictures' own pixels then come out a target pixel wider or narrower than their neighbours; a
-        // shader that blends only at their seams would even that out.
+        // The pictures' own pixels are evened out by the shader, which blends only at their seams.
         let scale = width / screen()[0];
         let snap = |at: f32| (at * scale).round() / scale;
         let mut vertices = self.ui_verts.borrow_mut();
@@ -824,7 +856,12 @@ impl Gpu {
         vertices.reserve(sprites.len() * 6);
         for (index, &(texture, [x, y], [w, h])) in sprites.iter().enumerate() {
             let alpha = alphas.get(index).map_or(1.0, |shade| shade.0);
-            let corner = |dx: f32, dy: f32| Vertex { pixel: [snap(x + dx * w), snap(y + dy * h)], uv: texture.uv([dx, dy]), alpha };
+            let corner = |dx: f32, dy: f32| Vertex {
+                pixel: [snap(x + dx * w), snap(y + dy * h)],
+                uv: texture.uv([dx, dy]),
+                alpha,
+                crisp: f32::from(u8::from(texture.crisp)),
+            };
             vertices.extend_from_slice(&[corner(0., 0.), corner(1., 0.), corner(0., 1.), corner(0., 1.), corner(1., 0.), corner(1., 1.)]);
         }
         let vertex_buffer = self.ui_vb.upload(self, "ui", bytemuck::cast_slice(&vertices));
