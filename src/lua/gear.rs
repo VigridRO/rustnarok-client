@@ -15,6 +15,8 @@ use super::{ENUM_VAR, decode, exec_bytes, lua_error, run_loader};
 const TABLES: &str = "data\\luafiles514\\lua files\\equipmentproperties\\equipmentproperties.lub";
 const ORDER: &str = "data\\luafiles514\\lua files\\equipmentproperties\\equipmentpropertiesorder.lub";
 
+/// The traits in the order a piece's `Stat` has them.
+const TRAITS: [&str; 6] = ["VAR_POWAMOUNT", "VAR_SPLAMOUNT", "VAR_STAAMOUNT", "VAR_WISAMOUNT", "VAR_CONAMOUNT", "VAR_CRTAMOUNT"];
 /// The numbers `get` takes: the job, and the player's own six stats and six traits by the server's status IDs.
 const JOB: i64 = 19;
 const STATS: [(std::ops::RangeInclusive<i64>, i64); 2] = [(32..=37, 13), (255..=260, 219)];
@@ -195,6 +197,12 @@ impl Tables {
         ] {
             own.insert(name, vars.get::<Table>(name)?.get(2)?);
         }
+        // Data from before the fourth classes has no traits.
+        for name in TRAITS {
+            if let Ok(var) = vars.get::<Table>(name) {
+                own.insert(name, var.get(2)?);
+            }
+        }
         // Every helper the tables call and Lua doesn't have only notes its call.
         let calls = Rc::new(RefCell::new(Vec::new()));
         let noted = calls.clone();
@@ -333,14 +341,18 @@ impl Tables {
             bonus.unwrap_or(0)
         };
         let add = |name: &str, value: i64| {
-            if value != 0 {
-                self.calls.borrow_mut().push(Call("AddExtParam".into(), vec![Some(0.0), Some(self.own[name] as f64), Some(value as f64)]));
+            if let Some(&own) = self.own.get(name).filter(|_| value != 0) {
+                self.calls.borrow_mut().push(Call("AddExtParam".into(), vec![Some(0.0), Some(own as f64), Some(value as f64)]));
             }
         };
-        let stats = |first: usize| {
+        let stats = |first: usize, level: usize| {
             let names = ["VAR_STRAMOUNT", "VAR_INTAMOUNT", "VAR_VITAMOUNT", "VAR_DEXAMOUNT", "VAR_AGIAMOUNT", "VAR_LUKAMOUNT"];
             for (n, name) in names.into_iter().enumerate() {
                 add(name, field(first + n));
+            }
+            // After the six comes the piece's level, then the traits. (An armor's magic defense is before its level.)
+            for (n, name) in TRAITS.into_iter().enumerate() {
+                add(name, field(level + 1 + n));
             }
         };
         let weapon = |class: i64, level: i64, attack: i64, magic: i64| {
@@ -362,16 +374,16 @@ impl Tables {
         match kind.as_str() {
             "Mweapon" => {
                 weapon(field(2), field(11), field(3), field(4));
-                stats(5);
+                stats(5, 11);
             }
             "Rweapon" => {
                 weapon(field(1), field(9), field(2), 0);
-                stats(3);
+                stats(3, 9);
             }
             "armor" => {
                 add("VAR_ITEMDEFPOWER", field(1) + refined("ARMOR_DEF", field(11)));
                 add("VAR_MDEFPOWER", field(10));
-                stats(2);
+                stats(2, 11);
                 for name in ["VAR_RESAMOUNT", "VAR_MRESAMOUNT"] {
                     add(name, refined("ARMOR_RES", field(11)));
                 }
@@ -593,7 +605,7 @@ mod tests {
                     if refine >= 10 then ClassAddDamage(1, 1, 20) end
                     if get(11) >= 200 and get(32) >= 90 and get(19) == 7 then EnableSkill(5, 3) end
                 end },
-                [2] = { Type = "armor", Combiitem = { 90, 91 }, Stat = { 10, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2 }, OnStartEquip = function()
+                [2] = { Type = "armor", Combiitem = { 90, 91 }, Stat = { 10, 0, 0, 0, 0, 3, 0, 0, 0, 0, 2, 0, 9, 0, 0, 0, 0 }, OnStartEquip = function()
                     if GetPureJob() == 1 then AddSpellDelay(20) end
                     AddDamage_SKID(1, 8, 10)
                     AddDamage_SKID(1, 9, 10)
@@ -621,7 +633,7 @@ mod tests {
                 VAR_STRAMOUNT = { 3, 103 }, VAR_INTAMOUNT = { 4, 104 }, VAR_VITAMOUNT = { 5, 105 }, VAR_DEXAMOUNT = { 6, 106 },
                 VAR_AGIAMOUNT = { 7, 107 }, VAR_LUKAMOUNT = { 8, 108 }, VAR_ITEMDEFPOWER = { 9, 45 }, VAR_MDEFPOWER = { 10, 47 },
                 VAR_ATTPOWER = { 17, 41 }, VAR_ATTMPOWER = { 18, 200 }, VAR_PATKAMOUNT = { 19, 242 }, VAR_SMATKAMOUNT = { 20, 243 },
-                VAR_RESAMOUNT = { 21, 244 }, VAR_MRESAMOUNT = { 22, 245 }, CRIT = { 30, 52 },
+                VAR_SPLAMOUNT = { 23, 251 }, VAR_RESAMOUNT = { 21, 244 }, VAR_MRESAMOUNT = { 22, 245 }, CRIT = { 30, 52 },
             }
         "#;
         let order = r##"
@@ -629,7 +641,7 @@ mod tests {
                 return { name = name, func = { "AddExtParam", "SubExtParam" }, val = { [3] = 0 }, cond = { 0, var[2] }, sym = { "+", "-" }, rndOpt = var[1], valOpt = how }
             end
             EquipmentPropertiesOrder = {
-                { order = { stat("{sym}{val}#STR", EnumVAR.VAR_STRAMOUNT), stat("{sym}{val}#AGI", EnumVAR.VAR_AGIAMOUNT), stat("{sym}{val}#RES", EnumVAR.VAR_RESAMOUNT),
+                { order = { stat("{sym}{val}#STR", EnumVAR.VAR_STRAMOUNT), stat("{sym}{val}#AGI", EnumVAR.VAR_AGIAMOUNT), stat("{sym}{val}#RES", EnumVAR.VAR_RESAMOUNT), stat("{sym}{val}#SPL", EnumVAR.VAR_SPLAMOUNT),
                     stat("{sym}{val}#Unknown", EnumVAR.NOT_IN_THIS_DATA) } },
                 { order = {
                     stat("{sym}{val}#ATK", EnumVAR.VAR_ATTPOWER), stat("{sym}{val}#MATK", EnumVAR.VAR_ATTMPOWER), stat("{sym}{val}#DEF", EnumVAR.VAR_ITEMDEFPOWER),
@@ -696,6 +708,8 @@ mod tests {
                 // 3 of the armor's own and an option's -5.
                 "-2|AGI",
                 "+8|RES",
+                // The second of the six traits after its level.
+                "+9|SPL",
                 "+15|DEF",
                 // An option's number is the one shown, though a call gives tenths.
                 "+7|CRI",
@@ -711,7 +725,7 @@ mod tests {
             ]
         );
         assert!(!totals.lines[1].good && totals.lines[0].good);
-        assert!(!totals.lines[5].good && totals.lines[6].good);
+        assert!(!totals.lines[6].good && totals.lines[7].good);
         // What no line takes is told: a helper and a number (MRES) the table doesn't list, and the card's own mistake.
         assert_eq!(totals.strays.len(), 3);
         assert!(totals.strays.iter().any(|stray| stray.starts_with("Unheard")));

@@ -219,6 +219,10 @@ pub struct Assets {
     pub slot_cyan: NineSlice,
     /// Character spotlight pedestal for the Glass Equipment window (pre-baked chamfered gold frame + concentric rings).
     pub pedestal: Texture,
+    /// The Damage tab's: the preview's stage, the four directions' arrows and a crossed-out eye.
+    pub stage: Texture,
+    pub ways: [Texture; 4],
+    pub eye_off: Texture,
     /// Character select's cards, light, start button and arrows.
     pub char_art: CharArt,
     pub shop_art: ShopArt,
@@ -324,6 +328,9 @@ impl Assets {
                 },
             ),
             pedestal: gpu.texture_hd(&bake_pedestal(146, 212), HD as f32),
+            stage: gpu.texture_hd(&bake_pedestal(240, 160), HD as f32),
+            ways: [0, 1, 2, 3].map(|way| gpu.texture_hd(&bake_way(way), HD as f32)),
+            eye_off: gpu.texture_hd(&bake_eye_off(), HD as f32),
             char_art: CharArt::load(gpu),
             shop_art: ShopArt::load(gpu),
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
@@ -2454,6 +2461,34 @@ fn seg_dist(px: f32, py: f32, [ax, ay]: [f32; 2], [bx, by]: [f32; 2]) -> f32 {
     let denom = ex * ex + ey * ey;
     let t = if denom > 1e-8 { (((px - ax) * ex + (py - ay) * ey) / denom).clamp(0.0, 1.0) } else { 0.0 };
     (px - (ax + ex * t)).hypot(py - (ay + ey * t))
+}
+
+/// Bakes a direction's arrow (`11×11`): 0 up and right, 1 left, 2 up, 3 right; left and right bend up from below.
+fn bake_way(way: usize) -> RgbaImage {
+    let lines: &[[[f32; 2]; 2]] = match way {
+        0 => &[[[2.0, 9.0], [9.0, 2.0]], [[4.0, 2.0], [9.0, 2.0]], [[9.0, 2.0], [9.0, 7.0]]],
+        2 => &[[[5.5, 9.6], [5.5, 1.6]], [[2.4, 4.7], [5.5, 1.6]], [[8.6, 4.7], [5.5, 1.6]]],
+        _ => &[[[1.8, 9.4], [1.8, 6.4]], [[1.8, 6.4], [3.6, 4.4]], [[3.6, 4.4], [9.4, 4.4]], [[6.6, 1.6], [9.4, 4.4]], [[6.6, 7.2], [9.4, 4.4]]],
+    };
+    ssaa_image(11, 11, |px, py| {
+        let px = if way == 1 { 11.0 - px } else { px };
+        let near = lines.iter().map(|&[a, b]| seg_dist(px, py, a, b)).fold(f32::MAX, f32::min);
+        [0xC8, 0xE4, 0xFF, (245.0 * (1.15 - near).clamp(0.0, 1.0)).round() as u8]
+    })
+}
+
+/// Bakes a crossed-out eye (`26×18`).
+fn bake_eye_off() -> RgbaImage {
+    ssaa_image(26, 18, |px, py| {
+        let (x, y) = (px - 13.0, py - 9.0);
+        // The lids are two arcs that meet at the corners.
+        let lids = (x.hypot(y.abs() + 6.4) - 12.4).abs();
+        let iris = (x.hypot(y) - 3.0).abs();
+        let slash = seg_dist(px, py, [5.0, 16.4], [21.0, 1.6]);
+        // The slash has a gap at either side.
+        let eye = if slash < 2.2 { 0.0 } else { (1.1 - lids.min(iris)).clamp(0.0, 1.0) };
+        [0x7C, 0x92, 0xB2, (235.0 * eye.max((1.15 - slash).clamp(0.0, 1.0))).round() as u8]
+    })
 }
 
 /// Bakes a 2× HD vector SDF 8-tooth metallic gear (`12×12` logical).

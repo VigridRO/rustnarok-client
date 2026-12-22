@@ -1663,6 +1663,8 @@ enum Pace {
 // ponytail: the game reads these names from DamageSkinInfo.lub; the last look's own sprites are only see-through.
 pub const DAMAGE_LOOKS: [(&str, &str, &str); 4] =
     [("Normal", "숫자", "msg"), ("Colour", "NewNumber", "NewNumber_MSG"), ("Words", "Han", "Han_MSG"), ("Empty", "숫자", "msg")];
+/// The critical burst's image in a message sprite.
+const BURST_IMAGE: usize = 3;
 /// The look that shows no numbers at all.
 pub const NO_NUMBERS: u8 = 3;
 
@@ -1687,6 +1689,9 @@ pub fn drift_to(side: u8, usual: [f32; 2], yaw: f32) -> [f32; 2] {
 pub struct Digits {
     digits: Vec<Texture>,
     pub miss: Texture,
+    /// A critical's yellow digits and its burst, for where pictures take no tint (the Damage tab's preview).
+    critical: Vec<Texture>,
+    pub burst: Option<Texture>,
 }
 
 impl Digits {
@@ -1699,13 +1704,32 @@ impl Digits {
         }
         let messages = Spr::parse(&grf.read(&format!("{}.spr", message_path(look))).ok()?).ok()?;
         let frame = |index: usize| messages.image(0, index, None).or_else(|| messages.image(1, index, None)).map(|image| gpu.texture(&image, false));
-        Some(Self { digits, miss: frame(0)? })
+        let tinted = |mut image: image::RgbaImage, tint: [u16; 3]| {
+            for pixel in image.pixels_mut() {
+                for (channel, tint) in pixel.0.iter_mut().zip(tint) {
+                    *channel = (u16::from(*channel) * tint / 255) as u8;
+                }
+            }
+            gpu.texture(&image, false)
+        };
+        let critical = (0..digits.len()).filter_map(|glyph| spr.image(0, glyph, None).map(|image| tinted(image, [255, 255, 0]))).collect();
+        let burst = messages.image(0, BURST_IMAGE, None).map(|image| tinted(image, [0xAA; 3]));
+        Some(Self { digits, miss: frame(0)?, critical, burst })
     }
 
     /// The glyphs of `number` (`number_glyphs`) centered on the anchor: texture, top-left offset and size in sprite
     /// pixels. Each is centred on its own slot, `DIGIT_STEP` apart, whatever its width.
     pub fn place(&self, number: i32, scale: f32, extended: bool) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
-        let digits: Vec<&Texture> = number_glyphs(number.unsigned_abs(), extended).into_iter().filter_map(|glyph| self.digits.get(glyph)).collect();
+        Self::place_of(&self.digits, number, scale, extended)
+    }
+
+    /// The same in a critical's yellow.
+    pub fn place_critical(&self, number: i32, scale: f32) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
+        Self::place_of(&self.critical, number, scale, true)
+    }
+
+    fn place_of(glyphs: &[Texture], number: i32, scale: f32, extended: bool) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
+        let digits: Vec<&Texture> = number_glyphs(number.unsigned_abs(), extended).into_iter().filter_map(|glyph| glyphs.get(glyph)).collect();
         // The Words look's million is twice as wide as a digit, and takes two slots.
         let slots = |texture: &Texture| if texture.size[0] > DIGIT_STEP * 1.8 { 2 } else { 1 };
         let count = digits.iter().map(|texture| slots(texture)).sum();

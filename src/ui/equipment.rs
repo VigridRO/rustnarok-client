@@ -10,7 +10,7 @@ use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::net::InventoryItem;
 use rustnarok_client::text::Font;
 
-use crate::actor::{DAMAGE_LOOKS, Digits, Look, NO_NUMBERS};
+use crate::actor::{self, DAMAGE_LOOKS, Digits, Look, NO_NUMBERS};
 use crate::inventory;
 use crate::render::{self, Gpu, Sprite, Texture};
 use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
@@ -44,11 +44,24 @@ const GLASS_DISMOUNT: [f32; 4] = [298.0, 242.0, 36.0, 36.0];
 const GLASS_TITLES_WORN: [f32; 4] = [16.0, 72.0, 506.0, 28.0];
 const GLASS_TITLES_LIST: [f32; 4] = [16.0, 106.0, 506.0, 178.0];
 const GLASS_TITLE_ROW: f32 = 20.0;
-/// The Damage tab: the sides' row, its label's room, and the looks' cards.
-const GLASS_SIDES: [f32; 4] = [16.0, 72.0, 506.0, 24.0];
-const GLASS_SIDES_LABEL: f32 = 82.0;
-const GLASS_LOOKS: [f32; 4] = [16.0, 106.0, 506.0, 184.0];
-const GLASS_LOOKS_NOTE_Y: f32 = 302.0;
+/// The Damage tab: its left column (the directions' row, then the looks' cards two by two), the line between, and the
+/// live preview's card with its stage.
+const GLASS_DAMAGE_X: f32 = 16.0;
+const GLASS_DAMAGE_W: f32 = 246.0;
+const GLASS_SIDES_Y: f32 = 89.0;
+const GLASS_SIDE_W: [f32; 4] = [70.0, 54.0, 64.0, 58.0];
+const GLASS_LOOKS_Y: f32 = 138.0;
+const GLASS_LOOK: [f32; 2] = [120.0, 71.0];
+const GLASS_LOOK_STEP: [f32; 2] = [126.0, 77.0];
+const GLASS_LIVE: [f32; 4] = [280.0, 70.0, 242.0, 216.0];
+const GLASS_STAGE: [f32; 2] = [281.0, 94.0];
+const GLASS_STAGE_FEET: [f32; 2] = [401.0, 214.0];
+/// A preview's number starts over again this often, and shows for so many ticks of 24 ms.
+const PREVIEW_EVERY: f32 = 78.0;
+const PREVIEW_SHOWN: f32 = 58.0;
+/// Interface pixels to a world unit in the preview.
+const PREVIEW_SCALE: f32 = 2.6;
+const PREVIEW_KINDS: [&str; 3] = ["HIT", "CRIT", "MISS"];
 const GLASS_FOOTER_DIVIDER_Y: f32 = 291.0;
 const GLASS_SHOW_BOX: [f32; 4] = [16.0, 297.0, 152.0, 26.0];
 const GLASS_SWITCH_AT: [f32; 2] = [18.0, 303.0];
@@ -297,6 +310,8 @@ pub enum Hit {
     /// The Damage tab: a look, or a side the numbers fly to.
     DamageLook(u8),
     DamageSide(u8),
+    /// The preview shows a hit, a critical or a miss; none starts it over.
+    DamagePreview(Option<u8>),
     /// The swap button: the Swap Equipment view and back.
     Swap,
     /// Glass: the Equipment Attributes window.
@@ -330,6 +345,8 @@ pub struct Equipment {
     unequipped: Option<Vec<(u16, u32)>>,
     /// The damage look and side in use (`set_damage`).
     damage: (u8, u8),
+    /// The Damage tab's preview: what it shows (`PREVIEW_KINDS`) and since when.
+    preview: (u8, Instant),
     /// The player's option bits, job and cart, for the dismount and Cart Items buttons.
     pub option: u32,
     pub job: u16,
@@ -381,6 +398,7 @@ impl Default for Equipment {
             costumes_shown: true,
             unequipped: None,
             damage: (0, 0),
+            preview: (0, crate::control::now()),
             option: 0,
             job: 0,
             cart: false,
@@ -417,15 +435,30 @@ fn glass_tab_boxes(count: usize) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The Damage tab's boxes: a look's card, and a side's button.
+/// The Damage tab's boxes: a look's card, a direction's button, and under the preview its kinds and then the button that
+/// starts it over.
 fn glass_look_box(look: usize) -> [f32; 4] {
-    let [x, y, _, height] = GLASS_LOOKS;
-    [x + look as f32 * 129.0, y, 119.0, height]
+    let [x, y] = [look % 2, look / 2].map(|n| n as f32);
+    [GLASS_DAMAGE_X + x * GLASS_LOOK_STEP[0], GLASS_LOOKS_Y + y * GLASS_LOOK_STEP[1], GLASS_LOOK[0], GLASS_LOOK[1]]
 }
 
 fn glass_side_box(side: usize) -> [f32; 4] {
-    let [x, y, _, height] = GLASS_SIDES;
-    [x + GLASS_SIDES_LABEL + side as f32 * 108.0, y, 100.0, height]
+    [GLASS_DAMAGE_X + GLASS_SIDE_W[..side].iter().sum::<f32>(), GLASS_SIDES_Y, GLASS_SIDE_W[side], 24.0]
+}
+
+fn glass_preview_box(kind: usize) -> [f32; 4] {
+    [GLASS_LIVE[0] + 31.0 + kind as f32 * 52.0, 259.0, if kind == 3 { 24.0 } else { 48.0 }, 21.0]
+}
+
+/// Where the preview's number is from the figure's feet, `ticks` after it shows, in interface pixels, and its size.
+fn preview_spot(kind: u8, side: u8, ticks: f32) -> ([f32; 2], f32) {
+    let motion = match kind {
+        2 => actor::miss_number(ticks),
+        kind => actor::hit_number(ticks, kind == 1),
+    };
+    // North on the ground is up the screen, and shorter for the camera's tilt.
+    let [east, north] = actor::drift_to(side, [1.0, 1.0], 0.0).map(|way| way * motion.drift * PREVIEW_SCALE);
+    ([east, -motion.height * PREVIEW_SCALE - north * 0.4], motion.scale.min(2.0))
 }
 
 /// One Glass gear card's box `[x, y, w, h]` for `(column, row)`.
@@ -676,7 +709,10 @@ impl Equipment {
         if self.tab == DAMAGE_TAB {
             let look = (0..4).find(|&look| in_box(glass_look_box(look))).map(|look| Hit::DamageLook(look as u8));
             let side = (0..4).find(|&side| in_box(glass_side_box(side))).map(|side| Hit::DamageSide(side as u8));
-            return Some(look.or(side).unwrap_or(Hit::Window));
+            let preview = (0..3).find(|&kind| in_box(glass_preview_box(kind))).map(|kind| Hit::DamagePreview(Some(kind as u8)));
+            let again = in_box(glass_preview_box(3)).then_some(Hit::DamagePreview(None));
+            let close = in_box(GLASS_UNEQUIP_BTN).then_some(Hit::Title(TitleHit::Close));
+            return Some(look.or(side).or(preview).or(again).or(close).unwrap_or(Hit::Window));
         }
         let footer = self.owner.is_none() && self.tab < TITLES_TAB;
         if footer && in_box(GLASS_SWAP_BTN) {
@@ -727,6 +763,8 @@ impl Equipment {
             Hit::Tab(tab) => self.tab = tab,
             // Someone else's items stay on.
             Hit::Slot(index) if self.owner.is_none() => return self.clicks.double(index).then_some(index),
+            Hit::DamageLook(_) | Hit::DamageSide(_) | Hit::DamagePreview(None) => self.preview.1 = crate::control::now(),
+            Hit::DamagePreview(Some(kind)) => self.preview = (kind, crate::control::now()),
             // The set has no titles.
             Hit::Swap => {
                 self.swapping = !self.swapping;
@@ -739,8 +777,6 @@ impl Equipment {
             | Hit::Dismount
             | Hit::CartItems
             | Hit::WearTitle(_)
-            | Hit::DamageLook(_)
-            | Hit::DamageSide(_)
             | Hit::TakeOffAll
             | Hit::SwitchAll
             | Hit::Attributes
@@ -857,6 +893,8 @@ impl Equipment {
         if self.tab == DAMAGE_TAB {
             boxes.extend((0..4).map(|look| (format!("damage_look:{look}"), place_rect(glass_look_box(look)))));
             boxes.extend((0..4).map(|side| (format!("damage_side:{side}"), place_rect(glass_side_box(side)))));
+            boxes.extend((0..4).map(|kind| (format!("damage_preview:{kind}"), place_rect(glass_preview_box(kind)))));
+            boxes.push(("damage_close".to_owned(), place_rect(GLASS_UNEQUIP_BTN)));
         }
         if self.tab == TITLES_TAB {
             let ids = std::iter::once(0).chain(self.titles.iter().map(|(id, _)| *id));
@@ -869,8 +907,12 @@ impl Equipment {
 
     /// Where the character preview stands on screen, while it shows.
     pub fn preview_feet(&self) -> Option<[f32; 2]> {
-        let feet = if crate::window::glass() { GLASS_PREVIEW_FEET } else { PREVIEW_FEET };
-        (self.frame.open && !self.frame.minimized && self.tab < TITLES_TAB).then(|| self.frame.at(feet))
+        let feet = match self.tab {
+            DAMAGE_TAB => GLASS_STAGE_FEET,
+            _ if crate::window::glass() => GLASS_PREVIEW_FEET,
+            _ => PREVIEW_FEET,
+        };
+        (self.frame.open && !self.frame.minimized && self.tab != TITLES_TAB).then(|| self.frame.at(feet))
     }
 
     /// The preview's look on this tab (`preview_look`).
@@ -1092,48 +1134,140 @@ impl Equipment {
         }
     }
 
-    /// The Damage tab: the side the numbers fly to, and a card for each look with its own digits.
-    fn draw_damage<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, glass: &'a crate::glass::Assets, font: &Font, cursor: [f32; 2]) {
+    /// The Damage tab: the direction the numbers fly in and a card for each look at the left, a live preview over the
+    /// character at the right.
+    fn draw_damage<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        cursor: [f32; 2],
+        figure: Vec<Sprite<'a>>,
+    ) {
+        use crate::glass::{GOLD_TEXT, MUTED, TEXT, centred_text, shadowed};
+        let tech = &glass.tech;
         let at = |local: [f32; 2]| self.frame.at(local);
-        let middle = |[x, y, width, _]: [f32; 4], text: &str, down: f32, bold: bool| at([x + ((width - font.label_width(text, bold)) * 0.5).floor(), y + down]);
+        let over = |[x, y, width, height]: [f32; 4]| contains(at([x, y]), [width, height], cursor);
+        let middle = |texture: &Texture, [x, y, width, height]: [f32; 4]| {
+            at([x + ((width - texture.size[0]) * 0.5).floor(), y + ((height - texture.size[1]) * 0.5).floor()])
+        };
         let (look_now, side_now) = self.damage;
-        crate::glass::shadowed(layer, "Direction".to_owned(), at([GLASS_SIDES[0] + 2.0, GLASS_SIDES[1] + 5.0]), crate::glass::GOLD_TEXT, true);
-        for (side, label) in DAMAGE_SIDES.iter().enumerate() {
-            let [x, y, width, height] = glass_side_box(side);
-            let hovered = contains(at([x, y]), [width, height], cursor);
-            crate::glass::draw_tab(layer, glass, font, at([x, y]), [width, height], label, side == usize::from(side_now), hovered);
+        let heading = |layer: &mut Layer<'a>, icon: &'a Texture, words: &str, y: f32| {
+            layer.sprites.push((icon, at([GLASS_DAMAGE_X + 1.0, y + 1.0]), icon.size));
+            shadowed(layer, words.to_owned(), at([GLASS_DAMAGE_X + 19.0, y]), GOLD_TEXT, true);
+            let left = 19.0 + font.label_width(words, true).ceil() + 8.0;
+            layer.sprites.push((&tech.line_gold, at([GLASS_DAMAGE_X + left, y + 7.0]), [GLASS_DAMAGE_W - left, 1.0]));
+        };
+
+        heading(layer, &tech.icon_chevrons, "DIRECTION", 70.0);
+        tech.tab_dark.draw(layer, at([GLASS_DAMAGE_X, GLASS_SIDES_Y]), [GLASS_DAMAGE_W, 24.0]);
+        for (side, label) in DAMAGE_SIDES.into_iter().enumerate() {
+            let place = glass_side_box(side);
+            let [x, y, width, height] = place;
+            let (open, hovered) = (side == usize::from(side_now), over(place));
+            if open {
+                tech.btn_primary[usize::from(hovered)].draw(layer, at([x, y]), [width, height]);
+            }
+            let icon = &glass.ways[side];
+            let left = x + ((width - icon.size[0] - 4.0 - font.width(label)) * 0.5).floor();
+            layer.sprites.push((icon, at([left, y + ((height - icon.size[1]) * 0.5).floor()]), icon.size));
+            let colour = if open {
+                TEXT
+            } else if hovered {
+                GOLD_TEXT
+            } else {
+                MUTED
+            };
+            shadowed(layer, label.to_owned(), at([left + icon.size[0] + 4.0, y + ((height - font.line_height()) * 0.5).floor()]), colour, false);
         }
+
+        heading(layer, &tech.icon_star, "DAMAGE SKIN", 119.0);
         for (look, (name, ..)) in DAMAGE_LOOKS.iter().enumerate() {
             let card = glass_look_box(look);
             let [x, y, width, height] = card;
-            let (open, hovered) = (look == usize::from(look_now), contains(at([x, y]), [width, height], cursor));
-            (if open || hovered { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, at([x, y]), [width, height]);
-            crate::glass::shadowed(
-                layer,
-                (*name).to_owned(),
-                middle(card, name, 12.0, true),
-                if open { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
-                true,
-            );
-            layer.sprites.push((&glass.tech.rule_line, at([x + 10.0, y + 34.0]), [width - 20.0, 1.0]));
+            let (open, hovered) = (look == usize::from(look_now), over(card));
+            let skin = if open {
+                &tech.node_gold
+            } else if hovered {
+                &glass.slot_hover
+            } else {
+                &tech.row_bar
+            };
+            skin.draw(layer, at([x, y]), [width, height]);
+            let colour = if open || hovered { TEXT } else { MUTED };
+            shadowed(layer, name.to_uppercase(), at([x + 8.0, y + 5.0]), colour, true);
+            if open {
+                let pill = [x + width - 50.0, y + 5.0, 45.0, 16.0];
+                tech.badge_green.draw(layer, at([pill[0], pill[1]]), [pill[2], pill[3]]);
+                shadowed(layer, "In use".to_owned(), centred_text(font, at([pill[0], pill[1]]), [pill[2], pill[3]], "In use", false), TEXT, false);
+            }
             if look == usize::from(NO_NUMBERS) {
-                crate::glass::shadowed(layer, "No numbers".to_owned(), middle(card, "No numbers", 82.0, false), crate::glass::MUTED, false);
+                layer.sprites.push((&glass.eye_off, middle(&glass.eye_off, [x, y + 22.0, width, 22.0]), glass.eye_off.size));
+                let place = centred_text(font, at([x, y + 47.0]), [width, 18.0], "No numbers", false);
+                shadowed(layer, "No numbers".to_owned(), place, MUTED, false);
             } else if let Some(digits) = assets.digits(look as u8) {
-                let centre = at([x + (width * 0.5).floor(), y + 72.0]);
+                let centre = at([x + (width * 0.5).floor(), y + 36.0]);
                 layer
                     .sprites
                     .extend(digits.place(1234, 2.0, true).into_iter().map(|(digit, corner, size)| (digit, offset(centre, corner).map(f32::floor), size)));
-                let miss = &digits.miss;
-                layer.sprites.push((miss, at([x + ((width - miss.size[0]) * 0.5).floor(), y + 106.0]), miss.size));
-            }
-            if open {
-                let pill = [x + 24.0, y + height - 34.0, width - 48.0, 20.0];
-                glass.tech.gold_pill.draw(layer, at([pill[0], pill[1]]), [pill[2], pill[3]]);
-                crate::glass::shadowed(layer, "In use".to_owned(), middle(pill, "In use", 3.0, true), crate::glass::GOLD_TEXT, true);
+                layer.sprites.push((&digits.miss, middle(&digits.miss, [x, y + 49.0, width, 20.0]), digits.miss.size));
             }
         }
-        let note = "Click a card to use it. Only your own screen changes.";
-        crate::glass::shadowed(layer, note.to_owned(), at([GLASS_LOOKS[0] + 2.0, GLASS_LOOKS_NOTE_Y]), crate::glass::MUTED, false);
+
+        layer.sprites.push((&tech.line_gold, at([271.0, 72.0]), [1.0, 212.0]));
+
+        // The live preview.
+        let [lx, ly, lw, lh] = GLASS_LIVE;
+        tech.row_bar.draw(layer, at([lx, ly]), [lw, lh]);
+        tech.section_bar.draw(layer, at([lx, ly]), [lw, 24.0]);
+        layer.sprites.push((&tech.icon_swords, at([lx + 9.0, ly + 6.0]), tech.icon_swords.size));
+        shadowed(layer, "LIVE PREVIEW".to_owned(), at([lx + 27.0, ly + 5.0]), GOLD_TEXT, true);
+        layer.sprites.push((&glass.stage, at(GLASS_STAGE), glass.stage.size));
+        let (kind, since) = self.preview;
+        let ticks = (crate::control::now().saturating_duration_since(since).as_secs_f32() / 0.024) % PREVIEW_EVERY;
+        let spot = |ticks: f32| {
+            let (way, scale) = preview_spot(kind, side_now, ticks);
+            (offset(GLASS_STAGE_FEET, way), scale)
+        };
+        // The way the number goes, in dots.
+        let numbers = look_now != NO_NUMBERS;
+        if numbers {
+            layer.sprites.extend((3..PREVIEW_SHOWN as usize).step_by(4).map(|tick| (&tech.line_cyan, at(spot(tick as f32).0.map(f32::floor)), [2.0, 2.0])));
+        }
+        layer.sprites.extend(figure);
+        if let Some(digits) = assets.digits(look_now).filter(|_| numbers && ticks < PREVIEW_SHOWN) {
+            let (centre, scale) = spot(ticks);
+            let centre = at(centre);
+            let mut put = |texture: &'a Texture, scale: f32| {
+                let size = texture.size.map(|side| side * scale);
+                layer.sprites.push((texture, [centre[0] - size[0] * 0.5, centre[1] - size[1] * 0.5].map(f32::floor), size));
+            };
+            match kind {
+                1 => digits.burst.iter().for_each(|burst| put(burst, 1.0)),
+                2 => put(&digits.miss, 1.0),
+                _ => {}
+            }
+            let glyphs = match kind {
+                0 => digits.place(1234, scale, true),
+                1 => digits.place_critical(5678, scale),
+                _ => Vec::new(),
+            };
+            layer.sprites.extend(glyphs.into_iter().map(|(digit, corner, size)| (digit, offset(centre, corner).map(f32::floor), size)));
+        }
+        for (n, label) in PREVIEW_KINDS.into_iter().enumerate() {
+            let [x, y, width, height] = glass_preview_box(n);
+            crate::glass::draw_label_button(layer, glass, font, at([x, y]), [width, height], label, n == usize::from(kind), true, over(glass_preview_box(n)));
+        }
+        let again = glass_preview_box(3);
+        tech.btn_secondary[usize::from(over(again))].draw(layer, at([again[0], again[1]]), [again[2], again[3]]);
+        layer.sprites.push((&tech.icon_refresh, middle(&tech.icon_refresh, again), tech.icon_refresh.size));
+
+        layer.sprites.push((&tech.rule_line, at([16.0, GLASS_FOOTER_DIVIDER_Y]), [GLASS_WIDTH - 32.0, 1.0]));
+        let note = "Changes apply at once and show only on your screen.";
+        shadowed(layer, note.to_owned(), at([GLASS_DAMAGE_X + 1.0, GLASS_UNEQUIP_BTN[1] + 6.0]), MUTED, false);
+        let [x, y, width, height] = GLASS_UNEQUIP_BTN;
+        crate::glass::draw_label_button(layer, glass, font, at([x, y]), [width, height], "CLOSE", false, true, over(GLASS_UNEQUIP_BTN));
     }
 
     /// The 2026 Glass Equipment window (Konsep B: Wide Gear Cards flanking a character spotlight pedestal).
@@ -1238,7 +1372,7 @@ impl Equipment {
         }
 
         if self.tab == DAMAGE_TAB {
-            self.draw_damage(layer, assets, glass, font, cursor);
+            self.draw_damage(layer, assets, glass, font, cursor, preview);
             return;
         }
 
@@ -1466,13 +1600,26 @@ mod tests {
         assert_eq!((window.tab, window.damage), (DAMAGE_TAB, (2, 3)));
         let [left, top] = window.frame.position;
         let boxes = window.button_boxes();
-        assert_eq!(boxes.len(), 12);
+        assert_eq!(boxes.len(), 17);
         for (name, [x, y, width, height]) in boxes {
             let number = |of: &str| name.strip_prefix(of).and_then(|number| number.parse::<u8>().ok());
             let wanted = number("damage_look:").map(Hit::DamageLook).or(number("damage_side:").map(Hit::DamageSide));
+            let preview = number("damage_preview:").map(|kind| Hit::DamagePreview((kind < 3).then_some(kind)));
+            let wanted = wanted.or(preview).or((name == "damage_close").then_some(Hit::Title(TitleHit::Close)));
             let wanted = wanted.or(number("equipment_tab:").map(|tab| Hit::Tab(tab.into())));
             assert_eq!(window.hit([x + width / 2.0, y + height / 2.0], &[]), wanted, "{name}");
             assert!(x + width <= left + GLASS_WIDTH - 16.0 && y + height <= top + GLASS_HEIGHT, "{name}");
+        }
+        // A look or a direction picked starts the preview over; the preview's own buttons say what it shows.
+        window.click(Hit::DamagePreview(Some(2)));
+        window.click(Hit::DamageLook(1));
+        assert_eq!(window.preview.0, 2);
+        // The preview's numbers keep over the stage whatever they show and wherever they fly.
+        for (kind, side) in (0..3).flat_map(|kind| (0..4).map(move |side| (kind, side))) {
+            for tick in 0..PREVIEW_SHOWN as usize {
+                let ([x, y], _) = preview_spot(kind, side, tick as f32);
+                assert!(x.abs() < 100.0 && y < 30.0 && y > GLASS_STAGE[1] - GLASS_STAGE_FEET[1] + 8.0, "{kind} {side} {tick}: {x} {y}");
+            }
         }
         // Another look for the interface has no such tab.
         crate::window::TEST_GLASS.set(false);
