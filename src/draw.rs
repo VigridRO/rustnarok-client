@@ -125,7 +125,7 @@ fn render_loading_frame(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: b
         // Stage label (left) and crisp bold percentage (right) immediately above the progress bar.
         glass::shadowed(&mut layer, loading.stage.to_owned(), [bar_x + 2.0, bar_y - 20.0], [0xC2, 0xD8, 0xF2], false);
         let pct_text = format!("{pct}%");
-        let pct_x = (bar_x + bar_w - font.width(&pct_text) - 4.0).floor();
+        let pct_x = (bar_x + bar_w - font.ui_bold_width(&pct_text) - 4.0).floor();
         glass::shadowed(&mut layer, pct_text, [pct_x, bar_y - 20.0], [0xFF, 0xEA, 0xB4], true);
 
         // Diamond-chamfered 2× HD progress bar with continuous diagonal shimmer animation.
@@ -3211,6 +3211,7 @@ impl App {
         game.achievement_window.draw(
             shop_layer.esc(W::Achievements),
             &assets.chrome,
+            &assets.glass,
             &assets.achievement,
             icons,
             font,
@@ -3283,7 +3284,7 @@ impl App {
         }
         if let Some(bank) = &game.bank {
             let carried = game.status.get(&net::STATUS_ZENY).copied().unwrap_or(0).max(0) as u32;
-            bank.draw(shop_layer.esc(W::Bank), &mut tooltip, &assets.chrome, &assets.bank, messages, font, pointer, caret, carried);
+            bank.draw(shop_layer.esc(W::Bank), &mut tooltip, &assets.chrome, &assets.glass, &assets.bank, messages, font, pointer, caret, carried);
         }
         if let Some(shop) = &game.cashshop {
             shop.draw(shop_layer.esc(W::CashShop), &mut tooltip, &assets.chrome, &assets.cashshop, glass_ref, icons, items, messages, font, pointer, caret);
@@ -3780,7 +3781,7 @@ impl App {
         }
         if let Some(window) = &game.booking {
             let caret = (game.entered.elapsed().as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
-            window.draw(shop_layer.window_of(Top::PartyBooking), &assets.chrome, font, pointer.0, caret);
+            window.draw(shop_layer.window_of(Top::PartyBooking), &assets.chrome, &assets.glass, font, pointer.0, caret);
         }
         // The navigation window, in a layer of its own: its small form is see-through. It shows the route of the
         // navigation under way on the picture of the map the player is on.
@@ -3819,6 +3820,7 @@ impl App {
             window.draw(
                 shop_layer.esc(W::Reputation),
                 &assets.chrome,
+                &assets.glass,
                 &assets.reputation,
                 font,
                 messages,

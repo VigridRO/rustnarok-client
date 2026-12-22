@@ -26,6 +26,9 @@ const LIGHT: f32 = 12.0;
 const LIGHTS_LEFT: f32 = 150.0;
 const BAR: [f32; 2] = [2.0 * LIGHTS as f32 * LIGHT, 3.0];
 const BOTTOM: f32 = 8.0;
+const GLASS_WIDTH: f32 = 380.0;
+const GLASS_ROW: f32 = 44.0;
+const GLASS_LIGHTS_LEFT: f32 = 216.0;
 const TEXT: [u8; 3] = [0, 0, 0];
 const GREY: [u8; 3] = [0x80, 0x80, 0x80];
 const BAR_FILL: [u8; 4] = [0x40, 0x80, 0xE0, 0xFF];
@@ -176,7 +179,7 @@ pub struct Window {
 
 impl Window {
     pub fn new(tables: &Tables, points: &HashMap<u64, i64>) -> Self {
-        let mut frame = Frame::new([360.0, 120.0], WIDTH);
+        let mut frame = Frame::new([360.0, 120.0], if crate::window::glass() { GLASS_WIDTH } else { WIDTH });
         frame.open = true;
         Self { frame, height: Self::height(tables, points) }
     }
@@ -188,12 +191,72 @@ impl Window {
 
     fn height(tables: &Tables, points: &HashMap<u64, i64>) -> f32 {
         let rows = rows(tables, points);
+        if crate::window::glass() {
+            let rows = rows.iter().map(|(_, reputes)| 28.0 + reputes.len() as f32 * GLASS_ROW).sum::<f32>();
+            return crate::glass::TECH_HEADER_H + 8.0 + rows + 10.0;
+        }
         TITLE_HEIGHT + 6.0 + rows.iter().map(|(_, reputes)| GROUP_ROW + reputes.len() as f32 * ROW).sum::<f32>() + BOTTOM
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        if crate::window::glass() {
+            let local = crate::glass::tech_local(&self.frame, [GLASS_WIDTH, self.height], cursor)?;
+            return Some(crate::glass::tech_title_hit(GLASS_WIDTH, local).map_or(Hit::Window, Hit::Title));
+        }
         let local = self.frame.local(cursor, self.height)?;
         Some(self.frame.title_hit(local).map_or(Hit::Window, Hit::Title))
+    }
+
+    /// The Glass look: a heading for each group, and a row for each standing with its lights over its bar.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        glass: &'a crate::glass::Assets,
+        assets: &'a Assets,
+        font: &Font,
+        messages: &[String],
+        tables: &Tables,
+        points: &HashMap<u64, i64>,
+        pointer: [f32; 2],
+    ) {
+        use crate::glass::{GOLD_TEXT, MUTED, TEXT, fit_bold, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let title = crate::glass::heading(messages, TITLE, "REPUTATION STATUS");
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), [GLASS_WIDTH, self.height], &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let (left, room) = (14.0, GLASS_WIDTH - 28.0);
+        let mut y = crate::glass::TECH_HEADER_H + 8.0;
+        for (group, reputes) in rows(tables, points) {
+            glass.tech.section_bar.draw(layer, at([left, y]), [room, 22.0]);
+            shadowed(layer, group.name.clone(), at([left + 10.0, y + 4.0]), GOLD_TEXT, true);
+            y += 28.0;
+            for (repute, value) in reputes {
+                glass.tech.row_bar.draw(layer, at([left, y]), [room, GLASS_ROW - 4.0]);
+                shadowed(layer, fit_bold(font, &repute.name, GLASS_LIGHTS_LEFT - left - 18.0), at([left + 10.0, y + 5.0]), TEXT, true);
+                let most = if value < 0 { repute.most_negative } else { repute.most_positive };
+                let count = format!("{value} / {}{most}", if value < 0 { "-" } else { "" });
+                shadowed(layer, count, at([left + 10.0, y + 21.0]), MUTED, false);
+                let (level, share) = level(value, repute.most_negative, repute.most_positive);
+                for light in 0..2 * LIGHTS {
+                    let side = light - LIGHTS;
+                    let texture = if level < 0 && side < 0 && side >= level {
+                        &assets.red
+                    } else if level > 0 && side >= 0 && side < level {
+                        &glass.tech.radio[1]
+                    } else {
+                        &glass.tech.radio[0]
+                    };
+                    layer.sprites.push((texture, at([GLASS_LIGHTS_LEFT + light as f32 * 14.0, y + 7.0]), [LIGHT, LIGHT]));
+                }
+                let bar = [2.0 * LIGHTS as f32 * 14.0 - 4.0, 4.0];
+                layer.sprites.push((&glass.scroll_track, at([GLASS_LIGHTS_LEFT, y + 26.0]), bar));
+                layer.sprites.push((&glass.tech.cyan_accent, at([GLASS_LIGHTS_LEFT, y + 26.0]), [(bar[0] * share).round(), bar[1]]));
+                y += GLASS_ROW;
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -201,6 +264,7 @@ impl Window {
         &self,
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
         assets: &'a Assets,
         font: &Font,
         messages: &[String],
@@ -210,6 +274,9 @@ impl Window {
     ) {
         if !self.frame.open {
             return;
+        }
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, assets, font, messages, tables, points, pointer);
         }
         let at = |local: [f32; 2]| self.frame.at(local);
         self.frame.draw_title(layer, chrome, messages.get(TITLE).map_or("Reputation Status", String::as_str), pointer);

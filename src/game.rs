@@ -51,7 +51,8 @@ impl Framed<'_> {
             match key {
                 // `App::press` drags it by its own `hit`.
                 Top::Esc(escape::WindowId::CashShop) => return false,
-                Top::Esc(escape::WindowId::OtherEquipment | escape::WindowId::Macros) => {
+                Top::Esc(escape::WindowId::OtherEquipment | escape::WindowId::Macros | escape::WindowId::Bank | escape::WindowId::Reputation)
+                | Top::PartyBooking => {
                     let [x, y, width, _] = self.frame.rect(self.height);
                     return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
                 }
@@ -4237,7 +4238,7 @@ impl Game {
             own(&mut self.quest_window.detail, quest::detail_height()).shown(details),
             own(&mut self.minimap_window.frame, minimap_window::HEIGHT),
             own(&mut self.say.frame, say).shown(said),
-            own(&mut self.achievement_window.frame, achievement::HEIGHT),
+            own(&mut self.achievement_window.frame, achievement::height()),
             own(&mut self.memorial.frame, memorial),
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
@@ -4327,10 +4328,10 @@ impl Game {
             frames.push(title(&mut shop.frame, cashshop::window_height(), Top::Esc(CashShop)));
         }
         if let Some(bank) = &mut self.bank {
-            frames.push(title(&mut bank.frame, bank::HEIGHT, Top::Esc(Bank)));
+            frames.push(title(&mut bank.frame, bank::height(), Top::Esc(Bank)));
         }
         if let Some(window) = &mut self.booking {
-            frames.push(title(&mut window.frame, booking_window::HEIGHT, Top::PartyBooking));
+            frames.push(title(&mut window.frame, booking_window::height(), Top::PartyBooking));
         }
         if let Some(catalog) = &mut self.catalog {
             frames.push(title(&mut catalog.frame, catalog::HEIGHT, Top::Esc(Catalog)));
