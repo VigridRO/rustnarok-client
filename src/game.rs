@@ -3470,6 +3470,7 @@ impl Game {
             || self.guild_companion.typing()
             || self.guild_window.typing.is_some()
             || self.storage.typing
+            || self.inventory.typing
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing

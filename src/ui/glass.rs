@@ -932,6 +932,13 @@ pub struct TechWindow {
     /// Dedicated 2×2 SSAA beveled 34×34 hotbar slot tiles (`[empty, occupied]`) and protruding 18×34 row tabs (`[inactive, active]`).
     pub hotbar_slot: [Texture; 2],
     pub hotbar_tab: [Texture; 2],
+    /// Dedicated 2×2 SSAA Inventory window assets: 66×38 wide chamfered item cards (`[empty, occupied]`) and crisp icons.
+    pub inv_slot: [Texture; 2],
+    pub icon_search: Texture,
+    pub icon_pouch_cyan: Texture,
+    pub icon_lock: [Texture; 2],
+    pub icon_sort: Texture,
+    pub icon_compare: [Texture; 2],
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1271,6 +1278,139 @@ fn bake_hotbar_tab(active: bool) -> RgbaImage {
     })
 }
 
+/// Bakes a 2×2 SSAA wide chamfered inventory item card (`66×38`, `[empty, occupied]`).
+fn bake_inv_slot(w: u32, h: u32, occupied: bool) -> RgbaImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let c = 4.0;
+    let pts = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, c], [wf - 1.0, hf - c], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf - c], [1.0, c]];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if occupied {
+            lerp_rgba([0x12, 0x22, 0x3B, 0xEA], [0x09, 0x12, 0x22, 0xF2], ty)
+        } else {
+            lerp_rgba([0x0C, 0x17, 0x29, 0xD8], [0x08, 0x10, 0x1E, 0xE4], ty)
+        };
+        if occupied && ty < 0.35 {
+            col = over(col, [0x90, 0xC6, 0xFA, ((1.0 - ty / 0.35) * 20.0).round() as u8]);
+        }
+        if d > -1.35 {
+            let t = ((d + 1.35) / 1.35).clamp(0.0, 1.0);
+            let rim = if occupied {
+                lerp_rgba([0x96, 0xAE, 0xCC, 0xFF], [0xDF, 0xCB, 0x9C, 0xFF], 1.0 - ty * 0.7)
+            } else {
+                lerp_rgba([0x36, 0x4D, 0x6C, 0xFF], [0x54, 0x72, 0x98, 0xFF], 1.0 - ty)
+            };
+            col = over(col, [rim[0], rim[1], rim[2], (235.0 * t).round() as u8]);
+        } else if d > -2.35 {
+            col = over(col, [0x04, 0x09, 0x14, 0xCC]);
+        } else if occupied && d > -3.1 {
+            col = over(col, [0x7E, 0xA8, 0xD6, 0x2A]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 14×14 magnifying-glass search icon for the Glass inventory search bar.
+fn bake_search_icon() -> RgbaImage {
+    ssaa_image(14, 14, |px, py| {
+        let mut col = [0u8; 4];
+        // Lens ring centered at (5.6, 5.6), radius 3.6.
+        let r = (px - 5.6).hypot(py - 5.6);
+        let ring = (1.15 - (r - 3.6).abs()).clamp(0.0, 1.0);
+        if ring > 0.0 {
+            col = over(col, [0x9C, 0xB8, 0xDC, (240.0 * ring).round() as u8]);
+        }
+        // Diagonal handle from (8.3, 8.3) to (12.2, 12.2).
+        let (ax, ay, bx, by) = (8.3f32, 8.3f32, 12.2f32, 12.2f32);
+        let (dx, dy) = (bx - ax, by - ay);
+        let t = (((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+        let dist = (px - (ax + t * dx)).hypot(py - (ay + t * dy));
+        let handle = (1.15 - dist).clamp(0.0, 1.0);
+        if handle > 0.0 {
+            col = over(col, [0x9C, 0xB8, 0xDC, (245.0 * handle).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 16×16 glowing ice-blue pouch icon for the Glass inventory capacity counter.
+fn bake_cyan_pouch_icon() -> RgbaImage {
+    ssaa_image(16, 16, |px, py| {
+        let mut col = [0u8; 4];
+        // Soft ambient cyan halo behind the pouch.
+        let halo = (1.0 - ((px - 8.0) / 7.5).hypot((py - 9.0) / 7.0)).clamp(0.0, 1.0);
+        if halo > 0.0 {
+            col = over(col, [0x58, 0xC8, 0xFF, (56.0 * halo * halo).round() as u8]);
+        }
+        // Flared tie top (`y = 2..5`).
+        let top = [[5.5, 2.0], [10.5, 2.0], [9.4, 5.2], [6.6, 5.2]];
+        let dt = poly_sdf(px, py, &top);
+        let cov_t = (0.5 - dt).clamp(0.0, 1.0);
+        if cov_t > 0.0 {
+            let mut c = lerp_rgba([0xA8, 0xEA, 0xFF, 0xFF], [0x4B, 0x9C, 0xD8, 0xFF], ((py - 2.0) / 3.5).clamp(0.0, 1.0));
+            c[3] = (255.0 * cov_t).round() as u8;
+            col = over(col, c);
+        }
+        // Plump pouch body (`y = 5..14.5`).
+        let body_d = ((px - 8.0) / 5.3).hypot((py - 10.0) / 4.7) - 1.0;
+        let cov_b = (0.5 - body_d * 4.8).clamp(0.0, 1.0);
+        if cov_b > 0.0 {
+            let light = (1.0 - ((px - 6.3) / 6.0).hypot((py - 8.2) / 5.5)).clamp(0.0, 1.0);
+            let mut c = lerp_rgba([0x2B, 0x7A, 0xBE, 0xFF], [0xB8, 0xF2, 0xFF, 0xFF], light);
+            if body_d > -0.18 {
+                c = over(c, [0x14, 0x45, 0x76, 0x90]);
+            }
+            c[3] = (255.0 * cov_b).round() as u8;
+            col = over(col, c);
+        }
+        // Crisp gold drawstring tie band at `y = 5.4`.
+        if (5.6..=10.4).contains(&px) && (4.8..=6.2).contains(&py) {
+            col = over(col, [0xF0, 0xCC, 0x7C, 0xF0]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 14×14 padlock icon (`locked = true` → warm antique gold closed lock; `false` → slate open lock).
+fn bake_lock_icon(locked: bool) -> RgbaImage {
+    ssaa_image(14, 14, |px, py| {
+        let mut col = [0u8; 4];
+        let shackle_col = if locked { [0xF4, 0xD4, 0x86, 0xFF] } else { [0x8E, 0xA8, 0xC8, 0xE0] };
+        let body_top = if locked { [0xF0, 0xCA, 0x76, 0xFF] } else { [0x7E, 0x98, 0xB8, 0xE8] };
+        let body_bot = if locked { [0xAE, 0x7E, 0x2C, 0xFF] } else { [0x4B, 0x62, 0x80, 0xEE] };
+        // Shackle arch (`y <= 6.8`), shifted slightly open on right when unlocked.
+        let r = (px - 7.0).hypot(py - 5.2);
+        let in_arch = py <= 6.8 && (locked || px < 8.4 || py < 5.0);
+        if in_arch {
+            let arch = (1.1 - (r - 2.6).abs()).clamp(0.0, 1.0);
+            if arch > 0.0 {
+                col = over(col, [shackle_col[0], shackle_col[1], shackle_col[2], (f32::from(shackle_col[3]) * arch).round() as u8]);
+            }
+        }
+        // Padlock body (`x = 3..11`, `y = 6.2..12.6`).
+        let bd = rounded_box_sdf(px - 2.5, py - 6.0, 9.0, 6.8, [1.5; 4]);
+        let cov = (0.5 - bd).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let ty = ((py - 6.0) / 6.8).clamp(0.0, 1.0);
+            let mut c = lerp_rgba(body_top, body_bot, ty);
+            // Dark keyhole dot + stem.
+            let hole = (px - 7.0).hypot(py - 8.7) < 1.1 || ((6.4..=7.6).contains(&px) && (8.7..=10.8).contains(&py));
+            if hole {
+                c = [0x14, 0x1E, 0x30, 0xFF];
+            }
+            c[3] = (f32::from(c[3]) * cov).round() as u8;
+            col = over(col, c);
+        }
+        col
+    })
+}
+
 /// Bakes a 12×12 pixel icon from an ASCII pattern (`#` = primary, `+` = highlight).
 fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> RgbaImage {
     RgbaImage::from_fn(12, 12, |x, y| match rows[y as usize].as_bytes()[x as usize] {
@@ -1546,6 +1686,66 @@ impl TechWindow {
             grid_line: gpu.solid([0x4C, 0x72, 0x9E, 0x24]),
             hotbar_slot: [tex(bake_hotbar_slot(34, false)), tex(bake_hotbar_slot(34, true))],
             hotbar_tab: [tex(bake_hotbar_tab(false)), tex(bake_hotbar_tab(true))],
+            inv_slot: [tex(bake_inv_slot(66, 38, false)), tex(bake_inv_slot(66, 38, true))],
+            icon_search: tex(bake_search_icon()),
+            icon_pouch_cyan: tex(bake_cyan_pouch_icon()),
+            icon_lock: [tex(bake_lock_icon(false)), tex(bake_lock_icon(true))],
+            icon_sort: tex(bake_pixel_icon(
+                [
+                    "............",
+                    "...+........",
+                    "..+#+.......",
+                    ".+#.#+..#...",
+                    "...#....#...",
+                    "...#....#...",
+                    "...#....#...",
+                    "...#....#...",
+                    "...#..+#.#+.",
+                    ".......+#+..",
+                    "........+...",
+                    "............",
+                ],
+                [0xC8, 0xDA, 0xF0, 0xFF],
+                [0xF2, 0xF8, 0xFF, 0xFF],
+            )),
+            icon_compare: [
+                tex(bake_pixel_icon(
+                    [
+                        "............",
+                        ".######.....",
+                        ".#....#.....",
+                        ".#..######..",
+                        ".#..#....#..",
+                        ".#..#....#..",
+                        ".#..#....#..",
+                        ".####....#..",
+                        "....#....#..",
+                        "....######..",
+                        "............",
+                        "............",
+                    ],
+                    [0x86, 0xA0, 0xC2, 0xE0],
+                    [0xB4, 0xCC, 0xE8, 0xFF],
+                )),
+                tex(bake_pixel_icon(
+                    [
+                        "............",
+                        ".++++++.....",
+                        ".+....+.....",
+                        ".+..######..",
+                        ".+..#++++#..",
+                        ".+..#++++#..",
+                        ".+..#++++#..",
+                        ".++++....#..",
+                        "....#....#..",
+                        "....######..",
+                        "............",
+                        "............",
+                    ],
+                    [0x62, 0xC8, 0xFF, 0xFF],
+                    [0xC4, 0xF2, 0xFF, 0xFF],
+                )),
+            ],
         }
     }
 

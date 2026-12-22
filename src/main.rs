@@ -5232,6 +5232,7 @@ impl App {
                     }
                 }
                 None if game.storage.typing => game.storage.type_text(text),
+                None if game.inventory.typing => game.inventory.type_text(text, &self.items),
                 None if game.pet_window.typing => game.pet_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),

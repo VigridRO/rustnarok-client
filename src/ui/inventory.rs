@@ -7,6 +7,7 @@ use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::messages;
 use rustnarok_client::net::{self, InventoryItem};
 use rustnarok_client::text::Font;
+use winit::keyboard::{Key, NamedKey};
 
 use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
@@ -83,6 +84,29 @@ const COUNT_COLOR: [u8; 3] = [0x23, 0x23, 0x23];
 const FULL_COLOR: [u8; 3] = [0xFF, 0x00, 0x00];
 /// The wheel moves this many rows a notch (fewer when fewer show).
 const WHEEL_ROWS: usize = 3;
+
+/// Under the Glass skin: Vigrid TechWindow chamfered inventory (7 cols × 5 rows of wide 66×38 beveled cards,
+/// top category tabs + live search box, bottom glowing pouch capacity + compare/lock/sort bar).
+const GLASS_WIDTH: f32 = 520.0;
+const GLASS_HEIGHT: f32 = 334.0;
+const GLASS_COLS: usize = 7;
+const GLASS_ROWS: usize = 5;
+const GLASS_MARGIN_X: f32 = 17.0;
+const GLASS_TAB_Y: f32 = 46.0;
+const GLASS_TAB_SIZE: [f32; 2] = [70.0, 26.0];
+const GLASS_TAB_GAP: f32 = 5.0;
+const GLASS_SEARCH_RECT: [f32; 4] = [332.0, 46.0, 171.0, 26.0];
+const GLASS_CLEAR_RECT: [f32; 4] = [483.0, 50.0, 16.0, 18.0];
+const GLASS_GRID_AT: [f32; 2] = [17.0, 82.0];
+const GLASS_SLOT_SIZE: [f32; 2] = [66.0, 38.0];
+const GLASS_SLOT_STEP: [f32; 2] = [70.0, 42.0];
+const GLASS_ICON_SIZE: f32 = 28.0;
+const GLASS_ICON_OFFSET: [f32; 2] = [14.0, 5.0];
+const GLASS_EXPAND_RECT: [f32; 4] = [17.0, 304.0, 16.0, 16.0];
+const GLASS_COMPARE_RECT: [f32; 4] = [365.0, 300.0, 26.0, 24.0];
+const GLASS_LOCK_RECT: [f32; 4] = [397.0, 300.0, 26.0, 24.0];
+const GLASS_SORT_RECT: [f32; 4] = [429.0, 300.0, 74.0, 24.0];
+const GLASS_SEARCH_LIMIT: usize = 24;
 
 /// The inventory's width asked for, snapped: 248, 280 or 312 (6, 7 or 8 columns).
 pub fn snap_width(asked: f32) -> f32 {
@@ -288,6 +312,11 @@ pub enum Hit {
     Compare,
     /// Ask to grow the inventory.
     Expand,
+    /// Glass search input box and its clear `×` button.
+    Search,
+    ClearSearch,
+    /// Glass sort button (`↑↓ SORT`).
+    Sort,
     /// The corner grip.
     Resize,
     Window,
@@ -326,6 +355,11 @@ pub struct Inventory {
     /// The inventory's height, as snapped, and its tabs' height.
     inventory_height: f32,
     tab_height: f32,
+    /// Glass live item-name search text, focus state, cached matching item IDs, and sort toggle.
+    pub search: String,
+    pub typing: bool,
+    search_ids: HashSet<u32>,
+    sort_by_amount: bool,
 }
 
 impl Default for Inventory {
@@ -350,6 +384,10 @@ impl Default for Inventory {
             is_cart: false,
             inventory_height: INVENTORY_SIZE[1],
             tab_height: DEFAULT_TAB_HEIGHT,
+            search: String::new(),
+            typing: false,
+            search_ids: HashSet::new(),
+            sort_by_amount: false,
         }
         .resized(INVENTORY_SIZE)
     }
@@ -671,8 +709,110 @@ impl Inventory {
         self.new_marks.insert(index);
     }
 
+    fn is_glass_inventory(&self) -> bool {
+        !self.is_cart && crate::window::glass()
+    }
+
+    /// Keeps `frame.width` synchronized with the active skin (Glass TechWindow vs classic inventory).
+    pub fn sync_skin(&mut self) {
+        self.frame.set_width(self.width());
+        self.scroll_by(0);
+    }
+
+    fn grid_cols(&self) -> usize {
+        if self.is_glass_inventory() { GLASS_COLS } else { self.columns }
+    }
+
+    fn grid_rows(&self) -> usize {
+        if self.is_glass_inventory() { GLASS_ROWS } else { self.rows }
+    }
+
+    /// Recomputes matching item IDs for the live search query and keeps scroll in range.
+    pub fn refresh_filter(&mut self, items: &HashMap<u32, ItemInfo>) {
+        let query = self.search.trim().to_lowercase();
+        self.search_ids.clear();
+        if !query.is_empty() {
+            for item in &self.items {
+                if item_name(items, item.id, item.identified, item.refine).to_lowercase().contains(&query) {
+                    self.search_ids.insert(item.id);
+                }
+            }
+        }
+        self.scroll_by(0);
+    }
+
+    /// Appends printable text to the Glass inventory search box and refreshes the live filter.
+    pub fn type_text(&mut self, text: &str, items: &HashMap<u32, ItemInfo>) {
+        let mut changed = false;
+        for ch in text.chars() {
+            if !ch.is_control() && self.search.chars().count() < GLASS_SEARCH_LIMIT {
+                self.search.push(ch);
+                changed = true;
+            }
+        }
+        if changed {
+            self.refresh_filter(items);
+        }
+    }
+
+    /// Handles keyboard input while the Glass inventory search box has focus.
+    pub fn key(&mut self, key: &Key, text: &str, items: &HashMap<u32, ItemInfo>) -> bool {
+        match key {
+            Key::Named(NamedKey::Backspace) => {
+                if self.search.pop().is_some() {
+                    self.refresh_filter(items);
+                }
+                true
+            }
+            Key::Named(NamedKey::Enter | NamedKey::Escape) => {
+                self.typing = false;
+                true
+            }
+            _ => {
+                if !text.is_empty() {
+                    self.type_text(text, items);
+                }
+                true
+            }
+        }
+    }
+
+    /// Clears the live search filter and resets scroll.
+    pub fn clear_search(&mut self) {
+        self.search.clear();
+        self.search_ids.clear();
+        self.scroll = 0;
+    }
+
+    /// Sorts carried items in-place (alternating alphabetical by item name, then by stack amount descending).
+    pub fn sort_items(&mut self, items: &HashMap<u32, ItemInfo>) {
+        if self.sort_by_amount {
+            self.items.sort_by(|a, b| {
+                b.amount
+                    .cmp(&a.amount)
+                    .then_with(|| {
+                        item_name(items, a.id, a.identified, a.refine).to_lowercase().cmp(&item_name(items, b.id, b.identified, b.refine).to_lowercase())
+                    })
+                    .then_with(|| a.index.cmp(&b.index))
+            });
+        } else {
+            self.items.sort_by(|a, b| {
+                item_name(items, a.id, a.identified, a.refine)
+                    .to_lowercase()
+                    .cmp(&item_name(items, b.id, b.identified, b.refine).to_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
+                    .then_with(|| a.index.cmp(&b.index))
+            });
+        }
+        self.sort_by_amount = !self.sort_by_amount;
+        self.scroll = 0;
+    }
+
     /// Each frame: the inventory closing clears the new marks, when its open tab lists something.
     pub fn note_open(&mut self) {
+        if !self.frame.open || self.frame.minimized {
+            self.typing = false;
+        }
         if self.was_open && !self.frame.open && self.listed().next().is_some() {
             self.new_marks.clear();
         }
@@ -697,10 +837,14 @@ impl Inventory {
 
     /// The current tab's items; worn equipment shows in the equipment window instead.
     fn listed(&self) -> impl Iterator<Item = &InventoryItem> {
-        self.items.iter().filter(|item| item.worn == 0 && listed_tab(item) == self.tab)
+        let filtering = !self.search.trim().is_empty();
+        self.items.iter().filter(move |item| item.worn == 0 && listed_tab(item) == self.tab && (!filtering || self.search_ids.contains(&item.id)))
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        if self.is_glass_inventory() {
+            return self.glass_hit(cursor);
+        }
         let local = self.frame.local(cursor, self.height())?;
         let tabs = [TAB_WIDTH, self.body_height()];
         Some(if let Some(hit) = self.frame.title_hit(local) {
@@ -716,6 +860,56 @@ impl Inventory {
         } else {
             Hit::Window
         })
+    }
+
+    /// Glass TechWindow hit testing (tabs, search box, 7×5 wide cards, expand/compare/lock/sort footer, header buttons).
+    fn glass_hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        if !self.frame.open {
+            return None;
+        }
+        let height = self.height();
+        if !contains(self.frame.position, [GLASS_WIDTH, height], cursor) {
+            return None;
+        }
+        let local = [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]];
+        let [min_btn, close_btn] = crate::glass::tech_title_buttons(GLASS_WIDTH);
+        if contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
+            return Some(Hit::Title(TitleHit::Close));
+        }
+        if contains([min_btn[0], min_btn[1]], [min_btn[2], min_btn[3]], local) {
+            return Some(Hit::Title(TitleHit::Minimize));
+        }
+        if local[1] < crate::glass::TECH_HEADER_H {
+            return Some(Hit::Title(TitleHit::Title));
+        }
+        if self.frame.minimized {
+            return Some(Hit::Window);
+        }
+        for tab in 0..TABS {
+            let [tx, ty, tw, th] = glass_tab_rect(tab);
+            if contains([tx, ty], [tw, th], local) {
+                return Some(Hit::Tab(tab));
+            }
+        }
+        if !self.search.is_empty() && contains([GLASS_CLEAR_RECT[0], GLASS_CLEAR_RECT[1]], [GLASS_CLEAR_RECT[2], GLASS_CLEAR_RECT[3]], local) {
+            return Some(Hit::ClearSearch);
+        }
+        if contains([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]], [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]], local) {
+            return Some(Hit::Search);
+        }
+        for (rect, hit) in
+            [(GLASS_EXPAND_RECT, Hit::Expand), (GLASS_COMPARE_RECT, Hit::Compare), (GLASS_LOCK_RECT, Hit::LockDrop), (GLASS_SORT_RECT, Hit::Sort)]
+        {
+            if contains([rect[0], rect[1]], [rect[2], rect[3]], local) {
+                return Some(hit);
+            }
+        }
+        if let Some(cell) = glass_cell_at(local)
+            && let Some(item) = self.listed().nth(self.scroll * GLASS_COLS + cell)
+        {
+            return Some(Hit::Item(item.index));
+        }
+        Some(Hit::Window)
     }
 
     /// The inventory's tabs, footer controls and cells (the cart goes by the older layout).
@@ -757,6 +951,9 @@ impl Inventory {
 
     /// Reacts to a click on the window: returns the item to use on a double click.
     pub fn click(&mut self, hit: Hit) -> Option<u16> {
+        if hit != Hit::Search {
+            self.typing = false;
+        }
         match hit {
             Hit::Title(hit) => self.frame.click_title(hit),
             // The inventory keeps its scroll row across tabs, as far as the new tab goes.
@@ -774,17 +971,31 @@ impl Inventory {
                 self.compare = !self.compare;
                 self.boxes().save();
             }
-            Hit::Resize | Hit::Window | Hit::Expand => {}
+            Hit::Search => self.typing = true,
+            Hit::ClearSearch => self.clear_search(),
+            Hit::Sort | Hit::Resize | Hit::Window | Hit::Expand => {}
         }
         None
     }
 
     pub fn height(&self) -> f32 {
-        if self.is_cart { TITLE_HEIGHT + self.body_height() + FOOTER_HEIGHT } else { self.inventory_height }
+        if self.is_glass_inventory() {
+            if self.frame.minimized { crate::glass::TECH_HEADER_H } else { GLASS_HEIGHT }
+        } else if self.is_cart {
+            TITLE_HEIGHT + self.body_height() + FOOTER_HEIGHT
+        } else {
+            self.inventory_height
+        }
     }
 
     fn width(&self) -> f32 {
-        if self.is_cart { width(self.columns) } else { CELLS_AT[0] + self.columns as f32 * CELL + CELLS_RIGHT }
+        if self.is_glass_inventory() {
+            GLASS_WIDTH
+        } else if self.is_cart {
+            width(self.columns)
+        } else {
+            CELLS_AT[0] + self.columns as f32 * CELL + CELLS_RIGHT
+        }
     }
 
     /// The first cell's corner.
@@ -856,6 +1067,17 @@ impl Inventory {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        if self.is_glass_inventory() {
+            return ["tab:item", "tab:equip", "tab:etc", "tab:favorite"]
+                .into_iter()
+                .enumerate()
+                .map(|(tab, name)| {
+                    let [x, y, w, h] = glass_tab_rect(tab);
+                    let [sx, sy] = self.frame.at([x, y]);
+                    (name, [sx, sy, w, h])
+                })
+                .collect();
+        }
         if !self.is_cart {
             return ["tab:item", "tab:equip", "tab:etc", "tab:favorite"]
                 .into_iter()
@@ -877,10 +1099,25 @@ impl Inventory {
             .collect()
     }
 
-    /// The lock and compare boxes on screen.
+    /// The lock and compare boxes on screen (plus Glass search and sort controls).
     pub fn check_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
         if !self.frame.open || self.frame.minimized || self.is_cart {
             return Vec::new();
+        }
+        if self.is_glass_inventory() {
+            return [
+                ("expand", GLASS_EXPAND_RECT),
+                ("compare", GLASS_COMPARE_RECT),
+                ("lock_drop", GLASS_LOCK_RECT),
+                ("sort", GLASS_SORT_RECT),
+                ("search", GLASS_SEARCH_RECT),
+            ]
+            .into_iter()
+            .map(|(name, [x, y, w, h])| {
+                let [sx, sy] = self.frame.at([x, y]);
+                (name, [sx, sy, w, h])
+            })
+            .collect();
         }
         self.footer_controls()
             .into_iter()
@@ -901,26 +1138,45 @@ impl Inventory {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        let cols = self.grid_cols();
+        let rows = self.grid_rows();
+        if self.is_glass_inventory() {
+            return self
+                .listed()
+                .skip(self.scroll * cols)
+                .take(rows * cols)
+                .enumerate()
+                .map(|(cell, item)| {
+                    let corner = self
+                        .frame
+                        .at([GLASS_GRID_AT[0] + (cell % cols) as f32 * GLASS_SLOT_STEP[0], GLASS_GRID_AT[1] + (cell / cols) as f32 * GLASS_SLOT_STEP[1]]);
+                    (item.index, [corner[0], corner[1], GLASS_SLOT_SIZE[0], GLASS_SLOT_SIZE[1]])
+                })
+                .collect();
+        }
         self.listed()
-            .skip(self.scroll * self.columns)
-            .take(self.rows * self.columns)
+            .skip(self.scroll * cols)
+            .take(rows * cols)
             .enumerate()
             .map(|(cell, item)| {
                 let grid = self.grid();
-                let corner = self.frame.at([grid[0] + (cell % self.columns) as f32 * CELL, grid[1] + (cell / self.columns) as f32 * CELL]);
+                let corner = self.frame.at([grid[0] + (cell % cols) as f32 * CELL, grid[1] + (cell / cols) as f32 * CELL]);
                 (item.index, [corner[0], corner[1], CELL, CELL])
             })
             .collect()
     }
 
     pub fn scroll_by(&mut self, rows: i32) {
-        let total_rows = self.listed().count().div_ceil(self.columns);
-        self.scroll = (self.scroll as i32 + rows).clamp(0, total_rows.saturating_sub(self.rows) as i32) as usize;
+        let cols = self.grid_cols();
+        let vis_rows = self.grid_rows();
+        let total_rows = self.listed().count().div_ceil(cols);
+        self.scroll = (self.scroll as i32 + rows).clamp(0, total_rows.saturating_sub(vis_rows) as i32) as usize;
     }
 
     /// The wheel: the inventory moves min(3, rows − 1) rows a notch, the cart one.
     pub fn wheel(&mut self, notches: i32) {
-        let step = if self.is_cart { 1 } else { WHEEL_ROWS.min(self.rows.saturating_sub(1)).max(1) };
+        let vis_rows = self.grid_rows();
+        let step = if self.is_cart { 1 } else { WHEEL_ROWS.min(vis_rows.saturating_sub(1)).max(1) };
         self.scroll_by(notches * step as i32);
     }
 
@@ -932,16 +1188,21 @@ impl Inventory {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         messages: &[String],
         font: &Font,
         cursor: [f32; 2],
-        (cards, makers, option_texts): Names,
+        names: Names,
     ) {
         if !self.frame.open {
             return;
         }
+        if self.is_glass_inventory() {
+            return self.draw_glass(layer, tooltip, chrome, assets, glass, icons, items, messages, font, cursor, names);
+        }
+        let (cards, makers, option_texts) = names;
         let at = |local: [f32; 2]| self.frame.at(local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         self.frame.draw_title(layer, chrome, message(self.title), cursor);
@@ -1122,6 +1383,243 @@ impl Inventory {
             }
         }
     }
+
+    /// Draws the redesigned Vigrid TechWindow Inventory under the Glass skin.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        messages: &[String],
+        font: &Font,
+        cursor: [f32; 2],
+        (cards, makers, option_texts): Names,
+    ) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let raw_title = message(self.title);
+        let title = if raw_title.is_empty() { "INVENTORY".to_owned() } else { raw_title.to_uppercase() };
+        let tech = &glass.tech;
+        tech.draw_frame(layer, glass, at([0.0, 0.0]), [GLASS_WIDTH, self.height()], &title, font.width(&title), self.frame.minimized, cursor);
+        if self.frame.minimized {
+            return;
+        }
+
+        // Top controls: 4 chamfered category tabs (`USE`, `EQP`, `ETC`, `FAV`) + live search box on the right.
+        for (tab, &label_id) in TAB_LABELS.iter().enumerate() {
+            let [tx, ty, tw, th] = glass_tab_rect(tab);
+            let open = tab == self.tab;
+            let hovered = contains(at([tx, ty]), [tw, th], cursor);
+            let mid_y = ty + (th * 0.5).floor() - 1.0;
+            if open {
+                tech.btn_primary[usize::from(hovered)].draw(layer, at([tx, ty]), [tw, th]);
+                layer.sprites.push((&tech.line_cyan, at([tx + 5.0, mid_y]), [3.0, 3.0]));
+                layer.sprites.push((&tech.line_cyan, at([tx + tw - 8.0, mid_y]), [3.0, 3.0]));
+            } else {
+                (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([tx, ty]), [tw, th]);
+                layer.sprites.push((&tech.line_slate, at([tx + 5.0, mid_y]), [2.0, 2.0]));
+                layer.sprites.push((&tech.line_slate, at([tx + tw - 7.0, mid_y]), [2.0, 2.0]));
+            }
+            let raw = message(label_id);
+            let fallback = ["USE", "EQP", "ETC", "FAV"][tab];
+            let label = if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() };
+            let label = window::fit(font, &label, tw - 18.0);
+            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let ly = ty + ((th - font.line_height()) * 0.5).floor();
+            let col = if open {
+                crate::glass::TEXT
+            } else if hovered {
+                crate::glass::GOLD_TEXT
+            } else {
+                [0xC4, 0xD2, 0xE6]
+            };
+            crate::glass::shadowed(layer, label, at([lx, ly]), col, open);
+        }
+
+        // Live search box (`🔍 Search items...`).
+        let [sx, sy, sw, sh] = GLASS_SEARCH_RECT;
+        let search_hovered = contains(at([sx, sy]), [sw, sh], cursor);
+        if self.typing || search_hovered {
+            tech.tab_gold.draw(layer, at([sx, sy]), [sw, sh]);
+        } else {
+            tech.row_bar.draw(layer, at([sx, sy]), [sw, sh]);
+        }
+        layer.sprites.push((&tech.icon_search, at([sx + 7.0, sy + 6.0]), tech.icon_search.size));
+        let text_y = sy + ((sh - font.line_height()) * 0.5).floor();
+        if self.search.is_empty() && !self.typing {
+            layer.texts.push(("Search items...".to_owned(), at([sx + 25.0, text_y]), crate::glass::MUTED));
+        } else {
+            let shown_query = if self.typing { format!("{}|", self.search) } else { self.search.clone() };
+            let fit_query = window::fit(font, &shown_query, sw - 46.0);
+            crate::glass::shadowed(layer, fit_query, at([sx + 25.0, text_y]), crate::glass::TEXT, false);
+        }
+        if !self.search.is_empty() {
+            let [cx, cy, cw, ch] = GLASS_CLEAR_RECT;
+            let clear_col = if contains(at([cx, cy]), [cw, ch], cursor) { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
+            let lx = cx + ((cw - font.width("x")) * 0.5).floor();
+            let ly = cy + ((ch - font.line_height()) * 0.5).floor();
+            layer.texts.push(("x".to_owned(), at([lx, ly]), clear_col));
+        }
+
+        // 7×5 Grid of wide 66×38 chamfered item cards.
+        let total_listed = self.listed().count();
+        let shown: Vec<&InventoryItem> = self.listed().skip(self.scroll * GLASS_COLS).take(GLASS_COLS * GLASS_ROWS).collect();
+        for cell in 0..GLASS_COLS * GLASS_ROWS {
+            let place =
+                at([GLASS_GRID_AT[0] + (cell % GLASS_COLS) as f32 * GLASS_SLOT_STEP[0], GLASS_GRID_AT[1] + (cell / GLASS_COLS) as f32 * GLASS_SLOT_STEP[1]]);
+            let item = shown.get(cell).copied();
+            let hovered = contains(place, GLASS_SLOT_SIZE, cursor);
+            layer.sprites.push((&tech.inv_slot[usize::from(item.is_some())], place, GLASS_SLOT_SIZE));
+            if hovered {
+                glass.slot_hover.draw(layer, place, GLASS_SLOT_SIZE);
+            }
+            let Some(item) = item else { continue };
+            let info = items.get(&item.id);
+            if self.new_marks.contains(&item.index) {
+                layer.sprites.push((&assets.new_mark, offset(place, [3.0, 3.0]), assets.new_mark.size));
+            }
+            if let Some(Some(icon)) = info.and_then(|info| icons.get(&icon_path(info, item.identified))) {
+                layer.sprites.push((icon, offset(place, GLASS_ICON_OFFSET), [GLASS_ICON_SIZE; 2]));
+            }
+            if let Some(grade) = assets.grades.get(usize::from(item.grade).wrapping_sub(1)) {
+                layer.sprites.push((grade, offset(place, [3.0, 22.0]), grade.size));
+            }
+            if item.switch != 0 {
+                layer.sprites.push((&assets.switch_back, offset(place, [3.0, 4.0]), assets.switch_back.size));
+                layer.sprites.push((&assets.switch, offset(place, [3.0, 4.0]), assets.switch.size));
+            }
+            let amount = item.amount.to_string();
+            let ax = place[0] + GLASS_SLOT_SIZE[0] - 5.0 - font.width(&amount);
+            let ay = place[1] + GLASS_SLOT_SIZE[1] - 15.0;
+            crate::glass::shadowed(layer, amount, [ax, ay], crate::glass::TEXT, true);
+
+            if hovered {
+                let name = full_name(items, cards, messages, makers, item, true);
+                let text = hover_text(messages, &name, item);
+                let corner = offset(place, [0.0, -NAME_BOX_ABOVE]);
+                let options: Vec<String> = option_texts
+                    .filter(|_| item.identified)
+                    .map_or_else(Vec::new, |texts| item.options.iter().filter_map(|option| crate::iteminfo::option_text(texts, option)).collect());
+                if options.is_empty() {
+                    window::tooltip(tooltip, chrome, font, &text, corner, name_color(item, items));
+                } else {
+                    let mut lines = vec![vec![(name_color(item, items), text)]];
+                    lines.extend(options.into_iter().map(|option| vec![([255; 3], option)]));
+                    let corner = offset(corner, [0.0, -((lines.len() - 1) as f32 * font.line_height())]);
+                    window::tooltip_lines(tooltip, chrome, font, &lines, corner);
+                }
+            }
+        }
+
+        // Slim scrollbar in the right margin when items exceed 5 visible rows.
+        let total_rows = total_listed.div_ceil(GLASS_COLS);
+        if total_rows > GLASS_ROWS {
+            let track_h = GLASS_ROWS as f32 * GLASS_SLOT_STEP[1] - (GLASS_SLOT_STEP[1] - GLASS_SLOT_SIZE[1]);
+            let track_x = GLASS_WIDTH - 9.0;
+            layer.sprites.push((&tech.rule_line, at([track_x, GLASS_GRID_AT[1]]), [3.0, track_h]));
+            let thumb_h = (GLASS_ROWS as f32 / total_rows as f32 * track_h).max(20.0);
+            let max_scroll = (total_rows - GLASS_ROWS).max(1) as f32;
+            let thumb_y = GLASS_GRID_AT[1] + (self.scroll as f32 / max_scroll) * (track_h - thumb_h);
+            layer.sprites.push((&tech.line_gold, at([track_x, thumb_y]), [3.0, thumb_h]));
+        }
+
+        // Footer divider + glowing cyan pouch count + Compare / Lock / Sort controls.
+        layer.sprites.push((&tech.rule_line, at([GLASS_MARGIN_X, 294.0]), [GLASS_WIDTH - GLASS_MARGIN_X * 2.0, 1.0]));
+        let [ex, ey, ew, eh] = GLASS_EXPAND_RECT;
+        layer.sprites.push((&tech.icon_pouch_cyan, at([ex, ey]), [ew, eh]));
+        let [carried, most] = [self.items.len(), BASE_SLOTS + usize::from(self.expansion)];
+        let carried_text = carried.to_string();
+        let carried_col = if carried >= most { FULL_COLOR } else { crate::glass::TEXT };
+        let count_pos = at([39.0, 305.0]);
+        crate::glass::shadowed(layer, carried_text.clone(), count_pos, carried_col, true);
+        let slash = " / ".to_owned();
+        let slash_x = count_pos[0] + font.width(&carried_text);
+        crate::glass::shadowed(layer, slash.clone(), [slash_x, count_pos[1]], crate::glass::MUTED, false);
+        crate::glass::shadowed(layer, most.to_string(), [slash_x + font.width(&slash), count_pos[1]], crate::glass::GOLD_TEXT, true);
+        if contains(at([ex, ey]), [ew, eh], cursor) {
+            let tip = message(EXPAND_TIP);
+            if !tip.is_empty() {
+                window::tooltip(tooltip, chrome, font, tip, at([ex, ey - 20.0]), [255; 3]);
+            }
+        }
+
+        // Compare Equips toggle button.
+        let [cx, cy, cw, ch] = GLASS_COMPARE_RECT;
+        let cmp_hover = contains(at([cx, cy]), [cw, ch], cursor);
+        if self.compare && cmp_hover {
+            tech.tab_gold.draw(layer, at([cx, cy]), [cw, ch]);
+        } else {
+            tech.btn_secondary[usize::from(cmp_hover)].draw(layer, at([cx, cy]), [cw, ch]);
+        }
+        let cmp_icon = &tech.icon_compare[usize::from(self.compare)];
+        layer.sprites.push((cmp_icon, at([cx + ((cw - cmp_icon.size[0]) * 0.5).floor(), cy + ((ch - cmp_icon.size[1]) * 0.5).floor()]), cmp_icon.size));
+        if cmp_hover {
+            let tip = message(COMPARE);
+            if !tip.is_empty() {
+                window::tooltip(tooltip, chrome, font, tip, at([cx, cy - 20.0]), [255; 3]);
+            }
+        }
+
+        // Lock Drop toggle button (gold rim + closed gold padlock when active).
+        let [lx, ly, lw, lh] = GLASS_LOCK_RECT;
+        let lock_hover = contains(at([lx, ly]), [lw, lh], cursor);
+        if self.lock_drop {
+            tech.tab_gold.draw(layer, at([lx, ly]), [lw, lh]);
+        } else {
+            tech.btn_secondary[usize::from(lock_hover)].draw(layer, at([lx, ly]), [lw, lh]);
+        }
+        let lock_icon = &tech.icon_lock[usize::from(self.lock_drop)];
+        layer.sprites.push((lock_icon, at([lx + ((lw - lock_icon.size[0]) * 0.5).floor(), ly + ((lh - lock_icon.size[1]) * 0.5).floor()]), lock_icon.size));
+        if lock_hover {
+            let tip = message(LOCK_DROP);
+            if !tip.is_empty() {
+                window::tooltip(tooltip, chrome, font, tip, at([lx, ly - 20.0]), [255; 3]);
+            }
+        }
+
+        // `↑↓ SORT` button.
+        let [ox, oy, ow, oh] = GLASS_SORT_RECT;
+        let sort_hover = contains(at([ox, oy]), [ow, oh], cursor);
+        tech.btn_secondary[usize::from(sort_hover)].draw(layer, at([ox, oy]), [ow, oh]);
+        let sort_label = "SORT";
+        let content_w = tech.icon_sort.size[0] + 4.0 + font.width(sort_label);
+        let start_x = ox + ((ow - content_w) * 0.5).floor();
+        layer.sprites.push((&tech.icon_sort, at([start_x, oy + ((oh - tech.icon_sort.size[1]) * 0.5).floor()]), tech.icon_sort.size));
+        crate::glass::shadowed(
+            layer,
+            sort_label.to_owned(),
+            at([start_x + tech.icon_sort.size[0] + 4.0, oy + ((oh - font.line_height()) * 0.5).floor()]),
+            if sort_hover { crate::glass::GOLD_TEXT } else { crate::glass::TEXT },
+            true,
+        );
+        if sort_hover {
+            let tip = if self.sort_by_amount { "Sort by Amount" } else { "Sort by Name" };
+            window::tooltip(tooltip, chrome, font, tip, at([ox, oy - 20.0]), [255; 3]);
+        }
+    }
+}
+
+/// Window-local rectangle of Glass inventory tab `tab` (`0..4`).
+fn glass_tab_rect(tab: usize) -> [f32; 4] {
+    [GLASS_MARGIN_X + tab as f32 * (GLASS_TAB_SIZE[0] + GLASS_TAB_GAP), GLASS_TAB_Y, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+}
+
+/// Cell index (`0..35`) inside the Glass 7×5 item grid for window-local cursor `local`.
+fn glass_cell_at(local: [f32; 2]) -> Option<usize> {
+    let [x, y] = [local[0] - GLASS_GRID_AT[0], local[1] - GLASS_GRID_AT[1]];
+    if x < 0.0 || y < 0.0 {
+        return None;
+    }
+    let col = (x / GLASS_SLOT_STEP[0]).floor() as usize;
+    let row = (y / GLASS_SLOT_STEP[1]).floor() as usize;
+    let in_col = x - col as f32 * GLASS_SLOT_STEP[0] < GLASS_SLOT_SIZE[0];
+    let in_row = y - row as f32 * GLASS_SLOT_STEP[1] < GLASS_SLOT_SIZE[1];
+    (col < GLASS_COLS && row < GLASS_ROWS && in_col && in_row).then(|| row * GLASS_COLS + col)
 }
 
 /// The count's colour: red once what's carried reaches the limit.
@@ -1473,5 +1971,36 @@ mod tests {
         assert_eq!(hover_text(&messages, "Sword", &item), "Sword [2 Option] : 1 Quantity");
         assert_eq!(hover_text(&messages, "Sword", &InventoryItem { identified: false, ..item }), "Sword: 1 ea.");
         assert_eq!(hover_text(&messages, "Apple", &InventoryItem { identified: true, amount: 3, ..InventoryItem::default() }), "Apple: 3 ea.");
+    }
+
+    #[test]
+    fn glass_search_and_sort_filter_and_order_items() {
+        let info = |name: &str| ItemInfo { name: name.into(), unidentified_name: name.into(), ..Default::default() };
+        let items: HashMap<u32, ItemInfo> = [(501, info("Red Potion")), (504, info("White Potion")), (601, info("Fly Wing"))].into_iter().collect();
+        let mut inventory = Inventory::new(true);
+        inventory.extend(vec![
+            InventoryItem { index: 1, id: 504, kind: net::ITEM_HEALING, amount: 10, identified: true, ..Default::default() },
+            InventoryItem { index: 2, id: 601, kind: net::ITEM_USABLE, amount: 22, identified: true, ..Default::default() },
+            InventoryItem { index: 3, id: 501, kind: net::ITEM_HEALING, amount: 5, identified: true, ..Default::default() },
+        ]);
+        // Sort alternates alphabetical by name, then by stack amount descending.
+        inventory.sort_items(&items);
+        let order = |inv: &Inventory| inv.items.iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(order(&inventory), [601, 501, 504]);
+        inventory.sort_items(&items);
+        assert_eq!(order(&inventory), [601, 504, 501]);
+
+        // Live search filters case-insensitively by item name; clearing restores everything.
+        inventory.type_text("pot", &items);
+        let listed = |inv: &Inventory| inv.listed().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(listed(&inventory), [504, 501]);
+        inventory.clear_search();
+        assert_eq!(listed(&inventory), [601, 504, 501]);
+
+        // Glass grid layout is pixel-symmetric left & right.
+        let right_edge = GLASS_GRID_AT[0] + (GLASS_COLS as f32 - 1.0) * GLASS_SLOT_STEP[0] + GLASS_SLOT_SIZE[0];
+        assert_eq!(GLASS_WIDTH - right_edge, GLASS_GRID_AT[0]);
+        assert_eq!(GLASS_SEARCH_RECT[0] + GLASS_SEARCH_RECT[2], right_edge);
+        assert_eq!(GLASS_SORT_RECT[0] + GLASS_SORT_RECT[2], right_edge);
     }
 }

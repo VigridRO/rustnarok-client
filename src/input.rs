@@ -21,6 +21,7 @@ impl App {
         // A click anywhere but the storage's search field takes the caret from it.
         if let Scene::Game(game) = &mut self.scene {
             game.storage.typing = false;
+            game.inventory.typing = false;
             game.pet_window.typing = false;
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
@@ -1580,6 +1581,8 @@ impl App {
                         } else if hit == inventory::Hit::Expand {
                             // The same question a voucher opens comes back from the server.
                             let _ = game.session.ask_expansion();
+                        } else if hit == inventory::Hit::Sort {
+                            game.inventory.sort_items(&self.items);
                         } else if let Some(index) = game.inventory.click(hit) {
                             game.use_item(index, &self.messages);
                         }
@@ -4860,6 +4863,9 @@ impl App {
                     game.raise(Panel::StorageSearch);
                     game.sync_esc();
                 }
+            }
+            Scene::Game(game) if game.inventory.typing => {
+                game.inventory.key(key, event.text.as_deref().unwrap_or_default(), &self.items);
             }
             Scene::Game(game) if game.catalog.is_some() && matches!(key, Key::Named(NamedKey::Escape)) => game.close_catalog(),
             Scene::Game(game) if game.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some()) => {
