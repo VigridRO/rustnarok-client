@@ -960,6 +960,8 @@ pub struct TechWindow {
     /// Dedicated icons for Glass Vigrid Database: 5 tab icons (`Items`, `Equipment`, `Monsters`, `NPCs`, `Maps`) + 48×48 empty-state compass-tome emblem.
     pub icon_db_tabs: [Texture; 5],
     pub icon_db_empty: Texture,
+    /// Dedicated 2×2 SSAA 10×10 glowing emerald online status dot for Glass Chat Room member rows.
+    pub dot_online: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1568,6 +1570,27 @@ fn bake_compass_icon() -> RgbaImage {
         if cov1 > 0.0 {
             let c = if py < 7.0 { [0xFF, 0xF0, 0xC0, 255] } else { [0x8A, 0xC6, 0xF0, 230] };
             col = over(col, [c[0], c[1], c[2], (f32::from(c[3]) * cov1).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 10×10 luminous emerald online status dot with soft outer halo for Chat Room member rows.
+fn bake_online_dot() -> RgbaImage {
+    ssaa_image(10, 10, |px, py| {
+        let dx = px - 5.0;
+        let dy = py - 5.0;
+        let r = dx.hypot(dy);
+        let mut col = [0u8; 4];
+        if r < 4.8 {
+            let halo = (1.0 - r / 4.8).clamp(0.0, 1.0);
+            col = over(col, [0x44, 0xDF, 0x7A, (90.0 * halo * halo).round() as u8]);
+        }
+        let cov = (3.1 - r).clamp(0.0, 1.0);
+        if cov > 0.0 {
+            let hi = (1.0 - (dx + 0.9).hypot(dy + 0.9) / 3.2).clamp(0.0, 1.0);
+            let core = lerp_rgba([0x32, 0xC8, 0x6A, 0xFF], [0xB4, 0xFF, 0xC8, 0xFF], hi * 0.72);
+            col = over(col, [core[0], core[1], core[2], (255.0 * cov).round() as u8]);
         }
         col
     })
@@ -2217,6 +2240,7 @@ impl TechWindow {
                 tex(bake_compass_icon()),
             ],
             icon_db_empty: tex(bake_db_empty_emblem()),
+            dot_online: tex(bake_online_dot()),
         }
     }
 

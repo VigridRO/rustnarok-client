@@ -2590,7 +2590,7 @@ impl App {
             shop_layer.texts.push((message(DEAL_MESSAGE).to_owned(), offset(dialog, MESSAGE_TEXT), TEXT_COLOR));
         }
         if let Some(room) = &game.room {
-            room.draw(shop_layer.esc(W::ChatRoom), &assets.chrome, &assets.chatroom, &assets.vend.resize, font, messages, pointer.0, caret);
+            room.draw(shop_layer.esc(W::ChatRoom), &assets.chrome, &assets.chatroom, &assets.glass, &assets.vend.resize, font, messages, pointer.0, caret);
         }
         if let Some(setup) = &game.vend_setup {
             setup.draw(
