@@ -25,9 +25,6 @@ pub const PACKETVER_20220406: u32 = 20220406;
 pub const PACKETVER_20250402: u32 = 20250402;
 /// CZ_REQ_TAKEOFF_EQUIP_ALL gains a location and a new id (`0x0BF5`) at this PACKETVER.
 pub const PACKETVER_TAKEOFF_LOCATION: u32 = 20230906;
-/// Emotions gain packs: the client asks with CZ_REQ_EMOTION_EXPANSION (`0x0BE9`) and is shown ZC_EMOTION_EXPANSION
-/// (`0x0BEA`), the PACKETVER rathena first reads `0x0BE9` at.
-pub const PACKETVER_EMOTION_EXPANSION: u32 = 20230705;
 /// Shift + right click on a stored item takes it into the inventory's favourites with CZ_MOVE_ITEM_TO_PERSONAL
 /// (`0x0C22`), the PACKETVER rathena first reads it at (`clif_parse_MoveFromKafraFav`).
 pub const PACKETVER_STORAGE_FAVORITE: u32 = 20250122;
@@ -1645,7 +1642,6 @@ pub fn encode_standing_resurrection() -> [u8; 2] {
 const CZ_REQ_EMOTION: u16 = 0x00BF;
 const ZC_EMOTION: u16 = 0x00C0;
 /// The emotion request with a pack: pack.W emotion.W; the base emotions are pack 0.
-const CZ_REQ_EMOTION_EXPANSION: u16 = 0x0BE9;
 /// Someone's emotion with its pack: id.L pack.W emotion.W (`emotion` numbered like ZC_EMOTION's type).
 const ZC_EMOTION_EXPANSION: u16 = 0x0BEA;
 const CZ_STATUS_CHANGE: u16 = 0x00BB;
@@ -2652,18 +2648,12 @@ fn encode_identify(index: Option<u16>) -> [u8; 4] {
     [h0, h1, i0, i1]
 }
 
-/// An emotion request. From PACKETVER_EMOTION_EXPANSION, CZ_REQ_EMOTION_EXPANSION with pack 0 and then CZ_REQ_EMOTION
-/// too: rathena reads `0x0BE9` and drops it, and a server that shows emotions with packs may drop `0x00BF`.
-pub(crate) fn encode_emote(kind: u8, packetver: u32) -> Vec<u8> {
-    let mut packet = Vec::new();
-    if packetver >= PACKETVER_EMOTION_EXPANSION {
-        for word in [CZ_REQ_EMOTION_EXPANSION, 0, u16::from(kind)] {
-            packet.extend_from_slice(&word.to_le_bytes());
-        }
-    }
-    packet.extend_from_slice(&CZ_REQ_EMOTION.to_le_bytes());
-    packet.push(kind);
-    packet
+/// An emotion request: CZ_REQ_EMOTION alone, which stock rathena and Vigrid's server both answer. Never with
+/// CZ_REQ_EMOTION_EXPANSION (`0x0BE9`) too: a server that reads both takes the second for a flood and refuses it, in Basic
+/// Skill's words.
+pub(crate) fn encode_emote(kind: u8) -> [u8; 3] {
+    let [low, high] = CZ_REQ_EMOTION.to_le_bytes();
+    [low, high, kind]
 }
 
 /// CZ_SELECT_WARPPOINT: the skill that asked and a map (16 bytes, NUL-padded).

@@ -3425,8 +3425,8 @@ fn emotions_with_a_pack() {
     other_pack[6] = 1;
     assert!(!matches!(decode_map_packet(&other_pack), Some(MapEvent::Emotion { .. })));
     // The request: the old one alone before the packs, both after (pack first).
-    assert_eq!(encode_emote(29, PACKETVER_20220406), [0xbf, 0x00, 29]);
-    assert_eq!(encode_emote(29, PACKETVER_20250402), [0xe9, 0x0b, 0, 0, 29, 0, 0xbf, 0x00, 29]);
+    // One request an emotion, at any packet version: two at once are refused as a flood.
+    assert_eq!(encode_emote(29), [0xbf, 0x00, 29]);
 }
 
 #[test]
