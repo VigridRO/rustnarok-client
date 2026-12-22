@@ -223,6 +223,8 @@ pub struct Assets {
     pub stage: Texture,
     pub ways: [Texture; 4],
     pub eye_off: Texture,
+    /// The skin's own crest at an icon's size, if it has one.
+    pub crest: Option<Texture>,
     /// Character select's cards, light, start button and arrows.
     pub char_art: CharArt,
     pub shop_art: ShopArt,
@@ -331,6 +333,7 @@ impl Assets {
             stage: gpu.texture_hd(&bake_pedestal(240, 160), HD as f32),
             ways: [0, 1, 2, 3].map(|way| gpu.texture_hd(&bake_way(way), HD as f32)),
             eye_off: gpu.texture_hd(&bake_eye_off(), HD as f32),
+            crest: skin_image("crest.png").and_then(|image| shrink(&image, 16, 15)).map(|image| gpu.texture_hd(&image, HD as f32)),
             char_art: CharArt::load(gpu),
             shop_art: ShopArt::load(gpu),
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
@@ -483,7 +486,7 @@ impl LoadingAssets {
             bar_track: NineSlice { cap: 6.0, parts: slice_nine(gpu, &bake_loading_track(), 6) },
             bar_fill: bake_loading_fill(gpu),
             bar_shimmer: tex(bake_loading_shimmer()),
-            crest: tex(bake_loading_crest()),
+            crest: tex(skin_image("crest.png").and_then(|image| shrink(&image, 26, 24)).unwrap_or_else(bake_loading_crest)),
             rule: gpu.texture(&bake_loading_rule(), true),
             fade: gpu.solid([0x04, 0x09, 0x14, 0xFF]),
         }
@@ -1739,8 +1742,50 @@ fn bake_tech_panel_image() -> RgbaImage {
     })
 }
 
+/// An image of the Glass skin's own, from its folder in the client's `Skin` folder; none leaves what is drawn here.
+fn skin_image(name: &str) -> Option<RgbaImage> {
+    Some(image::open(crate::game_settings::skin_folder(crate::window::GLASS_SKIN).join(name)).ok()?.into_rgba8())
+}
+
+/// `image` without its empty edges, fitted in the middle of `w × h` interface pixels at 2× HD. Each pixel is the average
+/// of all it covers, so a big picture keeps its fine lines. None for an empty picture.
+fn shrink(image: &RgbaImage, w: u32, h: u32) -> Option<RgbaImage> {
+    let seen = || image.enumerate_pixels().filter(|(.., pixel)| pixel[3] > 8);
+    let (left, right) = (seen().map(|(x, ..)| x).min()?, seen().map(|(x, ..)| x).max()? + 1);
+    let (top, bottom) = (seen().map(|(_, y, _)| y).min()?, seen().map(|(_, y, _)| y).max()? + 1);
+    let [across, down] = [right - left, bottom - top].map(|side| side as f32);
+    let (w, h) = (w * HD, h * HD);
+    let step = (across / w as f32).max(down / h as f32);
+    // Where a pixel starts in the picture, the picture in the middle.
+    let from = |n: u32, size: u32, start: u32, side: f32| start as f32 + side * 0.5 + (n as f32 - size as f32 * 0.5) * step;
+    Some(RgbaImage::from_fn(w, h, |x, y| {
+        let (x0, y0) = (from(x, w, left, across), from(y, h, top, down));
+        let mut sum = [0.0f32; 4];
+        for sy in y0.floor() as i64..(y0 + step).ceil() as i64 {
+            for sx in x0.floor() as i64..(x0 + step).ceil() as i64 {
+                let inside = sx >= 0 && sy >= 0 && sx < i64::from(image.width()) && sy < i64::from(image.height());
+                if !inside {
+                    continue;
+                }
+                let part = |at: i64, from: f32| (from + step).min(at as f32 + 1.0) - from.max(at as f32);
+                let pixel = image.get_pixel(sx as u32, sy as u32);
+                let weight = part(sx, x0) * part(sy, y0) * f32::from(pixel[3]) / 255.0;
+                for (sum, channel) in sum.iter_mut().zip(&pixel.0[..3]) {
+                    *sum += f32::from(*channel) * weight;
+                }
+                sum[3] += weight;
+            }
+        }
+        if sum[3] <= 0.0 {
+            return Rgba([0; 4]);
+        }
+        let [r, g, b] = [sum[0], sum[1], sum[2]].map(|channel| (channel / sum[3]).round() as u8);
+        Rgba([r, g, b, (sum[3] / (step * step) * 255.0).round().min(255.0) as u8])
+    }))
+}
+
 /// Bakes the 2× HD top-left gold-beveled shield emblem + winged sword (`40×34` logical) for `TechWindow` banners.
-fn bake_banner_left() -> RgbaImage {
+fn bake_banner_left(emblem: Option<&RgbaImage>) -> RgbaImage {
     let (w, h) = (40u32, 34u32);
     let (wf, hf) = (w as f32, h as f32);
     let shield = [[19.0, 1.0], [34.0, 6.0], [34.0, 23.0], [19.0, 33.0], [4.0, 23.0], [4.0, 6.0]];
@@ -1749,7 +1794,8 @@ fn bake_banner_left() -> RgbaImage {
     let guard = [[15.0, 19.6], [23.0, 19.6], [22.2, 21.3], [15.8, 21.3]];
     let wing_l = [[17.6, 14.0], [10.8, 11.2], [11.6, 14.2], [13.2, 16.5], [16.8, 18.6]];
     let wing_r = [[20.4, 14.0], [27.2, 11.2], [26.4, 14.2], [24.8, 16.5], [21.2, 18.6]];
-    ssaa_image(w, h, |px, py| {
+    let emblem = emblem.and_then(|image| shrink(image, 30, 32));
+    let mut image = ssaa_image(w, h, |px, py| {
         let mut col = if px >= 20.0 && (5.0..=30.0).contains(&py) {
             let ty = ((py - 5.0) / 25.0).clamp(0.0, 1.0);
             let mut b = lerp_rgba([0x18, 0x2F, 0x52, 0xF8], [0x0B, 0x16, 0x2B, 0xFA], ty);
@@ -1762,7 +1808,8 @@ fn bake_banner_left() -> RgbaImage {
         };
 
         let ds = poly_sdf(px, py, &shield);
-        let cov = (0.5 - ds).clamp(0.0, 1.0);
+        // The skin's own emblem takes the drawn shield's place.
+        let cov = if emblem.is_some() { 0.0 } else { (0.5 - ds).clamp(0.0, 1.0) };
         if cov > 0.0 {
             let di = poly_sdf(px, py, &shield_in);
             let mut sc = if di <= 0.0 {
@@ -1786,7 +1833,12 @@ fn bake_banner_left() -> RgbaImage {
             col = over(col, sc);
         }
         col
-    })
+    });
+    for (x, y, pixel) in emblem.iter().flat_map(|emblem| emblem.enumerate_pixels()) {
+        let under = image.get_pixel_mut(x + 4 * HD, y + HD);
+        *under = Rgba(over(under.0, pixel.0));
+    }
+    image
 }
 
 /// Bakes the 2× HD middle repeatable slice (`4×34` logical) of the `TechWindow` title banner.
@@ -2740,7 +2792,7 @@ impl TechWindow {
         let panel = NineSlice { cap: 16.0, parts: slice_nine(gpu, &panel_img, 16) };
         Self {
             panel,
-            banner: [tex(bake_banner_left()), tex(bake_banner_mid()), tex(bake_banner_right())],
+            banner: [tex(bake_banner_left(skin_image("emblem.png").as_ref())), tex(bake_banner_mid()), tex(bake_banner_right())],
             header_tint: gpu.solid([0x18, 0x2D, 0x4E, 0x78]),
             cyan_accent: gpu.solid([0x80, 0xD2, 0xFF, 0xCC]),
             section_bar: NineSlice::bake(
@@ -4213,7 +4265,15 @@ mod tests {
         assert_eq!(panel.get_pixel(0, 0)[3], 0);
         assert_eq!(panel.get_pixel(48 * HD - 1, 48 * HD - 1)[3], 0);
         assert!(panel.get_pixel(24 * HD, 24 * HD)[3] > 220);
-        let left = bake_banner_left();
+        let left = bake_banner_left(None);
+        // A skin's emblem takes the shield's place, without its empty edges and with nothing of its own lost.
+        let picture =
+            RgbaImage::from_fn(200, 200, |x, y| if (50..150).contains(&x) && (40..160).contains(&y) { Rgba([200, 100, 50, 255]) } else { Rgba([0; 4]) });
+        let own = bake_banner_left(Some(&picture));
+        assert_eq!(own.get_pixel(19 * HD, 16 * HD).0, [200, 100, 50, 255]);
+        assert_eq!(own.get_pixel(0, 0)[3], 0);
+        assert_eq!(own.get_pixel(38 * HD, 16 * HD), left.get_pixel(38 * HD, 16 * HD));
+        assert!(shrink(&RgbaImage::new(8, 8), 30, 32).is_none());
         assert_eq!(left.get_pixel(0, 0)[3], 0);
         assert!(left.get_pixel(19 * HD, 16 * HD)[3] > 240);
         let cost = bake_cost_pill();

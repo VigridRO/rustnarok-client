@@ -104,9 +104,9 @@ fn render_loading_frame(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: b
         let bar_x = ((sw - bar_w) * 0.5).floor();
         let bar_y = (sh - 78.0).floor();
 
-        // Map title header plate above the bar: Vigrid diamond crest + bold 22px gold title + subtle map ID + gold hairline.
+        // Map title header plate above the bar: the crest + bold 22px gold title + subtle map ID + gold hairline.
         let crest = &assets.glass.loading.crest;
-        layer.sprites.push((crest, [bar_x, bar_y - 54.0], crest.size));
+        layer.sprites.push((crest, [bar_x, bar_y - 45.0 - (crest.size[1] * 0.5).floor()], crest.size));
         let title_x = bar_x + crest.size[0] + 10.0;
         let title_y = bar_y - 59.0;
         if let (Some(sh_tex), Some(fg_tex)) = (title_shadow.as_ref(), title_tex.as_ref()) {

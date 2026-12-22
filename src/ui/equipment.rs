@@ -1221,7 +1221,8 @@ impl Equipment {
         let [lx, ly, lw, lh] = GLASS_LIVE;
         tech.row_bar.draw(layer, at([lx, ly]), [lw, lh]);
         tech.section_bar.draw(layer, at([lx, ly]), [lw, 24.0]);
-        layer.sprites.push((&tech.icon_swords, at([lx + 9.0, ly + 6.0]), tech.icon_swords.size));
+        let crest = glass.crest.as_ref().unwrap_or(&tech.icon_swords);
+        layer.sprites.push((crest, at([lx + 8.0, ly + 5.0]), crest.size));
         shadowed(layer, "LIVE PREVIEW".to_owned(), at([lx + 27.0, ly + 5.0]), GOLD_TEXT, true);
         layer.sprites.push((&glass.stage, at(GLASS_STAGE), glass.stage.size));
         let (kind, since) = self.preview;
