@@ -1998,7 +1998,7 @@ impl App {
         game.chat.layout(&|text| font.width(text), &name_of);
         game.chat.measure_tabs(messages, &|text| font.width(text));
         game.chat.mode_icon = game.chat_mode.icon();
-        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, &name_of);
+        game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, pointer.0, &name_of);
         let mut chat_lists = Layer::of(Top::Chat);
         game.chat.draw_lists(&mut chat_lists, &assets.chat, &assets.glass, messages);
         // Torn-off chat windows over it, each on its own layer to fade while held.
@@ -2006,7 +2006,7 @@ impl App {
         let mut torn_layers = Vec::new();
         for (index, window) in game.chat.torn.iter().enumerate() {
             let mut layer = Layer { faded: window.faded(), ..Layer::of(Top::Chat) };
-            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, &assets.glass, font, messages, caret_blink, &name_of);
+            let links = game.chat.draw_torn(index, &mut layer, &assets.chat, &assets.glass, font, messages, caret_blink, pointer.0, &name_of);
             game.chat_links.extend(links);
             torn_layers.push(layer);
         }

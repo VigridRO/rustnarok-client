@@ -962,6 +962,13 @@ pub struct TechWindow {
     pub icon_db_empty: Texture,
     /// Dedicated 2×2 SSAA 10×10 glowing emerald online status dot for Glass Chat Room member rows.
     pub dot_online: Texture,
+    /// Dedicated minimalist PvP Glass Chat assets: soft smoke-fade log backdrop, sleek single-row chamfered bar,
+    /// inline rounded tab pills `[inactive, active]`, `⤢` expand/cycle icon, and `︾` re-attach icon.
+    pub chat_smoke: Texture,
+    pub chat_bar: NineSlice,
+    pub chat_pill: [NineSlice; 2],
+    pub icon_expand: Texture,
+    pub icon_chevrons_down: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1592,6 +1599,91 @@ fn bake_online_dot() -> RgbaImage {
             let core = lerp_rgba([0x32, 0xC8, 0x6A, 0xFF], [0xB4, 0xFF, 0xC8, 0xFF], hi * 0.72);
             col = over(col, [core[0], core[1], core[2], (255.0 * cov).round() as u8]);
         }
+        col
+    })
+}
+
+/// Bakes a smooth 64×64 translucent midnight-navy smoke gradient for the frameless PvP Glass Chat log:
+/// soft opaque core across the text area, feathering smoothly to 0 alpha at the top and right edges.
+fn bake_chat_smoke() -> RgbaImage {
+    let (w, h) = (64u32, 64u32);
+    RgbaImage::from_fn(w, h, |x, y| {
+        let u = (x as f32 + 0.5) / w as f32;
+        let v = (y as f32 + 0.5) / h as f32;
+        // Soft smoothstep fade along top (0..0.28), left (0..0.04), and right (0.76..1.0).
+        let smooth = |t: f32| {
+            let c = t.clamp(0.0, 1.0);
+            c * c * (3.0 - 2.0 * c)
+        };
+        let top_fade = smooth(v / 0.28);
+        let right_fade = 1.0 - smooth((u - 0.72) / 0.28);
+        let left_fade = 0.72 + 0.28 * smooth(u / 0.08);
+        let bot_boost = 0.84 + 0.16 * v;
+        let a = (186.0 * top_fade * right_fade * left_fade * bot_boost).round().clamp(0.0, 255.0) as u8;
+        Rgba([0x07, 0x0F, 0x1D, a])
+    })
+}
+
+/// Bakes a sleek 2×2 SSAA single-row chamfered dark glass bottom bar (`40×26`, `cap = 10`) with subtle gold/slate rim.
+fn bake_chat_bar_image() -> RgbaImage {
+    let (w, h) = (40u32, 26u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let c = 6.0;
+    let pts = [[c, 1.0], [wf - c, 1.0], [wf - 1.0, hf * 0.5], [wf - c, hf - 1.0], [c, hf - 1.0], [1.0, hf * 0.5]];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &pts);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = lerp_rgba([0x10, 0x1D, 0x33, 0xE2], [0x08, 0x10, 0x1F, 0xEC], ty);
+        if py < 9.0 && d < -1.4 {
+            let s = 1.0 - py / 9.0;
+            col = over(col, [0x90, 0xC8, 0xF5, (24.0 * s * s).round() as u8]);
+        }
+        let near_end = px < 9.0 || px > wf - 9.0;
+        if d > -1.4 {
+            let t = ((d + 1.4) / 1.4).clamp(0.0, 1.0);
+            let rim = if near_end { [0xD7, 0xB2, 0x64, 0xE0] } else { [0x7E, 0x9C, 0xBE, 0xB8] };
+            col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * t).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA compact rounded capsule pill (`24×18`, `cap = 7`) for inline Glass Chat tabs (`PUBLIC`, `BATTLE`).
+fn bake_chat_pill_image(active: bool) -> RgbaImage {
+    let (w, h) = (24u32, 18u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let r = (hf - 2.0) * 0.5;
+    let cy = hf * 0.5;
+    let x0 = 1.0 + r;
+    let x1 = wf - 1.0 - r;
+    ssaa_image(w, h, |px, py| {
+        let cx = px.clamp(x0, x1);
+        let d = (px - cx).hypot(py - cy) - r;
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if active {
+            lerp_rgba([0x1D, 0x3D, 0x64, 0xF2], [0x0E, 0x20, 0x38, 0xF6], ty)
+        } else {
+            lerp_rgba([0x13, 0x21, 0x36, 0xB8], [0x0C, 0x16, 0x26, 0xC8], ty)
+        };
+        if active && py < 8.0 && d < -1.3 {
+            let s = 1.0 - py / 8.0;
+            col = over(col, [0x7E, 0xD4, 0xFF, (44.0 * s * s).round() as u8]);
+        }
+        if d > -1.35 {
+            let t = ((d + 1.35) / 1.35).clamp(0.0, 1.0);
+            let rim = if active { lerp_rgba([0xE8, 0xC6, 0x76, 0xFF], [0xA8, 0x82, 0x3B, 0xFF], ty) } else { [0x5E, 0x78, 0x9A, 0x90] };
+            col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * t).round() as u8]);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
         col
     })
 }
@@ -2241,6 +2333,48 @@ impl TechWindow {
             ],
             icon_db_empty: tex(bake_db_empty_emblem()),
             dot_online: tex(bake_online_dot()),
+            chat_smoke: tex(bake_chat_smoke()),
+            chat_bar: NineSlice { cap: 10.0, parts: slice_nine(gpu, &bake_chat_bar_image(), 10) },
+            chat_pill: [
+                NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(false), 7) },
+                NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(true), 7) },
+            ],
+            icon_expand: tex(bake_pixel_icon(
+                [
+                    "............",
+                    "......+++++.",
+                    ".......+###.",
+                    "......+##+#.",
+                    ".....+##..#.",
+                    "....+##.....",
+                    ".....##.....",
+                    ".#..##+.....",
+                    ".#+##+......",
+                    ".###+.......",
+                    ".+++++......",
+                    "............",
+                ],
+                [0xB0, 0xC6, 0xE2, 0xFF],
+                [0xEC, 0xF4, 0xFF, 0xFF],
+            )),
+            icon_chevrons_down: tex(bake_pixel_icon(
+                [
+                    "............",
+                    ".++......++.",
+                    ".+##....##+.",
+                    "..+##..##+..",
+                    "...+####+...",
+                    "....+##+....",
+                    ".++......++.",
+                    ".+##....##+.",
+                    "..+##..##+..",
+                    "...+####+...",
+                    "....+##+....",
+                    "............",
+                ],
+                [0xB0, 0xC6, 0xE2, 0xFF],
+                [0xEC, 0xF4, 0xFF, 0xFF],
+            )),
         }
     }
 
