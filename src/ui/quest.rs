@@ -179,6 +179,56 @@ const EACH: usize = 182;
 const DEADLINE_MESSAGE: usize = 2195;
 const SHOW_TRACKER: usize = 2019;
 
+/// The Glass look: the tabs along the top, the filters and the search box, six rows, then Show Quest and Close.
+const GLASS_SIZE: [f32; 2] = [442.0, 434.0];
+/// Each tab's left edge, width and words; they stand at y 44, 26 tall.
+const GLASS_TABS: [(f32, f32, &str); 4] = [(18.0, 88.0, "ACTIVE"), (110.0, 122.0, "RECOMMENDED"), (236.0, 88.0, "ON HOLD"), (328.0, 96.0, "COOLDOWN")];
+const GLASS_TABS_TOP: f32 = 44.0;
+const GLASS_TAB_HEIGHT: f32 = 26.0;
+const GLASS_FILTERS: [f32; 2] = [18.0, 77.0];
+const GLASS_FILTER: [f32; 2] = [32.0, 26.0];
+const GLASS_FILTER_STEP: f32 = 36.0;
+const GLASS_SEARCH: [f32; 4] = [240.0, 77.0, 184.0, 26.0];
+/// The magnifying glass at the box's right end is the search button.
+const GLASS_SEARCH_BUTTON: [f32; 4] = [398.0, 77.0, 26.0, 26.0];
+/// The list's panel; its rows start 4 px in.
+const GLASS_PANEL: [f32; 4] = [18.0, 109.0, 406.0, 276.0];
+const GLASS_LIST: [f32; 2] = [22.0, 113.0];
+const GLASS_ROW: [f32; 2] = [384.0, 42.0];
+const GLASS_ROW_STEP: f32 = 45.0;
+const GLASS_ROWS: usize = 6;
+const GLASS_TEXT_WIDTH: f32 = 300.0;
+const GLASS_CHECK: [f32; 2] = [362.0, 5.0];
+const GLASS_LOCK: [f32; 2] = [359.0, 22.0];
+const GLASS_BAR_WIDTH: f32 = 11.0;
+const GLASS_CLOSE: [f32; 2] = [340.0, 397.0];
+const GLASS_SHOW: [f32; 4] = [18.0, 397.0, 130.0, 26.0];
+/// The details, their places as the game's but the footer's: a little taller, for the larger Close.
+const GLASS_DETAIL_HEIGHT: f32 = 424.0;
+const GLASS_DETAIL_CLOSE: [f32; 2] = [244.0, 388.0];
+
+/// The window's size in the look shown.
+pub fn size() -> [f32; 2] {
+    if window::glass() { GLASS_SIZE } else { [WIDTH, HEIGHT] }
+}
+
+pub fn detail_height() -> f32 {
+    if window::glass() { GLASS_DETAIL_HEIGHT } else { DETAIL_HEIGHT }
+}
+
+/// The rows the list shows.
+fn rows() -> usize {
+    if window::glass() { GLASS_ROWS } else { ROWS }
+}
+
+fn close_size() -> [f32; 2] {
+    if window::glass() { crate::glass::HEX_SIZE } else { CLOSE_SIZE }
+}
+
+fn detail_close() -> [f32; 2] {
+    if window::glass() { GLASS_DETAIL_CLOSE } else { DETAIL_CLOSE }
+}
+
 /// A quest's words, from questid2display.txt.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct QuestText {
@@ -315,6 +365,9 @@ pub enum Hit {
     DetailClose,
     DetailNpc,
     Detail,
+    /// The Glass look's header button, and its scroll bar.
+    Minimize,
+    Bar,
     /// Anywhere else: the window drags from it.
     Window,
 }
@@ -335,11 +388,21 @@ fn filter_at(filter: usize) -> [f32; 2] {
     [FILTER_AT[0] + filter as f32 * FILTER_STEP, FILTER_AT[1]]
 }
 
+fn glass_filter_at(filter: usize) -> [f32; 2] {
+    [GLASS_FILTERS[0] + filter as f32 * GLASS_FILTER_STEP, GLASS_FILTERS[1]]
+}
+
+fn glass_row_at(row: usize) -> [f32; 2] {
+    offset(GLASS_LIST, [0.0, row as f32 * GLASS_ROW_STEP])
+}
+
 /// The details' place: right of the list with the tops aligned, or with the list shut, the middle of the screen.
 pub fn details_place(list: Option<[f32; 2]>, screen: [f32; 2]) -> [f32; 2] {
     match list {
+        // The Glass look keeps them, with their buttons, on the screen.
+        Some([x, y]) if window::glass() => [(x + GLASS_SIZE[0]).min(screen[0] - DETAIL_WIDTH).max(0.0), y],
         Some(list) => offset(list, [WIDTH, 0.0]),
-        None => [((screen[0] - DETAIL_WIDTH) / 2.0).floor(), ((screen[1] - DETAIL_HEIGHT) / 2.0).floor()],
+        None => [((screen[0] - DETAIL_WIDTH) / 2.0).floor(), ((screen[1] - detail_height()) / 2.0).floor()],
     }
 }
 
@@ -358,14 +421,19 @@ fn deadline_line(message: &str, end: u32, offset: i64) -> Option<String> {
     })
 }
 
-/// Where the window opens: the middle of the screen, (W/2 − 190, H/2 − 233).
+/// Where the window opens: the middle of the screen, (W/2 − 190, H/2 − 233). In the Glass look the middle with its
+/// details beside it, so both are on screen.
 pub fn centred(screen: [f32; 2]) -> [f32; 2] {
+    if window::glass() {
+        let [width, height] = [GLASS_SIZE[0] + DETAIL_WIDTH, GLASS_SIZE[1]];
+        return [((screen[0] - width) / 2.0).floor().max(0.0), ((screen[1] - height) / 2.0).floor().max(0.0)];
+    }
     [(screen[0] / 2.0 - 190.0).floor(), (screen[1] / 2.0 - 233.0).floor()]
 }
 
 /// A saved place, when the whole window fits on the screen there; else the middle.
 pub fn restored_place(saved: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
-    let fits = saved[0] >= 0.0 && saved[1] >= 0.0 && saved[0] + WIDTH <= screen[0] && saved[1] + HEIGHT <= screen[1];
+    let fits = saved[0] >= 0.0 && saved[1] >= 0.0 && saved[0] + size()[0] <= screen[0] && saved[1] + size()[1] <= screen[1];
     if fits { saved } else { centred(screen) }
 }
 
@@ -377,8 +445,9 @@ fn icon_path(name: &str) -> String {
 pub struct QuestWindow {
     pub frame: Frame,
     pub tab: usize,
-    /// Rows scrolled past.
+    /// Rows scrolled past, and the Glass look's scroll bar thumb while held.
     scroll: usize,
+    thumb: window::Thumb,
     /// The quest whose details show.
     pub picked: Option<u32>,
     /// The details' window (open while a quest is picked), how far its panels are scrolled (px), the reward items scrolled
@@ -402,9 +471,10 @@ pub struct QuestWindow {
 impl Default for QuestWindow {
     fn default() -> Self {
         Self {
-            frame: Frame::new(centred(crate::screen()), WIDTH),
+            frame: Frame::new(centred(crate::screen()), size()[0]),
             tab: 0,
             scroll: 0,
+            thumb: window::Thumb::default(),
             picked: None,
             detail: Frame::new([0.0; 2], DETAIL_WIDTH),
             detail_scroll: 0.0,
@@ -482,7 +552,7 @@ impl QuestWindow {
 
     /// Whether the pointer is on the details.
     pub fn on_details(&self, cursor: [f32; 2]) -> bool {
-        self.picked.is_some() && contains(self.detail.position, [DETAIL_WIDTH, DETAIL_HEIGHT], cursor)
+        self.picked.is_some() && contains(self.detail.position, [DETAIL_WIDTH, detail_height()], cursor)
     }
 
     /// The NPC's picture on screen, when the picked quest has one.
@@ -531,6 +601,8 @@ impl QuestWindow {
     /// Opens on In progress, at the top, with no quest picked.
     pub fn open(&mut self) {
         self.frame.open = true;
+        self.frame.minimized = false;
+        self.frame.set_width(size()[0]);
         self.tab = 0;
         self.scroll = 0;
         self.picked = None;
@@ -570,7 +642,7 @@ impl QuestWindow {
         for candidate in 0..TABS.len() {
             self.tab = candidate;
             if let Some(place) = self.shown(quests, texts).iter().position(|quest| quest.id == id) {
-                self.scroll = self.scroll.clamp((place + 1).saturating_sub(ROWS), place);
+                self.scroll = self.scroll.clamp((place + 1).saturating_sub(rows()), place);
                 self.pick(id, crate::screen());
                 return true;
             }
@@ -619,7 +691,83 @@ impl QuestWindow {
 
     /// The furthest the list scrolls: its last row at the bottom of the eight shown.
     fn most_scroll(&self, quests: &[Quest], texts: &HashMap<u32, QuestText>) -> usize {
-        self.shown(quests, texts).len().saturating_sub(ROWS)
+        self.shown(quests, texts).len().saturating_sub(rows())
+    }
+
+    /// The Glass look's scroll bar.
+    fn bar(&self, count: usize) -> window::ScrollBar {
+        let [x, y, width, height] = GLASS_PANEL;
+        let at = self.frame.at([x + width - GLASS_BAR_WIDTH - 2.0, y + 4.0]);
+        window::ScrollBar { at, height: height - 8.0, shown: GLASS_ROWS, rows: count, first: self.scroll, size: GLASS_BAR_WIDTH }
+    }
+
+    /// A press on the Glass look's scroll bar steps, pages or takes hold of the thumb.
+    pub fn press_bar(&mut self, cursor: [f32; 2], quests: &[Quest], texts: &HashMap<u32, QuestText>) {
+        if self.hit(cursor, quests, texts) == Some(Hit::Bar)
+            && let Some(first) = self.bar(self.shown(quests, texts).len()).press(cursor, &mut self.thumb)
+        {
+            self.scroll = first;
+        }
+    }
+
+    pub fn drag_thumb(&mut self, y: f32) {
+        if let Some(first) = self.thumb.first(y) {
+            self.scroll = first;
+        }
+    }
+
+    pub fn drop_thumb(&mut self) -> bool {
+        self.thumb.stop()
+    }
+
+    /// Where `cursor` is in the list's window, if it is.
+    pub fn local(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        if window::glass() { crate::glass::tech_local(&self.frame, GLASS_SIZE, cursor) } else { self.frame.local(cursor, HEIGHT) }
+    }
+
+    /// The Glass look's list: what a point is on.
+    fn hit_glass(&self, cursor: [f32; 2], count: usize) -> Option<Hit> {
+        let local = self.local(cursor)?;
+        match crate::glass::tech_title_hit(GLASS_SIZE[0], local) {
+            Some(window::TitleHit::Close) => return Some(Hit::Close),
+            Some(window::TitleHit::Minimize) => return Some(Hit::Minimize),
+            Some(window::TitleHit::Title) => return Some(Hit::Window),
+            None => {}
+        }
+        let on = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
+        if let Some(tab) = GLASS_TABS.iter().position(|&(x, width, _)| on([x, GLASS_TABS_TOP, width, GLASS_TAB_HEIGHT])) {
+            return Some(Hit::Tab(tab));
+        }
+        if let Some(filter) = (0..FILTER_NAMES.len()).find(|&filter| contains(glass_filter_at(filter), GLASS_FILTER, local)) {
+            return Some(Hit::Filter(filter));
+        }
+        if on(GLASS_SEARCH_BUTTON) {
+            return Some(Hit::Search);
+        }
+        if on(GLASS_SEARCH) {
+            return Some(Hit::SearchBox);
+        }
+        if contains(GLASS_CLOSE, crate::glass::HEX_SIZE, local) {
+            return Some(Hit::Close);
+        }
+        if on(GLASS_SHOW) {
+            return Some(Hit::ShowTracker);
+        }
+        if self.bar(count).hit(cursor).is_some() {
+            return Some(Hit::Bar);
+        }
+        let row = (0..GLASS_ROWS).find(|&row| contains(glass_row_at(row), GLASS_ROW, local) && self.scroll + row < count);
+        Some(row.map_or(Hit::Window, |row| {
+            let inside = offset(local, glass_row_at(row).map(|side| -side));
+            let place = self.scroll + row;
+            if self.tab != WAITING && contains(GLASS_CHECK, CHECK_SIZE, inside) {
+                Hit::Check(place)
+            } else if self.tab != WAITING && contains(GLASS_LOCK, LOCK_SIZE, inside) {
+                Hit::Lock(place)
+            } else {
+                Hit::Row(place)
+            }
+        }))
     }
 
     /// The wheel (and the arrows): a row a notch.
@@ -653,7 +801,11 @@ impl QuestWindow {
 
     pub fn hit(&self, cursor: [f32; 2], quests: &[Quest], texts: &HashMap<u32, QuestText>) -> Option<Hit> {
         if self.on_details(cursor) {
-            if contains(self.detail.at(DETAIL_CLOSE), CLOSE_SIZE, cursor) {
+            if contains(self.detail.at(detail_close()), close_size(), cursor) {
+                return Some(Hit::DetailClose);
+            }
+            let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
+            if window::glass() && contains(self.detail.at([x, y]), [w, h], cursor) {
                 return Some(Hit::DetailClose);
             }
             if self.npc_box(texts, self.hunt_count(quests)).is_some_and(|[x, y, w, h]| contains([x, y], [w, h], cursor)) {
@@ -663,6 +815,9 @@ impl QuestWindow {
         }
         if !self.frame.open {
             return None;
+        }
+        if window::glass() {
+            return self.hit_glass(cursor, self.shown(quests, texts).len());
         }
         let local = self.frame.local(cursor, HEIGHT)?;
         if let Some(tab) = TAB_TOPS.iter().position(|&top| contains([0.0, top], TAB_SIZE, local)) {
@@ -701,33 +856,48 @@ impl QuestWindow {
     /// "quest_tab:<n>", "quest_close", "quest_filter:<name>", "quest_search_box", "quest_search", "quest_row_<id>",
     /// "quest_switch_<id>", "quest_lock_<id>".
     pub fn button_boxes(&self, quests: &[Quest], texts: &HashMap<u32, QuestText>) -> Vec<(String, [f32; 4])> {
-        if !self.frame.open {
+        if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        let glass = window::glass();
         let place = |local: [f32; 2], size: [f32; 2]| {
             let [x, y] = self.frame.at(local);
             [x, y, size[0], size[1]]
         };
-        let mut boxes: Vec<(String, [f32; 4])> =
-            TAB_TOPS.iter().enumerate().map(|(tab, &top)| (format!("quest_tab:{tab}"), place([0.0, top], TAB_SIZE))).collect();
-        boxes.push(("quest_close".into(), place(CLOSE, CLOSE_SIZE)));
-        boxes.extend(FILTER_NAMES.iter().enumerate().map(|(filter, name)| (format!("quest_filter:{name}"), place(filter_at(filter), FILTER_SIZE))));
-        let [x, y, w, h] = SEARCH_BOX;
-        boxes.push(("quest_search_box".into(), place([x, y], [w, h])));
-        boxes.push(("quest_search".into(), place(SEARCH_BUTTON, SEARCH_BUTTON_SIZE)));
+        let mut boxes: Vec<(String, [f32; 4])> = Vec::new();
+        if glass {
+            let tab = |(tab, &(x, width, _)): (usize, &(f32, f32, &str))| (format!("quest_tab:{tab}"), place([x, GLASS_TABS_TOP], [width, GLASS_TAB_HEIGHT]));
+            boxes.extend(GLASS_TABS.iter().enumerate().map(tab));
+            boxes.push(("quest_close".into(), place(GLASS_CLOSE, close_size())));
+            boxes.extend(FILTER_NAMES.iter().enumerate().map(|(filter, name)| (format!("quest_filter:{name}"), place(glass_filter_at(filter), GLASS_FILTER))));
+            let [x, y, w, h] = GLASS_SHOW;
+            boxes.push(("quest_show_tracker".into(), place([x, y], [w, h])));
+            let [x, y, w, h] = GLASS_SEARCH;
+            boxes.push(("quest_search_box".into(), place([x, y], [w - GLASS_SEARCH_BUTTON[2], h])));
+            let [x, y, w, h] = GLASS_SEARCH_BUTTON;
+            boxes.push(("quest_search".into(), place([x, y], [w, h])));
+        } else {
+            boxes.extend(TAB_TOPS.iter().enumerate().map(|(tab, &top)| (format!("quest_tab:{tab}"), place([0.0, top], TAB_SIZE))));
+            boxes.push(("quest_close".into(), place(CLOSE, CLOSE_SIZE)));
+            boxes.extend(FILTER_NAMES.iter().enumerate().map(|(filter, name)| (format!("quest_filter:{name}"), place(filter_at(filter), FILTER_SIZE))));
+            let [x, y, w, h] = SEARCH_BOX;
+            boxes.push(("quest_search_box".into(), place([x, y], [w, h])));
+            boxes.push(("quest_search".into(), place(SEARCH_BUTTON, SEARCH_BUTTON_SIZE)));
+        }
         if self.picked.is_some() {
-            let [x, y] = self.detail.at(DETAIL_CLOSE);
-            boxes.push(("quest_detail_close".into(), [x, y, CLOSE_SIZE[0], CLOSE_SIZE[1]]));
+            let ([x, y], [w, h]) = (self.detail.at(detail_close()), close_size());
+            boxes.push(("quest_detail_close".into(), [x, y, w, h]));
             if let Some(area) = self.npc_box(texts, self.hunt_count(quests)) {
                 boxes.push(("quest_detail_npc".into(), area));
             }
         }
-        for (row, quest) in self.shown(quests, texts).into_iter().skip(self.scroll).take(ROWS).enumerate() {
-            let top = offset(LIST, [0.0, row as f32 * ROW[1]]);
-            boxes.push((format!("quest_row_{}", quest.id), place(top, ROW)));
+        for (row, quest) in self.shown(quests, texts).into_iter().skip(self.scroll).take(rows()).enumerate() {
+            let (top, size, check, lock) =
+                if glass { (glass_row_at(row), GLASS_ROW, GLASS_CHECK, GLASS_LOCK) } else { (offset(LIST, [0.0, row as f32 * ROW[1]]), ROW, CHECK, LOCK) };
+            boxes.push((format!("quest_row_{}", quest.id), place(top, size)));
             if self.tab != WAITING {
-                boxes.push((format!("quest_switch_{}", quest.id), place(offset(top, CHECK), CHECK_SIZE)));
-                boxes.push((format!("quest_lock_{}", quest.id), place(offset(top, LOCK), LOCK_SIZE)));
+                boxes.push((format!("quest_switch_{}", quest.id), place(offset(top, check), CHECK_SIZE)));
+                boxes.push((format!("quest_lock_{}", quest.id), place(offset(top, lock), LOCK_SIZE)));
             }
         }
         boxes
@@ -765,7 +935,11 @@ impl QuestWindow {
             Hit::SearchBox => self.typing = true,
             Hit::Search => self.apply_search(),
             Hit::DetailClose => self.picked = None,
-            Hit::DetailNpc | Hit::Detail | Hit::Window => {}
+            Hit::Minimize => {
+                self.typing = false;
+                self.frame.click_title(window::TitleHit::Minimize);
+            }
+            Hit::DetailNpc | Hit::Detail | Hit::Window | Hit::Bar => {}
         }
         None
     }
@@ -787,6 +961,7 @@ impl QuestWindow {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         font: &Font,
@@ -794,11 +969,221 @@ impl QuestWindow {
         quests: &[Quest],
         texts: &HashMap<u32, QuestText>,
         pointer: ([f32; 2], bool),
+        caret: bool,
     ) {
+        if window::glass() {
+            if self.frame.open {
+                self.draw_list_glass(layer, tooltip, chrome, assets, glass, icons, font, messages, quests, texts, pointer.0, caret);
+            }
+            return self.draw_details_glass(layer.window(), glass, icons, items, font, messages, quests, texts, pointer.0);
+        }
         if self.frame.open {
             self.draw_list(layer, tooltip, chrome, assets, icons, font, messages, quests, texts, pointer);
         }
         self.draw_details(layer.window(), chrome, assets, icons, items, font, messages, quests, texts, pointer);
+    }
+
+    /// The Glass look's list.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_list_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        font: &Font,
+        messages: &[String],
+        quests: &[Quest],
+        texts: &HashMap<u32, QuestText>,
+        pointer: [f32; 2],
+        caret: bool,
+    ) {
+        use crate::glass::{GOLD_TEXT, HexLook, MUTED, TEXT, centred_text, draw_hex_button, draw_scroll_bar, draw_search_box, draw_tab, shadowed};
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let hit = self.hit(pointer, quests, texts);
+        let title = "QUEST LOG";
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), GLASS_SIZE, title, font.ui_bold_width(title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        for (tab, &(x, width, words)) in GLASS_TABS.iter().enumerate() {
+            draw_tab(layer, glass, font, at([x, GLASS_TABS_TOP]), [width, GLASS_TAB_HEIGHT], words, tab == self.tab, hit == Some(Hit::Tab(tab)));
+        }
+        // The filters: ALL in words, the rest the data's own pictures, the one on lit.
+        for (filter, images) in assets.filters.iter().enumerate() {
+            let (corner, on, pointed) = (glass_filter_at(filter), filter == self.filter, hit == Some(Hit::Filter(filter)));
+            if on { &glass.tech.btn_primary[0] } else { &glass.tech.btn_secondary[usize::from(pointed)] }.draw(layer, at(corner), GLASS_FILTER);
+            if filter == 0 {
+                shadowed(layer, "ALL".to_owned(), centred_text(font, at(corner), GLASS_FILTER, "ALL", true), if on || pointed { TEXT } else { MUTED }, true);
+            } else {
+                layer.sprites.push((&images[usize::from(on)], at(offset(corner, [3.0, 2.0])), FILTER_SIZE));
+            }
+            let tip = &self.filters.tooltips[filter];
+            if pointed && !tip.is_empty() {
+                window::tooltip(tooltip, chrome, font, tip, at(offset(corner, [0.0, -24.0])), [255; 3]);
+            }
+        }
+        let [x, y, w, h] = GLASS_SEARCH;
+        draw_search_box(layer, glass, font, at([x, y]), [w, h], &self.search, "Search quests...", self.typing, caret);
+        let [x, y, w, h] = GLASS_PANEL;
+        glass.input.draw(layer, at([x, y]), [w, h]);
+        let shown = self.shown(quests, texts);
+        if shown.is_empty() {
+            let picture = &glass.tech.quest_scroll;
+            layer.sprites.push((picture, at([x + ((w - picture.size[0]) / 2.0).floor(), y + 78.0]), picture.size));
+            let words = if self.tab == 0 && self.filter == 0 && self.applied.is_empty() { "No active quests found." } else { "No quests found." };
+            shadowed(layer, words.to_owned(), centred_text(font, at([x, y + 160.0]), [w, 20.0], words, false), MUTED, false);
+        }
+        for (row, quest) in shown.iter().skip(self.scroll).take(GLASS_ROWS).enumerate() {
+            let (place, corner) = (self.scroll + row, glass_row_at(row));
+            let picked = self.picked == Some(quest.id);
+            let pointed = matches!(hit, Some(Hit::Row(at) | Hit::Check(at) | Hit::Lock(at)) if at == place);
+            let skin = if picked {
+                &glass.slot_cyan
+            } else if pointed {
+                &glass.slot_hover
+            } else {
+                &glass.tech.row_bar
+            };
+            skin.draw(layer, at(corner), GLASS_ROW);
+            let text = texts.get(&quest.id);
+            let icon = text.and_then(|text| text.icon.as_deref()).and_then(|name| icons.get(&icon_path(name))).and_then(Option::as_ref);
+            layer.sprites.push((icon.unwrap_or(&assets.icon), at(offset(corner, [9.0, 6.0])), ICON_SIZE));
+            let title = text.map_or_else(|| quest.id.to_string(), |text| text.title.clone());
+            shadowed(layer, window::fit(font, &title, GLASS_TEXT_WIDTH), at(offset(corner, [44.0, 6.0])), if picked { GOLD_TEXT } else { TEXT }, true);
+            let summary = window::fit(font, text.map_or("", |text| text.summary.as_str()), GLASS_TEXT_WIDTH);
+            shadowed(layer, summary, at(offset(corner, [44.0, 23.0])), MUTED, false);
+            if self.tab == WAITING {
+                continue;
+            }
+            layer.sprites.push((&glass.tech.tick[usize::from(!self.hidden.contains(&quest.id))], at(offset(corner, GLASS_CHECK)), CHECK_SIZE));
+            let lock = &glass.tech.icon_lock[usize::from(!quest.active)];
+            layer.sprites.push((lock, at(offset(corner, offset(GLASS_LOCK, [3.0, 1.0]))), lock.size));
+            let tip = match hit {
+                Some(Hit::Check(at)) if at == place => Some((CHECK_TIP, GLASS_CHECK)),
+                Some(Hit::Lock(at)) if at == place => Some((if self.tab == RECOMMENDED { HIDE_TIP } else { LOCK_TIP }, GLASS_LOCK)),
+                _ => None,
+            };
+            if let Some((tip, control)) = tip {
+                window::tooltip(tooltip, chrome, font, message(tip), at(offset(offset(corner, control), [0.0, -24.0])), [255; 3]);
+            }
+        }
+        draw_scroll_bar(layer, glass, &self.bar(shown.len()));
+        layer.sprites.push((&glass.tech.rule_line, at([10.0, GLASS_CLOSE[1] - 6.0]), [GLASS_SIZE[0] - 20.0, 1.0]));
+        let tick = &glass.tech.tick[usize::from(self.tracker)];
+        layer.sprites.push((tick, at([GLASS_SHOW[0], GLASS_SHOW[1] + 6.0]), tick.size));
+        let middle = ((GLASS_SHOW[3] - font.line_height()) / 2.0).floor();
+        let color = if hit == Some(Hit::ShowTracker) { GOLD_TEXT } else { TEXT };
+        shadowed(layer, message(SHOW_TRACKER).to_owned(), at([GLASS_SHOW[0] + 20.0, GLASS_SHOW[1] + middle]), color, false);
+        draw_hex_button(layer, glass, font, at(GLASS_CLOSE), "CLOSE", HexLook::Gold, true, hit == Some(Hit::Close));
+    }
+
+    /// The Glass look's details, the panels where the game has them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_details_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        font: &Font,
+        messages: &[String],
+        quests: &[Quest],
+        texts: &HashMap<u32, QuestText>,
+        pointer: [f32; 2],
+    ) {
+        use crate::glass::{GOLD_TEXT, HEAVY_TEXT, HexLook, MUTED, TEXT, draw_hex_button, draw_scroll_bar, draw_title_button, shadowed};
+        let Some(id) = self.picked else { return };
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.detail.at(local);
+        let hit = self.hit(pointer, quests, texts);
+        let text = texts.get(&id).cloned().unwrap_or_default();
+        let caption = "QUEST DETAILS";
+        glass.tech.draw_panel_frame(layer, at([0.0; 2]), [DETAIL_WIDTH, GLASS_DETAIL_HEIGHT], caption, font.ui_bold_width(caption));
+        let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
+        draw_title_button(layer, glass, at([x, y]), [w, h], true, contains(at([x, y]), [w, h], pointer));
+        let title = if text.title.is_empty() { id.to_string() } else { text.title.clone() };
+        let title = window::fit(font, &title, DETAIL_WIDTH - 40.0);
+        shadowed(layer, title.clone(), at([((DETAIL_WIDTH - font.ui_bold_width(&title)) / 2.0).floor(), 43.0]), GOLD_TEXT, true);
+        let [_, area_top, _, area_height] = SCROLL_AREA;
+        glass.input.draw(layer, at([10.0, area_top]), [DETAIL_WIDTH - 20.0, area_height]);
+        // ponytail: what doesn't fit whole in the scroll area isn't drawn, as in the game's look.
+        let inside = |top: f32, height: f32| top >= area_top && top + height <= area_top + area_height;
+        let hunts = self.hunt_lines(quests, messages);
+        let tops = self.panel_tops(hunts.len());
+        for (panel, header) in [DESCRIPTION, MONSTERS, REWARD].into_iter().enumerate() {
+            let top = tops[panel];
+            if inside(top + HEADER[1], DETAIL_LINE) {
+                let bullet = &glass.tech.bullet_diamond;
+                layer.sprites.push((bullet, at([17.0, top + HEADER[1] + 4.0]), bullet.size));
+                shadowed(layer, message(header).to_owned(), at([HEADER[0] + 5.0, top + HEADER[1]]), GOLD_TEXT, true);
+            }
+            if panel > 0 && inside(top, 1.0) {
+                layer.sprites.push((&glass.divider, at([16.0, top]), [DETAIL_WIDTH - 40.0, 1.0]));
+            }
+        }
+        for (panel, lines) in [&self.description, &hunts].into_iter().enumerate() {
+            for (row, line) in lines.iter().enumerate() {
+                let top = tops[panel] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
+                if inside(top, DETAIL_LINE) {
+                    // Without the colour codes a line may hold.
+                    shadowed(layer, crate::memorial::plain(line), at([TEXT_BOX[0], top]), TEXT, false);
+                }
+            }
+        }
+        let top = tops[2];
+        for (row, (label, value)) in
+            [(REWARD_EXP, text.reward_exp.as_str()), (REWARD_JOB_EXP, text.reward_job_exp.as_str()), (REWARD_ITEMS, "")].into_iter().enumerate()
+        {
+            let row_top = top + REWARD_ROWS[row];
+            if inside(row_top, DETAIL_LINE) {
+                shadowed(layer, message(label).to_owned(), at([REWARD_LABEL, row_top]), MUTED, false);
+                shadowed(layer, value.to_owned(), at([REWARD_VALUE, row_top]), TEXT, false);
+            }
+        }
+        let [x, y, w, h] = ITEM_LIST;
+        if let Some(&(item, count)) = text.reward_items.get(self.reward_scroll)
+            && inside(top + y, h)
+        {
+            let corner = [x, top + y];
+            glass.slot.draw(layer, at(offset(corner, [2.0, 3.0])), [34.0, 34.0]);
+            let icon = items.get(&item).and_then(|info| icons.get(&crate::inventory::icon_path(info, true))).and_then(Option::as_ref);
+            if let Some(icon) = icon {
+                layer.sprites.push((icon, at(offset(corner, ITEM_ICON)), icon.size));
+            }
+            let name = crate::inventory::item_name(items, item, true, 0);
+            shadowed(layer, window::fit(font, &name, w - ITEM_NAME[0] - 24.0), at(offset(corner, ITEM_NAME)), TEXT, false);
+            let each = rustnarok_client::messages::fill(message(EACH), &[&count]);
+            shadowed(layer, each, at(offset(corner, ITEM_COUNT)), MUTED, false);
+            // Its bar; the wheel over the items moves it.
+            let bar = window::ScrollBar {
+                at: at([x + 203.0, top + y]),
+                height: h,
+                shown: 1,
+                rows: text.reward_items.len(),
+                first: self.reward_scroll,
+                size: SCROLL_WIDTH,
+            };
+            draw_scroll_bar(layer, glass, &bar);
+        }
+        let total: f32 = panel_heights(self.description.len(), hunts.len()).iter().sum();
+        let bar = window::ScrollBar {
+            at: at([DETAIL_WIDTH - 22.0, area_top + 3.0]),
+            height: area_height - 6.0,
+            shown: (area_height / DETAIL_LINE) as usize,
+            rows: (total / DETAIL_LINE).ceil() as usize,
+            first: (self.detail_scroll / DETAIL_LINE) as usize,
+            size: SCROLL_WIDTH,
+        };
+        draw_scroll_bar(layer, glass, &bar);
+        let end = quests.iter().find(|quest| quest.id == id).map_or(0, |quest| quest.end);
+        if let Some(line) = deadline_line(message(DEADLINE_MESSAGE), end, crate::char_select::local_offset()) {
+            shadowed(layer, line, at([16.0, GLASS_DETAIL_CLOSE[1] + 6.0]), HEAVY_TEXT, false);
+        }
+        draw_hex_button(layer, glass, font, at(GLASS_DETAIL_CLOSE), "CLOSE", HexLook::Gold, true, hit == Some(Hit::DetailClose));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1139,6 +1524,54 @@ mod tests {
         assert!(!window.frame.open && window.picked.is_none());
         window.toggle();
         assert_eq!((window.tab, window.scroll, window.picked), (0, 0, None));
+    }
+
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        window::TEST_GLASS.set(true);
+        let quests: Vec<Quest> = (1..=10).map(|id| quest(id, true)).collect();
+        let texts = HashMap::new();
+        let mut window = QuestWindow::default();
+        window.open();
+        let middle = |[x, y, w, h]: [f32; 4]| [x + w / 2.0, y + h / 2.0];
+        for (name, area) in window.button_boxes(&quests, &texts) {
+            let hit = window.hit(middle(area), &quests, &texts).unwrap();
+            let (kind, value) = name.rsplit_once([':', '_']).unwrap();
+            let place = || value.parse::<usize>().unwrap();
+            let right = match kind {
+                "quest_tab" => hit == Hit::Tab(place()),
+                "quest_row" => hit == Hit::Row(place() - 1),
+                "quest_switch" => hit == Hit::Check(place() - 1),
+                "quest_lock" => hit == Hit::Lock(place() - 1),
+                "quest_filter" => hit == Hit::Filter(FILTER_NAMES.iter().position(|name| *name == value).unwrap()),
+                _ => {
+                    [("quest_close", Hit::Close), ("quest_show_tracker", Hit::ShowTracker), ("quest_search_box", Hit::SearchBox), ("quest_search", Hit::Search)]
+                        .contains(&(name.as_str(), hit))
+                }
+            };
+            assert!(right, "{name} hits {hit:?}");
+        }
+        // Six rows show, so ten quests scroll four; the bar's arrow steps one.
+        assert_eq!(window.most_scroll(&quests, &texts), 4);
+        let [_, down, _] = window.bar(10).boxes().unwrap();
+        window.press_bar(middle(down), &quests, &texts);
+        assert_eq!(window.scroll, 1);
+        // The details open beside it on the smallest screen, with both of their close buttons.
+        window.pick(3, [1024.0, 768.0]);
+        assert!(window.detail.position[0] >= window.frame.position[0] + GLASS_SIZE[0] || window.detail.position[0] + DETAIL_WIDTH == 1024.0);
+        let [_, close] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
+        for local in [middle(close), offset(GLASS_DETAIL_CLOSE, [20.0, 10.0])] {
+            assert_eq!(window.hit(window.detail.at(local), &quests, &texts), Some(Hit::DetailClose));
+        }
+        window.click(Hit::DetailClose, &quests, &texts);
+        // The header: its buttons, and the rest to drag by; minimized it's all there is.
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_SIZE[0]).map(|area| window.frame.at(middle(area)));
+        assert_eq!((window.hit(minimize, &quests, &texts), window.hit(close, &quests, &texts)), (Some(Hit::Minimize), Some(Hit::Close)));
+        window.click(Hit::Minimize, &quests, &texts);
+        assert_eq!(window.hit(window.frame.at([100.0, 30.0]), &quests, &texts), Some(Hit::Window));
+        assert_eq!(window.hit(window.frame.at([100.0, 60.0]), &quests, &texts), None);
+        window.open();
+        assert!(!window.frame.minimized);
     }
 
     #[test]

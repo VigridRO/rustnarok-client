@@ -5248,6 +5248,7 @@ impl App {
                 None if game.pet_window.typing => game.pet_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
+                None if game.emotion_list.as_ref().is_some_and(|list| list.typing) => game.emotion_list.as_mut().unwrap().type_text(text, &self.messages),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
                 None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
                     let naming = (&self.card_names, &game.char_names);

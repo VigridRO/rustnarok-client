@@ -55,6 +55,23 @@ fn row_y(line: usize) -> f32 {
     23.0 + 21.0 * line as f32
 }
 
+/// The Glass look: rows 27 apart from y 46, each a key label and its box; View on the footer.
+const GLASS_SIZE: [f32; 2] = [400.0, 366.0];
+const GLASS_ROW: [f32; 4] = [14.0, 44.0, 372.0, 25.0];
+const GLASS_PITCH: f32 = 27.0;
+const GLASS_KEY: [f32; 2] = [4.0, 2.5];
+const GLASS_BOX: [f32; 4] = [94.0, 2.0, 274.0, 21.0];
+const GLASS_VIEW: [f32; 4] = [300.0, 328.0, crate::glass::HEX_SIZE[0], crate::glass::HEX_SIZE[1]];
+
+/// The window's size in the look shown.
+pub fn size() -> [f32; 2] {
+    if crate::window::glass() { GLASS_SIZE } else { SIZE }
+}
+
+fn view() -> [f32; 4] {
+    if crate::window::glass() { GLASS_VIEW } else { VIEW }
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Hit {
     Title(TitleHit),
@@ -73,7 +90,7 @@ pub struct Window {
 
 impl Window {
     pub fn new(lines: &[String; COUNT], place: [f32; 2]) -> Self {
-        let mut frame = Frame::new(place, SIZE[0]);
+        let mut frame = Frame::new(place, size()[0]);
         frame.open = true;
         Self { frame, editing: None, boxes: lines.clone() }
     }
@@ -87,19 +104,36 @@ impl Window {
         }
     }
 
-    fn box_corner(line: usize) -> [f32; 2] {
-        [BOX_X, row_y(line) - 3.0]
+    /// Line n's box, inside the window.
+    fn line_box(line: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            let [x, y, width, height] = GLASS_BOX;
+            ([GLASS_ROW[0] + x, GLASS_ROW[1] + GLASS_PITCH * line as f32 + y], [width, height])
+        } else {
+            ([BOX_X, row_y(line) - 3.0], BOX)
+        }
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, SIZE[1])?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let (local, title) = if crate::window::glass() {
+            let local = crate::glass::tech_local(&self.frame, GLASS_SIZE, cursor)?;
+            (local, crate::glass::tech_title_hit(GLASS_SIZE[0], local))
+        } else {
+            let local = self.frame.local(cursor, SIZE[1])?;
+            (local, self.frame.title_hit(local))
+        };
+        if let Some(hit) = title {
             return Some(Hit::Title(hit));
         }
-        if contains([VIEW[0], VIEW[1]], [VIEW[2], VIEW[3]], local) {
+        let [x, y, width, height] = view();
+        if contains([x, y], [width, height], local) {
             return Some(Hit::View);
         }
-        Some((0..COUNT).find(|&line| contains(Self::box_corner(line), BOX, local)).map_or(Hit::Window, Hit::Line))
+        let on_box = |&line: &usize| {
+            let (corner, size) = Self::line_box(line);
+            contains(corner, size, local)
+        };
+        Some((0..COUNT).find(on_box).map_or(Hit::Window, Hit::Line))
     }
 
     /// For the test driver: `macro_line:<n>` (1 for Alt+1 … 10 for Alt+0) and `macro_view`.
@@ -108,8 +142,16 @@ impl Window {
             let [x, y] = self.frame.at([x, y]);
             [x, y, width, height]
         };
-        let mut boxes: Vec<(String, [f32; 4])> = (0..COUNT).map(|line| (format!("macro_line:{}", line + 1), place(Self::box_corner(line), BOX))).collect();
-        boxes.push(("macro_view".into(), place([VIEW[0], VIEW[1]], [VIEW[2], VIEW[3]])));
+        if self.frame.minimized {
+            return Vec::new();
+        }
+        let line_box = |line| {
+            let (corner, size) = Self::line_box(line);
+            place(corner, size)
+        };
+        let mut boxes: Vec<(String, [f32; 4])> = (0..COUNT).map(|line| (format!("macro_line:{}", line + 1), line_box(line))).collect();
+        let [x, y, width, height] = view();
+        boxes.push(("macro_view".into(), place([x, y], [width, height])));
         boxes
     }
 
@@ -140,19 +182,23 @@ impl Window {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         images: &'a crate::emotion_list::Images,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         labels: &[String; COUNT],
         pointer: [f32; 2],
         caret: bool,
     ) {
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, font, messages, labels, pointer, caret);
+        }
         let frame = &self.frame;
         chrome.draw_body(layer, frame.position, SIZE);
         chrome.draw_footer(layer, frame.at([0.0, SIZE[1]]), SIZE[0], 29.0);
         frame.draw_title_no_minimize(layer, chrome, messages.get(TITLE).map_or("", String::as_str), pointer);
         for (n, (line, label)) in self.boxes.iter().zip(labels).enumerate() {
             layer.texts.push((label.clone(), frame.at([LABEL_X, row_y(n)]), [0, 0, 0]));
-            let corner = Self::box_corner(n);
+            let corner = Self::line_box(n).0;
             layer.sprites.push((&images.box_fill, frame.at(corner), BOX));
             let shown = crate::window::fit(font, line, BOX[0] - 8.0);
             let text = if self.editing == Some(n) && caret { format!("{shown}|") } else { shown };
@@ -160,6 +206,46 @@ impl Window {
         }
         let image = &images.view[usize::from(contains(frame.at([VIEW[0], VIEW[1]]), [VIEW[2], VIEW[3]], pointer))];
         layer.sprites.push((image, frame.at([VIEW[0], VIEW[1]]), image.size));
+    }
+
+    /// The Glass look: a blue key label and a gold-rimmed box a row, View at the bottom right.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        labels: &[String; COUNT],
+        pointer: [f32; 2],
+        caret: bool,
+    ) {
+        use crate::glass::{GOLD_TEXT, HexLook, TEXT, centred_text, draw_hex_button, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let title = crate::glass::heading(messages, TITLE, "SHORTCUT LIST");
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), GLASS_SIZE, &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let hit = self.hit(pointer);
+        for (n, (line, label)) in self.boxes.iter().zip(labels).enumerate() {
+            let row = [GLASS_ROW[0], GLASS_ROW[1] + GLASS_PITCH * n as f32];
+            glass.tech.row_bar.draw(layer, at(row), [GLASS_ROW[2], GLASS_ROW[3]]);
+            let pill = &glass.tech.key_pill;
+            let corner = at(offset(row, GLASS_KEY));
+            layer.sprites.push((pill, corner, pill.size));
+            let label = crate::window::fit(font, label, pill.size[0] - 20.0);
+            shadowed(layer, label.clone(), centred_text(font, corner, pill.size, &label, true), TEXT, true);
+            let (corner, size) = Self::line_box(n);
+            let editing = self.editing == Some(n);
+            if editing { &glass.slot_cyan } else { &glass.tech.cell[usize::from(hit == Some(Hit::Line(n)))] }.draw(layer, at(corner), size);
+            let shown = crate::window::fit(font, line, size[0] - 16.0);
+            let text = if editing && caret { format!("{shown}|") } else { shown };
+            let place = offset(corner, [8.0, ((size[1] - font.line_height()) * 0.5).floor()]);
+            shadowed(layer, text, at(place), if editing { GOLD_TEXT } else { TEXT }, false);
+        }
+        layer.sprites.push((&glass.tech.rule_line, at([10.0, GLASS_VIEW[1] - 7.0]), [GLASS_SIZE[0] - 20.0, 1.0]));
+        draw_hex_button(layer, glass, font, at([GLASS_VIEW[0], GLASS_VIEW[1]]), "VIEW", HexLook::Blue, true, hit == Some(Hit::View));
     }
 }
 
@@ -225,6 +311,26 @@ mod tests {
         assert_eq!(lines[3], "/lv");
         window.store(&mut lines);
         assert_eq!((lines[0].as_str(), lines[3].as_str()), ("/!", "/ho"));
+    }
+
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut window = Window::new(&load(None, &english()), HOME);
+        for (name, [x, y, width, height]) in window.button_boxes() {
+            let hit = window.hit([x + width / 2.0, y + height / 2.0]);
+            let line = name.strip_prefix("macro_line:").map(|n| Hit::Line(n.parse::<usize>().unwrap() - 1));
+            assert_eq!(hit, Some(line.unwrap_or(Hit::View)), "{name}");
+        }
+        // The header's own buttons, and the rest of it to drag by; minimized, only the header is there.
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_SIZE[0]).map(|[x, y, ..]| [HOME[0] + x + 5.0, HOME[1] + y + 5.0]);
+        assert_eq!(window.hit(close), Some(Hit::Title(TitleHit::Close)));
+        assert_eq!(window.hit(minimize), Some(Hit::Title(TitleHit::Minimize)));
+        assert_eq!(window.hit([HOME[0] + 100.0, HOME[1] + 30.0]), Some(Hit::Title(TitleHit::Title)));
+        window.frame.minimized = true;
+        assert_eq!(window.hit(close), Some(Hit::Title(TitleHit::Close)));
+        assert_eq!(window.hit([HOME[0] + 100.0, HOME[1] + 60.0]), None);
+        assert!(window.button_boxes().is_empty());
     }
 
     #[test]

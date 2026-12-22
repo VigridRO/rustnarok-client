@@ -25,6 +25,9 @@ impl App {
             game.pet_window.typing = false;
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
+            if let Some(list) = &mut game.emotion_list {
+                list.typing = false;
+            }
             game.vigrid_db.typing = false;
             // A number typed in the Auto window is sent when the keys go elsewhere.
             game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
@@ -661,6 +664,11 @@ impl App {
                 Some(emotion_list::Hit::Title(TitleHit::Close)) => game.toggle_emotion_list(),
                 Some(emotion_list::Hit::Tab(tab)) => game.emotion_list.as_mut().unwrap().pick_tab(tab),
                 Some(emotion_list::Hit::ShortUi) => game.toggle_macro_window(),
+                Some(emotion_list::Hit::Title(TitleHit::Minimize)) if window::glass() => {
+                    game.emotion_list.as_mut().unwrap().frame.click_title(TitleHit::Minimize)
+                }
+                Some(emotion_list::Hit::Search) => game.emotion_list.as_mut().unwrap().typing = true,
+                Some(emotion_list::Hit::Clear) => game.emotion_list.as_mut().unwrap().clear_search(),
                 Some(emotion_list::Hit::Emotion(kind, command)) => {
                     let double = game.emotion_list.as_mut().unwrap().clicks.double(kind.into());
                     if let Some(command) = command {
@@ -675,6 +683,11 @@ impl App {
             // The macro window: a line's field takes the typing.
             Scene::Game(game) if on(Esc(W::Macros)) => match game.macro_window.as_ref().unwrap().hit(cursor) {
                 Some(macros::Hit::Title(TitleHit::Close)) => game.toggle_macro_window(),
+                Some(macros::Hit::Title(TitleHit::Minimize)) if window::glass() => {
+                    let window = game.macro_window.as_mut().unwrap();
+                    window.editing = None;
+                    window.frame.click_title(TitleHit::Minimize);
+                }
                 Some(macros::Hit::Line(line)) => game.macro_window.as_mut().unwrap().editing = Some(line),
                 Some(macros::Hit::View) => game.toggle_emotion_list(),
                 _ => game.macro_window.as_mut().unwrap().editing = None,
@@ -2177,6 +2190,7 @@ impl App {
             if let Some(list) = &mut game.emotion_list {
                 list.drag_thumb(self.cursor[1]);
             }
+            game.quest_window.drag_thumb(self.cursor[1]);
             if let Some(window) = &mut game.enchant {
                 window.drag_thumb(self.cursor, &game.inventory.items);
             }
@@ -2867,6 +2881,9 @@ impl App {
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
+                _ if window::glass() && game.shortcuts_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => {
+                    game.shortcuts_window.as_mut().unwrap().wheel(rows);
+                }
                 _ if game.quest_window.on_details(self.cursor) => game.quest_window.scroll_details(rows, self.cursor, &game.quests, &self.quest_texts),
                 _ if game.quest_window.covers(self.cursor) => game.quest_window.scroll_by(rows, &game.quests, &self.quest_texts),
                 Some(Panel::Inventory) => game.inventory.wheel(rows),
@@ -3177,6 +3194,7 @@ impl App {
                     | game.reform.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.achievement_window.drop_thumb()
                     | game.emotion_list.as_mut().is_some_and(emotion_list::List::drop_thumb)
+                    | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
                     | game.merge.as_mut().is_some_and(merge::Merge::drop_drag)
@@ -3845,12 +3863,13 @@ impl App {
             && let Some(hit) = game.quest_window.hit(cursor, &game.quests, &self.quest_texts)
         {
             // Each drags from anywhere that isn't a control (the details stay put when the list moves).
-            if hit == quest::Hit::Window && game.quest_window.frame.local(cursor, 466.0).is_some() {
+            if hit == quest::Hit::Window && game.quest_window.local(cursor).is_some() {
                 game.quest_window.frame.start_drag(cursor);
             }
             if hit == quest::Hit::Detail {
                 game.quest_window.detail.start_drag(cursor);
             }
+            game.quest_window.press_bar(cursor, &game.quests, &self.quest_texts);
             return;
         }
         if let Scene::Game(game) = &mut self.scene
@@ -4890,6 +4909,15 @@ impl App {
                 Key::Named(NamedKey::Backspace) => game.quest_window.backspace(),
                 _ => game.quest_window.type_text(event.text.as_deref().unwrap_or_default()),
             },
+            // The emotion search box lists as you type; Enter and Esc leave it.
+            Scene::Game(game) if game.emotion_list.as_ref().is_some_and(|list| list.typing) => {
+                let list = game.emotion_list.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Escape) => list.typing = false,
+                    Key::Named(NamedKey::Backspace) => list.backspace(&self.messages),
+                    _ => list.type_text(event.text.as_deref().unwrap_or_default(), &self.messages),
+                }
+            }
             // Vigrid's Database search box: it searches as you type; Enter and Esc leave it.
             // The Auto window's number and name boxes: Enter sends, Esc lets go.
             Scene::Game(game) if game.vigrid_auto.typing() => match key {

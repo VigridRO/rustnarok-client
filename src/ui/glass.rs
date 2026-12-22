@@ -1340,7 +1340,31 @@ pub struct TechWindow {
     pub chat_pill: [NineSlice; 2],
     pub icon_expand: Texture,
     pub icon_chevrons_down: Texture,
+    /// Pointed `84×26` buttons, `[normal, hover]`, by `HexLook`, and the `84×20` key label of a Shortcut List row.
+    hex_btn: [[Texture; 2]; 3],
+    pub key_pill: Texture,
+    /// A light key cap (a key that is set) and a dark cell with a soft gold rim (`[normal, hover]`).
+    pub key_cap: NineSlice,
+    pub cell: [NineSlice; 2],
+    /// A `14×14` tick box `[off, on]`, the open tab's cyan dot, the round refresh arrows, and the empty quest list's scroll.
+    pub tick: [Texture; 2],
+    pub dot_cyan: Texture,
+    pub icon_refresh: Texture,
+    /// A `16×16` gold five-pointed star.
+    pub icon_favourite: Texture,
+    pub quest_scroll: Texture,
+    /// The empty memorial window's `30×26` gate.
+    pub gate: Texture,
 }
+
+/// A pointed button's look: blue with a gold rim (the window's main action), navy with a gold rim, navy with a steel rim.
+#[derive(Clone, Copy, PartialEq)]
+pub enum HexLook {
+    Blue,
+    Gold,
+    Steel,
+}
+pub const HEX_SIZE: [f32; 2] = [84.0, 26.0];
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
 pub const TECH_HEADER_H: f32 = 36.0;
@@ -1377,6 +1401,121 @@ pub fn draw_label_button<'a>(
         TEXT
     };
     shadowed(layer, label.to_owned(), place, color, primary);
+}
+
+/// A pointed button (`HEX_SIZE`) with its label; a disabled one is dim and doesn't light up.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_hex_button<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a Assets,
+    font: &rustnarok_client::text::Font,
+    corner: [f32; 2],
+    label: &str,
+    look: HexLook,
+    enabled: bool,
+    hovered: bool,
+) {
+    let look = if enabled { look } else { HexLook::Steel };
+    layer.sprites.push((&glass.tech.hex_btn[look as usize][usize::from(hovered && enabled)], corner, HEX_SIZE));
+    let color = if !enabled {
+        DISABLED
+    } else if hovered {
+        GOLD_TEXT
+    } else {
+        TEXT
+    };
+    shadowed(layer, label.to_owned(), centred_text(font, corner, HEX_SIZE, label, true), color, true);
+}
+
+/// A window's title or tab from the game's messages, in capitals; `words` where the data has none.
+pub fn heading(messages: &[String], id: usize, words: &str) -> String {
+    messages.get(id).map(|text| text.trim()).filter(|text| !text.is_empty()).map_or_else(|| words.to_owned(), str::to_uppercase)
+}
+
+/// Where a label starts to sit in the middle of a box.
+pub fn centred_text(font: &rustnarok_client::text::Font, [x, y]: [f32; 2], [w, h]: [f32; 2], label: &str, bold: bool) -> [f32; 2] {
+    [x + ((w - font.label_width(label, bold)) * 0.5).floor(), y + ((h - font.line_height()) * 0.5).floor()]
+}
+
+/// A tab along a window's top: the open one is blue with a gold rim and a cyan dot at its left.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_tab<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a Assets,
+    font: &rustnarok_client::text::Font,
+    corner: [f32; 2],
+    size: [f32; 2],
+    label: &str,
+    open: bool,
+    hovered: bool,
+) {
+    let skin = match (open, hovered) {
+        (true, _) => &glass.tech.btn_primary[usize::from(hovered)],
+        (false, true) => &glass.tech.tab_gold,
+        (false, false) => &glass.tech.tab_dark,
+    };
+    skin.draw(layer, corner, size);
+    // The dot takes the left end; the label keeps to the middle of the rest.
+    let dot = &glass.tech.dot_cyan;
+    let left = if open { 12.0 } else { 0.0 };
+    if open {
+        layer.sprites.push((dot, offset(corner, [6.0, ((size[1] - dot.size[1]) * 0.5).floor()]), dot.size));
+    }
+    let color = match (open, hovered) {
+        (true, _) => TEXT,
+        (false, true) => GOLD_TEXT,
+        (false, false) => MUTED,
+    };
+    let place = centred_text(font, offset(corner, [left, 0.0]), [size[0] - left, size[1]], label, open);
+    shadowed(layer, label.to_owned(), place, color, open);
+}
+
+/// A search box `size` big with its magnifying glass at the right end: the text typed, or `hint` while it's empty.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_search_box<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a Assets,
+    font: &rustnarok_client::text::Font,
+    corner: [f32; 2],
+    size: [f32; 2],
+    typed: &str,
+    hint: &str,
+    typing: bool,
+    caret: bool,
+) {
+    (if typing { &glass.slot_cyan } else { &glass.input }).draw(layer, corner, size);
+    let place = offset(corner, [8.0, ((size[1] - font.line_height()) * 0.5).floor()]);
+    if typed.is_empty() && !typing {
+        shadowed(layer, hint.to_owned(), place, MUTED, false);
+    } else {
+        let shown = crate::window::fit(font, typed, size[0] - 40.0);
+        let end = font.width(&shown);
+        shadowed(layer, shown, place, TEXT, false);
+        if typing && caret {
+            layer.sprites.push((&glass.caret, offset(place, [end + 1.0, 0.0]), [1.0, font.line_height()]));
+        }
+    }
+    let icon = &glass.tech.icon_search;
+    layer.sprites.push((icon, offset(corner, [size[0] - icon.size[0] - 6.0, ((size[1] - icon.size[1]) * 0.5).floor()]), icon.size));
+}
+
+/// Where `cursor` is in a `TechWindow` `size` big, its header alone while it's minimized.
+pub fn tech_local(frame: &crate::window::Frame, size: [f32; 2], cursor: [f32; 2]) -> Option<[f32; 2]> {
+    let height = if frame.minimized { TECH_HEADER_H } else { size[1] };
+    (frame.open && crate::contains(frame.position, [size[0], height], cursor)).then(|| [cursor[0] - frame.position[0], cursor[1] - frame.position[1]])
+}
+
+/// The part of a `TechWindow`'s header a window-local point is on: its buttons, or the rest of the header.
+pub fn tech_title_hit(width: f32, local: [f32; 2]) -> Option<crate::window::TitleHit> {
+    use crate::window::TitleHit;
+    let [minimize, close] = tech_title_buttons(width).map(|[x, y, w, h]| crate::contains([x, y], [w, h], local));
+    if close {
+        Some(TitleHit::Close)
+    } else if minimize {
+        Some(TitleHit::Minimize)
+    } else {
+        (local[1] < TECH_HEADER_H).then_some(TitleHit::Title)
+    }
 }
 
 /// A classic scroll bar's place in the Glass look: a thin track with its thumb, no arrows (their places still scroll).
@@ -2271,6 +2410,145 @@ fn bake_pixel_icon(rows: [&str; 12], primary: [u8; 4], highlight: [u8; 4]) -> Rg
     })
 }
 
+/// Bakes a button or label with pointed ends (`w × h` logical): `fill` top to bottom, a `rim`, and a chevron line inside
+/// each point.
+fn bake_hex(w: u32, h: u32, fill: [[u8; 4]; 2], rim: [u8; 4], chevron: [u8; 4]) -> RgbaImage {
+    let (wf, hf) = (w as f32, h as f32);
+    let (point, mid) = (8.0, hf * 0.5);
+    let outline = [[point, 0.8], [wf - point, 0.8], [wf - 0.8, mid], [wf - point, hf - 0.8], [point, hf - 0.8], [0.8, mid]];
+    ssaa_image(w, h, |px, py| {
+        let d = poly_sdf(px, py, &outline);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0; 4];
+        }
+        let mut col = lerp_rgba(fill[0], fill[1], py / hf);
+        // A light sheen along the top, inside the rim.
+        if d < -1.6 && py < 4.0 {
+            col = over(col, [0xFF, 0xFF, 0xFF, 0x1E]);
+        }
+        let edge = (d + 1.7).clamp(0.0, 1.0);
+        col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * edge).round() as u8]);
+        // The chevrons: the points' own lines again, further in.
+        let x = px.min(wf - px);
+        let line = (seg_dist(x, py, [point + 5.0, 3.6], [6.0, mid]).min(seg_dist(x, py, [6.0, mid], [point + 5.0, hf - 3.6])) - 0.6).max(0.0);
+        let shade = (1.0 - line).clamp(0.0, 1.0);
+        col = over(col, [chevron[0], chevron[1], chevron[2], (f32::from(chevron[3]) * shade).round() as u8]);
+        col[3] = (f32::from(col[3]) * cov).round() as u8;
+        col
+    })
+}
+
+/// Bakes a `14×14` tick box with a cyan rim, ticked when `on`.
+fn bake_tick(on: bool) -> RgbaImage {
+    let outline = [[2.0, 1.0], [12.0, 1.0], [13.0, 2.0], [13.0, 12.0], [12.0, 13.0], [2.0, 13.0], [1.0, 12.0], [1.0, 2.0]];
+    ssaa_image(14, 14, |px, py| {
+        let d = poly_sdf(px, py, &outline);
+        let mut col = [0x08, 0x12, 0x22, (230.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8];
+        let rim = (1.1 - d.abs()).clamp(0.0, 1.0);
+        let shade = if on { [0x7E, 0xDC, 0xFF] } else { [0x6E, 0x90, 0xBC] };
+        col = over(col, [shade[0], shade[1], shade[2], (225.0 * rim).round() as u8]);
+        if on {
+            let tick = (1.45 - seg_dist(px, py, [3.6, 7.2], [6.1, 9.8]).min(seg_dist(px, py, [6.1, 9.8], [10.6, 4.0]))).clamp(0.0, 1.0);
+            col = over(col, [0xF2, 0xFB, 0xFF, (255.0 * tick).round() as u8]);
+        }
+        col
+    })
+}
+
+/// Bakes an `8×8` glowing cyan dot.
+fn bake_dot_cyan() -> RgbaImage {
+    ssaa_image(8, 8, |px, py| {
+        let d = (px - 4.0).hypot(py - 4.0);
+        let glow = ((3.9 - d) / 2.6).clamp(0.0, 1.0);
+        let col = [0x5E, 0xDC, 0xFF, (150.0 * glow * glow).round() as u8];
+        over(col, [0xC4, 0xF8, 0xFF, (255.0 * (2.0 - d).clamp(0.0, 1.0)).round() as u8])
+    })
+}
+
+/// Bakes two arrows round a circle (`14×14`).
+fn bake_refresh_icon() -> RgbaImage {
+    ssaa_image(14, 14, |px, py| {
+        let (x, y) = (px - 7.0, py - 7.0);
+        let angle = y.atan2(x).to_degrees();
+        // Two arcs with a gap at each arrow's head.
+        let on_arc = (-165.0..=-35.0).contains(&angle) || (15.0..=145.0).contains(&angle);
+        let mut cov = if on_arc { (1.2 - (x.hypot(y) - 4.6).abs()).clamp(0.0, 1.0) } else { 0.0 };
+        for head in [[[12.6, 1.8], [12.6, 6.4], [8.2, 5.6]], [[1.4, 12.2], [1.4, 7.6], [5.8, 8.4]]] {
+            cov = cov.max((0.4 - poly_sdf(px, py, &head)).clamp(0.0, 1.0));
+        }
+        [0xA8, 0xE2, 0xFF, (245.0 * cov).round() as u8]
+    })
+}
+
+/// Bakes a gold five-pointed star (`16×16`).
+fn bake_favourite_icon() -> RgbaImage {
+    let points: [[f32; 2]; 10] = std::array::from_fn(|n| {
+        let (radius, angle) = (if n % 2 == 0 { 7.4 } else { 3.3 }, (n as f32 * 36.0 - 90.0).to_radians());
+        [8.0 + radius * angle.cos(), 8.4 + radius * angle.sin()]
+    });
+    ssaa_image(16, 16, |px, py| {
+        let cov = (0.5 - poly_sdf(px, py, &points)).clamp(0.0, 1.0);
+        let col = lerp_rgba([0xFF, 0xF0, 0xC0, 0xFF], [0xDC, 0xA4, 0x48, 0xFF], py / 16.0);
+        [col[0], col[1], col[2], (255.0 * cov).round() as u8]
+    })
+}
+
+/// Bakes a stone gate (`30×26`) with a wisp either side.
+fn bake_gate() -> RgbaImage {
+    ssaa_image(30, 26, |px, py| {
+        let mut col = [0u8; 4];
+        // The arch: a half ring on two posts, cut into stones, and the step under it.
+        let (dx, dy) = (px - 15.0, py - 11.5);
+        let ring = if dy < 0.0 { dx.hypot(dy) } else { dx.abs() };
+        let stone = if py < 22.5 { (0.5 - (ring - 7.4).abs() + 1.9).clamp(0.0, 1.0) } else { 0.0 };
+        let joint = if dy < 0.0 { (dy.atan2(dx).to_degrees().rem_euclid(36.0) - 18.0).abs() < 2.6 } else { (dy.rem_euclid(5.5) - 2.7).abs() < 0.45 };
+        col = over(col, [0x7E, 0xB6, 0xE2, (if joint { 60.0 } else { 235.0 } * stone).round() as u8]);
+        if ring < 5.0 && py < 22.5 {
+            col = over(col, [0x2C, 0x5A, 0x8A, (150.0 * (py / 26.0)).round() as u8]);
+        }
+        let step = poly_sdf(px, py, &[[4.0, 23.0], [26.0, 23.0], [26.0, 25.2], [4.0, 25.2]]);
+        col = over(col, [0x7E, 0xB6, 0xE2, (235.0 * (0.4 - step).clamp(0.0, 1.0)).round() as u8]);
+        let side = (px - 15.0).abs();
+        let wisp = seg_dist(side, py, [11.6, 19.0], [13.4, 14.5]).min(seg_dist(side, py, [13.4, 14.5], [11.8, 10.0]));
+        over(col, [0x5E, 0xA8, 0xE0, (150.0 * (1.0 - wisp).clamp(0.0, 1.0)).round() as u8])
+    })
+}
+
+/// Bakes the empty quest list's picture (`72×72`): a dim written scroll with a quill across it.
+fn bake_quest_scroll() -> RgbaImage {
+    let sheet = [[18.0, 12.0], [48.0, 12.0], [51.0, 16.0], [51.0, 56.0], [22.0, 56.0], [22.0, 20.0], [18.0, 18.0]];
+    let roll = [[14.0, 54.0], [46.0, 54.0], [50.0, 58.0], [46.0, 63.0], [14.0, 63.0], [10.0, 58.5]];
+    let feather = [[64.0, 12.0], [62.0, 26.0], [54.0, 38.0], [46.0, 45.0], [47.0, 35.0], [54.0, 22.0]];
+    ssaa_image(72, 72, |px, py| {
+        let mut col = [0u8; 4];
+        let line = |col: [u8; 4], d: f32, alpha: f32| over(col, [0xC8, 0xAC, 0x74, (alpha * (1.1 - d.abs()).clamp(0.0, 1.0)).round() as u8]);
+        for shape in [&sheet[..], &roll[..]] {
+            let d = poly_sdf(px, py, shape);
+            col = over(col, [0x1C, 0x2A, 0x3E, (235.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]);
+            col = line(col, d, 190.0);
+        }
+        // The writing, and the roll's curled end.
+        for (row, end) in [44.0f32, 40.0, 45.0, 37.0, 42.0].into_iter().enumerate() {
+            let y = 21.0 + 7.0 * row as f32;
+            col = line(col, seg_dist(px, py, [27.0, y], [end, y]), 130.0);
+        }
+        col = line(col, (px - 14.5).hypot(py - 58.5) - 2.4, 170.0);
+        // The quill over it: its feather, its spine down to the nib.
+        let d = poly_sdf(px, py, &feather);
+        col = over(col, [0x2A, 0x48, 0x68, (240.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]);
+        let blue = |col: [u8; 4], d: f32, alpha: f32| over(col, [0x8C, 0xC4, 0xE8, (alpha * (1.1 - d.abs()).clamp(0.0, 1.0)).round() as u8]);
+        col = blue(col, d, 200.0);
+        col = blue(col, seg_dist(px, py, [61.0, 17.0], [38.0, 52.0]), 210.0);
+        // Three glints.
+        for [x, y] in [[56.0, 7.0], [62.0, 48.0], [8.0, 36.0]] {
+            let (dx, dy) = ((px - x).abs(), (py - y).abs());
+            col = over(col, [0x9C, 0xDC, 0xFF, (200.0 * (1.0 - (dx * dy * 2.5 + dx.max(dy) / 4.0)).clamp(0.0, 1.0)).round() as u8]);
+        }
+        col
+    })
+}
+
 impl TechWindow {
     fn load(gpu: &Gpu) -> Self {
         let tex = |img: RgbaImage| gpu.texture_hd(&img, HD as f32);
@@ -2514,6 +2792,60 @@ impl TechWindow {
                 },
             ),
             icon_star: tex(bake_icon_star()),
+            hex_btn: {
+                let gold = [0xE8, 0xC0, 0x6E, 0xF4];
+                let steel = [0x8C, 0xA6, 0xC6, 0xD0];
+                let navy = [[0x1C, 0x30, 0x4E, 0xF2], [0x0E, 0x1B, 0x30, 0xF6]];
+                let lit = [[0x2C, 0x46, 0x6C, 0xF6], [0x18, 0x2C, 0x4A, 0xF8]];
+                let [w, h] = HEX_SIZE.map(|side| side as u32);
+                let pair = |fills: [[[u8; 4]; 2]; 2], rim: [u8; 4], chevron: [u8; 4]| fills.map(|fill| tex(bake_hex(w, h, fill, rim, chevron)));
+                [
+                    pair(
+                        [[[0x34, 0x80, 0xB4, 0xF6], [0x16, 0x46, 0x78, 0xF8]], [[0x48, 0xA0, 0xD8, 0xF8], [0x20, 0x5C, 0x96, 0xFA]]],
+                        gold,
+                        [0x9C, 0xEC, 0xFF, 0xD0],
+                    ),
+                    pair([navy, lit], gold, [0x8C, 0xB4, 0xDC, 0x90]),
+                    pair([navy, lit], steel, [0x8C, 0xA6, 0xC6, 0x80]),
+                ]
+            },
+            key_pill: tex(bake_hex(84, 20, [[0x34, 0x80, 0xB4, 0xF0], [0x16, 0x46, 0x78, 0xF4]], [0x86, 0xCE, 0xF4, 0xE0], [0xB8, 0xF0, 0xFF, 0xD0])),
+            key_cap: NineSlice::bake(
+                gpu,
+                5,
+                SurfaceSpec {
+                    top_fill: [0xEE, 0xF7, 0xFF, 0xFA],
+                    bot_fill: [0xBC, 0xDA, 0xF2, 0xFA],
+                    rim: [0x9C, 0xE4, 0xFF, 0xFF],
+                    inner_top: [0xFF, 0xFF, 0xFF, 0xC0],
+                    sheen_alpha: 0,
+                    radii: [4.0; 4],
+                    border_bottom: true,
+                    border_top: true,
+                },
+            ),
+            cell: [([0x0B, 0x16, 0x29, 0xE4], [0x9A, 0x8A, 0x5C, 0xA8]), ([0x1D, 0x34, 0x54, 0xF0], [0xF2, 0xCE, 0x7A, 0xF4])].map(|(fill, rim)| {
+                NineSlice::bake(
+                    gpu,
+                    5,
+                    SurfaceSpec {
+                        top_fill: fill,
+                        bot_fill: fill,
+                        rim,
+                        inner_top: [0xFF, 0xFF, 0xFF, 0x10],
+                        sheen_alpha: 0,
+                        radii: [4.0; 4],
+                        border_bottom: true,
+                        border_top: true,
+                    },
+                )
+            }),
+            tick: [tex(bake_tick(false)), tex(bake_tick(true))],
+            dot_cyan: tex(bake_dot_cyan()),
+            icon_refresh: tex(bake_refresh_icon()),
+            icon_favourite: tex(bake_favourite_icon()),
+            quest_scroll: tex(bake_quest_scroll()),
+            gate: tex(bake_gate()),
             dark_veil: gpu.solid([0x05, 0x0B, 0x17, 0xA8]),
             line_gold: gpu.solid([0xDF, 0xB6, 0x64, 0xDC]),
             line_slate: gpu.solid([0x5A, 0x76, 0x9A, 0xA0]),

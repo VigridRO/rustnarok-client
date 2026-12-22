@@ -3128,6 +3128,7 @@ impl App {
             &mut tooltip,
             &assets.chrome,
             &assets.quest,
+            &assets.glass,
             icons,
             items,
             font,
@@ -3135,6 +3136,7 @@ impl App {
             &game.quests,
             quest_texts,
             pointer,
+            caret,
         );
         game.achievement_window.draw(
             shop_layer.esc(W::Achievements),
@@ -3165,13 +3167,24 @@ impl App {
             window.draw(shop_layer.esc(W::Roulette), &mut tooltip, &assets.chrome, &assets.roulette, icons, items, font, messages, control::now(), pointer);
         }
         if let Some(list) = &game.emotion_list {
-            list.draw(shop_layer.esc(W::EmotionList), &assets.chrome, &assets.emotion_list, messages, game.emotion_sprite.as_ref(), &emotion_icons, pointer.0);
+            list.draw(
+                shop_layer.esc(W::EmotionList),
+                &assets.chrome,
+                &assets.emotion_list,
+                &assets.glass,
+                font,
+                messages,
+                game.emotion_sprite.as_ref(),
+                &emotion_icons,
+                pointer.0,
+                caret,
+            );
         }
         if let Some(window) = &game.macro_window {
             // Each row's label is the key that sends its line, "Alt + 1" while none does.
             let labels =
                 std::array::from_fn(|n| self.keybinds.keys_for(shortcuts::Action::Macro(n as u8)).unwrap_or_else(|| format!("Alt + {}", (n + 1) % 10)));
-            window.draw(shop_layer.esc(W::Macros), &assets.chrome, &assets.emotion_list, font, messages, &labels, pointer.0, caret);
+            window.draw(shop_layer.esc(W::Macros), &assets.chrome, &assets.emotion_list, &assets.glass, font, messages, &labels, pointer.0, caret);
         }
         game.mail.draw(
             shop_layer.esc(W::Mailbox),
@@ -3452,7 +3465,7 @@ impl App {
             pick.draw(shop_layer.esc(W::PackagePick), &assets.chrome, &assets.package, icons, items, messages, font, pointer.0);
         }
         if game.memorial.frame.open {
-            game.memorial.draw(shop_layer.esc(W::Memorial), &assets.chrome, font, messages, pointer.0, memorial::unix_now());
+            game.memorial.draw(shop_layer.esc(W::Memorial), &assets.chrome, &assets.glass, font, messages, pointer.0, memorial::unix_now());
         }
         if let Some(log) = &game.storage_log {
             let names = (&messages[..], card_names, &game.char_names);
@@ -3765,6 +3778,7 @@ impl App {
                 shop_layer.esc(W::ShortcutSettings),
                 &assets.chrome,
                 &assets.shortcut_window,
+                &assets.glass,
                 &assets.options.check,
                 font,
                 messages,

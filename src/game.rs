@@ -51,7 +51,7 @@ impl Framed<'_> {
             match key {
                 // `App::press` drags it by its own `hit`.
                 Top::Esc(escape::WindowId::CashShop) => return false,
-                Top::Esc(escape::WindowId::OtherEquipment) => {
+                Top::Esc(escape::WindowId::OtherEquipment | escape::WindowId::Macros) => {
                     let [x, y, width, _] = self.frame.rect(self.height);
                     return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
                 }
@@ -1285,7 +1285,7 @@ impl Game {
         if let Some(&(place, _)) = saved.get(ITEM_PLACE) {
             self.item_place = iteminfo::restored_place(place, screen());
         }
-        for (slot, (name, size)) in [(EMOTION_LIST_PLACE, emotion_list::SIZE), (MACRO_PLACE, macros::SIZE)].into_iter().enumerate() {
+        for (slot, (name, size)) in [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size())].into_iter().enumerate() {
             if let Some(&(place, _)) = saved.get(name) {
                 self.window_places[slot] = emotion_list::restored_place(place, size, screen());
             }
@@ -3487,6 +3487,7 @@ impl Game {
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing
+            || self.emotion_list.as_ref().is_some_and(|list| list.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
@@ -4210,8 +4211,8 @@ impl Game {
             own(&mut self.pet_window.frame, pet::PetWindow::height()).owned(owners[3]),
             own(&mut self.mercenary_window.frame, mercenary::Window::height()).owned(owners[4]),
             own(&mut self.homunculus_window.frame, homunculus::Window::height()).owned(owners[5]),
-            own(&mut self.quest_window.frame, quest::HEIGHT),
-            own(&mut self.quest_window.detail, quest::DETAIL_HEIGHT).shown(details),
+            own(&mut self.quest_window.frame, quest::size()[1]),
+            own(&mut self.quest_window.detail, quest::detail_height()).shown(details),
             own(&mut self.minimap_window.frame, minimap_window::HEIGHT),
             own(&mut self.say.frame, say).shown(said),
             own(&mut self.achievement_window.frame, achievement::HEIGHT),
@@ -4239,10 +4240,10 @@ impl Game {
             frames.push(own(&mut trade.frame, height));
         }
         if let Some(list) = &mut self.emotion_list {
-            frames.push(own(&mut list.frame, emotion_list::SIZE[1]));
+            frames.push(own(&mut list.frame, emotion_list::size()[1]));
         }
         if let Some(window) = &mut self.macro_window {
-            frames.push(title(&mut window.frame, macros::SIZE[1], Top::Esc(Macros)));
+            frames.push(title(&mut window.frame, macros::size()[1], Top::Esc(Macros)));
         }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
@@ -4426,7 +4427,7 @@ impl Game {
         let mut kept_rects = vec![
             self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::SETTINGS_HEIGHT)),
             self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::SIZE[1])),
-            self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::SIZE[1])),
+            self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
             self.guild_companion.tip.as_ref().and_then(|tip| kept(tip, guild_companion::TIP_SIZE[1])),
             self.guild_companion.create.as_ref().and_then(|create| kept(&create.frame, guild_companion::CREATE_SIZE[1])),

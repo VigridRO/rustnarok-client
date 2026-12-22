@@ -51,7 +51,17 @@ pub const GLASS_SKIN: &str = "Glass";
 
 /// Whether the chrome was last loaded with the Glass skin.
 pub fn glass() -> bool {
+    #[cfg(test)]
+    if TEST_GLASS.get() {
+        return true;
+    }
     GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Turns the Glass look on for one test: each test has its own thread.
+    pub static TEST_GLASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The look of the skin the chrome was last loaded with.
