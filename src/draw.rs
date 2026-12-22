@@ -2971,7 +2971,7 @@ impl App {
         }
         if game.vigrid_auto.frame.open {
             let auto = &game.vigrid_auto;
-            auto.draw(shop_layer.esc(W::VigridAuto), &assets.chrome, &assets.vigrid_auto, icons, items, font, vigrid_state, pointer.0);
+            auto.draw(shop_layer.esc(W::VigridAuto), &assets.chrome, &assets.vigrid_auto, &assets.glass, icons, items, font, vigrid_state, pointer.0);
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridAuto))
                 && let Some(text) = auto.tip_at(pointer.0, font, vigrid_state)
             {

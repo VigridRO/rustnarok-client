@@ -31,6 +31,17 @@ pub const WIDTH: f32 = lay::W as f32;
 /// How far up everything sits from Caravan's places: its title bar is 26 px, the game's 17.
 const SHIFT: i32 = lay::BANNER_Y - (TITLE_HEIGHT as i32 + 6);
 pub const HEIGHT: f32 = (lay::H - SHIFT) as f32;
+/// Extra top room under the Glass skin for the 36 px Vigrid TechWindow header banner.
+const GLASS_EXTRA_TOP: i32 = 22;
+
+/// Window height for the active skin (adds room for `TechWindow`'s 36 px header under Glass).
+pub fn window_height() -> f32 {
+    if crate::window::glass() { HEIGHT + GLASS_EXTRA_TOP as f32 } else { HEIGHT }
+}
+
+fn active_shift() -> i32 {
+    if crate::window::glass() { SHIFT - GLASS_EXTRA_TOP } else { SHIFT }
+}
 const TITLE: &str = "Vigrid Auto";
 const CONTENT_W: i32 = lay::W - 2 * PAD_X;
 /// The body's rows start here (the body's border and padding).
@@ -404,7 +415,18 @@ impl Window {
     }
 
     pub fn covers(&self, cursor: [f32; 2]) -> bool {
-        self.frame.local(cursor, HEIGHT).is_some()
+        self.local_pos(cursor).is_some()
+    }
+
+    fn local_pos(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        if crate::window::glass() {
+            if !self.frame.open {
+                return None;
+            }
+            let h = if self.frame.minimized { crate::glass::TECH_HEADER_H } else { window_height() };
+            return crate::contains(self.frame.position, [WIDTH, h], cursor).then(|| [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]]);
+        }
+        self.frame.local(cursor, HEIGHT)
     }
 
     /// A reply from the bridge that the Database didn't take: `[vgauto] open` opens the window, the Profiles' own go
@@ -653,8 +675,9 @@ impl Window {
 
     /// The page's room: from the body's top padding to its bottom padding.
     fn page(layout: &lay::Layout) -> [i32; 2] {
-        let top = layout.body_y - SHIFT + lay::BODY_PAD_Y;
-        [top, layout.body_bottom - SHIFT - lay::BODY_PAD_Y - top]
+        let shift = active_shift();
+        let top = layout.body_y - shift + lay::BODY_PAD_Y;
+        [top, layout.body_bottom - shift - lay::BODY_PAD_Y - top]
     }
 
     /// The shown tab's rows laid out on its page from `first`.
@@ -667,15 +690,23 @@ impl Window {
 
     /// Every part, in window px, in drawing order.
     fn parts(&self, font: &Font, state: State, pointer: [f32; 2]) -> Vec<Part<Hit>> {
+        let is_glass = crate::window::glass();
+        let shift = active_shift();
         // Under a picker or a question nothing lights up.
         let covered = self.picker.is_some() || self.confirm.is_some();
         let mut p = Parts::new(font, if covered { [-1.0; 2] } else { pointer });
-        let y = |dll: i32| dll - SHIFT;
-        // The window's own background under the client's title bar.
-        let top = TITLE_HEIGHT as i32;
-        p.framed([0, top - 1, lay::W, HEIGHT as i32 - top + 1], WINDOW_BG, BORDER);
-        // The banner art 1:1 inside its border (a grey box when the GRF has none).
-        p.fill(BANNER_X - 1, y(lay::BANNER_Y) - 1, BANNER_W + 2, BANNER_H + 2, BORDER);
+        let y = |dll: i32| dll - shift;
+        // The window's own background under the client's title bar (TechWindow draws the outer frame under Glass).
+        if !is_glass {
+            let top = TITLE_HEIGHT as i32;
+            p.framed([0, top - 1, lay::W, HEIGHT as i32 - top + 1], WINDOW_BG, BORDER);
+        }
+        // The banner art 1:1 inside its gold chamfered border (Glass) or classic border.
+        if is_glass {
+            p.glass_card([BANNER_X - 3, y(lay::BANNER_Y) - 3, BANNER_W + 6, BANNER_H + 6], true);
+        } else {
+            p.fill(BANNER_X - 1, y(lay::BANNER_Y) - 1, BANNER_W + 2, BANNER_H + 2, BORDER);
+        }
         p.image([BANNER_X, y(lay::BANNER_Y), BANNER_W, BANNER_H], BANNER.into());
         let layout = self.layout(state);
         if !self.session.banner().is_empty() {
@@ -687,9 +718,13 @@ impl Window {
         if let Some(text) = lay::connection_text(state) {
             p.text(PAD_X, y(layout.line_y), text, DANGER);
         }
-        // The body: white with the border, the tabs on its top edge.
+        // The body: recessed dark glass under Glass, white with border otherwise; tabs on its top edge.
         let body_y = y(layout.body_y);
-        p.framed([PAD_X, body_y, CONTENT_W, layout.body_bottom - layout.body_y], PANEL, BORDER);
+        if is_glass {
+            p.glass_card([PAD_X, body_y, CONTENT_W, layout.body_bottom - layout.body_y], false);
+        } else {
+            p.framed([PAD_X, body_y, CONTENT_W, layout.body_bottom - layout.body_y], PANEL, BORDER);
+        }
         self.tabs(&mut p, y(layout.tab_y));
         let [page_top, page_h] = Self::page(&layout);
         let rows = tabs::rows(self, font);
@@ -697,22 +732,36 @@ impl Window {
         let laid = Self::lay_rows(&rows, first, page_h);
         // The cards' outlines under the rows, from their band down.
         for [card_top, bottom] in card_spans(&rows, &laid.y, page_h) {
-            let (x, w) = (ROWS_X - 6, ROW_W + 12);
-            let (top, bottom) = (page_top + card_top.max(-4), page_top + bottom);
-            p.fill(x, top, 1, bottom - top, CARD_OUTLINE);
-            p.fill(x + w - 1, top, 1, bottom - top, CARD_OUTLINE);
-            if bottom <= page_top + page_h {
-                p.fill(x, bottom - 1, w, 1, CARD_OUTLINE);
+            if is_glass {
+                // Keep a clean 4 px gutter on the right for the slim scrollbar so it never overlaps the gold card border.
+                let (x, w) = (ROWS_X - 5, ROW_W + 6);
+                let top = (page_top + card_top - lay::BAND_H + 1).max(page_top - 4);
+                let bot = (page_top + bottom + 3).min(page_top + page_h + 2);
+                p.glass_card([x, top, w, (bot - top).max(8)], true);
+            } else {
+                let (x, w) = (ROWS_X - 6, ROW_W + 12);
+                let (top, bottom) = (page_top + card_top.max(-4), page_top + bottom);
+                p.fill(x, top, 1, bottom - top, CARD_OUTLINE);
+                p.fill(x + w - 1, top, 1, bottom - top, CARD_OUTLINE);
+                if bottom <= page_top + page_h {
+                    p.fill(x, bottom - 1, w, 1, CARD_OUTLINE);
+                }
             }
         }
-        for ((row, &at), &h) in rows.iter().zip(&laid.y).zip(&laid.h) {
+        for (i, ((row, &at), &h)) in rows.iter().zip(&laid.y).zip(&laid.h).enumerate() {
             if at >= 0 {
+                // Under Glass, draw clean inset row dividers strictly between sibling setting rows (never colliding with card borders).
+                if is_glass && !row.band && i > 0 && !rows[i - 1].band && laid.y[i - 1] >= 0 && row.h >= lay::ICON {
+                    p.fill(ROWS_X + 4, page_top + at - 2, ROW_W - 10, 1, ROW_SEPARATOR);
+                }
                 (row.paint)(&mut p, [ROWS_X, page_top + at, ROW_W, row.h.min(h - row.space)]);
             }
         }
         if laid.max_first > 0 {
             let shown = laid.y.iter().filter(|&&at| at >= 0).count().max(1);
-            p.scroll_bar(ROWS_X + ROW_W + 1, page_top, SCROLL_W - 2, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
+            let sb_x = if is_glass { ROWS_X + ROW_W + 3 } else { ROWS_X + ROW_W + 1 };
+            let sb_w = if is_glass { SCROLL_W - 4 } else { SCROLL_W - 2 };
+            p.scroll_bar(sb_x, page_top, sb_w, page_h, first.min(laid.max_first), shown, laid.max_first + shown);
         }
         if let Some(picker) = &self.picker {
             p.pointer = if self.confirm.is_none() { pointer } else { [-1.0; 2] };
@@ -727,34 +776,64 @@ impl Window {
 
     /// The question over the middle of the window; nothing under it takes clicks.
     fn ask(p: &mut Parts<Hit>, ask: &Question) {
+        let is_glass = crate::window::glass();
+        let win_h = window_height() as i32;
         p.above();
-        p.hit([0, TITLE_HEIGHT as i32, lay::W, HEIGHT as i32], Hit::Window, None);
+        p.hit([0, TITLE_HEIGHT as i32, lay::W, win_h], Hit::Window, None);
         let lines = crate::vigrid::text_wrap::wrap_px(&ask.text, ASK_WRAP, &|piece| p.width(piece));
         let h = ASK_TITLE_H + lay::PAD_Y + lines.len() as i32 * lay::FONT + lay::SPACING + lay::BUTTON_H + lay::PAD_Y;
-        let (x, y) = ((lay::W - ASK_W) / 2, (HEIGHT as i32 - h) / 2);
-        p.framed([x, y, ASK_W, h], PANEL, BORDER);
-        p.fill(x + 1, y + 1, ASK_W - 2, ASK_TITLE_H - 1, NAVY);
-        p.bold(x + PAD_X, y + (ASK_TITLE_H - SMALL_H) / 2 + 1, TITLE, WHITE);
+        let (x, y) = ((lay::W - ASK_W) / 2, (win_h - h) / 2);
+        if is_glass {
+            p.glass_card([x, y, ASK_W, h], true);
+            p.glass_section([x + 2, y + 2, ASK_W - 4, ASK_TITLE_H]);
+            p.bold(x + PAD_X, y + (ASK_TITLE_H - SMALL_H) / 2 + 2, "VIGRID AUTO", SECTION_TITLE);
+        } else {
+            p.framed([x, y, ASK_W, h], PANEL, BORDER);
+            p.fill(x + 1, y + 1, ASK_W - 2, ASK_TITLE_H - 1, NAVY);
+            p.bold(x + PAD_X, y + (ASK_TITLE_H - SMALL_H) / 2 + 1, TITLE, WHITE);
+        }
         let text_y = y + ASK_TITLE_H + lay::PAD_Y;
         for (i, line) in lines.iter().enumerate() {
             p.text(x + PAD_X, text_y + i as i32 * lay::FONT, line, TEXT);
         }
         let button_y = text_y + lines.len() as i32 * lay::FONT + lay::SPACING;
         let yes_w = p.width(ask.yes) + 24;
-        p.framed(
-            [x + PAD_X, button_y, yes_w, lay::BUTTON_H],
-            if p.hovered([x + PAD_X, button_y, yes_w, lay::BUTTON_H]) { ACCENT_HIGH } else { ACCENT },
-            ACCENT,
-        );
-        p.centred([x + PAD_X, button_y, yes_w, lay::BUTTON_H], ask.yes, WHITE, true);
-        p.hit([x + PAD_X, button_y, yes_w, lay::BUTTON_H], Hit::Answer(true), None);
+        let yes_rect = [x + PAD_X, button_y, yes_w, lay::BUTTON_H];
+        if is_glass {
+            p.glass_button(yes_rect, true, false, p.hovered(yes_rect), true);
+        } else {
+            p.framed(yes_rect, if p.hovered(yes_rect) { ACCENT_HIGH } else { ACCENT }, ACCENT);
+        }
+        p.centred(yes_rect, ask.yes, WHITE, true);
+        p.hit(yes_rect, Hit::Answer(true), None);
         tabs::button(p, [x + PAD_X + yes_w + lay::SPACING, button_y, p.width(ask.no) + 24, lay::BUTTON_H], ask.no, Some(Hit::Answer(false)));
     }
 
     fn tabs(&self, p: &mut Parts<Hit>, tab_y: i32) {
+        let is_glass = crate::window::glass();
         let labels: Vec<i32> = TABS.iter().map(|(label, _)| p.bold_width(label)).collect();
         for (i, ([x, w], (label, icon))) in tab_slots(&labels, CONTENT_W).into_iter().zip(TABS).enumerate() {
             let (x, selected) = (PAD_X + x, i == self.tab);
+            if is_glass {
+                let rect = [x, tab_y + 1, w, TAB_H - 3];
+                let hovered = !selected && p.hovered(rect);
+                p.glass_tab(rect, selected, hovered);
+                if !selected {
+                    p.hit(rect, Hit::Tab(i), None);
+                }
+                let content = TAB_PAD_LEFT + TAB_ICON + TAB_ICON_GAP + labels[i] + TAB_PAD_RIGHT;
+                let icon_x = x + TAB_PAD_LEFT + ((w - content) / 2).max(0);
+                let icon_y = rect[1] + (rect[3] - TAB_ICON) / 2;
+                if icon == 0 {
+                    p.glass_crosshair([icon_x + 2, icon_y + 2, 16, 16]);
+                } else {
+                    p.icon(icon_x, icon_y, TAB_ICON, icon);
+                }
+                let label_x = icon_x + TAB_ICON + TAB_ICON_GAP;
+                let shown = p.fit(label, x + w - label_x - 3);
+                p.bold(label_x, rect[1] + (rect[3] - SMALL_H) / 2 + 1, &shown, if selected { WHITE } else { TEXT });
+                continue;
+            }
             let face = if selected { 0 } else { TAB_DROP };
             let rect = [x, tab_y + face, w, TAB_H - face + 1];
             if selected {
@@ -781,8 +860,19 @@ impl Window {
     }
 
     pub fn hit(&self, cursor: [f32; 2], font: &Font, state: State) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let local = self.local_pos(cursor)?;
+        if crate::window::glass() {
+            let [min_btn, close_btn] = crate::glass::tech_title_buttons(WIDTH);
+            if crate::contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
+                return Some(Hit::Title(TitleHit::Close));
+            }
+            if crate::contains([min_btn[0], min_btn[1]], [min_btn[2], min_btn[3]], local) {
+                return Some(Hit::Title(TitleHit::Minimize));
+            }
+            if local[1] < crate::glass::TECH_HEADER_H {
+                return Some(Hit::Title(TitleHit::Title));
+            }
+        } else if let Some(hit) = self.frame.title_hit(local) {
             return Some(Hit::Title(hit));
         }
         if self.frame.minimized {
@@ -793,7 +883,7 @@ impl Window {
 
     /// The hover text under the pointer, if any.
     pub fn tip_at(&self, cursor: [f32; 2], font: &Font, state: State) -> Option<String> {
-        let local = self.frame.local(cursor, HEIGHT).filter(|_| !self.frame.minimized)?;
+        let local = self.local_pos(cursor).filter(|_| !self.frame.minimized)?;
         tip_at(self.parts(font, state, local), local)
     }
 
@@ -926,7 +1016,7 @@ impl Window {
 
     /// The wheel over the window: a box under the pointer scrolls a line a notch, else the body a row.
     pub fn wheel(&mut self, cursor: [f32; 2], rows: i32, font: &Font, state: State) {
-        let Some(local) = self.frame.local(cursor, HEIGHT).filter(|_| !self.frame.minimized) else { return };
+        let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) else { return };
         let layout = self.layout(state);
         let [_, page_h] = Self::page(&layout);
         let parts = self.parts(font, state, local);
@@ -973,8 +1063,14 @@ impl Window {
             return Vec::new();
         }
         let [x0, y0] = self.frame.position;
-        let close = self.frame.close_button();
-        let mut targets = vec![("vigrid_auto_close".to_owned(), [x0 + close[0], y0 + close[1], 11.0, 11.0])];
+        let close = if crate::window::glass() {
+            let [_, c] = crate::glass::tech_title_buttons(WIDTH);
+            [c[0], c[1], c[2], c[3]]
+        } else {
+            let c = self.frame.close_button();
+            [c[0], c[1], 11.0, 11.0]
+        };
+        let mut targets = vec![("vigrid_auto_close".to_owned(), [x0 + close[0], y0 + close[1], close[2], close[3]])];
         for part in self.parts(font, state, [-1.0; 2]) {
             if let Some(name) = part.hit.and_then(Hit::name) {
                 let [x, y, w, h] = part.rect;
@@ -990,6 +1086,7 @@ impl Window {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         font: &Font,
@@ -997,6 +1094,19 @@ impl Window {
         pointer: [f32; 2],
     ) {
         if !self.frame.open {
+            return;
+        }
+        if crate::window::glass() {
+            let h = if self.frame.minimized { crate::glass::TECH_HEADER_H } else { window_height() };
+            glass.tech.draw_frame(layer, glass, self.frame.position, [WIDTH, h], "VIGRID AUTO", font.width("VIGRID AUTO"), self.frame.minimized, pointer);
+            if self.frame.minimized {
+                return;
+            }
+            let [x0, y0] = self.frame.position;
+            let parts = self.parts(font, state, [pointer[0] - x0, pointer[1] - y0]);
+            paint_glass(layer, parts, [x0, y0], &assets.colors, glass, icons, items, |layer| {
+                layer.esc(crate::escape::WindowId::VigridAuto);
+            });
             return;
         }
         title_bar(layer, &self.frame, WIDTH, TITLE, chrome, &assets.colors, assets.badge.as_ref(), pointer);

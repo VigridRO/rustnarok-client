@@ -3373,6 +3373,14 @@ impl App {
                 }
             }
         }
+        // Vigrid Auto: supports dragging from either the classic 17 px title bar or Glass 36 px TechWindow header.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::VigridAuto))
+            && game.vigrid_auto.hit(cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref())) == Some(vigrid_auto::Hit::Title(TitleHit::Title))
+        {
+            game.vigrid_auto.frame.start_drag(cursor);
+            return;
+        }
         // The Gacha machine: a press on its reels skips to the prizes; off its controls it grabs the window.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::VigridGacha))

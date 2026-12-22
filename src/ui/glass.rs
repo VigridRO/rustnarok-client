@@ -950,6 +950,10 @@ pub struct TechWindow {
     /// Crimson-gold chamfered danger action button (`DISBAND`) and emerald status badge (`ON 1`) for Glass Guild.
     pub btn_danger: [NineSlice; 2],
     pub badge_green: NineSlice,
+    /// Dedicated 2×2 SSAA 56×22 rounded pill switch (`[off, on]`) for Glass Vigrid Auto toggles.
+    pub auto_switch: [Texture; 2],
+    /// Dedicated 2×2 SSAA 16×16 circular crosshair reticle for Glass Vigrid Auto's Target tab.
+    pub icon_crosshair: Texture,
 }
 
 /// Height of the `TechWindow` top banner / header region (`y = 0..36`, with body starting at `y = 8`).
@@ -1417,6 +1421,83 @@ fn bake_lock_icon(locked: bool) -> RgbaImage {
             }
             c[3] = (f32::from(c[3]) * cov).round() as u8;
             col = over(col, c);
+        }
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 56×22 glowing emerald / midnight-slate pill toggle switch (`[off, on]`) for Glass Vigrid Auto.
+fn bake_auto_switch(on: bool) -> RgbaImage {
+    let (w, h) = (56u32, 22u32);
+    let (wf, hf) = (w as f32, h as f32);
+    let knob_x = if on { wf - 11.0 } else { 11.0 };
+    let knob_y = hf * 0.5;
+    ssaa_image(w, h, |px, py| {
+        let d = rounded_box_sdf(px, py, wf, hf, [hf * 0.5; 4]);
+        let cov = (0.5 - d).clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return [0, 0, 0, 0];
+        }
+        let ty = (py / hf).clamp(0.0, 1.0);
+        let mut col = if on {
+            lerp_rgba([0x19, 0x6E, 0x45, 0xF4], [0x0E, 0x42, 0x29, 0xFA], ty)
+        } else {
+            lerp_rgba([0x12, 0x20, 0x36, 0xEE], [0x0A, 0x13, 0x24, 0xF6], ty)
+        };
+        if on {
+            // Soft radial emerald glow around the circular knob.
+            let glow = (1.0 - (px - knob_x).hypot(py - knob_y) / 18.0).clamp(0.0, 1.0);
+            if glow > 0.0 {
+                col = over(col, [0x6E, 0xFF, 0xB8, (82.0 * glow * glow).round() as u8]);
+            }
+        }
+        // Crisp luminous rim.
+        if d > -1.35 {
+            let t = ((d + 1.35) / 1.35).clamp(0.0, 1.0);
+            let rim = if on { [0x58, 0xEC, 0xA0, (240.0 * t).round() as u8] } else { [0x52, 0x70, 0x98, (205.0 * t).round() as u8] };
+            col = over(col, rim);
+        }
+        // Circular knob with soft inner specular highlight.
+        let kd = (px - knob_x).hypot(py - knob_y) - 7.2;
+        let kcov = (0.5 - kd).clamp(0.0, 1.0);
+        if kcov > 0.0 {
+            let light = (1.0 - (px - (knob_x - 2.0)).hypot(py - (knob_y - 2.2)) / 9.5).clamp(0.0, 1.0);
+            let mut kc = if on {
+                lerp_rgba([0x52, 0xE6, 0x9E, 0xFF], [0xEE, 0xFF, 0xF6, 0xFF], light)
+            } else {
+                lerp_rgba([0x5E, 0x76, 0x96, 0xFF], [0xB6, 0xC8, 0xDF, 0xFF], light)
+            };
+            kc[3] = (255.0 * kcov).round() as u8;
+            col = over(col, kc);
+        }
+        col[3] = (f32::from(col[3]) * cov).round().clamp(0.0, 255.0) as u8;
+        col
+    })
+}
+
+/// Bakes a 2×2 SSAA 16×16 crisp circular crosshair reticle for Glass Vigrid Auto's Target tab.
+fn bake_crosshair_icon() -> RgbaImage {
+    ssaa_image(16, 16, |px, py| {
+        let mut col = [0u8; 4];
+        let dx = px - 8.0;
+        let dy = py - 8.0;
+        let r = dx.hypot(dy);
+        // Outer circular reticle ring (`r = 5.2`).
+        let ring = (1.0 - (r - 5.2).abs()).clamp(0.0, 1.0);
+        if ring > 0.0 {
+            col = over(col, [0xD4, 0xE2, 0xF4, (235.0 * ring).round() as u8]);
+        }
+        // 4 cardinal ticks extending across the ring (`r = 3.0..7.2`).
+        let h_tick = (0.85 - dy.abs()).clamp(0.0, 1.0) * if (3.0..=7.3).contains(&dx.abs()) { 1.0 } else { 0.0 };
+        let v_tick = (0.85 - dx.abs()).clamp(0.0, 1.0) * if (3.0..=7.3).contains(&dy.abs()) { 1.0 } else { 0.0 };
+        let tick = h_tick.max(v_tick);
+        if tick > 0.0 {
+            col = over(col, [0xF2, 0xCA, 0x76, (245.0 * tick).round() as u8]);
+        }
+        // Warm crimson-gold center target dot.
+        let dot = (1.6 - r).clamp(0.0, 1.0);
+        if dot > 0.0 {
+            col = over(col, [0xF0, 0x6A, 0x66, (250.0 * dot).round() as u8]);
         }
         col
     })
@@ -1927,6 +2008,8 @@ impl TechWindow {
                     border_top: true,
                 },
             ),
+            auto_switch: [tex(bake_auto_switch(false)), tex(bake_auto_switch(true))],
+            icon_crosshair: tex(bake_crosshair_icon()),
         }
     }
 
