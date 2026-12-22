@@ -52,7 +52,7 @@ const ICON_TOP: f32 = 71.0;
 const ICON_SIZE: [f32; 2] = [43.0, 43.0];
 
 fn icon_at(screen: [f32; 2]) -> [f32; 2] {
-    [screen[0] - ICON_FROM_RIGHT, ICON_TOP]
+    [screen[0] - ICON_FROM_RIGHT - crate::cashshop::beside_minimap(), ICON_TOP]
 }
 
 pub struct Assets {

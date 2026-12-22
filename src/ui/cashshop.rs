@@ -209,9 +209,14 @@ pub fn has_button(map: &str) -> bool {
     map != "new_event" && HAS_BUTTON_PICTURE.load(Ordering::Relaxed)
 }
 
+/// How much further left the buttons beside the minimap stand under the Glass skin, whose minimap has a frame.
+pub fn beside_minimap() -> f32 {
+    if crate::window::glass() { 14.0 } else { 0.0 }
+}
+
 /// The cash shop button's box on a screen `screen` big.
 pub fn button_box(screen: [f32; 2]) -> [f32; 4] {
-    [screen[0] - BUTTON_FROM_RIGHT, BUTTON_TOP, BUTTON_SIZE[0], BUTTON_SIZE[1]]
+    [screen[0] - BUTTON_FROM_RIGHT - beside_minimap(), BUTTON_TOP, BUTTON_SIZE[0], BUTTON_SIZE[1]]
 }
 
 /// The cash shop button; it looks the same pointed at or pressed.
@@ -1152,7 +1157,7 @@ impl CashShop {
             if contains(at([rx + 44.0, ry + 4.0]), [108.0, 18.0], pointer.0) {
                 window::tooltip(tooltip, chrome, font, &name, at([rx, ry - 18.0]), WHITE);
             }
-            crate::glass::shadowed(layer, window::fit(font, &name, 108.0), at([rx + 44.0, ry + 6.0]), crate::glass::TEXT, true);
+            crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, 108.0), at([rx + 44.0, ry + 6.0]), crate::glass::TEXT, true);
 
             // Remove `×` top-right.
             let rm_hov = hit == Some(Hit::CartRemove(line));
@@ -1243,6 +1248,11 @@ mod tests {
     fn the_button_keeps_to_the_right_edge_but_not_on_new_event() {
         assert_eq!(button_box([1024.0, 768.0]), [837.0, 16.0, 43.0, 43.0]);
         assert_eq!(button_box([1920.0, 1080.0]), [1733.0, 16.0, 43.0, 43.0]);
+        // Under Glass it clears the minimap's frame, which starts 150 px from the right.
+        crate::window::TEST_GLASS.set(true);
+        let [x, _, width, _] = button_box([1024.0, 768.0]);
+        crate::window::TEST_GLASS.set(false);
+        assert_eq!(x + width, 1024.0 - 150.0 - 8.0);
         assert!(has_button("prontera") && has_button("izlude"));
         assert!(!has_button("new_event"));
     }
