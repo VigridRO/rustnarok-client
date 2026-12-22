@@ -2840,12 +2840,24 @@ impl App {
                 }
                 Panel::Storage => {
                     let names = (&messages[..], card_names, &game.char_names);
-                    game.storage.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.storage, icons, items, names, font, pointer, caret);
+                    game.storage.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.storage, &assets.glass, icons, items, names, font, pointer, caret);
                 }
                 Panel::StorageCategory(_) | Panel::StorageSearch => {
                     let names = (&messages[..], card_names, &game.char_names);
                     if let Some(which) = storage_list(id) {
-                        game.storage.draw_category(which, &mut layer, &mut tooltip, &assets.chrome, &assets.storage, icons, items, names, font, pointer.0);
+                        game.storage.draw_category(
+                            which,
+                            &mut layer,
+                            &mut tooltip,
+                            &assets.chrome,
+                            &assets.storage,
+                            &assets.glass,
+                            icons,
+                            items,
+                            names,
+                            font,
+                            pointer.0,
+                        );
                     }
                 }
                 Panel::Equipment => game.equipment.draw(
@@ -3295,6 +3307,7 @@ impl App {
                 &mut tooltip,
                 &assets.chrome,
                 &assets.trade,
+                &assets.glass,
                 icons,
                 items,
                 (card_names, &game.char_names),

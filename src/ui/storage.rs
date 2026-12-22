@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use image::{Rgba, RgbaImage};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::net::InventoryItem;
@@ -12,7 +13,7 @@ use rustnarok_client::text::Font;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::inventory::{self, CardNames};
-use crate::render::{Gpu, Texture};
+use crate::render::{self, Gpu, Texture};
 use crate::window::{self, Chrome, Frame, TITLE_HEIGHT, TitleHit};
 use crate::{Layer, UI, contains, offset};
 
@@ -30,6 +31,8 @@ const FOOTER_HEIGHT: f32 = 57.0;
 const SIDE: f32 = 20.0;
 const STRIPS: [([f32; 2], [f32; 2]); 2] = [([0.0, 18.0], [20.0, 235.0]), ([0.0, 17.0], [20.0, 209.0])];
 const TAB_HEIGHT: f32 = 29.0;
+const GLASS_TAB_X: f32 = 3.0;
+const GLASS_TAB_RIGHT: f32 = 31.0;
 pub const TABS: usize = 8;
 const ALL_TABS: [usize; TABS] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// The older window's tabs and category boxes: Use, Cash, Armors, Weapons, Ammo, Card, Etc.
@@ -211,6 +214,22 @@ pub struct Assets {
     /// The loading panel's two colours and its picture.
     panel: [Texture; 2],
     poring: Option<Texture>,
+    /// The categories' pictures as light and as gold lines, for the Glass skin's dark tabs and boxes.
+    glyphs: Vec<[Option<Texture>; 2]>,
+}
+
+const GLYPH_COLORS: [[u8; 3]; 2] = [crate::glass::MUTED, crate::glass::GOLD_TEXT];
+
+/// A category's picture, dark lines on a white tile with a 2 px frame, as lines of `color` on nothing.
+fn glyph(tile: &RgbaImage, color: [u8; 3]) -> RgbaImage {
+    let (width, height) = tile.dimensions();
+    RgbaImage::from_fn(width, height, |x, y| {
+        let framed = x < 2 || y < 2 || x + 2 >= width || y + 2 >= height;
+        let [r, g, b, a] = tile.get_pixel(x, y).0;
+        let light = (u32::from(r) + u32::from(g) + u32::from(b)) / 3;
+        let alpha = if framed || a == 0 { 0 } else { 255 - light as u8 };
+        Rgba([color[0], color[1], color[2], alpha])
+    })
 }
 
 /// The footer's own pieces, by the data: the game's (each category's tile on and off, the search box, its button in
@@ -265,6 +284,13 @@ impl Assets {
             grades: std::array::from_fn(|grade| image(format!("{UI}grade_enchant\\grade_icon{}.bmp", grade + 1))),
             panel: PANEL_COLORS.map(|color| gpu.solid(color)),
             poring: maybe(format!("{basic}notice_poring.bmp")),
+            glyphs: BOX_IMAGES
+                .iter()
+                .map(|name| {
+                    let tile = render::load_image(grf, &format!("{basic}{name}-2.bmp")).ok();
+                    GLYPH_COLORS.map(|color| tile.as_ref().map(|tile| gpu.texture(&glyph(tile, color), false)))
+                })
+                .collect(),
         }
     }
 }
@@ -820,7 +846,9 @@ impl Storage {
             Some(hit) => return Some(Hit::Title(hit)),
             None => {}
         }
-        if let Some(tab) = tab_at(local, assets.plain()) {
+        // The Glass tabs are wider than the strip.
+        let on_strip = if window::glass() && !assets.plain() && local[0] < GLASS_TAB_RIGHT { [local[0].min(SIDE - 1.0), local[1]] } else { local };
+        if let Some(tab) = tab_at(on_strip, assets.plain()) {
             return Some(Hit::Tab(tab));
         }
         if let Some((tab, ..)) = self.boxes(assets.plain()).into_iter().find(|&(_, at, size)| contains(at, [size; 2], local)) {
@@ -974,6 +1002,7 @@ impl Storage {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         (messages, cards, makers): (&[String], &CardNames, &HashMap<u32, Option<String>>),
@@ -985,6 +1014,10 @@ impl Storage {
             return;
         }
         let at = |local: [f32; 2]| self.frame.at(local);
+        // The older data's footer has pictures of its own, so it keeps the classic look.
+        if window::glass() && !assets.plain() {
+            return self.draw_glass(layer, tooltip, chrome, assets, glass, icons, items, (messages, cards, makers), font, pointer.0, caret);
+        }
         self.frame.draw_bar(layer, chrome);
         self.frame.draw_bare_title(layer, chrome, title(&self.name, messages), pointer.0);
         let names = (messages, cards, makers);
@@ -1126,7 +1159,159 @@ impl Storage {
     }
 }
 
+/// A stack's amount on a dark cell: white, outlined in the Glass shadow.
+fn outlined(layer: &mut Layer, amount: String, corner: [f32; 2]) {
+    for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+        layer.texts.push((amount.clone(), offset(corner, step), crate::glass::SHADOW));
+    }
+    layer.texts.push((amount, corner, crate::glass::TEXT));
+}
+
 impl Storage {
+    /// The window in the Glass look: the same places as the game's, so presses, the grip and the lists don't change.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        names: Names,
+        font: &Font,
+        pointer: [f32; 2],
+        caret: bool,
+    ) {
+        use crate::glass::{GOLD_TEXT, HEAVY_TEXT, MUTED, TEXT, adapt_text_color, shadowed};
+        let (messages, cards, makers) = names;
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let hit = self.hit(pointer, assets, items, names);
+        let h = self.height();
+        glass.tech.panel.draw(layer, at([0.0; 2]), [WIDTH, h]);
+        self.frame.draw_bar(layer, chrome);
+        self.frame.draw_bare_title(layer, chrome, title(&self.name, messages), pointer);
+
+        // The tabs down the left edge, each its category's picture; pointed at, its name.
+        let glyph = |tab: usize, lit: bool| assets.glyphs.get(tab).and_then(|looks| looks[usize::from(lit)].as_ref());
+        let picture = |layer: &mut Layer<'a>, tab: usize, lit: bool, [x, y]: [f32; 2], [w, h]: [f32; 2]| {
+            if let Some(image) = glyph(tab, lit) {
+                layer.sprites.push((image, [x + ((w - image.size[0]) * 0.5).floor(), y + ((h - image.size[1]) * 0.5).floor()], image.size));
+            }
+        };
+        let strip_y = STRIPS[0].0[1];
+        for (band, &tab) in ALL_TABS.iter().enumerate() {
+            let place = at([GLASS_TAB_X, strip_y + band as f32 * TAB_HEIGHT + 1.0]);
+            let size = [GLASS_TAB_RIGHT - GLASS_TAB_X, TAB_HEIGHT - 2.0];
+            let picked = tab == self.tab;
+            let pointed = hit == Some(Hit::Tab(tab));
+            if picked { &glass.tech.btn_primary[0] } else { &glass.tech.btn_secondary[usize::from(pointed)] }.draw(layer, place, size);
+            picture(layer, tab, picked || pointed, place, size);
+            let name = message(CATEGORY_TITLES[tab]);
+            if pointed && !name.is_empty() {
+                window::tooltip(tooltip, chrome, font, name, offset(place, [0.0, -20.0]), [255; 3]);
+            }
+        }
+
+        let rows = if self.loading { 0 } else { self.rows };
+        for row in 0..rows {
+            glass.slot.draw(layer, at([CELL_X, ROWS_TOP + row as f32 * CELL + 1.0]), [CELL, CELL - 2.0]);
+        }
+        let listed = self.listed(items, names);
+        for (row, item) in listed.iter().skip(self.scroll).take(rows).enumerate() {
+            let top = ROWS_TOP + row as f32 * CELL;
+            let place = at([CELL_X, top]);
+            let info = items.get(&item.id);
+            if let Some(Some(icon)) = info.and_then(|info| icons.get(&inventory::icon_path(info, item.identified))) {
+                layer.sprites.push((icon, offset(place, [ICON_OFFSET, ICON_OFFSET]), icon.size));
+            }
+            outlined(layer, item.amount.to_string(), offset(place, inventory::amount_at(item.amount)));
+            let (name, maker) = inventory::full_name_maker(items, cards, messages, makers, item, false);
+            let color = name_color(inventory::enchants(item, items));
+            let lines = name_lines(font, &name);
+            for (number, (start, line)) in lines.iter().enumerate() {
+                let y = if lines.len() == 1 { NAME_TOP } else { NAME_LINES[number] };
+                let mut x = NAME_X;
+                for (piece, color) in line_pieces(*start, line, maker.as_ref(), color) {
+                    let width = font.width(&piece);
+                    shadowed(layer, piece, at([x, top + y]), adapt_text_color(color), false);
+                    x += width;
+                }
+            }
+            if let Some(grade) = assets.grades.get(usize::from(item.grade).wrapping_sub(1)) {
+                layer.sprites.push((grade, offset(place, [4.0, 16.0]), grade.size));
+            }
+            if contains(place, [CELL, CELL], pointer) {
+                let name = inventory::option_text(messages, &inventory::full_name(items, cards, messages, makers, item, true), item);
+                window::tooltip(tooltip, chrome, font, &name, offset(place, [0.0, -NAME_BOX_ABOVE]), inventory::name_color(item, items));
+            }
+        }
+        if self.loading {
+            if let Some(poring) = &assets.poring {
+                layer.sprites.push((poring, at(PANEL_PORING), poring.size));
+            }
+            for ((id, y, _), color) in PANEL_LINES.into_iter().zip([TEXT, MUTED, HEAVY_TEXT]) {
+                let line = message(id);
+                let x = PANEL_TEXT[0] + ((PANEL_TEXT[1] - font.width(line)) / 2.0).floor();
+                shadowed(layer, line.to_owned(), at([x, y]), color, false);
+            }
+        }
+
+        // The footer: the category boxes, the sort box, the count, the search box and its button, Close.
+        layer.sprites.push((&glass.divider, at([6.0, h - FOOTER_HEIGHT + 1.0]), [WIDTH - 12.0, 1.0]));
+        for (tab, place, size) in self.boxes(false) {
+            let on = self.mask & 1 << tab != 0;
+            let pointed = contains(at(place), [size; 2], pointer);
+            if on { &glass.tech.btn_primary[usize::from(pointed)] } else { &glass.tech.btn_secondary[usize::from(pointed)] }.draw(layer, at(place), [size; 2]);
+            picture(layer, tab, on || pointed, at(place), [size; 2]);
+            let name = message(CATEGORY_TITLES[tab]);
+            if pointed && !name.is_empty() {
+                window::tooltip(tooltip, chrome, font, name, at(offset(place, [0.0, -20.0])), [255; 3]);
+            }
+        }
+        if !self.loading {
+            let count = self.count[0].to_string();
+            let [_, y] = self.footer_at(COUNT);
+            let x = COUNT_ICON[0] + 2.0;
+            let width = font.width(&count);
+            shadowed(layer, count, at([x, y]), if self.count[0] >= self.count[1] { HEAVY_TEXT } else { GOLD_TEXT }, false);
+            shadowed(layer, format!("/{}", self.count[1]), at([x + 1.0 + width, y]), MUTED, false);
+        }
+        glass.input.draw(layer, at(self.search_at()), SEARCH_SIZE);
+        let shown = if self.typing && caret { format!("{}|", self.search) } else { self.search.clone() };
+        shadowed(layer, window::fit(font, &shown, SEARCH_SIZE[0] - 10.0), at(offset(self.search_at(), [5.0, 2.0])), TEXT, false);
+        let find = at(self.footer_at(FIND));
+        glass.tech.btn_secondary[usize::from(hit == Some(Hit::Find))].draw(layer, find, FIND_SIZE);
+        let lens = &glass.tech.icon_search;
+        layer.sprites.push((lens, offset(find, [((FIND_SIZE[0] - lens.size[0]) * 0.5).floor(), ((FIND_SIZE[1] - lens.size[1]) * 0.5).floor()]), lens.size));
+        crate::glass::draw_label_button(layer, glass, font, at(self.footer_at(CLOSE)), BUTTON_SIZE, "Close", false, true, hit == Some(Hit::Close));
+        layer.sprites.push((&assets.resize, at([WIDTH - window::GRIP, h - window::GRIP]), assets.resize.size));
+        crate::glass::draw_scroll_bar(layer, glass, &self.bar(listed.len()));
+
+        // Plain words: the data's own are "Upgrade" and "Downgrade", which also don't fit beside the arrow.
+        let line = |order: Order| ["Base", "A to Z", "Z to A"][order as usize];
+        let sort_at = self.footer_at(SORT_AT);
+        glass.input.draw(layer, at(sort_at), SORT_SIZE);
+        let arrow = &glass.tech.icon_down_cyan;
+        layer.sprites.push((
+            arrow,
+            at([sort_at[0] + SORT_SIZE[0] - arrow.size[0] - 4.0, sort_at[1] + ((SORT_SIZE[1] - arrow.size[1]) * 0.5).floor()]),
+            arrow.size,
+        ));
+        shadowed(layer, window::fit(font, line(self.order), SORT_SIZE[0] - arrow.size[0] - 12.0), at(offset(sort_at, [6.0, 2.0])), TEXT, false);
+        if self.sorting {
+            // On the tooltip's layer: the last row's words would show through it here.
+            for (number, order) in [Order::Base, Order::Up, Order::Down].into_iter().enumerate() {
+                let place = at(self.sort_line_at(number));
+                let lit = hit == Some(Hit::SortLine(order));
+                if lit { &glass.tech.btn_primary[0] } else { &glass.tech.btn_secondary[0] }.draw(tooltip, place, SORT_SIZE);
+                shadowed(tooltip, line(order).to_owned(), offset(place, [6.0, 2.0]), if lit { GOLD_TEXT } else { TEXT }, false);
+            }
+        }
+    }
+
     /// The loading panel: white over the rows, the boxes, the poring and the three lines.
     fn draw_panel<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, messages: &[String], font: &Font) {
         let at = |local: [f32; 2]| self.frame.at(local);
@@ -1160,6 +1345,7 @@ impl Storage {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         (messages, cards, makers): (&[String], &CardNames, &HashMap<u32, Option<String>>),
@@ -1173,6 +1359,10 @@ impl Storage {
         let at = |local: [f32; 2]| category.frame.at(local);
         let [w, h] = category.size;
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let is_glass = window::glass();
+        if is_glass {
+            glass.tech.panel.draw(layer, at([0.0; 2]), [w, h]);
+        }
         match which {
             List::Tab(tab) => category.frame.draw_title_only(layer, chrome, message(CATEGORY_TITLES[tab])),
             List::Search => {
@@ -1180,8 +1370,14 @@ impl Storage {
                 category.frame.draw_bare_title(layer, chrome, message(SEARCH_TITLE), pointer);
             }
         }
-        layer.sprites.push((&chrome.white, at([0.0, TITLE_HEIGHT]), [w, h - 38.0]));
+        if !is_glass {
+            layer.sprites.push((&chrome.white, at([0.0, TITLE_HEIGHT]), [w, h - 38.0]));
+        }
         for row in 0..category.rows() {
+            if is_glass {
+                glass.slot.draw(layer, at([CATEGORY_CELL_X, ROWS_TOP + row as f32 * CELL + 1.0]), [CELL, CELL - 2.0]);
+                continue;
+            }
             layer.sprites.push((&assets.cell, at([CATEGORY_CELL_X, ROWS_TOP + row as f32 * CELL]), assets.cell.size));
         }
         for (row, item) in self.list(which, items, (messages, cards, makers)).into_iter().skip(category.scroll).take(category.rows()).enumerate() {
@@ -1193,14 +1389,23 @@ impl Storage {
             }
             let amount = item.amount.to_string();
             let corner = offset(place, inventory::amount_at(item.amount));
-            for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
-                layer.texts.push((amount.clone(), offset(corner, step), [255; 3]));
+            if is_glass {
+                outlined(layer, amount, corner);
+            } else {
+                for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+                    layer.texts.push((amount.clone(), offset(corner, step), [255; 3]));
+                }
+                layer.texts.push((amount, corner, [0, 0, 0]));
             }
-            layer.texts.push((amount, corner, [0, 0, 0]));
             let (name, _) = inventory::full_name_maker(items, cards, messages, makers, item, false);
             let name = window::fit(font, &name, w - 76.0);
-            layer.texts.push((name.clone(), at([CATEGORY_NAME_X + 1.0, top + NAME_TOP + 1.0]), NAME_SHADOW));
-            layer.texts.push((name, at([CATEGORY_NAME_X, top + NAME_TOP]), name_color(inventory::enchants(item, items))));
+            let color = name_color(inventory::enchants(item, items));
+            if is_glass {
+                crate::glass::shadowed(layer, name, at([CATEGORY_NAME_X, top + NAME_TOP]), crate::glass::adapt_text_color(color), false);
+            } else {
+                layer.texts.push((name.clone(), at([CATEGORY_NAME_X + 1.0, top + NAME_TOP + 1.0]), NAME_SHADOW));
+                layer.texts.push((name, at([CATEGORY_NAME_X, top + NAME_TOP]), color));
+            }
             if let Some(grade) = assets.grades.get(usize::from(item.grade).wrapping_sub(1)) {
                 layer.sprites.push((grade, offset(place, [4.0, 16.0]), grade.size));
             }
@@ -1211,13 +1416,18 @@ impl Storage {
                 window::tooltip(tooltip, chrome, font, &name, offset(at([NAME_X - CELL_X, top]), [0.0, -NAME_BOX_ABOVE]), inventory::name_color(item, items));
             }
         }
+        let bar = category.bar(self.list(which, items, (messages, cards, makers)).len());
+        if is_glass {
+            layer.sprites.push((&assets.resize, at([w - window::GRIP, h - window::GRIP]), assets.resize.size));
+            return crate::glass::draw_scroll_bar(layer, glass, &bar);
+        }
         let [left, middle, right] = &assets.bar;
         let footer_top = h - CATEGORY_FOOTER;
         layer.sprites.push((left, at([0.0, footer_top]), left.size));
         layer.sprites.push((middle, at([left.size[0], footer_top]), [w - left.size[0] - right.size[0], CATEGORY_FOOTER]));
         layer.sprites.push((right, at([w - right.size[0], footer_top]), right.size));
         layer.sprites.push((&assets.resize, at([w - window::GRIP, h - window::GRIP]), assets.resize.size));
-        category.bar(self.list(which, items, (messages, cards, makers)).len()).draw(layer, chrome);
+        bar.draw(layer, chrome);
     }
 }
 
@@ -1630,5 +1840,17 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!((title("", &messages), title("Guild Storage", &messages)), ("Storage", "Guild Storage"));
         assert_eq!(WHEEL_ROWS.min(LEAST_ROWS[0] - 1), 3);
+    }
+
+    #[test]
+    fn a_categorys_picture_becomes_light_lines() {
+        let mut tile = RgbaImage::from_pixel(7, 7, Rgba([255; 4]));
+        tile.put_pixel(0, 3, Rgba([0, 0, 0, 255]));
+        tile.put_pixel(3, 3, Rgba([0, 0, 0, 255]));
+        let lines = glyph(&tile, [1, 2, 3]);
+        // The line stays, in the new colour; the white and the frame go.
+        assert_eq!(lines.get_pixel(3, 3).0, [1, 2, 3, 255]);
+        assert_eq!(lines.get_pixel(4, 3).0[3], 0);
+        assert_eq!(lines.get_pixel(0, 3).0[3], 0);
     }
 }

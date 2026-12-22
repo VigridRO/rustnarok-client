@@ -13,6 +13,8 @@ pub const MUTED: [u8; 3] = [0xC4, 0xD2, 0xE8];
 pub const GOLD_TEXT: [u8; 3] = [0xF7, 0xE3, 0xAE];
 pub const HEAVY_TEXT: [u8; 3] = [0xFF, 0x7A, 0x72];
 pub const SHADOW: [u8; 3] = [0x05, 0x0B, 0x18];
+/// A switched-off button's label.
+pub const DISABLED: [u8; 3] = [0x6C, 0x84, 0xA4];
 
 /// A 1 px drop-shadowed label so text stays sharp over sunlit map backgrounds showing through translucent glass.
 pub fn shadowed(layer: &mut Layer<'_>, text: String, place: [f32; 2], colour: [u8; 3], bold: bool) {
@@ -1348,6 +1350,41 @@ pub const TECH_BTN_SIZE: [f32; 2] = [15.0, 15.0];
 /// Returns `[minimize_rect, close_rect]` in window-local coordinates for a `TechWindow` of `width`.
 pub fn tech_title_buttons(width: f32) -> [[f32; 4]; 2] {
     [[width - 45.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]], [width - 25.0, 14.0, TECH_BTN_SIZE[0], TECH_BTN_SIZE[1]]]
+}
+
+/// A small button with its label: `primary` is the blue one; a disabled one is dim and doesn't light up.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_label_button<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a Assets,
+    font: &rustnarok_client::text::Font,
+    [x, y]: [f32; 2],
+    size: [f32; 2],
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    hovered: bool,
+) {
+    let primary = primary && enabled;
+    let skin = if primary { &glass.tech.btn_primary } else { &glass.tech.btn_secondary };
+    skin[usize::from(hovered && enabled)].draw(layer, [x, y], size);
+    let place = [x + ((size[0] - font.label_width(label, primary)) * 0.5).floor(), y + ((size[1] - font.line_height()) * 0.5).floor()];
+    let color = if !enabled {
+        DISABLED
+    } else if hovered {
+        GOLD_TEXT
+    } else {
+        TEXT
+    };
+    shadowed(layer, label.to_owned(), place, color, primary);
+}
+
+/// A classic scroll bar's place in the Glass look: a thin track with its thumb, no arrows (their places still scroll).
+pub fn draw_scroll_bar<'a>(layer: &mut Layer<'a>, glass: &'a Assets, bar: &crate::window::ScrollBar) {
+    let Some([_, _, [x, y, width, length]]) = bar.boxes() else { return };
+    let left = x + ((width - 5.0) * 0.5).floor();
+    layer.sprites.push((&glass.scroll_track, [left, bar.at[1]], [5.0, bar.height]));
+    layer.sprites.push((&glass.scroll_thumb, [left, y], [5.0, length]));
 }
 
 /// Whether `local`, in a `TechWindow` of `width`, is on its header but not on its buttons: where a press drags it.
