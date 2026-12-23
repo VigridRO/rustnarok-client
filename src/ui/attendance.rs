@@ -36,8 +36,11 @@ const DAYS: usize = 3471;
 pub const FAILED: usize = 3472;
 const CLOSE: usize = 3045;
 
-/// The Glass window's keeper: the Kafra the classic window's picture shows.
-pub const KEEPER: &str = "data\\sprite\\npc\\4_f_kafra9";
+/// The Glass window's sprites: the Kafra the classic window's picture shows, and the two angels beside her, each with
+/// the way it faces.
+const FIGURES: [(&str, u8); 3] = [("data\\sprite\\npc\\4_f_kafra9", 0), ("data\\sprite\\몬스터\\angeling", 7), ("data\\sprite\\몬스터\\archangeling", 0)];
+/// The countdown's numbers (Glass).
+const COUNT_SIZE: f32 = 22.0;
 /// The Glass window's height.
 pub const GLASS_HEIGHT: f32 = look::SIZE[1];
 /// The window is its picture, 488 × 413 in the middle of the screen; it can't be moved.
@@ -94,7 +97,7 @@ impl Assets {
             today: [image("bt_slot_a.bmp")?, image("bt_slot_b.bmp")?, image("bt_slot_press.bmp")?],
             taken: [image("bt_slot_off.tga")?, image("bt_slot_complete.tga")?],
             close: [image("bt_ok_normal.bmp")?, image("bt_ok_press.bmp")?],
-            art: crate::glass::AttendanceArt::load(gpu, look::TILE, look::BAND, look::CHEST, look::SIDE[1]),
+            art: crate::glass::AttendanceArt::load(gpu, look::TILE, look::BAND, look::CHEST, [look::SIDE[1], look::LEFT_CARD[1], look::LEGEND[1]]),
             chests: picture.as_ref().and_then(look::chests).map(|image| gpu.texture(&image, false)),
         })
     }
@@ -123,13 +126,12 @@ pub struct Window {
     /// Every day is claimed: the reward for that waits, or was taken.
     complete_waits: bool,
     complete_taken: bool,
-    /// The Glass window's keeper, a sprite of the game's own, and how it stands this frame.
-    pub keeper: Option<SpriteSet>,
-    pose: Vec<Placed>,
+    /// The Glass window's `FIGURES`, and how each stands this frame.
+    figures: [Option<(SpriteSet, Vec<Placed>)>; 3],
     /// The event's days (Glass), kept up to date as it's drawn.
     period: look::Period,
-    /// The Glass window's days left, with the words it was made of.
-    glass_left: Option<(String, Texture)>,
+    /// The Glass window's days, hours and minutes left.
+    count: Option<[Texture; 3]>,
     /// Today's slot was pressed: it keeps that look.
     pressed: bool,
     /// The days left as the game counts them (`days_left`), when the window opened.
@@ -200,10 +202,9 @@ impl Window {
             taken_today: false,
             complete_waits: false,
             complete_taken: false,
-            keeper: None,
-            pose: Vec::new(),
+            figures: [None, None, None],
             period,
-            glass_left: None,
+            count: None,
             pressed: false,
             days_left: if window::glass() { period.left } else { days_left(event.end, unix) },
             opened: now,
@@ -211,6 +212,11 @@ impl Window {
         };
         window.refresh(data, event);
         window
+    }
+
+    /// Its sprites out of the game's data (Glass); one that isn't there isn't drawn.
+    pub fn load_figures(&mut self, grf: &Grf) {
+        self.figures = FIGURES.map(|(path, _)| SpriteSet::at(grf, path).map(|sprites| (sprites, Vec::new())));
     }
 
     /// The server's `data` again while it is open: the days attended and whether today's reward waits change; today's
@@ -295,15 +301,17 @@ impl Window {
     pub fn prepare(&mut self, gpu: &Gpu, font: &Font, event: &Attendance, unix: i64, now: Instant) {
         if window::glass() {
             let ms = now.saturating_duration_since(self.opened).as_secs_f32() * 1000.0;
-            self.pose = self.keeper.as_mut().map(|keeper| keeper.frame(gpu, 0, 0, 0, Timing::Loop(ms))).unwrap_or_default();
+            for (figure, (_, way)) in self.figures.iter_mut().zip(FIGURES) {
+                if let Some((sprites, pose)) = figure {
+                    *pose = sprites.flat_frame(gpu, 0, way, 0, Timing::Loop(ms));
+                }
+            }
             // The day and the month may turn while it's open.
             self.period = look::Period::at(event, unix);
             self.days_left = self.period.left;
-            let words = self.left_words();
-            if self.glass_left.as_ref().is_none_or(|(made, _)| *made != words) {
-                let text = gpu.text_sized(font, &words, [0x7E, 0xDC, 0xFF], LEFT_SIZE);
-                self.glass_left = Some((words, text));
-            }
+            let colours = [[0x7E, 0xDC, 0xFF], [0xEC, 0xF2, 0xFC], [0xEC, 0xF2, 0xFC]];
+            let left = self.period.countdown(unix);
+            self.count = Some([0, 1, 2].map(|part| gpu.bold_sized(font, &format!("{:02}", left[part]), colours[part], COUNT_SIZE)));
             return;
         }
         self.left_text = (self.days_left > 0).then(|| gpu.text_sized(font, &self.days_left.to_string(), [255; 3], LEFT_SIZE));

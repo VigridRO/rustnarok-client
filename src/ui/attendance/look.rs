@@ -8,7 +8,7 @@ use rustnarok_client::lua::{Attendance, ItemInfo};
 use rustnarok_client::text::Font;
 
 use super::{Hit, Window, day_number};
-use crate::glass::{self, GOLD_TEXT, MUTED, TEXT, centred_text, draw_label_button, fit_bold, shadowed};
+use crate::glass::{self, GOLD_TEXT, MUTED, TEXT, centred_text, fit_bold, shadowed};
 use crate::render::Texture;
 use crate::{Layer, contains, inventory};
 
@@ -24,16 +24,19 @@ pub const BAND: f32 = 49.0;
 /// The slot of the chest for every day.
 pub const CHEST: f32 = 56.0;
 const DIVIDER: f32 = 663.0;
-/// The side's left edge and width, and the pieces down it: the bubble, the keeper's stage, the days left, the legend.
+/// The side's left edge and width, and the pieces down it: the bubble, the keeper's stage, the time left, the legend.
 pub const SIDE: [f32; 2] = [676.0, 248.0];
-const BUBBLE: [f32; 2] = [82.0, 46.0];
-const STAGE_TOP: f32 = 124.0;
-const LEFT_CARD: [f32; 2] = [306.0, 76.0];
-const LEGEND: [f32; 2] = [390.0, 28.0];
-const CLOSE: [f32; 4] = [804.0, 432.0, 120.0, 32.0];
+const BUBBLE: [f32; 2] = [SIDE[0] + 24.0, 84.0];
+const STAGE_TOP: f32 = 114.0;
+pub const LEFT_CARD: [f32; 2] = [302.0, 118.0];
+pub const LEGEND: [f32; 2] = [430.0, 34.0];
+/// Where the two angels float, each below its middle.
+const ANGELS: [[f32; 2]; 2] = [[738.0, 206.0], [861.0, 199.0]];
 /// How many stars fall in the light.
 const STARS: usize = 18;
 const CYAN: [u8; 3] = [0x7E, 0xDC, 0xFF];
+/// The bubble's words.
+const INK: [u8; 3] = [0x1C, 0x28, 0x3C];
 const GREEN: [u8; 3] = [0x6E, 0xE0, 0xA0];
 
 /// The event's days as shown, and where today is in them.
@@ -77,6 +80,12 @@ impl Period {
         let (start, end) = if whole && !running { month_of(today) } else { (event.start, event.end) };
         let days = (day_number(end) - day_number(start) + 1).clamp(1, MOST as i64) as usize;
         Self { start, end, days, left: (day_number(end) - day_number(today)).max(0) }
+    }
+
+    /// The days, hours and minutes to the end of the last day, which the server counts in UTC.
+    pub fn countdown(&self, now: i64) -> [i64; 3] {
+        let left = ((day_number(self.end) + 1) * 86_400 - now).max(0) / 60;
+        [left / 1440, left / 60 % 24, left % 60]
     }
 
     /// The day after the last one.
@@ -159,9 +168,6 @@ impl Window {
         if let Some(title) = glass::tech_title_hit(SIZE[0], local) {
             return Some(Hit::Title(title));
         }
-        if contains([CLOSE[0], CLOSE[1]], [CLOSE[2], CLOSE[3]], local) {
-            return Some(Hit::Close);
-        }
         if summary(self.period.days).is_some_and(|[x, y, w, h]| contains([x, y], [w, h], local)) {
             return Some(Hit::Complete);
         }
@@ -173,10 +179,9 @@ impl Window {
             let [x, y] = self.frame.at([x, y]);
             [x, y, w, h]
         };
-        let [[x, y, w, h], _] = glass::tech_title_buttons(SIZE[0]);
-        let mut boxes = vec![("attendance_minimize".to_owned(), place([x, y], [w, h]))];
+        let buttons = glass::tech_title_buttons(SIZE[0]).map(|[x, y, w, h]| place([x, y], [w, h]));
+        let mut boxes: Vec<_> = ["attendance_minimize", "attendance_close"].map(str::to_owned).into_iter().zip(buttons).collect();
         if !self.frame.minimized {
-            boxes.push(("attendance_close".to_owned(), place([CLOSE[0], CLOSE[1]], [CLOSE[2], CLOSE[3]])));
             boxes.extend((0..self.period.days).map(|index| (format!("attendance_day_{}", index + 1), place(tile(index), TILE))));
             boxes.extend(summary(self.period.days).map(|[x, y, w, h]| ("attendance_complete".to_owned(), place([x, y], [w, h]))));
         }
@@ -354,64 +359,105 @@ impl Window {
         if let Some(chests) = &assets.chests {
             layer.sprites.push((chests, at([feet[0] - 50.0, feet[1] - 22.0]), chests.size));
         }
-        if let Some(keeper) = &self.keeper {
-            // The sprite's own place is its middle, a little over its feet.
-            layer.sprites.extend(self.pose.iter().map(|&(key, [x, y], size, _)| (keeper.texture(key), at([feet[0] + x, feet[1] + 8.0 + y]), size)));
+        // A sprite's own place is its feet: the Kafra's a little over the plate's middle, the angels' in the air.
+        let float = |angel: usize| (seconds * 1.9 + angel as f32 * 2.2).sin() * 3.0;
+        for (place, glow) in ANGELS.iter().zip(&art.angel_glow) {
+            layer.sprites.push((glow, at([place[0] - glow.size[0] * 0.5, place[1] - 18.0 - glow.size[1] * 0.5]), glow.size));
+        }
+        let places = [[feet[0], feet[1] + 8.0], ANGELS[0], ANGELS[1]];
+        for (index, figure) in self.figures.iter().enumerate() {
+            let Some((sprites, pose)) = figure else { continue };
+            let up = if index == 0 { 0.0 } else { float(index) };
+            let [x, y] = places[index];
+            for &(key, [dx, dy], size, _) in pose {
+                // The halo is the one flat layer: gold here, over the sprite's white line.
+                if index > 0 && size[0].abs() > size[1] * 2.5 && size[1] > 4.0 {
+                    let place = [x + dx.min(dx + size[0]) - 3.0, y + dy + up - 3.0];
+                    layer.sprites.push((&art.halo, at(place), [size[0].abs() + 6.0, size[1] + 6.0]));
+                } else {
+                    layer.sprites.push((sprites.texture(key), at([x + dx, y + dy + up]), size));
+                }
+            }
         }
         stars(layer, true);
-        glass.slot_cyan.draw(layer, at([left, BUBBLE[0]]), [wide, BUBBLE[1]]);
-        layer.sprites.push((&art.tail, at([left + wide * 0.62, BUBBLE[0] + BUBBLE[1] - 1.0]), art.tail.size));
+        // What the Kafra says, with hearts that beat.
+        layer.sprites.push((&art.bubble, at(BUBBLE), art.bubble.size));
+        let tag = [BUBBLE[0] + 10.0, BUBBLE[1] - 9.0];
+        layer.sprites.push((&art.tag, at(tag), art.tag.size));
+        middle(layer, [tag[0], tag[1], art.tag.size[0], art.tag.size[1]], "KAFRA", GOLD_TEXT, true);
         let words = if self.claimable {
-            [format!("Day {} is ready!", self.claimed + 1), "Click it to claim.".to_owned()]
+            [format!("Day {} is ready!", self.claimed + 1), "Click it to claim, Adventurer~".to_owned()]
         } else if self.claims(Hit::Complete) {
-            [format!("All {days} days claimed!"), "Your costume box is ready.".to_owned()]
+            [format!("All {days} days claimed!"), "Your costume box is ready~".to_owned()]
         } else if self.claimed >= event.rewards.len().min(days) {
-            ["You have claimed".to_owned(), "every reward!".to_owned()]
+            ["Every reward claimed!".to_owned(), "See you next month~".to_owned()]
         } else {
-            ["You have claimed".to_owned(), format!("day {} reward!", self.claimed)]
+            [format!("Day {} reward claimed!", self.claimed), "See you tomorrow, Adventurer~".to_owned()]
         };
-        for (line, text) in words.iter().enumerate() {
-            middle(layer, [left, BUBBLE[0] + 7.0 + line as f32 * 16.0, wide, 16.0], text, TEXT, false);
+        for (line, text) in words.into_iter().enumerate() {
+            let bold = line == 0;
+            let place = centred_text(font, at([BUBBLE[0], BUBBLE[1] + 12.0 + line as f32 * 16.0]), [art.bubble.size[0], 16.0], &text, bold);
+            if bold {
+                layer.bold.push(layer.texts.len());
+            }
+            layer.texts.push((text, place, INK));
         }
-        let [top, high] = LEFT_CARD;
-        tech.tab_dark.draw(layer, at([left, top]), [wide, high]);
-        let edge = art.brackets[0].size[0];
-        for (corner, bracket) in art.brackets.iter().enumerate() {
-            let place = [left + (corner % 2) as f32 * (wide - edge), top + (corner / 2) as f32 * (high - edge)];
-            layer.sprites.push((bracket, at(place), bracket.size));
+        for (index, (heart, [x, y])) in art.hearts.iter().zip([[898.0, 82.0], [884.0, 95.0]]).enumerate() {
+            let beat = (seconds * 4.2 + index as f32 * 1.3).sin();
+            let size = heart.size.map(|side| side * (1.0 + 0.09 * beat));
+            let up = (seconds * 1.6 + index as f32).sin() * 1.5;
+            layer.sprites.push((heart, at([x - size[0] * 0.5, y + up - size[1] * 0.5]), size));
         }
-        let heading = "ENDS IN";
-        let across = left + ((wide - font.width(heading) - 16.0) * 0.5).floor();
-        layer.sprites.push((&art.clock, at([across, top + 8.0]), art.clock.size));
-        shadowed(layer, heading.to_owned(), at([across + 17.0, top + 7.0]), MUTED, false);
-        if let Some((_, words)) = &self.glass_left {
-            let place = [left + ((wide - words.size[0]) * 0.5).floor(), top + 23.0 + ((30.0 - words.size[1]) * 0.5).floor()];
-            layer.sprites.push((words, at(place), words.size));
+
+        // The time left, and when the days start again.
+        let [top, _] = LEFT_CARD;
+        layer.sprites.push((&art.card, at([left, top]), art.card.size));
+        let heading = "EVENT ENDS IN";
+        let across = font.ui_bold_width(heading).ceil() + 18.0;
+        let from = left + ((wide - across) * 0.5).floor();
+        layer.sprites.push((&art.hourglass, at([from, top + 10.0]), art.hourglass.size));
+        shadowed(layer, heading.to_owned(), at([from + 18.0, top + 9.0]), GOLD_TEXT, true);
+        let fade = from - left - 22.0;
+        layer.sprites.push((&art.fades[0], at([left + 14.0, top + 17.0]), [fade, 1.0]));
+        layer.sprites.push((&art.fades[1], at([from + across + 8.0, top + 17.0]), [fade, 1.0]));
+        for (part, name) in ["DAYS", "HRS", "MIN"].into_iter().enumerate() {
+            let x = left + 36.0 + part as f32 * 64.0;
+            let picture = &art.count[usize::from(part > 0)];
+            layer.sprites.push((picture, at([x - 6.0, top + 25.0]), picture.size));
+            if let Some(count) = &self.count {
+                let number = &count[part];
+                let place = [x + (48.0 - number.size[0]) * 0.5, top + 31.0 + (36.0 - number.size[1]) * 0.5];
+                layer.sprites.push((number, at(place), number.size));
+            }
+            layer.sprites.push((&art.shade, at([x + 3.0, top + 48.5]), [42.0, 1.0]));
+            middle(layer, [x, top + 68.0, 48.0, 16.0], name, MUTED, false);
+            if part > 0 {
+                for y in [44.0, 53.0] {
+                    layer.sprites.push((&art.dots[2], at([x - 10.0, top + y - 2.0]), [4.0; 2]));
+                }
+            }
         }
         let reset = period.reset();
-        middle(layer, [left, top + 54.0, wide, 16.0], &format!("Resets {:02}/{:02} 00:00", reset / 100 % 100, reset % 100), MUTED, false);
-        let [top, high] = LEGEND;
-        tech.tab_dark.draw(layer, at([left, top]), [wide, high]);
-        let legend = [("Claimed", GREEN), ("Today", CYAN), ("Bonus", GOLD_TEXT)];
-        let widths = legend.map(|(name, _)| art.dots[0].size[0] + 5.0 + font.width(name).ceil());
-        let gap = ((wide - widths.iter().sum::<f32>()) / 4.0).floor();
-        let mut x = left + gap;
-        for (((name, colour), across), dot) in legend.into_iter().zip(widths).zip(&art.dots) {
-            layer.sprites.push((dot, at([x, top + ((high - dot.size[1]) * 0.5).floor()]), dot.size));
-            let text = centred_text(font, at([x + dot.size[0] + 5.0, top]), [across - dot.size[0] - 5.0, high], name, false);
-            shadowed(layer, name.to_owned(), text, colour, false);
-            x += across + gap;
+        let words = ["Resets ".to_owned(), format!("{:02}/{:02} 00:00", reset / 100 % 100, reset % 100), " (server time)".to_owned()];
+        let mut from = left + ((wide - words.iter().map(|part| font.width(part)).sum::<f32>() - 18.0) * 0.5).floor();
+        layer.sprites.push((&art.calendar, at([from, top + 95.0]), art.calendar.size));
+        from += 18.0;
+        for (part, colour) in words.into_iter().zip([MUTED, CYAN, MUTED]) {
+            let across = font.width(&part);
+            shadowed(layer, part, at([from, top + 94.0]), colour, false);
+            from += across;
         }
-        let [x, y, w, h] = CLOSE;
-        draw_label_button(layer, glass, font, at([x, y]), [w, h], "CLOSE", false, true, hit == Some(Hit::Close));
-    }
-
-    /// The days left in big letters.
-    pub(super) fn left_words(&self) -> String {
-        match self.period.left {
-            0 => "LAST DAY".to_owned(),
-            1 => "1 DAY".to_owned(),
-            left => format!("{left} DAYS"),
+        let [top, high] = LEGEND;
+        layer.sprites.push((&art.legend, at([left, top]), art.legend.size));
+        let legend = ["Claimed", "Today", "Bonus"];
+        let widths = legend.map(|name| art.dots[0].size[0] + 6.0 + font.width(name).ceil());
+        let gap = 22.0;
+        let mut x = left + ((wide - widths.iter().sum::<f32>() - gap * 2.0) * 0.5).floor();
+        for ((name, across), dot) in legend.into_iter().zip(widths).zip(&art.dots) {
+            layer.sprites.push((dot, at([x, top + ((high - dot.size[1]) * 0.5).floor()]), dot.size));
+            let text = centred_text(font, at([x + dot.size[0] + 6.0, top]), [across - dot.size[0] - 6.0, high], name, false);
+            shadowed(layer, name.to_owned(), text, TEXT, false);
+            x += across + gap;
         }
     }
 }
@@ -439,6 +485,9 @@ mod tests {
             assert_eq!(Period::at(&october, utc(today, 23, 59)), Period { start, end, days, left });
         }
         assert_eq!(Period::at(&october, utc(20261223, 0, 0)).reset(), 20270101);
+        let december = Period::at(&october, utc(20261223, 7, 50));
+        assert_eq!(december.countdown(utc(20261223, 7, 50)), [8, 16, 10]);
+        assert_eq!(december.countdown(utc(20270101, 0, 0)), [0; 3]);
         // An event that isn't a month stays what the data says, over or not.
         assert_eq!(Period::at(&event(20261005, 20261018, 14), utc(20261223, 0, 0)), Period { start: 20261005, end: 20261018, days: 14, left: 0 });
         for date in [19700101, 20240229, 20261231, 20270101] {
@@ -463,7 +512,7 @@ mod tests {
             let hit = window.hit([x + w / 2.0, y + h / 2.0]).unwrap();
             let want = match name.as_str() {
                 "attendance_minimize" => Hit::Title(TitleHit::Minimize),
-                "attendance_close" => Hit::Close,
+                "attendance_close" => Hit::Title(TitleHit::Close),
                 "attendance_complete" => Hit::Complete,
                 day => Hit::Slot(day.trim_start_matches("attendance_day_").parse::<usize>().unwrap() - 1),
             };

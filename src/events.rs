@@ -1302,7 +1302,9 @@ impl App {
                         window.refresh(data, &self.attendance);
                     } else if self.assets.as_ref().is_some_and(|assets| assets.attendance.is_some()) && (asked || !control::driven()) {
                         let mut window = attendance::Window::open(data, &self.attendance, memorial::unix_now() as i64, control::now());
-                        window.keeper = window::glass().then(|| actor::SpriteSet::at(grf, attendance::KEEPER)).flatten();
+                        if window::glass() {
+                            window.load_figures(grf);
+                        }
                         game.attendance = Some(window);
                         escape::touch(&mut game.esc_order, escape::WindowId::Attendance);
                     }

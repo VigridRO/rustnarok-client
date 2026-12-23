@@ -448,6 +448,11 @@ impl Gpu {
         self.text_styled(font, line, color, size, false)
     }
 
+    /// The same in bold.
+    pub fn bold_sized(&self, font: &Font, line: &str, color: [u8; 3], size: f32) -> Texture {
+        self.text_styled(font, line, color, size, true)
+    }
+
     /// A line of UI text in bold (`Font::render_bold`).
     pub fn bold_text(&self, font: &Font, line: &str, color: [u8; 3]) -> Texture {
         self.text_styled(font, line, color, text::SIZE, true)
