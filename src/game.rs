@@ -961,6 +961,8 @@ impl Game {
             esc(RoomPassword, self.room_password.as_ref().is_some_and(|password| password.hit(cursor).is_some())),
             mail.map(Top::Esc),
             esc(Macros, self.macro_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(TipBox, self.tip_box.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(AdventureGuide, self.guide.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Attributes, self.attributes.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(EmotionList, self.emotion_list.as_ref().is_some_and(|list| list.hit(cursor).is_some())),
             esc(Roulette, self.roulette.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1146,6 +1148,12 @@ impl Game {
         if let Some(window) = &self.attributes {
             self.window_places[2] = window.frame.position;
         }
+        if let Some(window) = &self.tip_box {
+            self.window_places[3] = window.frame.position;
+        }
+        if let Some(window) = &self.guide {
+            self.window_places[4] = window.frame.position;
+        }
         match &self.pick {
             Some((list, Picking::Identify)) => self.pick_places[0] = list.frame.position,
             Some((list, Picking::Card(_))) => self.pick_places[1] = list.frame.position,
@@ -1186,7 +1194,7 @@ impl Game {
         places += &format!("{QUEST_PLACE} {} {} 0\n", quest[0], quest[1]);
         let [x, y, width, height] = self.talks.place;
         places += &format!("{WHISPER_PLACE} {x} {y} 0\n{WHISPER_SIZE} {width} {height} 0\n");
-        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE].into_iter().zip(self.window_places) {
+        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE, TIP_BOX_PLACE, GUIDE_PLACE].into_iter().zip(self.window_places) {
             places += &format!("{name} {x} {y} 0\n");
         }
         for (name, [x, y]) in SHOP_PLACES.into_iter().zip(self.shop_places) {
@@ -1299,8 +1307,15 @@ impl Game {
         if let Some(&(place, _)) = saved.get(ITEM_PLACE) {
             self.item_place = iteminfo::restored_place(place, screen());
         }
-        for (slot, (name, size)) in
-            [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size()), (ATTRIBUTES_PLACE, attributes::SIZE)].into_iter().enumerate()
+        for (slot, (name, size)) in [
+            (EMOTION_LIST_PLACE, emotion_list::size()),
+            (MACRO_PLACE, macros::size()),
+            (ATTRIBUTES_PLACE, attributes::SIZE),
+            (TIP_BOX_PLACE, tipbox::SIZE),
+            (GUIDE_PLACE, guide::SIZE),
+        ]
+        .into_iter()
+        .enumerate()
         {
             if let Some(&(place, _)) = saved.get(name) {
                 self.window_places[slot] = emotion_list::restored_place(place, size, screen());
@@ -1939,6 +1954,8 @@ impl Game {
     pub(crate) fn link_for(&self, top: Option<Top>, cursor: [f32; 2]) -> Option<&links::Target> {
         match top {
             Some(Top::Esc(escape::WindowId::ItemInfo | escape::WindowId::CardInfo)) => links::at(&self.item_links, cursor),
+            Some(Top::Esc(escape::WindowId::TipBox)) => links::at(&self.tip_links, cursor),
+            Some(Top::Esc(escape::WindowId::AdventureGuide)) => links::at(&self.guide_links, cursor),
             top if crate::takes_link(top) => self.link_at(cursor),
             _ => None,
         }
@@ -3446,6 +3463,10 @@ impl Game {
                 self.achievement_window.frame.toggle();
                 Ok(())
             }
+            chat::Command::TipBox => {
+                self.toggle_tip_box();
+                Ok(())
+            }
             chat::Command::EmotionList => {
                 self.toggle_emotion_list();
                 Ok(())
@@ -3491,6 +3512,33 @@ impl Game {
         } else {
             self.attributes = Some(attributes::Window::new(self.window_places[2]));
             escape::touch(&mut self.esc_order, escape::WindowId::Attributes);
+        }
+    }
+
+    pub(crate) fn toggle_tip_box(&mut self) {
+        if self.tip_box.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::TipBox);
+        } else {
+            self.open_tip(None);
+        }
+    }
+
+    /// Opens the Tip Box on a page, or on its first without one. One already open turns to the page.
+    pub(crate) fn open_tip(&mut self, page: Option<u32>) {
+        match (&mut self.tip_box, page) {
+            (Some(window), Some(page)) => window.open(page),
+            (Some(_), None) => {}
+            (closed, page) => *closed = Some(tipbox::Window::new(self.window_places[3], page)),
+        }
+        escape::touch(&mut self.esc_order, escape::WindowId::TipBox);
+    }
+
+    pub(crate) fn toggle_guide(&mut self) {
+        if self.guide.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        } else {
+            self.guide = Some(guide::Window::new(self.window_places[4]));
+            escape::touch(&mut self.esc_order, escape::WindowId::AdventureGuide);
         }
     }
 
@@ -3546,6 +3594,7 @@ impl Game {
             || self.quest_window.typing
             || self.navi_window.as_ref().is_some_and(|window| window.typing)
             || self.emotion_list.as_ref().is_some_and(|list| list.typing)
+            || self.tip_box.as_ref().is_some_and(|window| window.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
@@ -3629,6 +3678,8 @@ impl Game {
         self.equipment.swapping = false;
         self.close_macro_window();
         self.attributes = None;
+        self.tip_box = None;
+        self.guide = None;
         self.emotion_list = None;
         self.world_map = None;
         self.minimap_window.close();
@@ -4309,6 +4360,12 @@ impl Game {
         if let Some(window) = &mut self.attributes {
             frames.push(title(&mut window.frame, attributes::SIZE[1], Top::Esc(Attributes)));
         }
+        if let Some(window) = &mut self.tip_box {
+            frames.push(title(&mut window.frame, tipbox::SIZE[1], Top::Esc(TipBox)));
+        }
+        if let Some(window) = &mut self.guide {
+            frames.push(title(&mut window.frame, guide::SIZE[1], Top::Esc(AdventureGuide)));
+        }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
             frames.push(own(&mut menu.frame, height));
@@ -4609,6 +4666,8 @@ impl Game {
             EmotionList => self.emotion_list.is_some(),
             Macros => self.macro_window.is_some(),
             Attributes => self.attributes.is_some(),
+            TipBox => self.tip_box.is_some(),
+            AdventureGuide => self.guide.is_some(),
             VendSetup => self.vend_setup.is_some(),
             MyShop => self.my_shop.is_some(),
             SellHistory => self.sell_history.is_some(),
@@ -4932,6 +4991,8 @@ impl Game {
             EmotionList => self.emotion_list = None,
             Macros => drop(self.close_macro_window()),
             Attributes => self.attributes = None,
+            TipBox => self.tip_box = None,
+            AdventureGuide => self.guide = None,
             VendSetup => {
                 let _ = self.session.open_shop("", false, &[]);
                 self.vend_setup = None;
@@ -5886,6 +5947,7 @@ mod tests {
         // Its sliders are dragged with it.
         ("game_settings", 0, 1),
         ("grade", 1, 0),
+        ("guide", 1, 0),
         ("guild", 1, 0),
         // The companion, its tip and its create window keep their places by each other.
         ("guild_companion", 0, 3),
@@ -5930,6 +5992,7 @@ mod tests {
         ("status", 1, 0),
         ("storage", 2, 0),
         ("stylist", 1, 0),
+        ("tipbox", 1, 0),
         ("trade", 1, 0),
         ("vend", 4, 0),
         ("vigrid_auto", 1, 0),

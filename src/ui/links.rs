@@ -24,7 +24,7 @@ pub const NPC_COLOR: [u8; 3] = [0x4A, 0x93, 0xF4];
 
 /// What a link opens: an item's information, a navigation to a place (with the numbers that follow its x and y, when
 /// there are any: `navigation::linked` reads them), a web page (the address as the script gave it), a quest in the
-/// quest window, or nothing yet (`<TIPBOX>`, a `<QUEST>` without an id). An item's picture in NPC text (`^i[id]`) is a
+/// quest window, a page of the Tip Box, or nothing (a `<TIPBOX>` or `<QUEST>` without an id). An item's picture in NPC text (`^i[id]`) is a
 /// run too: one without words, that a left click does nothing with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Target {
@@ -41,8 +41,7 @@ pub enum Target {
     },
     Url(String),
     Quest(u32),
-    // ponytail: a tip link does nothing when clicked until that window exists.
-    Tip,
+    Tip(Option<u32>),
     /// The item whose picture is drawn here.
     Picture(u32),
     /// The emotion (its ET_* number) whose picture plays here.
@@ -57,7 +56,7 @@ impl Target {
             Target::Navi { .. } | Target::Place { .. } if crate::window::glass() => GLASS_NAVI_COLOR,
             Target::Navi { .. } | Target::Place { .. } => NAVI_COLOR,
             Target::Url(_) => URL_COLOR,
-            Target::Quest(_) | Target::Tip | Target::Picture(_) | Target::Emotion(_) => NPC_COLOR,
+            Target::Quest(_) | Target::Tip(_) | Target::Picture(_) | Target::Emotion(_) => NPC_COLOR,
         }
     }
 
@@ -83,7 +82,8 @@ impl Target {
             Target::Place { map, cell } => format!("p {}", crate::navigation::place_link(map, *cell)),
             Target::Url(address) => format!("u {address}"),
             Target::Quest(id) => format!("q {id}"),
-            Target::Tip => "t -".into(),
+            Target::Tip(Some(id)) => format!("t {id}"),
+            Target::Tip(None) => "t -".into(),
             Target::Picture(id) => format!("c {id}"),
             Target::Emotion(id) => format!("e {id}"),
         }
@@ -107,7 +107,7 @@ impl Target {
             }
             ("u", address) => Some(Target::Url(address.to_owned())),
             ("q", id) => id.parse().ok().map(Target::Quest),
-            ("t", _) => Some(Target::Tip),
+            ("t", id) => Some(Target::Tip(id.parse().ok())),
             ("c", id) => id.parse().ok().map(Target::Picture),
             ("e", id) => id.parse().ok().map(Target::Emotion),
             _ => None,
@@ -287,7 +287,8 @@ pub fn mark_only(text: &str, name_of: &dyn Fn(&ItemLink) -> String, tags: &[&str
                     // words<INFO>quest id</INFO>; words<INFO>…</INFO>, or the words alone
                     "QUEST" | "TIPBOX" => match info().and_then(|(words, id)| Some((words, id.parse().ok()?))) {
                         Some((words, id)) if tag == "QUEST" => Some((words.to_owned(), Target::Quest(id))),
-                        _ => Some((body.split("<INFO>").next().unwrap_or_default().to_owned(), Target::Tip)),
+                        Some((words, id)) => Some((words.to_owned(), Target::Tip(Some(id)))),
+                        None => Some((body.split("<INFO>").next().unwrap_or_default().to_owned(), Target::Tip(None))),
                     },
                     // name<INFO>id</INFO>
                     _ => info().and_then(|(words, id)| Some((words.to_owned(), Target::Item(ItemLink { id: id.parse().ok()?, ..ItemLink::default() })))),
@@ -408,7 +409,7 @@ mod tests {
         ));
         assert_eq!(shown, "see our page or [List] and [Hunt] Kill");
         let targets: Vec<&Target> = runs.iter().map(|(_, target)| target).collect();
-        assert_eq!(targets, [&Target::Url("https://example.com/a,1024,768".into()), &Target::Tip, &Target::Tip, &Target::Quest(4275)]);
+        assert_eq!(targets, [&Target::Url("https://example.com/a,1024,768".into()), &Target::Tip(Some(9163)), &Target::Tip(None), &Target::Quest(4275)]);
         // The address up to its first comma, web addresses only.
         assert_eq!(page("https://example.com/a,1024,768"), Some("https://example.com/a"));
         assert_eq!(page("http://example.com"), Some("http://example.com"));

@@ -1727,6 +1727,9 @@ struct Game {
     dialog_links: Vec<([f32; 4], links::Target)>,
     /// The links in the item and card description windows' text.
     item_links: Vec<([f32; 4], links::Target)>,
+    /// The Tip Box's, and what the Adventure Guide's rows open.
+    tip_links: Vec<([f32; 4], links::Target)>,
+    guide_links: Vec<([f32; 4], links::Target)>,
     /// The room we're in, and the window making one.
     room: Option<chatroom::Room>,
     room_make: Option<chatroom::Make>,
@@ -1742,9 +1745,11 @@ struct Game {
     macro_window: Option<macros::Window>,
     /// What the worn gear gives in all.
     attributes: Option<attributes::Window>,
+    tip_box: Option<tipbox::Window>,
+    guide: Option<guide::Window>,
     macro_lines: [String; macros::COUNT],
     /// Where the emotion list and the macro window were left (`save_places`).
-    window_places: [[f32; 2]; 3],
+    window_places: [[f32; 2]; 5],
     /// Dev switch RUSTNAROK_CLIENT_ROOM ran.
     room_tried: bool,
     /// The map's weather, from the server's weather effects until the map changes.
@@ -3597,6 +3602,8 @@ const WHISPER_SIZE: &str = "whisper_size";
 const EMOTION_LIST_PLACE: &str = "emotion_list";
 const MACRO_PLACE: &str = "macros";
 const ATTRIBUTES_PLACE: &str = "attributes";
+const TIP_BOX_PLACE: &str = "tip_box";
+const GUIDE_PLACE: &str = "adventure_guide";
 const CARD_PLACE: &str = "card_info";
 const IDENTIFY_LIST_PLACE: &str = "identify_list";
 const CARD_LIST_PLACE: &str = "card_list";
@@ -4805,9 +4812,10 @@ impl Layer<'_> {
         self
     }
 
-    /// Goes on with the layer's window, what's drawn from here cut to `rect` on screen (`None`: not cut).
+    /// Goes on with the window being drawn, what's drawn from here cut to `rect` on screen (`None`: not cut).
     fn clipped(&mut self, rect: Option<[f32; 4]>) -> &mut Self {
-        self.window();
+        let place = self.places.last().copied().unwrap_or(self.place);
+        self.window_at(place);
         *self.clips.last_mut().unwrap() = rect;
         self
     }
@@ -4848,6 +4856,10 @@ struct App {
     grf: Grf,
     /// The Equipment Attributes tables, once that window has been open; none inside when the data has none.
     gear_tables: Option<Option<rustnarok_client::lua::gear::Tables>>,
+    /// The Tip Box's pages and the Adventure Guide's lists, once one of the two has been open; empty when the data has
+    /// none.
+    tips: Option<std::rc::Rc<HashMap<u32, rustnarok_client::lua::guide::Tip>>>,
+    guide_lists: Option<std::rc::Rc<Vec<rustnarok_client::lua::guide::Section>>>,
     /// NPC and monster sprite names by job ID, from the client's Lua tables.
     job_names: HashMap<u16, String>,
     /// Sprite scale by monster job. A job that isn't listed is drawn at 1×.
@@ -5272,6 +5284,7 @@ impl App {
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
                 None if game.emotion_list.as_ref().is_some_and(|list| list.typing) => game.emotion_list.as_mut().unwrap().type_text(text, &self.messages),
+                None if game.tip_box.as_ref().is_some_and(|window| window.typing) => game.tip_box.as_mut().unwrap().type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
                 None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
                     let naming = (&self.card_names, &game.char_names);
@@ -6231,6 +6244,8 @@ fn main() {
     let mut app = App {
         grf,
         gear_tables: None,
+        tips: None,
+        guide_lists: None,
         job_names,
         monster_sizes,
         shadow_factors,
@@ -7981,6 +7996,16 @@ mod tests {
         assert_eq!(shape(2.0 * npc_say::PICTURE + letters - 1.0), [vec!["501", "ab"], vec!["502"]]);
         // The text after a picture starts where the picture ends.
         assert_eq!(shape(npc_say::PICTURE + font.width("a") + 0.5), [vec!["501", "a"], vec!["b", "502"]]);
+    }
+
+    #[test]
+    fn a_cut_part_stays_in_its_window() {
+        let mut layer = Layer::of(Top::Chat);
+        layer.clipped(Some([0.0; 4]));
+        layer.esc(escape::WindowId::TipBox).clipped(Some([1.0; 4])).clipped(None);
+        let tips = front::place(Top::Esc(escape::WindowId::TipBox));
+        assert_eq!(layer.places, [front::place(Top::Chat), tips, tips, tips]);
+        assert_eq!(layer.clips, [Some([0.0; 4]), None, Some([1.0; 4]), None]);
     }
 
     #[test]

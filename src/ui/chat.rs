@@ -3176,6 +3176,8 @@ pub enum Command {
     AuraOff,
     /// /emo: the emotion list, open or closed.
     EmotionList,
+    /// `/tip`: the Tip Box.
+    TipBox,
     /// /emotion, /이모션: the emotion commands, a line each.
     EmotionHelp,
     /// /memo: where the player stands becomes a Warp Portal destination.
@@ -3412,6 +3414,7 @@ pub fn command(text: &str) -> Option<Command> {
         "/aura" => Command::Aura,
         "/aura2" => Command::AuraOff,
         "/emo" => Command::EmotionList,
+        "/tip" => Command::TipBox,
         "/emotion" | "/이모션" => Command::EmotionHelp,
         "/achievement" => Command::Achievements,
         "/memo" => Command::Memo,
@@ -4677,7 +4680,7 @@ mod tests {
         assert_eq!(command("/mineffect"), Some(Command::MinEffect));
         assert_eq!(command("/fog"), Some(Command::Fog));
         assert_eq!(command("/mable"), Some(Command::Mable));
-        assert_eq!(command("/emo"), Some(Command::EmotionList));
+        assert_eq!([command("/emo"), command("/tip")], [Some(Command::EmotionList), Some(Command::TipBox)]);
         assert_eq!([command("/eqopen"), command("/장비공개")], [Some(Command::ShowEquipment), Some(Command::ShowEquipment)]);
         assert_eq!(command("/str+ 5"), Some(Command::RaiseStat { stat: 13, amount: 5 }));
         assert_eq!(command("/luk+ 3 more"), Some(Command::RaiseStat { stat: 18, amount: 3 }));

@@ -704,16 +704,20 @@ impl App {
                     chat_links: Vec::new(),
                     dialog_links: Vec::new(),
                     item_links: Vec::new(),
+                    tip_links: Vec::new(),
+                    guide_links: Vec::new(),
                     room: None,
                     room_make: None,
                     room_password: None,
                     room_settings: chatroom::Settings::default(),
                     emotion_list: None,
+                    tip_box: None,
+                    guide: None,
                     emotion_sent: None,
                     macro_window: None,
                     attributes: None,
                     macro_lines: macros::load(macros::path().as_deref(), &self.messages),
-                    window_places: [emotion_list::HOME, macros::HOME, attributes::HOME],
+                    window_places: [emotion_list::HOME, macros::HOME, attributes::HOME, tipbox::HOME, guide::HOME],
                     room_tried: false,
                     esc_order: Vec::new(),
                     save_asked: false,
@@ -1285,7 +1289,7 @@ impl App {
                 game.refine = Some(window);
                 game.raise(Panel::Inventory);
             }
-            // Kind 8 is grade enchanting and opens the inventory beside it. Kind 1 is the stylist. Kind 7 is the
+            // Kind 5 is a page of the Tip Box (a script's `opentips`). Kind 8 is grade enchanting and opens the inventory beside it. Kind 1 is the stylist. Kind 7 is the
             // attendance check, with the days attended: at login while today's reward waits, or when the menu asks.
             MapEvent::UiOpen { kind, data } => {
                 if kind == attendance::UI_KIND {
@@ -1308,6 +1312,8 @@ impl App {
                         game.attendance = Some(window);
                         escape::touch(&mut game.esc_order, escape::WindowId::Attendance);
                     }
+                } else if kind == tipbox::UI_KIND {
+                    game.open_tip(Some(data).filter(|&page| page != 0));
                 } else if kind == grade::UI_KIND {
                     let window = grade::GradeEnchant::new(crate::screen(), control::now());
                     game.inventory.frame.open = true;

@@ -405,7 +405,7 @@ pub fn visible() -> Vec<&'static str> {
 
 /// ponytail: the buttons whose windows the client doesn't have yet. They keep their place on the grid but show dimmed,
 /// and a click does nothing; take a name out when its window lands.
-pub const UNAVAILABLE: [&str; 5] = ["rec", "tip", "adventurerAgency", "adventureguide", "probability"];
+pub const UNAVAILABLE: [&str; 3] = ["rec", "adventurerAgency", "probability"];
 
 /// Whether a button shows dimmed: its window isn't in the client yet, or not in the data (iRO's has no bank).
 fn unavailable(name: &str) -> bool {

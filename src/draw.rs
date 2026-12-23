@@ -1468,6 +1468,23 @@ impl App {
                 tables.as_ref().map(|tables| tables.totals(worn, &skill))
             });
         }
+        // The Tip Box and the guide are read the first time one of them opens; the guide's rows take their names from both.
+        if game.tip_box.is_some() || game.guide.is_some() {
+            let tips = self.tips.get_or_insert_with(|| {
+                let tips = rustnarok_client::lua::guide::tips(&|file| self.grf.read(file));
+                std::rc::Rc::new(tips.inspect_err(|error| eprintln!("no tip box: {error}")).unwrap_or_default())
+            });
+            if let Some(window) = &mut game.tip_box {
+                window.refresh(tips, &self.font);
+            }
+            if let Some(window) = &mut game.guide {
+                let guide = self.guide_lists.get_or_insert_with(|| {
+                    let guide = rustnarok_client::lua::guide::adventure_guide(&|file| self.grf.read(file));
+                    std::rc::Rc::new(guide.inspect_err(|error| eprintln!("no adventure guide: {error}")).unwrap_or_default())
+                });
+                window.refresh(guide, &guide::Names { tips, items: &self.items, navi: &self.navi_tables });
+            }
+        }
         // The emotion list's pictures, posed while the sprite can still decode them.
         let emotion_icons = match (&game.emotion_list, &mut game.emotion_sprite) {
             (Some(list), Some(sprite)) => list.icons(gpu, sprite),
@@ -2244,6 +2261,8 @@ impl App {
         trade_icons.extend(game.package_pick.iter().flat_map(|pick| pick.icons(items)));
         trade_icons.extend(game.pickup_popup.as_ref().map(|popup| popup.icon.clone()).filter(|icon| !icon.is_empty()));
         trade_icons.extend(game.catalog.as_ref().map(|catalog| catalog.icons(items)).unwrap_or_default());
+        trade_icons.extend(game.tip_box.iter().flat_map(|window| window.icons(items)));
+        trade_icons.extend(game.guide.iter().flat_map(|window| window.icons(items)));
         let said = game.dialog.iter().flat_map(|dialog| npc_say::pictures(&dialog.lines));
         trade_icons.extend(said.filter_map(|id| items.get(&id)).map(|info| inventory::icon_path(info, true)));
         let vigrid_state = vigrid_auto::bridge_state(game.vigrid.as_ref());
@@ -3255,6 +3274,17 @@ impl App {
             let over = if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attributes)) { pointer.0 } else { [-1.0; 2] };
             window.draw(shop_layer.esc(W::Attributes), &mut tooltip, &assets.chrome, &assets.glass, &assets.game_settings.art, font, over);
         }
+        // What their rows and links open, taken by clicks until the next frame.
+        let over = |id: W| if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(id)) { pointer.0 } else { [-1.0; 2] };
+        let guide_links = game.guide.as_ref().map(|window| {
+            let level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
+            let layer = shop_layer.esc(W::AdventureGuide);
+            window.draw(layer, &mut tooltip, &assets.chrome, &assets.glass, icons, items, font, level, over(W::AdventureGuide))
+        });
+        let tip_links = game
+            .tip_box
+            .as_ref()
+            .map(|window| window.draw(shop_layer.esc(W::TipBox), &mut tooltip, &assets.chrome, &assets.glass, icons, items, font, over(W::TipBox), caret));
         if let Some(window) = &game.macro_window {
             // Each row's label is the key that sends its line, "Alt + 1" while none does.
             let labels =
@@ -3717,6 +3747,8 @@ impl App {
             ));
         }
         game.item_links = item_links;
+        game.tip_links = tip_links.unwrap_or_default();
+        game.guide_links = guide_links.unwrap_or_default();
         if let Some(view) = &game.card_view {
             view.draw(shop_layer.esc(W::CardPicture), &assets.chrome, &assets.item_window, icons, pointer.0);
         }

@@ -28,6 +28,9 @@ impl App {
             if let Some(list) = &mut game.emotion_list {
                 list.typing = false;
             }
+            if let Some(window) = &mut game.tip_box {
+                window.typing = false;
+            }
             game.vigrid_db.typing = false;
             // A number typed in the Auto window is sent when the keys go elsewhere.
             game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
@@ -188,7 +191,8 @@ impl App {
                             game.question_box = Some(BoxQuestion::Said(format!("Not found Quest Info = {id}")));
                         }
                     }
-                    links::Target::Tip | links::Target::Picture(_) | links::Target::Emotion(_) => {}
+                    links::Target::Tip(Some(page)) => game.open_tip(Some(page)),
+                    links::Target::Tip(None) | links::Target::Picture(_) | links::Target::Emotion(_) => {}
                 }
             }
             Scene::Game(game) if game.deal_choice.is_some() => match shop::deal_hit(game.deal_frame.position, cursor) {
@@ -714,6 +718,16 @@ impl App {
                 Some(macros::Hit::Line(line)) => game.macro_window.as_mut().unwrap().editing = Some(line),
                 Some(macros::Hit::View) => game.toggle_emotion_list(),
                 _ => game.macro_window.as_mut().unwrap().editing = None,
+            },
+            Scene::Game(game) if on(Esc(W::TipBox)) => match game.tip_box.as_ref().unwrap().hit(cursor) {
+                Some(tipbox::Hit::Title(TitleHit::Close)) => game.toggle_tip_box(),
+                Some(hit) => game.tip_box.as_mut().unwrap().click(hit),
+                None => {}
+            },
+            Scene::Game(game) if on(Esc(W::AdventureGuide)) => match game.guide.as_ref().unwrap().hit(cursor) {
+                Some(guide::Hit::Title(TitleHit::Close)) => game.toggle_guide(),
+                Some(hit) => game.guide.as_mut().unwrap().click(hit),
+                None => {}
             },
             Scene::Game(game) if on(Esc(W::Attributes)) => match game.attributes.as_ref().unwrap().hit(cursor) {
                 Some(attributes::Hit::Title(TitleHit::Close)) => game.toggle_attributes(),
@@ -1646,6 +1660,8 @@ impl App {
                                 game.quest_window.toggle();
                                 game.sync_esc();
                             }
+                            Some("tip") => game.toggle_tip_box(),
+                            Some("adventureguide") => game.toggle_guide(),
                             // The game menu, as Esc opens it (the dead layout when dead); the shortcut settings.
                             Some("option") => {
                                 game.escape = if game.escape.is_some() { None } else { Some(escape::Menu::new(game.player.dead)) };
@@ -2266,6 +2282,12 @@ impl App {
                 list.drag_thumb(self.cursor[1]);
             }
             if let Some(window) = &mut game.attributes {
+                window.drag_thumb(self.cursor[1]);
+            }
+            if let Some(window) = &mut game.tip_box {
+                window.drag_thumb(self.cursor[1]);
+            }
+            if let Some(window) = &mut game.guide {
                 window.drag_thumb(self.cursor[1]);
             }
             game.quest_window.drag_thumb(self.cursor[1]);
@@ -2958,6 +2980,8 @@ impl App {
                 _ if on_pick => game.pick.as_mut().unwrap().0.scroll_by(rows),
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
+                _ if game.tip_box.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.tip_box.as_mut().unwrap().wheel(self.cursor, rows),
+                _ if game.guide.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.guide.as_mut().unwrap().wheel(rows),
                 _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
                 _ if window::glass() && game.shortcuts_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => {
@@ -3274,6 +3298,8 @@ impl App {
                     | game.achievement_window.drop_thumb()
                     | game.emotion_list.as_mut().is_some_and(emotion_list::List::drop_thumb)
                     | game.attributes.as_mut().is_some_and(attributes::Window::drop_thumb)
+                    | game.tip_box.as_mut().is_some_and(tipbox::Window::drop_thumb)
+                    | game.guide.as_mut().is_some_and(guide::Window::drop_thumb)
                     | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
@@ -3927,6 +3953,16 @@ impl App {
             }
             return;
         }
+        // The Tip Box's and the guide's scroll bars, as the attributes'.
+        if let Scene::Game(game) = &mut self.scene
+            && match top {
+                Some(Esc(W::TipBox)) => game.tip_box.as_mut().is_some_and(|window| window.press(cursor)),
+                Some(Esc(W::AdventureGuide)) => game.guide.as_mut().is_some_and(|window| window.press(cursor)),
+                _ => false,
+            }
+        {
+            return;
+        }
         // The attributes' scroll bar; the title bar's press comes with the other frames'.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::Attributes))
@@ -4395,6 +4431,7 @@ impl App {
             shortcuts::Action::Sit => game.toggle_sit(),
             shortcuts::Action::Macros => game.toggle_macro_window(),
             shortcuts::Action::Attributes => game.toggle_attributes(),
+            shortcuts::Action::Tip => game.toggle_tip_box(),
             shortcuts::Action::CloseWindows => game.close_tabs(),
             shortcuts::Action::HotkeyBar => game.hotkeys.frame.toggle(),
             shortcuts::Action::Chat => game.chat.toggle_hidden(),
@@ -4492,8 +4529,8 @@ impl App {
                 game.ground_cursor = !game.ground_cursor;
                 game.ground_mark = game.ground_mark.filter(|_| game.ground_cursor);
             }
-            // ponytail: no window yet (commands, tip, hunting, flags). The key is eaten.
-            shortcuts::Action::Commands | shortcuts::Action::Tip | shortcuts::Action::Hunting | shortcuts::Action::Flag(_) => {}
+            // ponytail: no window yet (commands, hunting, flags). The key is eaten.
+            shortcuts::Action::Commands | shortcuts::Action::Hunting | shortcuts::Action::Flag(_) => {}
             shortcuts::Action::Macro(_)
             | shortcuts::Action::Screenshot
             | shortcuts::Action::Minimap
@@ -5007,6 +5044,15 @@ impl App {
                     Key::Named(NamedKey::Enter | NamedKey::Escape) => list.typing = false,
                     Key::Named(NamedKey::Backspace) => list.backspace(&self.messages),
                     _ => list.type_text(event.text.as_deref().unwrap_or_default(), &self.messages),
+                }
+            }
+            // The Tip Box's: the same.
+            Scene::Game(game) if game.tip_box.as_ref().is_some_and(|window| window.typing) => {
+                let window = game.tip_box.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Escape) => window.typing = false,
+                    Key::Named(NamedKey::Backspace) => window.backspace(),
+                    _ => window.type_text(event.text.as_deref().unwrap_or_default()),
                 }
             }
             // Vigrid's Database search box: it searches as you type; Enter and Esc leave it.
