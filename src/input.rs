@@ -161,9 +161,18 @@ impl App {
                         }
                         None => {}
                     },
-                    // A place a player shared: the window, with that place picked.
+                    // A place a player shared: the window, with that place picked. Glass goes there by the server's warp,
+                    // to its cell when it has one. Only a map the tables know goes into the command.
                     links::Target::Place { map, cell } => {
-                        if let Some(place) = navigation::place_found(&self.navi_tables, &map, cell) {
+                        let kind = if cell.is_some() { 0 } else { 1 };
+                        if crate::window::glass() {
+                            let Ok(target) = navigation::target_of(&self.navi_tables, &map, kind, cell.unwrap_or_default(), 0) else { return };
+                            if cell.is_none() && navigation::on_target_map(&self.navi_tables, &game.map, &target) {
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                            } else {
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
+                            }
+                        } else if let Some(place) = navigation::place_found(&self.navi_tables, &map, cell) {
                             let window = game.open_navigation();
                             window.choose(place);
                         }
@@ -1059,7 +1068,7 @@ impl App {
                         // Glass: its server lets every player warp to a map, so Find goes there.
                         match target {
                             Ok(target) if crate::window::glass() && !navigation::on_target_map(&self.navi_tables, &game.map, &target) => {
-                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, services);
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, services, false);
                             }
                             target => {
                                 game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services);

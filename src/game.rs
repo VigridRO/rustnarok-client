@@ -1844,8 +1844,17 @@ impl Game {
 
     /// Goes to the target's map by the server's `@warp`. The navigation is under way already: on arrival it leads on to
     /// the target's cell, and where the server refuses the warp it leads there by the route, if there's one.
-    pub(crate) fn navigate_by_warp(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf, target: navigation::Target, services: u8) {
-        let _ = self.session.chat(&self.me.name, &format!("@warp {}", target.map));
+    /// `to_cell`: the warp is to the target's cell itself, when it has one.
+    pub(crate) fn navigate_by_warp(
+        &mut self,
+        tables: &lua::NaviTables,
+        messages: &[String],
+        grf: &Grf,
+        target: navigation::Target,
+        services: u8,
+        to_cell: bool,
+    ) {
+        let _ = self.session.chat(&self.me.name, &navigation::warp_line(&target, to_cell));
         let found = self.navigation_report(tables, messages, grf, &target, services, true);
         let mut active = navigation::Active::new(target, services);
         if found.outcome == navigation::Outcome::Guiding {

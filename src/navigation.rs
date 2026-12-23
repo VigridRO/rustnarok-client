@@ -113,6 +113,12 @@ pub fn target_of(tables: &NaviTables, map: &str, kind: u8, cell: [u16; 2], monst
     }
 }
 
+/// The server's command that takes the player to the target's map, or with `to_cell` to its cell there.
+pub fn warp_line(target: &Target, to_cell: bool) -> String {
+    let cell = target.cell.filter(|_| to_cell).map_or(String::new(), |[x, y]| format!(" {x} {y}"));
+    format!("@warp {}{cell}", target.map)
+}
+
 /// What a `<NAVI>` link asks for.
 #[derive(Debug, PartialEq)]
 pub enum Linked {
@@ -1020,6 +1026,14 @@ mod tests {
         let found = [place_found(&tables, "prontera", Some([150, 61])).unwrap()];
         assert_eq!((group_label(&found, &[0]), member_label(&tables, &messages(), &found, &[0], 0)), ("[1]prontera".into(), "Prontera [150,61]".into()));
         assert_eq!(target_of(&tables, "prontera", 0, [150, 61], 0).map(|target| target.cell), Ok(Some([150, 61])));
+    }
+
+    #[test]
+    fn warps_to_a_map_or_to_a_cell_of_it() {
+        let target = |cell| Target { map: "prontera".into(), cell, monster: None, name: "Prontera".into() };
+        assert_eq!(warp_line(&target(Some([150, 61])), true), "@warp prontera 150 61");
+        assert_eq!(warp_line(&target(Some([150, 61])), false), "@warp prontera");
+        assert_eq!(warp_line(&target(None), true), "@warp prontera");
     }
 
     #[test]
