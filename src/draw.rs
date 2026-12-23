@@ -3806,6 +3806,7 @@ impl App {
             window.draw(
                 &mut navi_layer,
                 &assets.chrome,
+                &assets.glass,
                 &assets.navi_window,
                 font,
                 &self.navi_tables,
