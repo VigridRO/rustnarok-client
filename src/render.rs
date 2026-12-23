@@ -20,18 +20,39 @@ struct Screen { size: vec2<f32> };
 @group(1) @binding(0) var image: texture_2d<f32>;
 @group(1) @binding(1) var image_sampler: sampler;
 
-struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) alpha: f32 };
+struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) alpha: f32, @location(2) @interpolate(flat) crisp: f32 };
 
-@vertex fn vs(@location(0) pixel: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) alpha: f32) -> VertexOutput {
+@vertex fn vs(@location(0) pixel: vec2<f32>, @location(1) uv: vec2<f32>, @location(2) alpha: f32, @location(3) crisp: f32) -> VertexOutput {
     var out: VertexOutput;
     out.position = vec4(pixel.x / screen.size.x * 2.0 - 1.0, 1.0 - pixel.y / screen.size.y * 2.0, 0.0, 1.0);
     out.uv = uv;
     out.alpha = alpha;
+    out.crisp = crisp;
     return out;
 }
 
 @fragment fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
-    let color = textureSample(image, image_sampler, in.uv);
+    // A picture for the nearest sampler (the game's own art), at a scale that isn't whole: its pixels stay flat and only
+    // the screen pixels their seams cross are blended, so none comes out wider than its neighbour. At a whole scale this
+    // is the nearest sample.
+    let size = vec2<f32>(textureDimensions(image));
+    let at = in.uv * size - 0.5;
+    let step = max(fwidth(at), vec2(1e-4));
+    var color = textureSample(image, image_sampler, in.uv);
+    if in.crisp > 0.5 {
+        let base = floor(at);
+        let part = clamp((at - base - 0.5) / step + 0.5, vec2(0.0), vec2(1.0));
+        let last = vec2<i32>(size) - 1;
+        let low = clamp(vec2<i32>(base), vec2(0), last);
+        let high = clamp(vec2<i32>(base) + 1, vec2(0), last);
+        let a = textureLoad(image, low, 0);
+        let b = textureLoad(image, vec2(high.x, low.y), 0);
+        let c = textureLoad(image, vec2(low.x, high.y), 0);
+        let d = textureLoad(image, high, 0);
+        // Weighed by alpha: a clear pixel's colour doesn't bleed into the edge.
+        let mixed = mix(mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), part.x), mix(vec4(c.rgb * c.a, c.a), vec4(d.rgb * d.a, d.a), part.x), part.y);
+        color = vec4(mixed.rgb / max(mixed.a, 1e-5), mixed.a);
+    }
     return vec4(color.rgb, color.a * in.alpha);
 }
 ";
@@ -42,6 +63,7 @@ struct Vertex {
     pixel: [f32; 2],
     uv: [f32; 2],
     alpha: f32,
+    crisp: f32,
 }
 
 /// A `Texture` that can be painted over (`Gpu::canvas`).
@@ -57,6 +79,8 @@ pub struct Texture {
     /// Where the image sits in the GPU texture it's bound with, in texture coordinates: left, top, width, height (the
     /// whole of it, 0 0 1 1, for an image with a texture of its own).
     rect: [f32; 4],
+    /// Made for the nearest sampler: the UI's shader keeps its pixels even at any scale.
+    crisp: bool,
     /// Its place on an atlas page, given back when the last copy goes.
     _slot: Option<Rc<Slot>>,
 }
@@ -354,7 +378,7 @@ impl Gpu {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: size_of::<Vertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32],
                 })],
             },
             primitive: Default::default(),
@@ -422,6 +446,11 @@ impl Gpu {
     /// The same at another pixel size (an announcement comes in the server's own).
     pub fn text_sized(&self, font: &Font, line: &str, color: [u8; 3], size: f32) -> Texture {
         self.text_styled(font, line, color, size, false)
+    }
+
+    /// The same in bold.
+    pub fn bold_sized(&self, font: &Font, line: &str, color: [u8; 3], size: f32) -> Texture {
+        self.text_styled(font, line, color, size, true)
     }
 
     /// A line of UI text in bold (`Font::render_bold`).
@@ -544,8 +573,10 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.pixel_sampler) },
             ],
         });
-        let canvas =
-            Canvas { texture, picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None } };
+        let canvas = Canvas {
+            texture,
+            picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: true, _slot: None },
+        };
         self.canvas(Some(canvas), image)
     }
 
@@ -575,7 +606,13 @@ impl Gpu {
             ],
         });
 
-        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
+        Texture {
+            bind_group,
+            size: [image.width() as f32, image.height() as f32],
+            rect: [0.0, 0.0, 1.0, 1.0],
+            crisp: std::ptr::eq(sampler, &self.pixel_sampler),
+            _slot: None,
+        }
     }
 
     /// Uploads a 3D world texture with a full premultiplied-alpha mipmap chain so distant terrain, cobbles, trees, and
@@ -615,7 +652,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         });
-        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], _slot: None }
+        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: false, _slot: None }
     }
 
     /// A sprite frame, drawn with the nearest sampler: on an atlas page, or in a texture of its own when it's too big for
@@ -653,6 +690,7 @@ impl Gpu {
             bind_group: page.bind_group.clone(),
             size: [width, height],
             rect: [(x + 1) as f32 / side, (y + 1) as f32 / side, width / side, height / side],
+            crisp: true,
             _slot: Some(Rc::new(Slot { page, id: allocation.id })),
         }
     }
@@ -815,8 +853,7 @@ impl Gpu {
         let [left, top, width, height] = viewport(size);
         // At a scale that isn't whole (a window under 1024×768, the Extras' UI scale) every edge goes to the target's
         // nearest pixel: text, rasterized at that scale, lands on its own pixels, and pictures side by side still meet.
-        // ponytail: the pictures' own pixels then come out a target pixel wider or narrower than their neighbours; a
-        // shader that blends only at their seams would even that out.
+        // The pictures' own pixels are evened out by the shader, which blends only at their seams.
         let scale = width / screen()[0];
         let snap = |at: f32| (at * scale).round() / scale;
         let mut vertices = self.ui_verts.borrow_mut();
@@ -824,7 +861,12 @@ impl Gpu {
         vertices.reserve(sprites.len() * 6);
         for (index, &(texture, [x, y], [w, h])) in sprites.iter().enumerate() {
             let alpha = alphas.get(index).map_or(1.0, |shade| shade.0);
-            let corner = |dx: f32, dy: f32| Vertex { pixel: [snap(x + dx * w), snap(y + dy * h)], uv: texture.uv([dx, dy]), alpha };
+            let corner = |dx: f32, dy: f32| Vertex {
+                pixel: [snap(x + dx * w), snap(y + dy * h)],
+                uv: texture.uv([dx, dy]),
+                alpha,
+                crisp: f32::from(u8::from(texture.crisp)),
+            };
             vertices.extend_from_slice(&[corner(0., 0.), corner(1., 0.), corner(0., 1.), corner(0., 1.), corner(1., 0.), corner(1., 1.)]);
         }
         let vertex_buffer = self.ui_vb.upload(self, "ui", bytemuck::cast_slice(&vertices));
@@ -906,6 +948,126 @@ pub fn load_image(grf: &Grf, path: &str) -> Result<RgbaImage, String> {
         _ => format!("{path}: {error}"),
     })?;
     Ok(key_out(decode_image(path, &bytes).map_err(|error| format!("{path}: {error}"))?.to_rgba8()))
+}
+
+/// An item's picture off its white paper: the white around it and in its holes goes, and what fades into it (a soft
+/// shadow, a glow, the edge's blend) keeps only its own colour. White the drawing encloses stays.
+pub fn cut_out(mut image: RgbaImage) -> RgbaImage {
+    const PAPER: u8 = 248;
+    /// The darkest a faded pixel may be, the most a fade changes from one pixel to the next, and how much of flat white
+    /// makes a hole in the drawing (less is an eye or a shine).
+    const LIGHT: u8 = 200;
+    const STEP: u8 = 6;
+    const HOLE: usize = 120;
+    /// The darkest a shadow on its own gets, and how many pixels the drawing's edge takes to turn solid.
+    const SHADOW: u8 = 170;
+    const SOFT: u8 = 4;
+    let (w, h) = image.dimensions();
+    let source = image.clone();
+    let index = |x: u32, y: u32| (y * w + x) as usize;
+    // A pixel's least channel: 255 is white, and nothing drawn.
+    let least: Vec<u8> = source.pixels().map(|p| if p.0[3] == 0 { 255 } else { p.0[0].min(p.0[1]).min(p.0[2]) }).collect();
+    let near = |x: u32, y: u32, reach: &'static [(i32, i32)]| {
+        reach.iter().filter_map(move |&(dx, dy)| Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?))).filter(move |&(x, y)| x < w && y < h)
+    };
+    const SIDES: &[(i32, i32)] = &[(-1, 0), (1, 0), (0, -1), (0, 1)];
+    const ALL: &[(i32, i32)] = &[(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)];
+
+    // Whether something is drawn inside a patch, as the eyes in a white face are; a hole is empty.
+    let surrounds = |patch: &[(u32, u32)]| {
+        // Everything reachable from outside the patch.
+        let mut reached = vec![false; least.len()];
+        patch.iter().for_each(|&(x, y)| reached[index(x, y)] = true);
+        let mut open: Vec<(u32, u32)> = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]).chain((0..h).flat_map(|y| [(0, y), (w - 1, y)])).collect();
+        while let Some((x, y)) = open.pop() {
+            if !std::mem::replace(&mut reached[index(x, y)], true) {
+                open.extend(near(x, y, ALL).filter(|&(x, y)| !reached[index(x, y)]));
+            }
+        }
+        reached.contains(&false)
+    };
+
+    // The paper: flat white from the picture's edge, and the holes.
+    let mut paper = vec![false; least.len()];
+    let mut seen = vec![false; least.len()];
+    let mut fading = Vec::new();
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        if seen[index(x, y)] || least[index(x, y)] < PAPER {
+            continue;
+        }
+        seen[index(x, y)] = true;
+        let (mut patch, mut next, mut edge) = (vec![(x, y)], 0, false);
+        while let Some(&(x, y)) = patch.get(next) {
+            next += 1;
+            edge |= x == 0 || y == 0 || x + 1 == w || y + 1 == h;
+            for (x, y) in near(x, y, SIDES) {
+                if !seen[index(x, y)] && least[index(x, y)] >= PAPER {
+                    seen[index(x, y)] = true;
+                    patch.push((x, y));
+                }
+            }
+        }
+        // Bare paper is pure white, a drawn white seldom is.
+        let bare = patch.iter().filter(|&&(x, y)| least[index(x, y)] == 255).count() * 10 >= patch.len() * 9;
+        if edge || (patch.len() >= HOLE && bare && !surrounds(&patch)) {
+            patch.iter().for_each(|&(x, y)| paper[index(x, y)] = true);
+            fading.extend(patch);
+        }
+    }
+    // What fades out of it, only ever darker, so it doesn't climb into a light drawing.
+    while let Some((x, y)) = fading.pop() {
+        let here = least[index(x, y)];
+        for (x, y) in near(x, y, SIDES) {
+            let there = least[index(x, y)];
+            if !paper[index(x, y)] && there >= LIGHT && there <= here.saturating_add(1) && here.saturating_sub(there) <= STEP {
+                paper[index(x, y)] = true;
+                fading.push((x, y));
+            }
+        }
+    }
+    // A shadow or a glint on its own, with nothing dark in it, fades as a whole.
+    let mut seen = paper.clone();
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        if seen[index(x, y)] {
+            continue;
+        }
+        seen[index(x, y)] = true;
+        let (mut patch, mut next, mut darkest) = (vec![(x, y)], 0, 255);
+        while let Some(&(x, y)) = patch.get(next) {
+            next += 1;
+            darkest = darkest.min(least[index(x, y)]);
+            for (x, y) in near(x, y, ALL) {
+                if !seen[index(x, y)] {
+                    seen[index(x, y)] = true;
+                    patch.push((x, y));
+                }
+            }
+        }
+        if darkest >= SHADOW {
+            patch.iter().for_each(|&(x, y)| paper[index(x, y)] = true);
+        }
+    }
+    // How far into the drawing each pixel is, up to SOFT; a dark outline closes what is behind it.
+    let mut depth: Vec<u8> = paper.iter().map(|&paper| if paper { 0 } else { SOFT }).collect();
+    for ring in 1..SOFT {
+        let rim: Vec<usize> = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| depth[index(x, y)] == SOFT && near(x, y, SIDES).any(|(x, y)| depth[index(x, y)] == ring - 1 && least[index(x, y)] >= SHADOW))
+            .map(|(x, y)| index(x, y))
+            .collect();
+        rim.into_iter().for_each(|pixel| depth[pixel] = ring);
+    }
+
+    for (x, y, pixel) in image.enumerate_pixels_mut().filter(|(.., pixel)| pixel.0[3] > 0) {
+        // Without the paper's white a pixel is as solid as it's dark; the drawing's edge goes from that to solid.
+        let own = f32::from(255 - least[index(x, y)]) / 255.0;
+        let opacity = own + (1.0 - own) * f32::from(depth[index(x, y)]) / f32::from(SOFT);
+        for channel in 0..3 {
+            pixel.0[channel] = ((f32::from(pixel.0[channel]) - 255.0 * (1.0 - opacity)) / opacity.max(0.01)).clamp(0.0, 255.0) as u8;
+        }
+        pixel.0[3] = (opacity * 255.0).round() as u8;
+    }
+    image
 }
 
 /// Decodes an image file of the data by its contents, or, for TGA, which has no magic number to recognize it by, by
@@ -1054,9 +1216,69 @@ pub fn upscale_pixel_art_4x(src: &RgbaImage) -> RgbaImage {
     upscale_pixel_art_2x(&upscale_pixel_art_2x(src))
 }
 
+/// A sprite frame at 4×, its own drawing with smooth edges: the staircases are bevelled, then each output pixel takes the
+/// colour group its neighbourhood leans to, so outlines become curves and shades run into each other.
+pub fn sharpen_4x(src: &RgbaImage) -> RgbaImage {
+    /// Output pixels a bevelled one is worked out at (halved after), and how far it looks, in bevelled pixels.
+    const FINE: usize = 4;
+    const REACH: i32 = 2;
+    const SIDE: usize = 2 * REACH as usize + 1;
+    /// How wide the leaning is, in bevelled pixels.
+    const SPREAD: f32 = 0.7;
+    let near = |a: [u8; 4], b: [u8; 4]| {
+        let gap = |i: usize| (i32::from(a[i]) - i32::from(b[i])).pow(2);
+        (a[3] == 0) == (b[3] == 0) && 2 * gap(0) + 4 * gap(1) + 3 * gap(2) <= 12_000
+    };
+    let weight: [[f32; SIDE]; FINE] = std::array::from_fn(|sub| {
+        std::array::from_fn(|step| {
+            let away = (sub as f32 + 0.5) / FINE as f32 - 0.5 - (step as f32 - REACH as f32);
+            (-away * away / (2.0 * SPREAD * SPREAD)).exp()
+        })
+    });
+    let bevelled = upscale_pixel_art_2x(src);
+    let (w, h) = bevelled.dimensions();
+    let at = |x: i32, y: i32| match (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+        true => Some(bevelled.get_pixel(x as u32, y as u32).0).filter(|pixel| pixel[3] > 0).unwrap_or_default(),
+        false => [0; 4],
+    };
+    let mut fine = RgbaImage::new(w * FINE as u32, h * FINE as u32);
+    for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+        let around: [[[u8; 4]; SIDE]; SIDE] = std::array::from_fn(|j| std::array::from_fn(|i| at(x as i32 + i as i32 - REACH, y as i32 + j as i32 - REACH)));
+        let mut colours: Vec<[u8; 4]> = Vec::with_capacity(SIDE * SIDE);
+        let which = around.map(|row| {
+            row.map(|colour| {
+                colours.iter().position(|&known| known == colour).unwrap_or_else(|| {
+                    colours.push(colour);
+                    colours.len() - 1
+                })
+            })
+        });
+        for (sub_x, sub_y) in (0..FINE).flat_map(|sub_y| (0..FINE).map(move |sub_x| (sub_x, sub_y))) {
+            let mut votes = [0.0f32; SIDE * SIDE];
+            for (j, row) in which.iter().enumerate() {
+                for (i, &colour) in row.iter().enumerate() {
+                    votes[colour] += weight[sub_x][i] * weight[sub_y][j];
+                }
+            }
+            let group = |colour: [u8; 4]| colours.iter().zip(votes).filter(move |(other, _)| near(colour, **other));
+            let lean = |index: usize| group(colours[index]).map(|(_, vote)| vote).sum::<f32>() + votes[index] * 0.01;
+            let best = (0..colours.len()).map(|index| (index, lean(index))).max_by(|a, b| a.1.total_cmp(&b.1)).map_or(0, |(index, _)| index);
+            if colours[best][3] == 0 {
+                continue;
+            }
+            let total: f32 = group(colours[best]).map(|(_, vote)| vote).sum();
+            let mixed = std::array::from_fn(|channel| {
+                (group(colours[best]).map(|(colour, vote)| f32::from(colour[channel]) * vote).sum::<f32>() / total).round() as u8
+            });
+            fine.put_pixel(x * FINE as u32 + sub_x as u32, y * FINE as u32 + sub_y as u32, image::Rgba(mixed));
+        }
+    }
+    downsample_2x_alpha_aware(&fine)
+}
+
 /// Alpha-weighted 2×2 box downsample for 3D texture mipmaps so transparent cutout borders never bleed black halos
 /// into sakura petals, leaves, or iron fences at distance.
-fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
+pub(crate) fn downsample_2x_alpha_aware(src: &RgbaImage) -> RgbaImage {
     let (sw, sh) = (src.width(), src.height());
     let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
     RgbaImage::from_fn(dw, dh, |x, y| {
@@ -1167,6 +1389,51 @@ mod tests {
         assert_eq!(hd.get_pixel(0, 0).0[3], 0, "outer 90-degree corner bevels cleanly");
         assert!(hd.get_pixel(4, 4).0[3] > 0, "inner staircase notch should bevel smoothly");
         assert_eq!(hd.get_pixel(15, 15).0[3], 0, "far transparent exterior stays clear");
+    }
+
+    #[test]
+    fn cutting_out_takes_the_paper_and_leaves_the_white_inside() {
+        // A black ring with white in it on white paper, and a light grey shadow beside it.
+        let image = image::RgbaImage::from_fn(16, 12, |x, y| {
+            let ring = (3..9).contains(&x) && (3..9).contains(&y);
+            let inside = (4..8).contains(&x) && (4..8).contains(&y);
+            let grey = if x == 12 && y == 6 { 245 } else { 255 };
+            image::Rgba(if ring && !inside { [0, 0, 0, 255] } else { [grey, grey, grey, 255] })
+        });
+        let cut = super::cut_out(image);
+        assert_eq!(cut.get_pixel(0, 0).0[3], 0);
+        assert_eq!(cut.get_pixel(3, 3).0, [0, 0, 0, 255]);
+        assert_eq!(cut.get_pixel(5, 5).0, [255; 4]);
+        // The shadow is a faint black, not a light spot.
+        let [r, _, _, a] = cut.get_pixel(12, 6).0;
+        assert!(r < 10 && (5..20).contains(&a), "{r} {a}");
+        // A big white middle is a hole, unless something is drawn in it.
+        let framed = |eye: bool| {
+            super::cut_out(image::RgbaImage::from_fn(24, 24, |x, y| {
+                let ring = (3..21).contains(&x) && (3..21).contains(&y) && !((5..19).contains(&x) && (5..19).contains(&y));
+                image::Rgba(if ring || (eye && (x, y) == (10, 10)) { [0, 0, 0, 255] } else { [255; 4] })
+            }))
+        };
+        assert_eq!(framed(false).get_pixel(12, 12).0[3], 0);
+        assert_eq!(framed(true).get_pixel(12, 12).0, [255; 4]);
+    }
+
+    #[test]
+    fn sharpening_keeps_the_drawing() {
+        let (ink, white) = (image::Rgba([40, 20, 40, 255]), image::Rgba([255, 255, 255, 255]));
+        // A white disc with a one-pixel line across it.
+        let disc = image::RgbaImage::from_fn(24, 24, |x, y| match (x as i32 - 12).pow(2) + (y as i32 - 12).pow(2) {
+            0..100 if y == 12 && (6..18).contains(&x) => ink,
+            0..100 => white,
+            _ => image::Rgba([0; 4]),
+        });
+        let sharp = super::sharpen_4x(&disc);
+        assert_eq!(sharp.dimensions(), (96, 96));
+        assert_eq!([sharp.get_pixel(50, 50).0, sharp.get_pixel(50, 30).0, sharp.get_pixel(1, 1).0], [ink.0, white.0, [0; 4]]);
+        // As much of it is filled as before, and only its rim is part see-through.
+        let filled = |image: &image::RgbaImage| image.pixels().map(|pixel| f32::from(pixel.0[3]) / 255.0).sum::<f32>();
+        assert!((filled(&sharp) / 16.0 / filled(&disc) - 1.0).abs() < 0.03);
+        assert!(sharp.enumerate_pixels().all(|(x, y, pixel)| matches!(pixel.0[3], 0 | 255) || (x as f32 - 50.0).hypot(y as f32 - 50.0) > 32.0));
     }
 
     #[test]

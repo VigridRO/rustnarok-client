@@ -57,6 +57,94 @@ const TITLE_COLOR: [u8; 3] = [0x57, 0x66, 0x91];
 const ARROWS: [[f32; 2]; 2] = [[21.0, 532.0], [130.0, 532.0]];
 /// The close X, 52 in from the right.
 const CLOSE: [f32; 2] = [FRAME[0] - 52.0, 5.0];
+
+/// The parts' places in one look, window-local: what is drawn is what is clicked.
+struct Places {
+    frame: [f32; 2],
+    /// The first cell, and the step to the next one.
+    grid: [f32; 2],
+    cell: [f32; 2],
+    /// The card in its cell, and where a character stands in the cell.
+    card: ([f32; 2], [f32; 2]),
+    /// The two buttons under the stats, Game Start, the arrows and the close X.
+    buttons: [[f32; 4]; 2],
+    start: [f32; 4],
+    arrows: [[f32; 4]; 2],
+    close: [f32; 4],
+}
+
+const CLASSIC: Places = Places {
+    frame: FRAME,
+    grid: GRID,
+    cell: CELL,
+    card: CARD,
+    buttons: [in_info(BUTTONS[0], [131.0, 24.0]), in_info(BUTTONS[1], [131.0, 24.0])],
+    start: in_info(START, [165.0, 110.0]),
+    arrows: [in_info(ARROWS[0], [21.0, 28.0]), in_info(ARROWS[1], [21.0, 28.0])],
+    close: [CLOSE[0], CLOSE[1], 17.0, 18.0],
+};
+
+/// A box in the info panel, window-local.
+const fn in_info(place: [f32; 2], size: [f32; 2]) -> [f32; 4] {
+    [INFO[0] + place[0], INFO[1] + place[1], size[0], size[1]]
+}
+
+/// The Glass look: the frame's box, header included, so the parts start under `TECH_HEADER_H`.
+const GLASS: Places = Places {
+    frame: [1000.0, 648.0],
+    grid: [28.0, 52.0],
+    cell: [142.0, 194.0],
+    card: ([0.0; 2], [132.0, 184.0]),
+    buttons: [[776.0, 378.0, 184.0, 30.0], [776.0, 416.0, 184.0, 30.0]],
+    start: [764.0, 478.0, crate::glass::CHAR_START[0], crate::glass::CHAR_START[1]],
+    arrows: [[776.0, 592.0, 32.0, 32.0], [928.0, 592.0, 32.0, 32.0]],
+    close: [975.0, 14.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]],
+};
+/// Where a character stands in its Glass card.
+const GLASS_FEET: [f32; 2] = [66.0, 134.0];
+/// The strip under the character that holds the name, in the card.
+const GLASS_NAME: [f32; 4] = [4.0, 157.0, 124.0, 23.0];
+/// A job icon's tile keeps this far from the card's top right corner, and its icon this far from the tile's rim.
+const GLASS_ICON_INSET: f32 = 7.0;
+const GLASS_ICON_PAD: f32 = 2.0;
+/// A deletion date's two lines, in the card.
+const GLASS_DATE_LINES: [f32; 2] = [38.0, 53.0];
+/// The gold rule between the cards and the details: its left edge, top and height.
+const GLASS_RULE: [f32; 3] = [746.0, 56.0, 564.0];
+/// The details panel; its text keeps `GLASS_TEXT_INSET` from its sides.
+const GLASS_INFO: [f32; 4] = [764.0, 52.0, 208.0, 408.0];
+const GLASS_TEXT_INSET: f32 = 14.0;
+const GLASS_HEADING: [f32; 4] = [774.0, 58.0, 188.0, 30.0];
+/// The lines over the map and over STR.
+const GLASS_LINES: [f32; 2] = [91.0, 231.0];
+const GLASS_ROW: f32 = 21.0;
+/// "Character List", or two lines of moves left while picking where to move.
+const GLASS_LIST: [f32; 4] = [754.0, 534.0, 228.0, 48.0];
+const GLASS_PAGE: [f32; 4] = [828.0, 594.0, 80.0, 28.0];
+const GLASS_TITLE: &str = "CHARACTER SELECT";
+const GLASS_CREATE: &str = "+ Create";
+const GLASS_LABELS: [&str; 12] = ["Map:", "Job:", "Level:", "EXP:", "HP:", "SP:", "STR:", "AGI:", "VIT:", "INT:", "DEX:", "LUK:"];
+
+fn places() -> &'static Places {
+    if window::glass() { &GLASS } else { &CLASSIC }
+}
+
+/// The top of a row of the Glass details, 0 the map to 11 LUK.
+fn glass_row_top(row: usize) -> f32 {
+    let first = if row < 6 { GLASS_LINES[0] + 8.0 } else { GLASS_LINES[1] + 8.0 };
+    first + (row % 6) as f32 * GLASS_ROW
+}
+
+/// `fit`, for a label in bold too.
+fn fit_label(font: &Font, text: &str, width: f32, bold: bool) -> String {
+    let mut text = window::fit(font, text, width);
+    while bold && font.ui_bold_width(&text) > width && !text.is_empty() {
+        let kept: Vec<char> = text.trim_end_matches('.').chars().collect();
+        text = if kept.len() < 2 { String::new() } else { kept[..kept.len() - 1].iter().collect::<String>() + "..." };
+    }
+    text
+}
+
 /// The selected card's border cycles through its 8 bitmaps, each for 5 frames of a 60 frame a second screen.
 // ponytail: a fixed 83 ms, whatever the frame rate.
 const SELECT_FRAME: Duration = Duration::from_millis(83);
@@ -89,6 +177,16 @@ impl Button {
             Button::CancelDeletion => 3340,
             Button::Notice => 3344,
             Button::Delete => 3342,
+        }
+    }
+
+    /// The Glass label where the messages have none.
+    fn words(self) -> &'static str {
+        match self {
+            Button::DeleteCharacter => "DELETE CHARACTER",
+            Button::CancelDeletion => "CANCEL DELETION",
+            Button::Notice => "NOTICE",
+            Button::Delete => "DELETE",
         }
     }
 }
@@ -336,7 +434,8 @@ impl Select {
 
     /// The screen position of the whole window (centered).
     fn origin() -> [f32; 2] {
-        [((screen()[0] - FRAME[0]) / 2.0).floor(), ((screen()[1] - FRAME[1]) / 2.0).floor()]
+        let frame = places().frame;
+        [((screen()[0] - frame[0]) / 2.0).floor(), ((screen()[1] - frame[1]) / 2.0).floor()]
     }
 
     fn at(local: [f32; 2]) -> [f32; 2] {
@@ -345,7 +444,21 @@ impl Select {
 
     fn cell(slot: usize) -> [f32; 2] {
         let place = slot % PER_PAGE;
-        Self::at([GRID[0] + (place % COLUMNS) as f32 * CELL[0], GRID[1] + (place / COLUMNS) as f32 * CELL[1]])
+        let Places { grid, cell, .. } = places();
+        Self::at([grid[0] + (place % COLUMNS) as f32 * cell[0], grid[1] + (place / COLUMNS) as f32 * cell[1]])
+    }
+
+    /// A slot's visible card on screen.
+    fn card(slot: usize) -> [f32; 4] {
+        let (inset, [width, height]) = places().card;
+        let [x, y] = offset(Self::cell(slot), inset);
+        [x, y, width, height]
+    }
+
+    /// A window-local box on screen.
+    fn on_screen([x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        let [x, y] = Self::at([x, y]);
+        [x, y, width, height]
     }
 
     fn page(&self) -> usize {
@@ -359,12 +472,8 @@ impl Select {
     /// The two buttons under the stats and Game Start on screen (for the test driver): "char_top", "char_bottom",
     /// "char_start".
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
-        let info = Self::at(INFO);
-        let place = |local: [f32; 2], size: [f32; 2]| {
-            let [x, y] = offset(info, local);
-            [x, y, size[0], size[1]]
-        };
-        vec![("char_top", place(BUTTONS[0], [131.0, 24.0])), ("char_bottom", place(BUTTONS[1], [131.0, 24.0])), ("char_start", place(START, [165.0, 110.0]))]
+        let Places { buttons: [top, bottom], start, .. } = *places();
+        vec![("char_top", Self::on_screen(top)), ("char_bottom", Self::on_screen(bottom)), ("char_start", Self::on_screen(start))]
     }
 
     /// The selection when it changed since last asked, to keep.
@@ -424,21 +533,22 @@ impl Select {
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        let on = |[x, y, width, height]: [f32; 4]| contains([x, y], [width, height], cursor);
         let first = self.page() * PER_PAGE;
-        if let Some(slot) = (first..first + PER_PAGE).find(|&slot| contains(offset(Self::cell(slot), CARD.0), CARD.1, cursor)) {
+        if let Some(slot) = (first..first + PER_PAGE).find(|&slot| on(Self::card(slot))) {
             return Some(Hit::Card(slot));
         }
-        let info = Self::at(INFO);
-        if let Some(place) = BUTTONS.iter().position(|&place| contains(offset(info, place), [131.0, 24.0], cursor)) {
+        let Places { buttons, start, arrows, close, .. } = places();
+        if let Some(place) = buttons.iter().position(|&place| on(Self::on_screen(place))) {
             return Some(Hit::Button(self.buttons()[place]));
         }
-        if contains(offset(info, START), [165.0, 110.0], cursor) {
+        if on(Self::on_screen(*start)) {
             return Some(Hit::Start);
         }
-        if let Some(arrow) = ARROWS.iter().position(|&place| contains(offset(info, place), [21.0, 28.0], cursor)) {
+        if let Some(arrow) = arrows.iter().position(|&place| on(Self::on_screen(place))) {
             return Some(Hit::Page(if arrow == 0 { -1 } else { 1 }));
         }
-        contains(Self::at(CLOSE), [17.0, 18.0], cursor).then_some(Hit::Close)
+        on(Self::on_screen(*close)).then_some(Hit::Close)
     }
 
     // ponytail: the 2018+ screen has no bitmaps for moving and renaming (data.grf only has the older screen's Add-Ons
@@ -576,7 +686,7 @@ impl Select {
         poses: &[(usize, Vec<Placed>)],
     ) {
         if let Some(glass) = glass {
-            self.draw_glass(layer, assets, glass, font, messages, job_names, map_names, icons, pointer, poses);
+            self.draw_glass(layer, glass, font, messages, job_names, map_names, icons, pointer, poses);
             return;
         }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -685,13 +795,23 @@ impl Select {
         layer.sprites.push((close, Self::at(CLOSE), close.size));
     }
 
-    /// 2× HD Vigrid Glass Character Select: chamfered gold/navy hero gallery, glowing spotlight pedestals, HD job icons,
-    /// clean dark-glass stat card, and luminous PLAY / pagination controls.
+    /// The moves left while picking where to move, else "Character List", as the lines of the Glass list title.
+    fn glass_list_title(&self, font: &Font, messages: &[String]) -> Vec<String> {
+        let message = |id: usize, words: &str| messages.get(id).filter(|text| !text.trim().is_empty()).map_or(words.to_owned(), Clone::clone);
+        let title = match self.moving {
+            Some(from) => messages::fill(&message(MOVES_LEFT_MESSAGE, "Moves left: %d"), &[&self.moves(from)]),
+            None => message(LIST_MESSAGE, "Character List"),
+        };
+        let mut lines = crate::message_lines(font, &title, GLASS_LIST[2]);
+        lines.truncate(2);
+        lines.into_iter().map(|line| window::fit(font, line.trim(), GLASS_LIST[2])).collect()
+    }
+
+    /// The Glass look: the cards in a tech frame, a gold rule, and the details with the buttons at the right.
     #[allow(clippy::too_many_arguments)]
     fn draw_glass<'a>(
         &'a self,
         layer: &mut Layer<'a>,
-        assets: &'a Assets,
         glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
@@ -701,198 +821,152 @@ impl Select {
         pointer: ([f32; 2], bool),
         poses: &[(usize, Vec<Placed>)],
     ) {
-        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        use crate::glass::{CardLook, DISABLED, GOLD_TEXT, MUTED, TEXT, centred_text, heading, shadowed};
         let hit = self.hit(pointer.0);
-        let origin = Self::at([0.0; 2]);
-        glass.tech.draw_panel_frame(
-            layer,
-            [origin[0] - 8.0, origin[1] - 26.0],
-            [FRAME[0] + 16.0, FRAME[1] + 34.0],
-            "CHARACTER SELECT",
-            font.width("CHARACTER SELECT"),
-        );
+        let art = &glass.char_art;
+        let split = |[x, y, width, height]: [f32; 4]| (Self::at([x, y]), [width, height]);
+        let middle =
+            |[x, y]: [f32; 2], [width, height]: [f32; 2], size: [f32; 2]| [x + ((width - size[0]) / 2.0).floor(), y + ((height - size[1]) / 2.0).floor()];
+        glass.tech.draw_panel_frame(layer, Self::at([0.0; 2]), GLASS.frame, GLASS_TITLE, font.ui_bold_width(GLASS_TITLE));
+        let (close, size) = split(GLASS.close);
+        crate::glass::draw_title_button(layer, glass, close, size, true, hit == Some(Hit::Close));
 
-        // 5×3 character gallery cards.
+        // The cards of this page, each whole before the figures: a tall mount reaches past its card.
         let first = self.page() * PER_PAGE;
         for slot in first..first + PER_PAGE {
-            let cell = Self::cell(slot);
-            let card_at = offset(cell, CARD.0);
-            let card_size = CARD.1;
+            let [x, y, width, height] = Self::card(slot);
+            let (card, size) = ([x, y], [width, height]);
             let hovered = hit == Some(Hit::Card(slot));
             let character = self.index_in(slot).map(|index| &self.characters[index]);
-            let target = hovered && self.moving.is_some_and(|from| from != slot);
-            let selected = slot == self.selected || target;
-            match (slot < self.slots, character, selected) {
-                (false, ..) => {
-                    glass.slot.draw(layer, card_at, card_size);
-                    let lock = &glass.tech.icon_lock[1];
-                    layer.sprites.push((
-                        lock,
-                        [card_at[0] + ((card_size[0] - lock.size[0]) * 0.5).floor(), card_at[1] + ((card_size[1] - lock.size[1]) * 0.5).floor()],
-                        lock.size,
-                    ));
-                }
-                (true, Some(_), true) => {
-                    glass.slot_hover.draw(layer, card_at, card_size);
-                    layer.sprites.push((&glass.pedestal, [card_at[0] + 6.0, card_at[1] + 6.0], [card_size[0] - 12.0, 144.0]));
-                }
-                (true, Some(_), false) => {
-                    if hovered {
-                        glass.slot_cyan.draw(layer, card_at, card_size);
-                    } else {
-                        glass.panel.draw(layer, card_at, card_size);
-                    }
-                    glass.slot.draw(layer, [card_at[0] + 6.0, card_at[1] + 6.0], [card_size[0] - 12.0, 144.0]);
-                }
-                (true, None, sel) => {
-                    if sel || hovered {
-                        glass.slot_cyan.draw(layer, card_at, card_size);
-                    } else {
-                        glass.slot.draw(layer, card_at, card_size);
-                    }
-                    let plus = "+ Create";
-                    let tx = card_at[0] + ((card_size[0] - font.width(plus)) * 0.5).floor();
-                    let ty = card_at[1] + ((card_size[1] - font.line_height()) * 0.5).floor();
-                    crate::glass::shadowed(layer, plus.to_owned(), [tx, ty], if sel || hovered { [0x9E, 0xDC, 0xFF] } else { [0x6C, 0x84, 0xA4] }, false);
-                }
+            let usable = slot < self.slots;
+            // Picking where to move, the card under the pointer shows as selected.
+            let selected = usable && (slot == self.selected || hovered && self.moving.is_some_and(|from| from != slot));
+            let look = match (selected, usable && hovered) {
+                (true, _) => CardLook::Selected,
+                (false, true) => CardLook::Hovered,
+                (false, false) => CardLook::Plain,
+            };
+            art.draw_card(layer, card, size, look);
+            if !usable {
+                let lock = &glass.tech.icon_lock[1];
+                layer.sprites.push((lock, middle(card, size, lock.size), lock.size));
+                continue;
             }
-        }
-        for (index, placements) in poses {
-            let character = &self.characters[*index];
-            let feet = offset(Self::cell(usize::from(character.slot)), FEET);
-            let figure = self.figures[*index].as_ref().unwrap();
-            layer.sprites.extend(placements.iter().map(|(key, position, size, _)| (figure.texture(*key), offset(feet, *position), *size)));
-        }
-        for character in self.characters.iter().filter(|character| usize::from(character.slot) / PER_PAGE == self.page()) {
-            let slot = usize::from(character.slot);
-            let cell = Self::cell(slot);
-            let card_at = offset(cell, CARD.0);
+            let Some(character) = character else {
+                let color = if selected || hovered { TEXT } else { DISABLED };
+                shadowed(layer, GLASS_CREATE.to_owned(), centred_text(font, card, size, GLASS_CREATE, false), color, false);
+                continue;
+            };
+            if selected {
+                let light = &art.light;
+                layer.sprites.push((light, offset(card, [GLASS_FEET[0] - light.size[0] / 2.0, GLASS_FEET[1] - light.size[1] / 2.0]), light.size));
+            }
+            let [x, y, width, height] = GLASS_NAME;
+            let (strip, strip_size) = (offset(card, [x, y]), [width, height]);
+            layer.sprites.push((&glass.scroll_track, strip, strip_size));
+            let name = window::fit(font, &character.name, width - 8.0);
+            shadowed(layer, name.clone(), centred_text(font, strip, strip_size, &name, false), TEXT, false);
             if let Some(Some(icon)) = icons.get(&job_icon(character.job)) {
-                layer.sprites.push((icon, offset(cell, JOB_ICON), icon.size));
+                let tile = icon.size.map(|side| side + GLASS_ICON_PAD * 2.0);
+                let place = offset(card, [size[0] - GLASS_ICON_INSET - tile[0], GLASS_ICON_INSET]);
+                glass.slot.draw(layer, place, tile);
+                layer.sprites.push((icon, offset(place, [GLASS_ICON_PAD; 2]), icon.size));
             }
-            // Crisp dark-glass name strip along the bottom of the card.
-            let strip_at = [card_at[0] + 4.0, cell[1] + NAME_STRIP[0] - 2.0];
-            let strip_size = [CARD.1[0] - 8.0, NAME_STRIP[1] - NAME_STRIP[0] + 2.0];
-            glass.tech.row_bar.draw(layer, strip_at, strip_size);
-            let name_top = strip_at[1] + ((strip_size[1] - font.line_height()) * 0.5).floor();
-            let fitted = window::fit(font, &character.name, strip_size[0] - 10.0);
-            let x = (CELL[0] - font.width(&fitted)) * 0.5;
-            let col = if slot == self.selected { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
-            crate::glass::shadowed(layer, fitted, [cell[0] + x.floor(), name_top], col, slot == self.selected);
+            // The moment deletion opens, in local time: red while waiting, blue once it has passed.
             let color = match self.deletion(character.id) {
                 Deletion::None => continue,
                 Deletion::Waiting(_) => [0xFF, 0x7A, 0x7A],
                 Deletion::Ready => [0x7E, 0xD8, 0xFF],
             };
             let at = self.deletable_at.get(&character.id).copied().unwrap_or_default();
-            for (line, top) in date_lines(messages, at, local_offset()).into_iter().zip(DATE_LINES) {
-                let left = (DATE_CENTER - font.width(&line) / 2.0).floor();
-                crate::glass::shadowed(layer, line, offset(cell, [left, top]), color, true);
+            for (line, top) in date_lines(messages, at, local_offset()).into_iter().zip(GLASS_DATE_LINES) {
+                let line = window::fit(font, &line, size[0] - 8.0);
+                let place = centred_text(font, offset(card, [0.0, top]), [size[0], font.line_height()], &line, false);
+                shadowed(layer, line, place, color, false);
             }
         }
+        for (index, placements) in poses {
+            let character = &self.characters[*index];
+            let feet = offset(Self::cell(usize::from(character.slot)), GLASS_FEET);
+            let figure = self.figures[*index].as_ref().unwrap();
+            layer.sprites.extend(placements.iter().map(|(key, position, size, _)| (figure.texture(*key), offset(feet, *position), *size)));
+        }
 
-        // Right-hand character details panel (`INFO`).
-        let info = Self::at(INFO);
-        let info_w = assets.info.size[0].max(178.0);
-        let info_h = assets.info.size[1].max(588.0);
-        glass.slot.draw(layer, info, [info_w, info_h]);
-        let heading = self.selected_character().map_or("CHARACTER INFO", |c| c.name.as_str());
-        let head_fit = window::fit(font, heading, info_w - 20.0);
-        crate::glass::shadowed(
-            layer,
-            head_fit.clone(),
-            [info[0] + ((info_w - font.width(&head_fit)) * 0.5).floor(), info[1] + 18.0],
-            crate::glass::GOLD_TEXT,
-            true,
-        );
-        layer.sprites.push((&glass.tech.rule_line, [info[0] + 12.0, info[1] + 38.0], [info_w - 24.0, 1.0]));
+        let [x, y, height] = GLASS_RULE;
+        layer.sprites.push((&glass.tech.line_gold, Self::at([x, y]), [1.0, height]));
+        for end in [y, y + height] {
+            layer.sprites.push((&art.diamond, Self::at([x - 4.0, end - 4.0]), art.diamond.size));
+        }
 
-        const LABELS: [&str; 12] = ["Map", "Job", "Level", "EXP", "HP", "SP", "STR", "AGI", "VIT", "INT", "DEX", "LUK"];
-        if let Some(character) = self.selected_character() {
-            let map = character.map.trim_end_matches(".gat");
-            let values = [
-                map_names.get(&map.to_lowercase()).map_or(map, String::as_str).to_owned(),
-                job_names.get(&character.job).cloned().unwrap_or_else(|| character.job.to_string()),
-                character.base_level.to_string(),
-                character.exp.to_string(),
-                character.hp.to_string(),
-                character.sp.to_string(),
-            ]
-            .into_iter()
-            .chain(character.stats.iter().map(u8::to_string));
-            for (row, (label, value)) in LABELS.into_iter().zip(values).enumerate() {
-                let row_y = VALUES[1] + row as f32 * VALUE_ROW;
-                let row_at = Self::at([INFO[0] + 10.0, row_y - 1.0]);
-                glass.tech.row_bar.draw(layer, row_at, [info_w - 20.0, VALUE_BOX[1] + 1.0]);
-                let ty = row_y + ((VALUE_BOX[1] - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, label.to_owned(), Self::at([INFO[0] + 16.0, ty]), [0x9E, 0xB6, 0xD6], false);
-                let val_fit = window::fit(font, &value, VALUE_BOX[0] - 4.0);
-                let vx = Self::at([INFO[0] + info_w - 16.0 - font.width(&val_fit), ty]);
-                crate::glass::shadowed(layer, val_fit, vx, crate::glass::TEXT, false);
+        // The selected character's details; on an empty card the labels alone.
+        let (info, info_size) = split(GLASS_INFO);
+        art.draw_card(layer, info, info_size, CardLook::Panel);
+        let character = self.selected_character();
+        let (place, size) = split(GLASS_HEADING);
+        let name = fit_label(font, character.map_or("EMPTY SLOT", |character| &character.name), size[0], true);
+        shadowed(layer, name.clone(), centred_text(font, place, size, &name, true), GOLD_TEXT, true);
+        let (left, right) = (GLASS_INFO[0] + GLASS_TEXT_INSET, GLASS_INFO[0] + GLASS_INFO[2] - GLASS_TEXT_INSET);
+        for top in GLASS_LINES {
+            layer.sprites.push((&glass.tech.rule_line, Self::at([left - 2.0, top]), [right - left + 4.0, 1.0]));
+        }
+        let values = character.map(|character| glass_values(character, job_names, map_names));
+        for (row, label) in GLASS_LABELS.into_iter().enumerate() {
+            let top = glass_row_top(row);
+            if row % 2 == 1 {
+                layer.sprites.push((&glass.scroll_track, Self::at([left - 4.0, top]), [right - left + 8.0, GLASS_ROW]));
+            }
+            let text_top = top + ((GLASS_ROW - font.line_height()) / 2.0).floor();
+            shadowed(layer, label.to_owned(), Self::at([left, text_top]), MUTED, false);
+            if let Some(values) = &values {
+                let value = window::fit(font, &values[row], right - left - font.width(label) - 8.0);
+                shadowed(layer, value.clone(), Self::at([(right - font.width(&value)).floor(), text_top]), TEXT, false);
             }
         }
-        for (button, place) in self.buttons().into_iter().zip(BUTTONS) {
-            let size = assets.buttons[0].size;
-            let at = offset(info, place);
-            let hovered = hit == Some(Hit::Button(button));
-            glass.tech.btn_secondary[usize::from(hovered)].draw(layer, at, size);
-            let label = message(button.message());
-            let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
-            let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, label.to_owned(), [tx, ty], crate::glass::TEXT, false);
+        for (button, place) in self.buttons().into_iter().zip(GLASS.buttons) {
+            let (place, size) = split(place);
+            // Without a character only Notice does anything.
+            let enabled = character.is_some() || button == Button::Notice;
+            let danger = enabled && matches!(button, Button::DeleteCharacter | Button::Delete);
+            let hovered = enabled && hit == Some(Hit::Button(button));
+            let skin = if danger { &glass.tech.btn_danger } else { &glass.tech.btn_secondary };
+            skin[usize::from(hovered)].draw(layer, place, size);
+            let label = fit_label(font, &heading(messages, button.message(), button.words()), size[0] - 12.0, true);
+            let color = match (enabled, hovered) {
+                (false, _) => DISABLED,
+                (true, true) => GOLD_TEXT,
+                (true, false) => TEXT,
+            };
+            shadowed(layer, label.clone(), centred_text(font, place, size, &label, true), color, true);
         }
 
-        // Luminous sapphire/gold PLAY button at `START`.
-        let start_at = offset(info, START);
-        let start_size = assets.start[0].size;
-        let start_btn_at = [start_at[0] + 6.0, start_at[1] + ((start_size[1] - 40.0) * 0.5).floor()];
-        let start_btn_size = [start_size[0] - 12.0, 40.0];
-        let start_hovered = self.startable() && hit == Some(Hit::Start);
-        if self.startable() {
-            glass.tech.btn_primary[usize::from(start_hovered)].draw(layer, start_btn_at, start_btn_size);
-        } else {
-            glass.slot.draw(layer, start_btn_at, start_btn_size);
-        }
-        let play_text = message(START_MESSAGE);
-        let play_label = if play_text.is_empty() { "PLAY" } else { play_text };
-        let px = start_btn_at[0] + ((start_btn_size[0] - font.width(play_label)) * 0.5).floor();
-        let py = start_btn_at[1] + ((start_btn_size[1] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, play_label.to_owned(), [px, py], if self.startable() { [0xFF, 0xF4, 0xD2] } else { [0x78, 0x8E, 0xAC] }, true);
+        let (place, size) = split(GLASS.start);
+        let look = if self.startable() { 1 + usize::from(hit == Some(Hit::Start)) } else { 0 };
+        layer.sprites.push((&art.start[look], place, size));
+        let label = fit_label(font, &heading(messages, START_MESSAGE, "GAME START"), size[0] - 52.0, true);
+        shadowed(layer, label.clone(), centred_text(font, place, size, &label, true), if look > 0 { TEXT } else { DISABLED }, true);
 
-        // Page bar and arrows.
-        let moves_left = self.moving.map(|from| messages::fill(message(MOVES_LEFT_MESSAGE), &[&self.moves(from)]));
-        let title = moves_left.as_deref().unwrap_or(message(LIST_MESSAGE));
-        crate::glass::shadowed(layer, title.to_owned(), Self::at([(LIST_CENTER - font.width(title) / 2.0).floor(), LIST_TITLE_TOP]), [0xA8, 0xC2, 0xE2], false);
+        // The page bar; picking where to move, the moves left instead of the title.
+        let (place, size) = split(GLASS_LIST);
+        let lines = self.glass_list_title(font, messages);
+        let height = font.line_height();
+        let top = ((size[1] - height * lines.len() as f32) / 2.0).floor();
+        for (row, line) in lines.into_iter().enumerate() {
+            let at = centred_text(font, offset(place, [0.0, top + row as f32 * height]), [size[0], height], &line, false);
+            shadowed(layer, line, at, MUTED, false);
+        }
+        let (place, size) = split(GLASS_PAGE);
+        layer.sprites.push((&glass.scroll_track, place, size));
         let page_line = format!("{} / {}", self.page() + 1, self.pages());
-        crate::glass::shadowed(
-            layer,
-            page_line.clone(),
-            Self::at([(LIST_CENTER - font.width(&page_line) / 2.0).floor(), PAGE_LINE_TOP]),
-            crate::glass::GOLD_TEXT,
-            true,
-        );
-        for (arrow, place) in ARROWS.into_iter().enumerate() {
-            let step = if arrow == 0 { -1 } else { 1 };
+        shadowed(layer, page_line.clone(), centred_text(font, place, size, &page_line, true), TEXT, true);
+        for (arrow, (step, place)) in [-1, 1].into_iter().zip(GLASS.arrows).enumerate() {
             let page = self.page() as isize + step;
             let usable = page >= 0 && (page as usize) < self.pages();
-            let size = assets.arrows[arrow][0].size;
-            let at = offset(info, place);
+            let (place, size) = split(place);
             let hovered = usable && hit == Some(Hit::Page(step));
-            let bg = if hovered { &glass.button_hover } else { &glass.button };
-            bg.draw(layer, at, size);
-            let glyph = if arrow == 0 { "◀" } else { "▶" };
-            let gx = at[0] + ((size[0] - font.width(glyph)) * 0.5).floor();
-            let gy = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if usable { crate::glass::GOLD_TEXT } else { [0x58, 0x6C, 0x86] }, false);
+            glass.tech.btn_secondary[usize::from(hovered)].draw(layer, place, size);
+            let chevron = &art.arrows[arrow][usize::from(usable)];
+            layer.sprites.push((chevron, middle(place, size, chevron.size), chevron.size));
         }
-        let close_at = Self::at(CLOSE);
-        let close_size = assets.close[0].size;
-        let close_hov = hit == Some(Hit::Close);
-        let cbg = if close_hov { &glass.button_hover } else { &glass.button };
-        cbg.draw(layer, close_at, close_size);
-        let cx = close_at[0] + ((close_size[0] - font.width("×")) * 0.5).floor();
-        let cy = close_at[1] + ((close_size[1] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], crate::glass::GOLD_TEXT, true);
     }
 
     /// The card's menu, over the screen.
@@ -905,13 +979,25 @@ impl Select {
     /// Each usable card's box on screen (for the test driver).
     pub fn card_boxes(&self) -> Vec<(usize, [f32; 4])> {
         let first = self.page() * PER_PAGE;
-        (first..(first + PER_PAGE).min(self.slots))
-            .map(|slot| {
-                let [x, y] = offset(Self::cell(slot), CARD.0);
-                (slot, [x, y, CARD.1[0], CARD.1[1]])
-            })
-            .collect()
+        (first..(first + PER_PAGE).min(self.slots)).map(|slot| (slot, Self::card(slot))).collect()
     }
+}
+
+/// The Glass details' values, a row each (`GLASS_LABELS`).
+fn glass_values(character: &Character, job_names: &HashMap<u16, String>, map_names: &HashMap<String, String>) -> Vec<String> {
+    let map = character.map.trim_end_matches(".gat");
+    let grouped = |number: i64| crate::shop::group(number.max(0) as u64);
+    [
+        map_names.get(&map.to_lowercase()).map_or(map, String::as_str).to_owned(),
+        job_names.get(&character.job).cloned().unwrap_or_else(|| character.job.to_string()),
+        character.base_level.to_string(),
+        grouped(character.exp),
+        grouped(character.hp),
+        grouped(character.sp),
+    ]
+    .into_iter()
+    .chain(character.stats.iter().map(u8::to_string))
+    .collect()
 }
 
 fn job_icon(job: u16) -> String {
@@ -1040,5 +1126,153 @@ mod tests {
         let [x, y, w, h] = select.menu.as_ref().unwrap().entry_boxes()[1].1;
         assert_eq!(select.click_menu([x + w / 2.0, y + h / 2.0]), Some(Action::Rename(2)));
         assert!(select.menu.is_none());
+    }
+
+    /// Every control with its box on screen: the page's cards, the buttons, Game Start, the arrows and the close X.
+    fn controls(select: &Select) -> Vec<(Hit, [f32; 4])> {
+        let places = places();
+        let [top, bottom] = select.buttons().map(Hit::Button);
+        let page = select.page() * PER_PAGE;
+        let rest = [
+            (top, places.buttons[0]),
+            (bottom, places.buttons[1]),
+            (Hit::Start, places.start),
+            (Hit::Page(-1), places.arrows[0]),
+            (Hit::Page(1), places.arrows[1]),
+            (Hit::Close, places.close),
+        ];
+        let cards = (page..page + PER_PAGE).map(|slot| (Hit::Card(slot), Select::card(slot)));
+        cards.chain(rest.map(|(hit, place)| (hit, Select::on_screen(place)))).collect()
+    }
+
+    /// Every control is hit in its middle and just inside its corners.
+    fn hits_where_it_draws(select: &Select) {
+        for (hit, [x, y, width, height]) in controls(select) {
+            let (right, low) = (x + width - 1.0, y + height - 1.0);
+            for point in [[x + width / 2.0, y + height / 2.0], [x + 1.0, y + 1.0], [right, y + 1.0], [x + 1.0, low], [right, low]] {
+                assert_eq!(select.hit(point), Some(hit), "{point:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_classic_look_keeps_its_places() {
+        let mut select = Select::new(vec![Character { id: 7, slot: 0, ..Character::default() }], Vec::new(), 15);
+        // On 1024 by 768 the window is at (13, 71).
+        assert_eq!(Select::origin(), [13.0, 71.0]);
+        assert_eq!(select.card_boxes()[0], (0, [28.0, 97.0, 147.0, 183.0]));
+        assert_eq!(select.card_boxes()[14], (14, [656.0, 487.0, 147.0, 183.0]));
+        assert_eq!(
+            select.button_boxes(),
+            [("char_top", [843.0, 393.0, 131.0, 24.0]), ("char_bottom", [843.0, 422.0, 131.0, 24.0]), ("char_start", [829.0, 478.0, 165.0, 110.0])]
+        );
+        for deletion in [None, Some(90), Some(-5)] {
+            select.set_deletion(7, deletion);
+            hits_where_it_draws(&select);
+        }
+        assert_eq!(places().arrows, [[830.0, 558.0, 21.0, 28.0], [939.0, 558.0, 21.0, 28.0]]);
+        assert_eq!(places().close, [945.0, 5.0, 17.0, 18.0]);
+    }
+
+    #[test]
+    fn the_glass_look_takes_clicks_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut select = Select::new(vec![Character { id: 7, slot: 0, ..Character::default() }], Vec::new(), 45);
+        for deletion in [None, Some(90), Some(-5)] {
+            select.set_deletion(7, deletion);
+            hits_where_it_draws(&select);
+        }
+        select.click(Hit::Page(1));
+        assert_eq!(select.selected, 15);
+        hits_where_it_draws(&select);
+        // The test driver's boxes are the same ones.
+        let boxes = controls(&select);
+        assert!(select.card_boxes().into_iter().all(|(slot, area)| boxes.contains(&(Hit::Card(slot), area))));
+        assert!(select.button_boxes().into_iter().all(|(_, area)| boxes.iter().any(|&(_, place)| place == area)));
+        // The close X is where the tech frame has it.
+        assert_eq!(GLASS.close, crate::glass::tech_title_buttons(GLASS.frame[0])[1]);
+    }
+
+    #[test]
+    fn the_glass_parts_keep_apart_inside_the_frame() {
+        crate::window::TEST_GLASS.set(true);
+        const { assert!(GLASS.frame[0] <= 1024.0 && GLASS.frame[1] <= 768.0) };
+        let select = Select::new(Vec::new(), Vec::new(), 15);
+        let origin = Select::origin();
+        let mut parts: Vec<[f32; 4]> = controls(&select).into_iter().map(|(_, [x, y, w, h])| [x - origin[0], y - origin[1], w, h]).collect();
+        let [x, y, height] = GLASS_RULE;
+        parts.push([x - 4.0, y - 4.0, 9.0, height + 9.0]);
+        parts.extend([GLASS_HEADING, GLASS_LIST, GLASS_PAGE]);
+        parts.extend(GLASS_LINES.map(|top| [GLASS_INFO[0], top, GLASS_INFO[2], 1.0]));
+        parts.extend((0..12).map(|row| [GLASS_INFO[0], glass_row_top(row), GLASS_INFO[2], GLASS_ROW]));
+        for (index, &[x, y, w, h]) in parts.iter().enumerate() {
+            assert!([x, y, w, h].iter().all(|side| side.fract() == 0.0), "{:?} is off the pixels", parts[index]);
+            assert!(x >= 10.0 && x + w <= GLASS.frame[0] - 10.0 && y + h <= GLASS.frame[1] - 10.0, "{:?} leaves the frame", parts[index]);
+            assert!(y >= crate::glass::TECH_HEADER_H || [x, y, w, h] == GLASS.close, "{:?} is on the header", parts[index]);
+            for &[left, top, width, height] in &parts[index + 1..] {
+                let apart = x + w <= left || left + width <= x || y + h <= top || top + height <= y;
+                assert!(apart, "{:?} is on {:?}", parts[index], [left, top, width, height]);
+            }
+        }
+        // The panel holds its rows and buttons and ends over Game Start; the glow keeps off the next card.
+        assert!(GLASS.buttons.iter().all(|place| place[1] + place[3] <= GLASS_INFO[1] + GLASS_INFO[3]));
+        const { assert!(GLASS_INFO[1] + GLASS_INFO[3] <= GLASS.start[1]) };
+        assert!(crate::glass::CARD_GLOW <= GLASS.cell[0] - GLASS.card.1[0]);
+        // In a card: the job tile, the date, the feet and the name, down in that order.
+        let icon_low = GLASS_ICON_INSET + 24.0 + GLASS_ICON_PAD * 2.0;
+        let line = Font::load().line_height();
+        assert!(icon_low <= GLASS_DATE_LINES[0] && GLASS_DATE_LINES[0] + line <= GLASS_DATE_LINES[1]);
+        assert!(GLASS_DATE_LINES[1] + line <= GLASS_FEET[1] && GLASS_FEET[1] + crate::glass::CHAR_LIGHT[1] / 2.0 <= GLASS_NAME[1]);
+        assert!(GLASS_NAME[1] + GLASS_NAME[3] <= GLASS.card.1[1]);
+    }
+
+    #[test]
+    fn the_glass_labels_fit_their_boxes() {
+        crate::window::TEST_GLASS.set(true);
+        let font = Font::load();
+        let whole = |label: &str, width: f32, bold: bool| assert_eq!(fit_label(&font, label, width, bold), label);
+        for button in [Button::DeleteCharacter, Button::CancelDeletion, Button::Notice, Button::Delete] {
+            whole(button.words(), GLASS.buttons[0][2] - 12.0, true);
+        }
+        whole("GAME START", GLASS.start[2] - 52.0, true);
+        whole("99 / 99", GLASS_PAGE[2], true);
+        whole(GLASS_CREATE, GLASS.card.1[0], false);
+        // A name is 23 letters at most.
+        whole("Abcdefghijklmnopqrstuvw", GLASS_HEADING[2], true);
+        let mut messages = vec![String::new(); TIME_MESSAGE + 1];
+        messages[DATE_MESSAGE] = "Deletable on: %02d/%02d".into();
+        messages[TIME_MESSAGE] = "%02d:%02d:%02d".into();
+        for line in date_lines(&messages, 1_792_398_605, 0) {
+            whole(&line, GLASS.card.1[0] - 8.0, false);
+        }
+        // The moves left take two lines at most, whole.
+        messages[MOVES_LEFT_MESSAGE] = "Ready to change character slot in.(%d)".into();
+        let mut select = Select::new(vec![Character { id: 7, moves: 9999, ..Character::default() }], Vec::new(), 15);
+        assert_eq!(select.glass_list_title(&font, &messages), ["Character List"]);
+        select.moving = Some(0);
+        let lines = select.glass_list_title(&font, &messages);
+        assert_eq!(lines.join(" "), "Ready to change character slot in.(9999)");
+        assert!(lines.len() as f32 * font.line_height() <= GLASS_LIST[3]);
+        // The values beside their labels, the numbers grouped.
+        let character = Character {
+            job: 4252,
+            base_level: 500,
+            exp: 9_999_999_999_999,
+            hp: 1_286_320,
+            sp: 32_767,
+            stats: [255; 6],
+            map: "Amatsu.gat".into(),
+            ..Character::default()
+        };
+        let jobs = HashMap::from([(4252, "Dragon Knight".to_owned())]);
+        let values = glass_values(&character, &jobs, &HashMap::from([("amatsu".to_owned(), "Amatsu".to_owned())]));
+        assert_eq!(values[..7], ["Amatsu", "Dragon Knight", "500", "9,999,999,999,999", "1,286,320", "32,767", "255"]);
+        assert_eq!(values.len(), GLASS_LABELS.len());
+        for (label, value) in GLASS_LABELS.into_iter().zip(&values) {
+            whole(value, GLASS_INFO[2] - GLASS_TEXT_INSET * 2.0 - font.width(label) - 8.0, false);
+        }
+        // Too long is cut to its box, in bold too.
+        let cut = fit_label(&font, &"W".repeat(60), 100.0, true);
+        assert!(cut.ends_with("...") && font.ui_bold_width(&cut) <= 100.0);
     }
 }

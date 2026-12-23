@@ -682,7 +682,7 @@ impl MapSession {
     }
 
     pub fn emote(&mut self, kind: u8) -> io::Result<()> {
-        self.stream.write_all(&encode_emote(kind, packetver()))
+        self.stream.write_all(&encode_emote(kind))
     }
 
     /// Puts `amount` status points into a stat (STATUS_STR and on).

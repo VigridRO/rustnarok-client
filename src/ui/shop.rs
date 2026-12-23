@@ -13,6 +13,9 @@ use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
 use crate::{Layer, UI, contains, offset};
 
+mod fitting;
+pub use fitting::cut_out_key;
+
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 32.0;
 
@@ -24,6 +27,8 @@ const GLASS_SPLIT_X: f32 = 382.0;
 const GLASS_SEARCH_RECT: [f32; 4] = [18.0, 68.0, 344.0, 26.0];
 const GLASS_SEARCH_CLEAR: [f32; 4] = [340.0, 71.0, 20.0, 20.0];
 const GLASS_GOODS_X: f32 = 18.0;
+/// A total over the points held.
+const SHORT_RED: [u8; 3] = [0xFF, 0x8E, 0x8E];
 const GLASS_GOODS_Y: f32 = 102.0;
 const GLASS_GOODS_W: f32 = 344.0;
 const GLASS_GOODS_ROW_H: f32 = 30.0;
@@ -40,8 +45,8 @@ const GLASS_DEAL_ROWS: usize = 6;
 const GLASS_DEAL_BAR_X: f32 = 610.0;
 const GLASS_BTN_DEAL: [f32; 4] = [398.0, 338.0, 108.0, 30.0];
 const GLASS_BTN_CANCEL: [f32; 4] = [514.0, 338.0, 108.0, 30.0];
-const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 50.0, 8.0, 20.0, 20.0];
-const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 26.0, 8.0, 20.0, 20.0];
+const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 45.0, 10.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 25.0, 10.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
 const GLASS_WHOLE_RECT: [f32; 4] = [18.0, 368.0, 220.0, 18.0];
 /// Rows each window shows at first: the goods (280×312) and the deal (280×152).
 pub const ROWS: [usize; 2] = [8, 3];
@@ -229,6 +234,9 @@ pub struct Offer {
     /// Barters: the shop's own index for it, and the inventory index of the item it costs.
     pub shop_index: u32,
     pub cost_index: u16,
+    /// An NPC's equipment: the view it's worn as and the slots it takes.
+    pub view: u16,
+    pub location: u32,
     /// The item itself when there is one (a vendor's goods, a carried item to sell): its cards and options.
     pub whole: Option<InventoryItem>,
 }
@@ -268,6 +276,10 @@ pub enum Hit {
     /// Glass unified shop search field and its clear button.
     Search,
     SearchClear,
+    /// The costume shop's fitting room: a turn arrow (true left) and CLEAR; and the shown item's web page.
+    Turn(bool),
+    FitClear,
+    Page,
     Window(usize),
 }
 
@@ -281,6 +293,8 @@ pub enum Action {
     Ask(usize, u32),
     /// Ask how many of a deal row to take out, the box filled with all of them.
     AskOut(usize, u32),
+    /// Open a web page.
+    Page(String),
     /// Say a message (with a number in it): a refused addition.
     Say(usize, Option<u32>),
 }
@@ -312,12 +326,54 @@ pub struct Shop {
     pub whole: bool,
     /// An NPC point shop: its prices are points, not zeny.
     pub points: Option<Points>,
+    /// What Vigrid's server says a buy is paid with, once it has.
+    pub money: Option<Money>,
+    /// The Vigrid Points the player has, by what the dealer said before the shop opened (`points_said`).
+    pub vp: Option<u64>,
     /// The Buy / Sell / Cancel box led here (`Game::open_shop`): Esc stops at that box, hidden, while this is open.
     pub dealt: bool,
     /// Glass search query, focus state, and cached matching offer indices when `search` is non-empty.
     pub search: String,
     pub typing: bool,
     filtered: Vec<usize>,
+    /// A costume shop's fitting room (`look_over`): it takes the window's place in the Glass look.
+    fitting: Option<fitting::Fitting>,
+}
+
+/// What an NPC shop on Vigrid's server is paid with. The list of goods looks the same for all of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Money {
+    Zeny,
+    Vp,
+    /// Whatever the shop's script takes.
+    Script,
+}
+
+/// Asks Vigrid's server about the shop that's open; the answer is a chat line (`shop_money`).
+pub const ASK_MONEY: &str = "@shopinfo";
+
+/// Whether a chat line is the answer to `ASK_MONEY`, and what it says the shop takes, if that's known here:
+/// "[vgshop] npc=... shop=... map=... x=1 y=2 currency=vp discount=0", or "[vgshop] none".
+pub fn shop_money(line: &str) -> Option<Option<Money>> {
+    let fields = line.strip_prefix("[vgshop] ")?;
+    Some(fields.split(' ').find_map(|field| field.strip_prefix("currency=")).and_then(|money| match money {
+        "zeny" => Some(Money::Zeny),
+        "vp" => Some(Money::Vp),
+        "script" => Some(Money::Script),
+        _ => None,
+    }))
+}
+
+/// The player's Vigrid Points in a line of a dealer's talk, as all of Vigrid's say before they open their shop: "Your
+/// Vigrid Point: 120" or "I trade in Vigrid Point - you have ^0000CC120^000000.".
+// ponytail: read out of the talk, since no packet or `ASK_MONEY` tells it; the server can add it to that answer.
+pub fn points_said(line: &str) -> Option<u64> {
+    let after = line.split_once("Vigrid Point")?.1;
+    let number = after.strip_prefix(": ").or_else(|| after.strip_prefix(" - you have "))?;
+    // A colour code's own digits aren't the number.
+    let number = number.strip_prefix('^').and_then(|code| code.get(6..)).unwrap_or(number);
+    let digits: String = number.chars().take_while(|&c| c.is_ascii_digit() || c == ',').filter(|&c| c != ',').collect();
+    digits.parse().ok()
 }
 
 /// What a point shop's buyer holds: points (an item shop's: the coins carried), free points, and the buyer's name for the
@@ -359,10 +415,13 @@ impl Shop {
             zeny: u64::MAX,
             whole: false,
             points: None,
+            money: None,
+            vp: None,
             dealt: false,
             search: String::new(),
             typing: false,
             filtered: Vec::new(),
+            fitting: None,
         }
     }
 
@@ -412,9 +471,15 @@ impl Shop {
         if !self.frames[0].open {
             return None;
         }
-        let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+        let [w, full] = self.glass_size();
+        let h = if self.frames[0].minimized { GLASS_HEADER_H } else { full };
         let local = offset(cursor, self.frames[0].position.map(|v| -v));
-        contains([0.0, 0.0], [GLASS_W, h], local).then_some(local)
+        contains([0.0, 0.0], [w, h], local).then_some(local)
+    }
+
+    /// The unified Glass panel's size.
+    fn glass_size(&self) -> [f32; 2] {
+        if self.is_fitting() { fitting::SIZE } else { [GLASS_W, GLASS_H] }
     }
 
     /// Visible row count in `window` (goods = 0, deal = 1).
@@ -440,23 +505,42 @@ impl Shop {
         self.vendor.is_none() && self.buying_store.is_none() && self.market.is_none()
     }
 
+    /// Whether it's paid in Vigrid Points. Until the server has said so a shop of costumes is taken to be: Vigrid's all are.
+    fn takes_vp(&self) -> bool {
+        self.money.map_or(self.fitting.is_some(), |money| money == Money::Vp)
+    }
+
+    /// The Vigrid Points to show in a shop that takes them, and whether the deal costs more.
+    fn vp_held(&self) -> Option<(String, bool)> {
+        let held = self.vp.filter(|_| self.takes_vp())?;
+        Some((format!("You have: {} VP", group(held)), self.total() > held))
+    }
+
     /// What prices are in: a row's unit, and the total's and a tooltip's ("Z" and "Zeny"; a point shop's "Point").
     fn units(&self) -> (&'static str, &'static str) {
-        if self.points.is_some() { ("Point", "Point") } else { ("Z", "Zeny") }
+        if self.takes_vp() {
+            ("VP", "VP")
+        } else if self.points.is_some() {
+            ("Point", "Point")
+        } else {
+            ("Z", "Zeny")
+        }
     }
 
     /// Windows held by their title bars follow the pointer; one held by its corner grip takes the size it asks
     /// for.
     pub fn drag_to(&mut self, cursor: [f32; 2]) {
         if crate::window::glass() {
-            self.frames[0].set_width(GLASS_W);
-            let h = if self.frames[0].minimized { GLASS_HEADER_H } else { GLASS_H };
+            let [w, full] = self.glass_size();
+            self.frames[0].set_width(w);
+            let h = if self.frames[0].minimized { GLASS_HEADER_H } else { full };
             self.frames[0].drag_to(cursor, h);
             for window in 0..2 {
                 if let Some(first) = self.thumbs[window].first(cursor[1]) {
                     self.scroll[window] = first;
                 }
             }
+            self.drag_info(cursor);
             return;
         }
         for window in 0..2 {
@@ -501,7 +585,8 @@ impl Shop {
 
     /// Notes where an NPC shop's windows are, in `places` (FIRST_PLACES' order): the goods, and Buying or Selling.
     pub fn keep_places(&self, places: &mut [[f32; 2]; 3]) {
-        if self.plain() {
+        // The costume shop opens in the middle each time: its size doesn't fit the others' place.
+        if self.plain() && !self.is_fitting() {
             places[0] = self.frames[0].position;
             places[1 + usize::from(self.selling)] = self.frames[1].position;
         }
@@ -509,7 +594,7 @@ impl Shop {
 
     /// Puts an NPC shop's windows where they were left (`keep_places`).
     pub fn apply_places(&mut self, places: &[[f32; 2]; 3]) {
-        if self.plain() {
+        if self.plain() && !self.is_fitting() {
             if crate::window::glass() {
                 if places[0] != FIRST_PLACES[0] {
                     self.frames[0].position = places[0];
@@ -540,12 +625,16 @@ impl Shop {
 
     /// Lets go of the grips and the scroll bars' thumbs; whether one was held.
     pub fn stop_resize(&mut self) -> bool {
-        let thumbs = self.thumbs.iter_mut().fold(false, |held, thumb| thumb.stop() | held);
+        let info = self.stop_info();
+        let thumbs = self.thumbs.iter_mut().fold(info, |held, thumb| thumb.stop() | held);
         self.grips.iter_mut().fold(thumbs, |held, grip| grip.stop() | held)
     }
 
     /// A window's scroll bar (none while it's shut or rolled up).
     fn bar(&self, window: usize) -> window::ScrollBar {
+        if self.is_fitting() {
+            return self.fitting_bar(window);
+        }
         if crate::window::glass() {
             let frame = &self.frames[0];
             let rows = if frame.open && !frame.minimized { self.rows(window).len() } else { 0 };
@@ -580,7 +669,7 @@ impl Shop {
                     return true;
                 }
             }
-            return false;
+            return self.press_info(cursor);
         }
         // The deal is over the goods where they overlap, as in `hit`.
         for window in [1, 0] {
@@ -611,12 +700,15 @@ impl Shop {
             if self.frames[0].minimized {
                 return Some(0);
             }
+            if self.is_fitting() {
+                return Some(fitting::window_at(local));
+            }
             return Some(usize::from(local[0] >= GLASS_SPLIT_X));
         }
         match self.hit(cursor)? {
             Hit::Title(window, _) | Hit::Row(window, _) | Hit::Resize(window) | Hit::Window(window) => Some(window),
             Hit::Deal | Hit::Cancel => Some(1),
-            Hit::Whole | Hit::Search | Hit::SearchClear => Some(0),
+            Hit::Whole | Hit::Search | Hit::SearchClear | Hit::Turn(_) | Hit::FitClear | Hit::Page => Some(0),
         }
     }
 
@@ -693,7 +785,7 @@ impl Shop {
     }
 
     pub fn height(&self, window: usize) -> f32 {
-        if crate::window::glass() { if window == 0 { GLASS_H } else { 0.0 } } else { height(self.rows[window]) }
+        if crate::window::glass() { if window == 0 { self.glass_size()[1] } else { 0.0 } } else { height(self.rows[window]) }
     }
 
     /// Selling to an NPC with "Toggle Item Amount." ticked: stacks move whole, without asking.
@@ -743,6 +835,9 @@ impl Shop {
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
         if crate::window::glass() {
             let local = self.glass_local(cursor)?;
+            if self.is_fitting() {
+                return Some(self.fitting_hit(cursor, local));
+            }
             if contains([GLASS_CLOSE_BTN[0], GLASS_CLOSE_BTN[1]], [GLASS_CLOSE_BTN[2], GLASS_CLOSE_BTN[3]], local) {
                 return Some(Hit::Title(0, TitleHit::Close));
             }
@@ -846,9 +941,12 @@ impl Shop {
             Hit::SearchClear => self.clear_search(),
             Hit::Row(window, row) => {
                 self.selected[window] = Some(row);
+                self.try_on(window, row);
                 // Rows of both windows share the double click tracker: tell them apart. In Glass mode, double-clicking
                 // adds/removes smoothly in any shop; in Classic plain NPC shops, only drag or whole-stack selling does.
-                if self.clicks.double((window * 1000 + row) as u16) && (crate::window::glass() || !self.plain() || self.whole_moves()) {
+                // A costume shop can sell over a thousand.
+                let id = if self.is_fitting() { row * 2 + window } else { window * 1000 + row };
+                if self.clicks.double(id as u16) && (crate::window::glass() || !self.plain() || self.whole_moves()) {
                     if crate::window::glass() && self.plain() && !self.whole_moves() {
                         return if window == 0 { self.drop_offer(row) } else { self.drop_deal(row) };
                     }
@@ -860,6 +958,9 @@ impl Shop {
             Hit::Deal => return (!self.deal.is_empty()).then_some(Action::Deal),
             Hit::Cancel => return Some(Action::Close),
             Hit::Whole => self.whole = !self.whole,
+            Hit::Turn(left) => self.turn(left),
+            Hit::FitClear => self.take_off(),
+            Hit::Page => return self.page().map(Action::Page),
             Hit::Resize(_) | Hit::Window(_) => {}
         }
         None
@@ -933,7 +1034,9 @@ impl Shop {
             let wanted = if single { 1 } else { amount };
             let amount = wanted.min(30_000 - already.min(30_000));
             let (funds, short) = self.points.as_ref().map_or((self.zeny, NOT_ENOUGH_ZENY), |held| (u64::from(held.points), NOT_ENOUGH_POINTS));
-            if self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
+            // What isn't paid in zeny is known to the server alone, which refuses a deal over it.
+            let known = !self.takes_vp() && self.money != Some(Money::Script);
+            if known && self.total() + u64::from(amount) * u64::from(self.offers[offer].price) > funds {
                 return Some((short, None));
             }
             match self.deal.iter_mut().find(|(row, _)| *row == offer) {
@@ -941,6 +1044,7 @@ impl Shop {
                 None if amount > 0 => self.deal.push((offer, amount)),
                 None => {}
             }
+            self.try_on(0, offer);
             return (amount < wanted).then_some((OVER_30000, Some(30_000)));
         }
         // Buying from a player: no more than their stock (1706), 30,000 of a thing (1704), the zeny carried (55).
@@ -1064,6 +1168,9 @@ impl Shop {
             if self.frames[0].minimized {
                 return;
             }
+            if self.is_fitting() {
+                return self.fitting_scroll(local, rows);
+            }
             let window = usize::from(local[0] >= GLASS_SPLIT_X);
             let shown = self.visible_rows(window);
             let most = self.rows(window).len().saturating_sub(shown);
@@ -1082,6 +1189,9 @@ impl Shop {
     }
 
     pub fn icons(&self, items: &HashMap<u32, ItemInfo>) -> Vec<String> {
+        if self.is_fitting() {
+            return self.fitting_icons(items);
+        }
         let costs = self.offers.iter().flat_map(|offer| offer.costs.iter().map(|&(item, _)| (item, true)));
         self.offers
             .iter()
@@ -1103,11 +1213,16 @@ impl Shop {
         naming: inventory::Naming,
         messages: &[String],
         font: &Font,
+        figure: Vec<crate::render::Sprite<'a>>,
         pointer: ([f32; 2], bool),
         caret: bool,
     ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let hit = self.hit(pointer.0);
+        if let (Some(glass), true) = (glass, self.is_fitting()) {
+            self.draw_fitting(layer, chrome, glass, icons, items, naming, messages, font, figure, pointer, caret, hit);
+            return;
+        }
         if let Some(glass) = glass {
             self.draw_glass(layer, chrome, assets, glass, icons, items, naming, messages, font, pointer, caret, hit);
             return;
@@ -1314,15 +1429,8 @@ impl Shop {
         crate::glass::shadowed(layer, fitted_hdr, at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
         // Top-right minimize (`_`) and close (`×`) buttons.
-        for (rect, glyph, target) in [(GLASS_MIN_BTN, "—", Hit::Title(0, TitleHit::Minimize)), (GLASS_CLOSE_BTN, "×", Hit::Title(0, TitleHit::Close))] {
-            let hov = hit == Some(target);
-            let pos = at([rect[0], rect[1]]);
-            if hov {
-                glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
-            }
-            let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
-            let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+        for (rect, close, target) in [(GLASS_MIN_BTN, false, Hit::Title(0, TitleHit::Minimize)), (GLASS_CLOSE_BTN, true, Hit::Title(0, TitleHit::Close))] {
+            crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hit == Some(target));
         }
 
         if frame.minimized {
@@ -1413,7 +1521,7 @@ impl Shop {
                 let cost_str = if each > 0 { format!("×{each}") } else { String::new() };
                 let cw = font.width(&cost_str);
                 let avail_name = (GLASS_GOODS_W - 44.0 - cw - 34.0).max(60.0);
-                crate::glass::shadowed(layer, window::fit(font, &name, avail_name), at([name_x, text_y]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, avail_name), at([name_x, text_y]), crate::glass::TEXT, true);
                 if let Some(cicon) = items.get(&cost).and_then(|info| icons.get(&inventory::icon_path(info, true))).and_then(Option::as_ref) {
                     layer.sprites.push((cicon, at([GLASS_GOODS_X + GLASS_GOODS_W - cw - 36.0, ry + 3.0]), [24.0, 24.0]));
                 }
@@ -1422,7 +1530,7 @@ impl Shop {
                 }
             } else if barter {
                 let costs = self.costs_text(items, messages, &[(offer_index, 1)]);
-                crate::glass::shadowed(layer, window::fit(font, &name, GLASS_GOODS_W - 48.0), at([name_x, ry + 2.0]), crate::glass::TEXT, true);
+                crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, GLASS_GOODS_W - 48.0), at([name_x, ry + 2.0]), crate::glass::TEXT, true);
                 crate::glass::shadowed(layer, window::fit(font, &costs, GLASS_GOODS_W - 48.0), at([name_x, ry + 15.0]), [0xF6, 0xD2, 0x7A], false);
             } else {
                 let (price_raw, _) = price_text(offer.listed, offer.price, unit);
@@ -1500,9 +1608,15 @@ impl Shop {
             }
             let name = offer.name(items, naming, messages);
             let qty = format!("×{amount}");
-            let qw = font.width(&qty);
+            let qw = font.ui_bold_width(&qty).ceil();
             let nx = GLASS_DEAL_X + 34.0;
-            crate::glass::shadowed(layer, window::fit(font, &name, (GLASS_DEAL_W - 44.0 - qw).max(56.0)), at([nx, ry + 3.0]), crate::glass::TEXT, true);
+            crate::glass::shadowed(
+                layer,
+                crate::glass::fit_bold(font, &name, (GLASS_DEAL_W - 44.0 - qw).max(56.0)),
+                at([nx, ry + 3.0]),
+                crate::glass::TEXT,
+                true,
+            );
             crate::glass::shadowed(layer, qty, at([GLASS_DEAL_X + GLASS_DEAL_W - qw - 6.0, ry + 3.0]), [0x7E, 0xDC, 0xFF], true);
             let sub = if barter {
                 self.costs_text(items, messages, &[(offer_index, amount)])
@@ -1540,9 +1654,17 @@ impl Shop {
         let prefix = "Total: ";
         let total_w = font.ui_bold_width(prefix) + font.ui_bold_width(&total_val);
         let tx = GLASS_DEAL_BOX[0] + ((GLASS_DEAL_BOX[2] - total_w) * 0.5).floor().max(0.0);
-        let ty = 308.0;
+        // The points held go over the total, which is red past them.
+        let held = self.vp_held();
+        let ty = if held.is_some() { 316.0 } else { 308.0 };
+        if let Some((held, _)) = &held {
+            let line = [GLASS_DEAL_BOX[0], 299.0];
+            let place = crate::glass::centred_text(font, at(line), [GLASS_DEAL_BOX[2], 16.0], held, false);
+            crate::glass::shadowed(layer, held.clone(), place, crate::glass::MUTED, false);
+        }
+        let total_color = if held.is_some_and(|(_, short)| short) { SHORT_RED } else { crate::glass::GOLD_TEXT };
         crate::glass::shadowed(layer, prefix.to_owned(), at([tx, ty]), crate::glass::TEXT, true);
-        crate::glass::shadowed(layer, total_val, at([tx + font.ui_bold_width(prefix), ty]), crate::glass::GOLD_TEXT, true);
+        crate::glass::shadowed(layer, total_val, at([tx + font.ui_bold_width(prefix), ty]), total_color, true);
 
         // 8. Primary (`BUY` / `SELL` / `EXCHANGE`) + Secondary (`CANCEL`) buttons.
         let deal_lbl = if barter {
@@ -1614,6 +1736,9 @@ impl Shop {
     }
 
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
+        if self.is_fitting() {
+            return self.fitting_boxes();
+        }
         if crate::window::glass() {
             let deal = self.frames[0].at([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]]);
             let cancel = self.frames[0].at([GLASS_BTN_CANCEL[0], GLASS_BTN_CANCEL[1]]);
@@ -1648,6 +1773,9 @@ impl Shop {
     }
 
     pub fn row_boxes(&self) -> Vec<(u32, [f32; 4])> {
+        if self.is_fitting() {
+            return self.fitting_rows();
+        }
         if crate::window::glass() {
             return self
                 .rows(0)
@@ -1764,7 +1892,8 @@ impl Confirm {
     pub fn lines(&self, messages: &[String]) -> [String; 3] {
         let message = |id: usize| messages.get(id).cloned().unwrap_or_default();
         let [cost, zeny, press] = CONFIRM_LINES;
-        [message(cost), format!("{} {}", group(self.shop.total()), message(zeny)), message(press)]
+        let unit = if self.shop.takes_vp() { self.shop.units().1.to_owned() } else { message(zeny) };
+        [message(cost), format!("{} {unit}", group(self.shop.total())), message(press)]
     }
 
     /// Buy and Cancel on screen (for the test driver).
@@ -1806,7 +1935,7 @@ impl Confirm {
                 let hov = hit == Some(buy);
                 let btn = if buy { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 btn.draw(layer, frame.at(place), BUTTON);
-                let lx = place[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
+                let lx = place[0] + ((BUTTON[0] - font.ui_bold_width(label)) * 0.5).floor();
                 let ly = place[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), frame.at([lx, ly]), crate::glass::TEXT, true);
             }

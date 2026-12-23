@@ -80,6 +80,9 @@ pub struct GraphicsSettings {
     pub skin: String,
     /// Real-time 3D HD graphics mode (`0` = Classic, `1` = Crisp HD, `2` = Smooth HD, default `2`).
     pub hd_mode: u8,
+    /// The Equipment window's Damage tab: how damage numbers look (`actor::DAMAGE_LOOKS`), and which way they fly.
+    pub damage_look: u8,
+    pub damage_side: u8,
 }
 
 impl Default for GraphicsSettings {
@@ -113,6 +116,8 @@ impl Default for GraphicsSettings {
             font: DEFAULT_FONT.into(),
             skin: crate::window::GLASS_SKIN.into(),
             hd_mode: 2,
+            damage_look: 0,
+            damage_side: 0,
         }
     }
 }
@@ -141,7 +146,7 @@ impl GraphicsSettings {
 
     pub fn load_from(path: &Path) -> Self {
         let text = std::fs::read_to_string(path).unwrap_or_default();
-        // The switches, the UI size, the navigation's arrow set and the switches added after those (Start maximized the last), then the font's name and the skin's, each on a line
+        // The switches, the UI size, the navigation's arrow set and the switches added after those (the damage numbers' the last), then the font's name and the skin's, each on a line
         // of its own. (A file from when a switch followed the size reads as the first set.)
         let mut lines = text.split('\n');
         let (switches, font, skin_line, hd) = (lines.next().unwrap_or(""), lines.next().unwrap_or(""), lines.next(), lines.next().unwrap_or(""));
@@ -173,6 +178,8 @@ impl GraphicsSettings {
             wheel_target: words.next().is_some_and(|value| value != "0"),
             target_ring: words.next().is_some_and(|value| value != "0"),
             start_maximized: words.next().is_some_and(|value| value != "0"),
+            damage_look: words.next().and_then(|look| look.parse().ok()).filter(|look| (0..4).contains(look)).unwrap_or(0),
+            damage_side: words.next().and_then(|side| side.parse().ok()).filter(|side| (0..4).contains(side)).unwrap_or(0),
             font: Some(font.trim()).filter(|font| !font.is_empty()).unwrap_or(DEFAULT_FONT).to_owned(),
             skin: skin_line.map_or_else(|| crate::window::GLASS_SKIN.to_owned(), |skin| skin.trim_end_matches('\r').to_owned()),
             hd_mode: hd.trim().parse::<u8>().ok().filter(|&m| m < HD_MODES.len() as u8).unwrap_or(2),
@@ -207,6 +214,7 @@ impl GraphicsSettings {
             + " "
             + &self.navi_icons.to_string()
             + &[self.fps_ping, self.wasd_walk, self.wheel_target, self.target_ring, self.start_maximized].map(|on| if on { " 1" } else { " 0" }).concat()
+            + &format!(" {} {}", self.damage_look, self.damage_side)
             + "\n"
             + &self.font
             + "\n"
@@ -281,6 +289,8 @@ mod tests {
             font: "MS Gothic (Japan)".into(),
             skin: "Blue sky".into(),
             hd_mode: 1,
+            damage_look: 2,
+            damage_side: 3,
         };
         settings.save_to(&path);
         assert_eq!(GraphicsSettings::load_from(&path), settings);

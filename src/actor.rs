@@ -436,6 +436,19 @@ pub const BODY_OPTIONS: u32 = WEDDING
     | MADOGEAR
     | OPTION_ORCISH;
 
+/// The body each job shows with an option bit on: its mount, or the Star Gladiator's union.
+const MOUNTED_BODIES: [(u32, &[(u16, u16)]); 9] = [
+    (RIDING, &[(7, 13), (14, 21), (4008, 4014), (4015, 4022), (4030, 4036), (4037, 4044), (4066, 4082), (4073, 4083), (4102, 4110), (4258, 4281)]),
+    (DRAGONS[0], &[(4054, 4080), (4060, 4081), (4096, 4109), (4252, 4280)]),
+    (DRAGONS[1], &[(4054, 4088), (4060, 4089)]),
+    (DRAGONS[2], &[(4054, 4090), (4060, 4091)]),
+    (DRAGONS[3], &[(4054, 4092), (4060, 4093)]),
+    (DRAGONS[4], &[(4054, 4094), (4060, 4095)]),
+    (WOLF_RIDING, &[(4056, 4084), (4062, 4085), (4098, 4111), (4257, 4278)]),
+    (MADOGEAR, &[(4058, 4086), (4064, 4087), (4100, 4112), (4253, 4279)]),
+    (UNION, &[(4047, 4048), (4226, 4238), (4239, 4243), (4241, 4244), (4302, 4316)]),
+];
+
 /// The job whose body a player of `job` is drawn with under `option`: a wedding or holiday outfit (not in the union),
 /// else its mount's or union's body, else its own; then the all-jobs mount's body over that (`ALL_RIDING_LOOK`).
 pub fn sprite_job(job: u16, option: u32) -> u16 {
@@ -447,18 +460,12 @@ pub fn sprite_job(job: u16, option: u32) -> u16 {
     {
         return outfit;
     }
-    let bodies: [(u32, &[(u16, u16)]); 9] = [
-        (RIDING, &[(7, 13), (14, 21), (4008, 4014), (4015, 4022), (4030, 4036), (4037, 4044), (4066, 4082), (4073, 4083), (4102, 4110), (4258, 4281)]),
-        (DRAGONS[0], &[(4054, 4080), (4060, 4081), (4096, 4109), (4252, 4280)]),
-        (DRAGONS[1], &[(4054, 4088), (4060, 4089)]),
-        (DRAGONS[2], &[(4054, 4090), (4060, 4091)]),
-        (DRAGONS[3], &[(4054, 4092), (4060, 4093)]),
-        (DRAGONS[4], &[(4054, 4094), (4060, 4095)]),
-        (WOLF_RIDING, &[(4056, 4084), (4062, 4085), (4098, 4111), (4257, 4278)]),
-        (MADOGEAR, &[(4058, 4086), (4064, 4087), (4100, 4112), (4253, 4279)]),
-        (UNION, &[(4047, 4048), (4226, 4238), (4239, 4243), (4241, 4244), (4302, 4316)]),
-    ];
-    let job = bodies.iter().filter(|(bit, _)| option & bit != 0).flat_map(|(_, pairs)| pairs.iter()).find(|(from, _)| *from == job).map_or(job, |&(_, to)| to);
+    let job = MOUNTED_BODIES
+        .iter()
+        .filter(|(bit, _)| option & bit != 0)
+        .flat_map(|(_, pairs)| pairs.iter())
+        .find(|(from, _)| *from == job)
+        .map_or(job, |&(_, to)| to);
     if option & ALL_RIDING_LOOK == 0 {
         return job;
     }
@@ -550,9 +557,9 @@ thread_local! {
     static TEXTURES: RefCell<HashMap<TextureKey, Weak<Texture>>> = RefCell::default();
 }
 
-/// An image on the GPU: the SPR and palette it was drawn from (by address: a texture alive keeps a sprite set alive,
+/// An image on the GPU: the SPR (and whether sharpened) and palette it was drawn from (by address: a texture alive keeps a sprite set alive,
 /// which holds both), its kind and index, tint and turn (`ImageKey`'s last three).
-type TextureKey = (usize, usize, u32, usize, [u8; 4], u16);
+type TextureKey = ((usize, bool), usize, u32, usize, [u8; 4], u16);
 
 /// The SPR at `path`, parsed once while any unit wears it.
 fn spr_file(grf: &Grf, path: &str) -> Option<Rc<Spr>> {
@@ -929,6 +936,8 @@ pub struct SpriteSet {
     unmounted: Option<Rc<Act>>,
     /// The action the unit is in and the frame delay it took when it started it (`action_delay`).
     delay: std::cell::Cell<Option<(usize, f32)>>,
+    /// Its frames drawn sharpened (`render::sharpen_4x`): the ones worked out so far, before any tint.
+    sharp: Option<HashMap<(usize, u32, usize), RgbaImage>>,
 }
 
 impl SpriteSet {
@@ -1107,6 +1116,7 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted,
             delay: Default::default(),
+            sharp: None,
         })
     }
 
@@ -1136,6 +1146,7 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         })
     }
 
@@ -1168,7 +1179,16 @@ impl SpriteSet {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         })
+    }
+
+    /// Draws the frames sharpened, or as they are in the files. Their places, sizes and timing stay the ACT's.
+    pub fn sharpen(&mut self, on: bool) {
+        if self.sharp.is_some() != on {
+            self.sharp = on.then(HashMap::new);
+            self.textures.clear();
+        }
     }
 
     /// Colours every layer from here on. None clears the status colour.
@@ -1231,9 +1251,25 @@ impl SpriteSet {
             return;
         }
         let layer = &self.layers[key.0];
-        let file = (Rc::as_ptr(&layer.spr) as usize, layer.palette.as_ref().map_or(0, |palette| Rc::as_ptr(palette) as usize), key.1, key.2, key.3, key.4);
+        let sharp = self.sharp.as_mut();
+        let file = (
+            (Rc::as_ptr(&layer.spr) as usize, sharp.is_some()),
+            layer.palette.as_ref().map_or(0, |palette| Rc::as_ptr(palette) as usize),
+            key.1,
+            key.2,
+            key.3,
+            key.4,
+        );
         let texture = shared(&TEXTURES, &file, || {
-            let mut image = layer.spr.image(key.1, key.2, layer.palette.as_deref())?;
+            let read = || layer.spr.image(key.1, key.2, layer.palette.as_deref());
+            let sharpened = sharp.is_some();
+            let mut image = match sharp {
+                Some(done) => match done.entry((key.0, key.1, key.2)) {
+                    std::collections::hash_map::Entry::Occupied(done) => done.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(place) => place.insert(crate::render::sharpen_4x(&read()?)).clone(),
+                },
+                None => read()?,
+            };
             if key.3 != [255; 4] {
                 for pixel in image.pixels_mut() {
                     for (channel, tint) in pixel.0.iter_mut().zip(key.3) {
@@ -1244,7 +1280,12 @@ impl SpriteSet {
             if key.4 != 0 {
                 image = turn_image(&image, i32::from(key.4 % 360), key.4 >= 360);
             }
-            Some(gpu.sprite_texture(&image))
+            // Twice the logical size is right up to a 2x screen; past that the whole picture.
+            Some(match (sharpened, gpu.ui_scale() > 2.0) {
+                (false, _) => gpu.sprite_texture(&image),
+                (true, true) => gpu.texture_hd(&image, 4.0),
+                (true, false) => gpu.texture_hd(&crate::render::downsample_2x_alpha_aware(&image), 2.0),
+            })
         });
         if let Some(texture) = texture {
             self.textures.insert(key, texture);
@@ -1539,7 +1580,7 @@ struct Dressing {
 }
 
 /// Sprite jobs on a Madogear.
-const MADOGEAR_BODIES: [u16; 3] = [4086, 4087, 4112];
+const MADOGEAR_BODIES: [u16; 4] = [4086, 4087, 4112, 4279];
 /// A player's dead action (all eight directions).
 const DEAD_ACTIONS: std::ops::RangeInclusive<usize> = 64..=71;
 
@@ -1618,37 +1659,88 @@ enum Pace {
     Hold(f32),
 }
 
-/// The client's damage numbers (data\sprite\이팩트\숫자.spr), one image per digit then K and M, and its MISS label
-/// (msg.spr).
+/// The damage numbers' looks, as the game's Damage Indicator tab names them: each one's digits and message sprites.
+// ponytail: the game reads these names from DamageSkinInfo.lub; the last look's own sprites are only see-through.
+pub const DAMAGE_LOOKS: [(&str, &str, &str); 4] =
+    [("Normal", "숫자", "msg"), ("Colour", "NewNumber", "NewNumber_MSG"), ("Words", "Han", "Han_MSG"), ("Empty", "숫자", "msg")];
+/// The critical burst's image in a message sprite.
+const BURST_IMAGE: usize = 3;
+/// The look that shows no numbers at all.
+pub const NO_NUMBERS: u8 = 3;
+
+/// A look's message sprite (MISS, the critical burst, Lucky).
+pub fn message_path(look: u8) -> String {
+    format!("data\\sprite\\이팩트\\{}", DAMAGE_LOOKS[usize::from(look)].2)
+}
+
+/// The way (world x and z) a number drifts for the Damage tab's side: 0 as the game has it (`usual`), else to the
+/// screen's left, straight up, or to its right, as far. `yaw` is the camera's.
+pub fn drift_to(side: u8, usual: [f32; 2], yaw: f32) -> [f32; 2] {
+    let along = match side {
+        1 => -std::f32::consts::SQRT_2,
+        2 => 0.0,
+        3 => std::f32::consts::SQRT_2,
+        _ => return usual,
+    };
+    [along * yaw.cos(), -along * yaw.sin()]
+}
+
+/// A look's damage numbers, one image per digit then K and M, and its MISS label.
 pub struct Digits {
     digits: Vec<Texture>,
     pub miss: Texture,
+    /// A critical's yellow digits and its burst, for where pictures take no tint (the Damage tab's preview).
+    critical: Vec<Texture>,
+    pub burst: Option<Texture>,
 }
 
 impl Digits {
-    pub fn load(gpu: &Gpu, grf: &Grf) -> Option<Self> {
-        let spr = Spr::parse(&grf.read("data\\sprite\\이팩트\\숫자.spr").ok()?).ok()?;
+    pub fn load(gpu: &Gpu, grf: &Grf, look: u8) -> Option<Self> {
+        let spr = Spr::parse(&grf.read(&format!("data\\sprite\\이팩트\\{}.spr", DAMAGE_LOOKS[usize::from(look)].1)).ok()?).ok()?;
         // 0 to 9 must be there; K and M (10, 11) may not.
         let digits: Vec<Texture> = (0..12).map_while(|glyph| spr.image(0, glyph, None).map(|image| gpu.texture(&image, false))).collect();
         if digits.len() < 10 {
             return None;
         }
-        let messages = Spr::parse(&grf.read("data\\sprite\\이팩트\\msg.spr").ok()?).ok()?;
+        let messages = Spr::parse(&grf.read(&format!("{}.spr", message_path(look))).ok()?).ok()?;
         let frame = |index: usize| messages.image(0, index, None).or_else(|| messages.image(1, index, None)).map(|image| gpu.texture(&image, false));
-        Some(Self { digits, miss: frame(0)? })
+        let tinted = |mut image: image::RgbaImage, tint: [u16; 3]| {
+            for pixel in image.pixels_mut() {
+                for (channel, tint) in pixel.0.iter_mut().zip(tint) {
+                    *channel = (u16::from(*channel) * tint / 255) as u8;
+                }
+            }
+            gpu.texture(&image, false)
+        };
+        let critical = (0..digits.len()).filter_map(|glyph| spr.image(0, glyph, None).map(|image| tinted(image, [255, 255, 0]))).collect();
+        let burst = messages.image(0, BURST_IMAGE, None).map(|image| tinted(image, [0xAA; 3]));
+        Some(Self { digits, miss: frame(0)?, critical, burst })
     }
 
     /// The glyphs of `number` (`number_glyphs`) centered on the anchor: texture, top-left offset and size in sprite
     /// pixels. Each is centred on its own slot, `DIGIT_STEP` apart, whatever its width.
     pub fn place(&self, number: i32, scale: f32, extended: bool) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
-        let digits: Vec<&Texture> = number_glyphs(number.unsigned_abs(), extended).into_iter().filter_map(|glyph| self.digits.get(glyph)).collect();
-        let count = digits.len();
+        Self::place_of(&self.digits, number, scale, extended)
+    }
+
+    /// The same in a critical's yellow.
+    pub fn place_critical(&self, number: i32, scale: f32) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
+        Self::place_of(&self.critical, number, scale, true)
+    }
+
+    fn place_of(glyphs: &[Texture], number: i32, scale: f32, extended: bool) -> Vec<(&Texture, [f32; 2], [f32; 2])> {
+        let digits: Vec<&Texture> = number_glyphs(number.unsigned_abs(), extended).into_iter().filter_map(|glyph| glyphs.get(glyph)).collect();
+        // The Words look's million is twice as wide as a digit, and takes two slots.
+        let slots = |texture: &Texture| if texture.size[0] > DIGIT_STEP * 1.8 { 2 } else { 1 };
+        let count = digits.iter().map(|texture| slots(texture)).sum();
+        let mut next = 0;
         digits
             .into_iter()
-            .enumerate()
-            .map(|(index, texture)| {
+            .map(|texture| {
                 let size = texture.size.map(|value| value * scale);
-                let middle = digit_slot(index, count) * scale;
+                let wide = slots(texture);
+                let middle = (digit_slot(next, count) + DIGIT_STEP * (wide - 1) as f32 / 2.0) * scale;
+                next += wide;
                 (texture, [middle - size[0] / 2.0, -size[1] / 2.0], size)
             })
             .collect()
@@ -4280,6 +4372,10 @@ mod tests {
         assert_eq!(sprite_job(4060, DRAGONS[3]), 4093);
         assert_eq!(sprite_job(4056, WOLF_RIDING), 4084);
         assert_eq!(sprite_job(4058, MADOGEAR), 4086);
+        // A body with no line in the table draws nobody at all.
+        for &(from, to) in MOUNTED_BODIES.iter().flat_map(|(_, pairs)| pairs.iter()).chain(&ALL_RIDING_BODIES) {
+            assert!(job_sprites(to).is_some(), "job {from} mounted: no sprites for {to}");
+        }
         assert_eq!(sprite_job(4047, UNION), 4048);
         // Outfits come first: a wedding over everything, holidays unless in the union.
         assert_eq!(sprite_job(7, WEDDING | RIDING), 22);
@@ -4617,6 +4713,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         };
         // A new cart stands on its leader's spot, facing its way (south, 0).
         let mut cart = Cart::new(sprites, [50.0, 50.0], 0);
@@ -4918,6 +5015,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: None,
             delay: Default::default(),
+            sharp: None,
         }
     }
 
@@ -5026,6 +5124,7 @@ mod tests {
             textures: HashMap::new(),
             unmounted: unmounted.map(Rc::new),
             delay: Default::default(),
+            sharp: None,
         }
     }
 
@@ -5491,6 +5590,17 @@ mod tests {
         second.hallucination(true);
         second.step_blur(tick(1), || false);
         assert!(second.hallu_due && second.hallu_age == 1);
+    }
+
+    #[test]
+    fn numbers_drift_to_the_chosen_side_of_the_screen() {
+        let near = |[a, b]: [f32; 2], [c, d]: [f32; 2]| (a - c).abs() < 1e-5 && (b - d).abs() < 1e-5;
+        let far = std::f32::consts::SQRT_2;
+        assert_eq!(drift_to(0, [1.0, -1.0], 0.7), [1.0, -1.0]);
+        // Looking north the screen's right is east; looking east it's south.
+        assert!(near(drift_to(3, [1.0; 2], 0.0), [far, 0.0]) && near(drift_to(1, [1.0; 2], 0.0), [-far, 0.0]));
+        assert!(near(drift_to(3, [1.0; 2], std::f32::consts::FRAC_PI_2), [0.0, -far]));
+        assert!(near(drift_to(2, [1.0; 2], 0.7), [0.0; 2]));
     }
 
     #[test]

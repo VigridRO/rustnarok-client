@@ -430,7 +430,7 @@ impl PetWindow {
         chrome.draw_title_bar(layer, at([0.0, 0.0]), WIDTH);
         let close = chrome.button(2, hit == Some(Hit::Close));
         layer.sprites.push((close, at(frame.close_button()), close.size));
-        layer.texts.push((message(TITLE).to_owned(), at(TITLE_TEXT), TEXT));
+        layer.texts.push((message(TITLE).to_owned(), at(TITLE_TEXT), chrome.look.title));
         layer.sprites.push((&chrome.white, at([0.0, TITLE_HEIGHT]), [WIDTH, HEIGHT - TITLE_HEIGHT]));
         let [left, right] = &assets.corners;
         layer.sprites.push((left, at([0.0, HEIGHT - CORNER]), left.size));

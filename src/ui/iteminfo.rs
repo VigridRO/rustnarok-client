@@ -35,7 +35,7 @@ const GLASS_CELL: f32 = 34.0;
 const GLASS_CELL_STEP: f32 = 42.0;
 const GLASS_CELL_X: f32 = 18.0;
 const GLASS_CELL_UP: f32 = 42.0;
-const GLASS_CLOSE: [f32; 2] = [GLASS_WIDTH - 28.0, 7.0];
+const GLASS_CLOSE: [f32; 2] = [GLASS_WIDTH - 25.0, 9.0];
 
 fn win_width() -> f32 {
     if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
@@ -44,11 +44,11 @@ fn win_width() -> f32 {
 /// Visual category for the Glass Item Info card so equipment, costumes, pet eggs, consumables, cards, and etc items
 /// read distinctly at a glance.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct GlassCategory {
+pub(crate) struct GlassCategory {
     /// Uppercase subtitle badge beside the portrait (e.g. `ARMOR • GRADE A`, `COSTUME • GARMENT`, `MONSTER EGG`).
-    subtitle: String,
+    pub(crate) subtitle: String,
     /// Accent color for the subtitle badge.
-    badge_color: [u8; 3],
+    pub(crate) badge_color: [u8; 3],
     /// Recessed card section header (`EQUIPMENT STATS`, `PET DETAILS`, `COSTUME DETAILS`, `CARD EFFECTS`, etc.).
     section_title: &'static str,
     /// True for actual combat equipment (uses the crossed-swords header icon).
@@ -97,7 +97,7 @@ fn description_type(lines: &LinkedLines) -> Option<String> {
 
 /// Classifies an item for the Glass Item Info header, badge color, and section title using packet `kind`, pet-egg
 /// markers, `iteminfo.lua`'s `costume` flag, and the `Type:` line from the description.
-fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -> GlassCategory {
+pub(crate) fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -> GlassCategory {
     const CYAN: [u8; 3] = [0x82, 0xD4, 0xFA];
     const VIOLET: [u8; 3] = [0xD4, 0xA8, 0xFF];
     const MINT: [u8; 3] = [0x78, 0xE6, 0xB8];
@@ -173,14 +173,14 @@ fn glass_category(shown: &Shown, info: Option<&ItemInfo>, lines: &LinkedLines) -
 }
 
 /// Checks whether a description line is a visual separator (`-------`, `=======`, `───────`).
-fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> bool {
+pub(crate) fn is_separator_line(pieces: &[([u8; 3], String, Option<links::Target>)]) -> bool {
     let joined: String = pieces.iter().map(|(_, s, _)| s.as_str()).collect();
     let t = joined.trim();
     t.len() >= 3 && t.chars().all(|c| matches!(c, '-' | '=' | '_' | '─' | '━' | '—' | '–' | ' '))
 }
 
-type LinkedPiece = ([u8; 3], String, Option<links::Target>);
-type LinkedLine = Vec<LinkedPiece>;
+pub(crate) type LinkedPiece = ([u8; 3], String, Option<links::Target>);
+pub(crate) type LinkedLine = Vec<LinkedPiece>;
 
 /// One rendered row inside the Glass stats/details card.
 #[derive(Debug, PartialEq)]
@@ -206,7 +206,7 @@ fn push_piece(line: &mut LinkedLine, color: [u8; 3], text: &str, link: &Option<l
 
 /// Word-boundary wraps a styled `LinkedLine` to `max_width` using `measure`, preserving `^RRGGBB` colors and
 /// `<ITEM>`/`<NAVI>` links. Never chops mid-word unless a single word itself exceeds `max_width`.
-fn wrap_linked_line(pieces: &LinkedLine, max_width: f32, measure: &impl Fn(&str) -> f32) -> Vec<LinkedLine> {
+pub(crate) fn wrap_linked_line(pieces: &LinkedLine, max_width: f32, measure: &impl Fn(&str) -> f32) -> Vec<LinkedLine> {
     enum Atom {
         Space(LinkedLine),
         Word(LinkedLine),
@@ -408,8 +408,8 @@ fn highlight_stat_bonuses(pieces: LinkedLine) -> LinkedLine {
 }
 
 /// Builds word-wrapped `(lore_lines, stat_rows)` for the Glass Item Info card.
-/// - Lines before the first `---` separator fill the hero lore block beside the portrait (overflow spills cleanly
-///   into the top of the stats card without bullets).
+/// - Lines before the first `---` separator fill the hero lore block beside the portrait (whole paragraphs that
+///   do not fit go to the top of the stats card without bullets).
 /// - Remaining paragraphs wrap cleanly on word boundaries, putting a cyan diamond bullet ONLY on the first wrapped
 ///   line of each real stat effect, rendering `---` separators as clean hairlines, and formatting base specs
 ///   (`Type`, `Def`, `Weight`, `Required Level`, `Class`, etc.) without noisy bullets.
@@ -437,18 +437,26 @@ fn build_glass_layout(
         }
     };
 
+    // What doesn't fit beside the portrait goes on in the card below, from the start of a paragraph when it can.
     let mut lore_wrapped: Vec<LinkedLine> = Vec::new();
+    let mut spilled: Vec<LinkedLine> = Vec::new();
     for para in &lines[..lore_end] {
         let has_text = para.iter().any(|(_, s, _)| !s.trim().is_empty());
         if !has_text {
             continue;
         }
-        lore_wrapped.extend(wrap_linked_line(para, lore_max_w, measure));
+        let wrapped = wrap_linked_line(para, lore_max_w, measure);
+        if spilled.is_empty() && (lore_wrapped.is_empty() || lore_wrapped.len() + wrapped.len() <= GLASS_LORE_LINES) {
+            lore_wrapped.extend(wrapped);
+        } else {
+            spilled.extend(wrap_linked_line(para, stats_max_w, measure));
+        }
     }
 
     let mut stat_rows: Vec<StatRow> = Vec::new();
-    if lore_wrapped.len() > GLASS_LORE_LINES {
-        for overflow in lore_wrapped.drain(GLASS_LORE_LINES..) {
+    let overflow = lore_wrapped.split_off(lore_wrapped.len().min(GLASS_LORE_LINES));
+    if !overflow.is_empty() || !spilled.is_empty() {
+        for overflow in overflow.into_iter().chain(spilled) {
             stat_rows.push(StatRow::Line { bullet: false, meta: false, pieces: overflow });
         }
         stat_rows.push(StatRow::Divider);
@@ -1032,7 +1040,7 @@ impl ItemWindow {
         if !contains([0.0; 2], [w, self.total()], local) {
             return None;
         }
-        let close_hit = if crate::window::glass() { contains(GLASS_CLOSE, [20.0, 20.0], local) } else { contains(CLOSE, [11.0, 11.0], local) };
+        let close_hit = if crate::window::glass() { contains(GLASS_CLOSE, crate::glass::TECH_BTN_SIZE, local) } else { contains(CLOSE, [11.0, 11.0], local) };
         let grip_drag = if crate::window::glass() { local[1] < GLASS_HEADER_H } else { local[1] < DRAG_BAND[1] && local[0] > DRAG_BAND[0] };
         Some(if close_hit {
             Hit::Close
@@ -1242,15 +1250,7 @@ impl ItemWindow {
 
             // Crisp top-right `×` close button.
             if !self.compare {
-                let close_hov = self.hit(pointer) == Some(Hit::Close);
-                let cat = at(GLASS_CLOSE);
-                if close_hov {
-                    glass.button_hover.draw(layer, cat, [20.0, 20.0]);
-                }
-                let cx = cat[0] + ((20.0 - font.width("×")) * 0.5).floor();
-                let cy = cat[1] + ((20.0 - font.line_height()) * 0.5).floor();
-                let xcol = if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
-                crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], xcol, true);
+                crate::glass::draw_title_button(layer, glass, at(GLASS_CLOSE), crate::glass::TECH_BTN_SIZE, true, self.hit(pointer) == Some(Hit::Close));
             }
 
             // 3. Hero Showcase Row: chamfered gold-rimmed portrait box (left) + category/grade + lore (right).
@@ -1271,7 +1271,7 @@ impl ItemWindow {
                 let vat = at(self.view_at());
                 glass.tech.btn_secondary[usize::from(hov)].draw(layer, vat, VIEW_SIZE);
                 let lbl = "VIEW";
-                let lx = vat[0] + ((VIEW_SIZE[0] - font.width(lbl)) * 0.5).floor();
+                let lx = vat[0] + ((VIEW_SIZE[0] - font.ui_bold_width(lbl)) * 0.5).floor();
                 let ly = vat[1] + ((VIEW_SIZE[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, lbl.to_owned(), [lx, ly], crate::glass::GOLD_TEXT, true);
             }
@@ -1662,8 +1662,8 @@ impl CardView {
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, images: &'a HashMap<String, Option<Texture>>, pointer: [f32; 2]) {
         let at = |local: [f32; 2]| offset(self.position, local);
         chrome.draw_title_bar(layer, at([0.0, 0.0]), CARD_VIEW[0]);
-        layer.texts.push((self.name.clone(), at(offset(CARD_NAME, [1.0, 1.0])), [255; 3]));
-        layer.texts.push((self.name.clone(), at(CARD_NAME), [0, 0, 0]));
+        layer.texts.push((self.name.clone(), at(offset(CARD_NAME, [1.0, 1.0])), chrome.look.title_shadow));
+        layer.texts.push((self.name.clone(), at(CARD_NAME), chrome.look.title));
         let close = &assets.close[usize::from(self.hit(pointer) == Some(ViewHit::Close))];
         layer.sprites.push((close, at(CARD_CLOSE), close.size));
         layer.sprites.push((&chrome.white, at(CARD_PICTURE), [CARD_VIEW[0], CARD_VIEW[1] - CARD_PICTURE[1]]));
@@ -2091,5 +2091,23 @@ mod tests {
         let mut knife = ItemWindow::new(Shown::of(&InventoryItem { id: 1201, identified: true, kind: net::ITEM_WEAPON, location: 2, ..Default::default() }));
         knife.layout(&db, &[], 0, &HashMap::new());
         assert_eq!(knife.glass_cells, [0, 1]);
+    }
+
+    #[test]
+    fn glass_lore_goes_on_below_from_the_start_of_a_paragraph() {
+        let measure = |s: &str| s.chars().count() as f32 * 7.0;
+        let mut color = [0, 0, 0];
+        let mut lines = LinkedLines::new();
+        for line in [
+            "A note worth a lot of Zeny. It can be traded, vended, mailed and stored.",
+            "Use it to turn it back into Zeny. It cannot be used while you carry more than you may hold of Zeny.",
+        ] {
+            lines.extend(cut(line, usize::MAX, &mut color));
+        }
+        let (lore, rows) = build_glass_layout(&lines, 210.0, 280.0, 294.0, &measure);
+        let join = |line: &LinkedLine| line.iter().map(|(_, s, _)| s.as_str()).collect::<String>();
+        assert!(join(lore.last().unwrap()).ends_with("stored."));
+        let Some(StatRow::Line { bullet: false, pieces, .. }) = rows.first() else { panic!("no line below") };
+        assert!(join(pieces).starts_with("Use it"));
     }
 }

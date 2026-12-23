@@ -1024,6 +1024,21 @@ fn decodes_inventory_expansion() {
 }
 
 #[test]
+fn decodes_npc_shops() {
+    let words = |values: &[(u32, usize)]| values.iter().flat_map(|&(value, size)| value.to_le_bytes()[..size].to_vec()).collect::<Vec<u8>>();
+    // Item, price, discounted price, type, view, location: a costume hat (upper and middle, view 1234) at 100, 70 for us;
+    // then a potion.
+    let hat = words(&[(20134, 4), (100, 4), (70, 4), (4, 1), (1234, 2), (0x0C00, 4)]);
+    let potion = words(&[(501, 4), (50, 4), (50, 4), (0, 1), (0, 2), (0, 4)]);
+    let mut packet = ZC_PC_PURCHASE_ITEMLIST.to_le_bytes().to_vec();
+    packet.extend_from_slice(&((4 + hat.len() + potion.len()) as u16).to_le_bytes());
+    packet.extend(hat.into_iter().chain(potion));
+    let Some(MapEvent::ShopGoods(goods)) = decode_map_packet(&packet) else { panic!() };
+    let hat = ShopGoods { item: 20134, price: 100, discounted: 70, kind: 4, view: 1234, location: 0x0C00 };
+    assert_eq!(goods, [hat, ShopGoods { item: 501, price: 50, discounted: 50, kind: 0, view: 0, location: 0 }]);
+}
+
+#[test]
 fn decodes_point_shops() {
     let words = |values: &[(u32, usize)]| values.iter().flat_map(|&(value, size)| value.to_le_bytes()[..size].to_vec()).collect::<Vec<u8>>();
     // 12 points and 0 free; a Bubble Gum at 3 points (2 for us), then a type-0 potion at 1.
@@ -3425,8 +3440,8 @@ fn emotions_with_a_pack() {
     other_pack[6] = 1;
     assert!(!matches!(decode_map_packet(&other_pack), Some(MapEvent::Emotion { .. })));
     // The request: the old one alone before the packs, both after (pack first).
-    assert_eq!(encode_emote(29, PACKETVER_20220406), [0xbf, 0x00, 29]);
-    assert_eq!(encode_emote(29, PACKETVER_20250402), [0xe9, 0x0b, 0, 0, 29, 0, 0xbf, 0x00, 29]);
+    // One request an emotion, at any packet version: two at once are refused as a flood.
+    assert_eq!(encode_emote(29), [0xbf, 0x00, 29]);
 }
 
 #[test]

@@ -176,6 +176,11 @@ pub fn name_color(item: &InventoryItem, items: &HashMap<u32, ItemInfo>) -> [u8; 
     }
 }
 
+/// A forged or brewed piece: its cards hold who made it.
+pub fn has_maker(item: &InventoryItem) -> bool {
+    maker(&item.cards).is_some() || item.cards[0] == PET_CARD
+}
+
 /// An item's enchants: the cards past its slots that are known items. Pet eggs and accessories, forged and brewed
 /// pieces (and anything whose first card marks a pet) have none.
 pub fn enchants(item: &InventoryItem, items: &HashMap<u32, ItemInfo>) -> usize {
@@ -1429,7 +1434,7 @@ impl Inventory {
             let fallback = ["USE", "EQP", "ETC", "FAV"][tab];
             let label = if raw.is_empty() { fallback.to_owned() } else { raw.to_uppercase() };
             let label = window::fit(font, &label, tw - 18.0);
-            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            let lx = tx + ((tw - font.label_width(&label, open)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
             let col = if open {
                 crate::glass::TEXT
@@ -1495,7 +1500,7 @@ impl Inventory {
                 layer.sprites.push((&assets.switch, offset(place, [3.0, 4.0]), assets.switch.size));
             }
             let amount = item.amount.to_string();
-            let ax = place[0] + GLASS_SLOT_SIZE[0] - 5.0 - font.width(&amount);
+            let ax = place[0] + GLASS_SLOT_SIZE[0] - 4.0 - font.ui_bold_width(&amount).ceil();
             let ay = place[1] + GLASS_SLOT_SIZE[1] - 15.0;
             crate::glass::shadowed(layer, amount, [ax, ay], crate::glass::TEXT, true);
 
@@ -1539,7 +1544,7 @@ impl Inventory {
         let count_pos = at([39.0, 305.0]);
         crate::glass::shadowed(layer, carried_text.clone(), count_pos, carried_col, true);
         let slash = " / ".to_owned();
-        let slash_x = count_pos[0] + font.width(&carried_text);
+        let slash_x = count_pos[0] + font.ui_bold_width(&carried_text).ceil();
         crate::glass::shadowed(layer, slash.clone(), [slash_x, count_pos[1]], crate::glass::MUTED, false);
         crate::glass::shadowed(layer, most.to_string(), [slash_x + font.width(&slash), count_pos[1]], crate::glass::GOLD_TEXT, true);
         if contains(at([ex, ey]), [ew, eh], cursor) {

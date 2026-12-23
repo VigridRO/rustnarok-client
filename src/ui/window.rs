@@ -51,7 +51,17 @@ pub const GLASS_SKIN: &str = "Glass";
 
 /// Whether the chrome was last loaded with the Glass skin.
 pub fn glass() -> bool {
+    #[cfg(test)]
+    if TEST_GLASS.get() {
+        return true;
+    }
     GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Turns the Glass look on for one test: each test has its own thread.
+    pub static TEST_GLASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The look of the skin the chrome was last loaded with.
@@ -1040,8 +1050,8 @@ impl<T> Amount<T> {
                 let btn = if ok { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                 let at = offset(corner, place);
                 btn.draw(layer, at, btn_size);
-                let label = if ok { "OK" } else { "CANCEL" };
-                let lx = at[0] + ((btn_size[0] - font.width(label)) * 0.5).floor();
+                let label = if ok { "OK" } else { "Cancel" };
+                let lx = at[0] + ((btn_size[0] - font.ui_bold_width(label)) * 0.5).floor();
                 let ly = at[1] + ((btn_size[1] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, label.to_owned(), [lx, ly], crate::glass::TEXT, true);
             }

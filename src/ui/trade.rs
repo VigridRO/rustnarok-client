@@ -343,6 +343,7 @@ impl Trade {
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         (cards, makers): inventory::Naming,
@@ -352,6 +353,9 @@ impl Trade {
         caret: bool,
     ) {
         let at = |local: [f32; 2]| self.frame.at(local);
+        if window::glass() {
+            return self.draw_glass(layer, tooltip, chrome, glass, icons, items, (cards, makers), messages, font, pointer.0, caret);
+        }
         // The title bar has no buttons: the two captions only.
         self.frame.draw_bar(layer, chrome);
         for (text, place) in [(&self.caption, CAPTION), (&self.title, PARTNER)] {
@@ -417,6 +421,87 @@ impl Trade {
         }
         layer.sprites.push((&assets.check[usize::from(self.screenshot)], at(SHOT_BOX), SHOT_BOX_SIZE));
         layer.texts.push((messages.get(SHOT_LABEL_MESSAGE).cloned().unwrap_or_default(), at(SHOT_LABEL), [255, 0, 0]));
+    }
+
+    /// The window in the Glass look, everything where the game has it. A side locked in turns blue and says so.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
+        icons: &'a HashMap<String, Option<Texture>>,
+        items: &HashMap<u32, ItemInfo>,
+        (cards, makers): inventory::Naming,
+        messages: &[String],
+        font: &Font,
+        pointer: [f32; 2],
+        caret: bool,
+    ) {
+        use crate::glass::{GOLD_TEXT, MUTED, SHADOW, TEXT, adapt_text_color, draw_label_button, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        glass.tech.panel.draw(layer, at([0.0; 2]), [WIDTH, HEIGHT]);
+        self.frame.draw_bar(layer, chrome);
+        for (text, place) in [(&self.caption, CAPTION), (&self.title, PARTNER)] {
+            shadowed(layer, text.clone(), at(place), chrome.look.title, false);
+        }
+        let hit = self.hit(pointer);
+        for (side, corner) in BOXES.iter().enumerate() {
+            let locked = self.locked[side];
+            if locked { &glass.slot_cyan } else { &glass.slot }.draw(layer, at(offset(*corner, [2.0, 0.0])), [BOX_SIZE[0] - 4.0, BOX_SIZE[1]]);
+            for row in 0..ROWS {
+                glass.slot.draw(layer, at(offset(*corner, [5.0, row as f32 * ROW + 2.0])), [28.0, 28.0]);
+            }
+            for (row, item) in self.items[side].iter().enumerate() {
+                let top = offset(*corner, [3.0, row as f32 * ROW]);
+                if let Some(Some(icon)) = items.get(&item.id).and_then(|info| icons.get(&inventory::icon_path(info, item.identified))) {
+                    layer.sprites.push((icon, at(offset(top, [4.0, 4.0])), icon.size));
+                }
+                if inventory::tab_of(item.kind) != 1 {
+                    let amount = item.amount.to_string();
+                    let place = at(offset(top, [28.0 - font.width(&amount), 15.0]));
+                    for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+                        layer.texts.push((amount.clone(), offset(place, step), SHADOW));
+                    }
+                    layer.texts.push((amount, place, TEXT));
+                }
+                let name = inventory::full_name(items, cards, messages, makers, item, true);
+                shadowed(layer, window::fit(font, &name, 190.0), at(offset(top, [38.0, 9.0])), TEXT, false);
+                if hit == Some(Hit::Item(side, row)) {
+                    let text = inventory::option_text(messages, &name, item);
+                    window::tooltip(tooltip, chrome, font, &text, offset(pointer, [0.0, -20.0]), inventory::name_color(item, items));
+                }
+            }
+            let label = if side == 0 { "You give" } else { "You get" };
+            let place = [corner[0] + 8.0, ZENY[side][1] + 2.0];
+            shadowed(layer, label.to_owned(), at(place), GOLD_TEXT, true);
+            if locked {
+                shadowed(layer, "Locked".to_owned(), at([place[0] + font.ui_bold_width(label) + 10.0, place[1]]), [0x9E, 0xDC, 0xFF], false);
+            }
+            glass.input.draw(layer, at(ZENY[side]), ZENY_SIZE);
+            shadowed(layer, "Zeny".to_owned(), at(offset(ZENY[side], [ZENY_SIZE[0] + 6.0, 2.0])), MUTED, false);
+        }
+        // Each amount in its size's colour, as in the game: a nought too few shows.
+        let typed = if self.typing && caret { format!("{}|", self.typed) } else { self.typed.clone() };
+        let theirs = self.their_zeny_shown();
+        for (text, zeny, place) in [(typed, self.typed.parse().unwrap_or(0), ZENY[0]), (group(u64::from(theirs)), u64::from(theirs), ZENY[1])] {
+            shadowed(layer, text, at(offset(place, [5.0, 2.0])), adapt_text_color(zeny_colors(zeny).0), false);
+        }
+        let ok = !self.locked[0] && !self.ok_pressed;
+        for (label, place, target, primary, enabled) in [
+            ("OK", OK, Hit::Ok, true, ok),
+            ("Trade", EXCHANGE, Hit::Exchange, true, self.exchange_enabled()),
+            ("Cancel", CANCEL, Hit::Cancel, false, !self.cancelled),
+        ] {
+            draw_label_button(layer, glass, font, at(place), BUTTON, label, primary, enabled, hit == Some(target));
+        }
+        glass.slot.draw(layer, at(offset(SHOT_BOX, [-1.0, -1.0])), offset(SHOT_BOX_SIZE, [2.0, 2.0]));
+        if self.screenshot {
+            layer.sprites.push((&glass.tech.bullet_diamond, at(offset(SHOT_BOX, [2.0, 2.0])), [6.0, 6.0]));
+        }
+        let color = if self.screenshot { GOLD_TEXT } else { MUTED };
+        shadowed(layer, messages.get(SHOT_LABEL_MESSAGE).cloned().unwrap_or_default(), at(SHOT_LABEL), color, false);
     }
 }
 

@@ -1481,6 +1481,9 @@ fn game_state(app: &App, game: &Game) -> Value {
         .chain(
             game.emotion_list.iter().flat_map(crate::emotion_list::List::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
+        .chain(
+            game.attributes.iter().flat_map(crate::attributes::Window::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
+        )
         .chain(game.macro_window.iter().flat_map(crate::macros::Window::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
             game.package_pick

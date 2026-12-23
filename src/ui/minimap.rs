@@ -415,7 +415,7 @@ pub fn draw<'a>(
         layer.sprites.push((&glass.tech.cyan_accent, [ox + 26.0, oy - 15.0], [SIZE - 52.0, 2.0]));
         if !map_name.is_empty() {
             let label = crate::glass::fit_text(map_name, SIZE - 8.0, font);
-            let lx = ox + ((SIZE - font.width(&label)) / 2.0).max(0.0).floor();
+            let lx = ox + ((SIZE - font.ui_bold_width(&label)) / 2.0).max(0.0).floor();
             crate::glass::shadowed(layer, label, [lx, oy - 13.0], crate::glass::GOLD_TEXT, true);
         }
         glass.slot.draw(layer, [ox - 2.0, oy - 2.0], [SIZE + 4.0, SIZE + 4.0]);

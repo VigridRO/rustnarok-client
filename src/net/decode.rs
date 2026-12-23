@@ -231,7 +231,14 @@ pub(crate) fn decode_map_packet(packet: &[u8]) -> Option<MapEvent> {
         ZC_PC_PURCHASE_ITEMLIST => MapEvent::ShopGoods(
             packet[4..]
                 .chunks_exact(19)
-                .map(|goods| ShopGoods { item: self::u32_at(goods, 0), price: self::u32_at(goods, 4), discounted: self::u32_at(goods, 8), kind: goods[12] })
+                .map(|goods| ShopGoods {
+                    item: self::u32_at(goods, 0),
+                    price: self::u32_at(goods, 4),
+                    discounted: self::u32_at(goods, 8),
+                    kind: goods[12],
+                    view: self::u16_at(goods, 13),
+                    location: self::u32_at(goods, 15),
+                })
                 .collect(),
         ),
         // Points, free points, then the goods.

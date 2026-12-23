@@ -93,7 +93,11 @@ impl GoldPc {
 
     /// The box on screen when it shows.
     pub fn area(&self) -> Option<[f32; 4]> {
-        let [x, y] = if self.by_button { [screen()[0] - BY_BUTTON[0], BY_BUTTON[1]] } else { [screen()[0] - SIZE[0] - FROM_RIGHT, TOP] };
+        let [x, y] = if self.by_button {
+            [screen()[0] - BY_BUTTON[0] - crate::cashshop::beside_minimap(), BY_BUTTON[1]]
+        } else {
+            [screen()[0] - SIZE[0] - FROM_RIGHT, TOP]
+        };
         self.shown.then_some([x, y, SIZE[0], SIZE[1]])
     }
 

@@ -175,7 +175,9 @@ const GLASS_WIDTH: f32 = 560.0;
 const GLASS_HEIGHT: f32 = 356.0;
 const GLASS_MARGIN_X: f32 = 18.0;
 const GLASS_TAB_Y: f32 = 46.0;
-const GLASS_TAB_SIZE: [f32; 2] = [84.0, 26.0];
+/// Each tab as wide as its bold label needs, 504 in all.
+const GLASS_TAB_WIDTHS: [f32; 6] = [92.0, 76.0, 84.0, 96.0, 88.0, 68.0];
+const GLASS_TAB_HEIGHT: f32 = 26.0;
 const GLASS_TAB_GAP: f32 = 4.0;
 const GLASS_BODY: [f32; 4] = [18.0, 80.0, 524.0, 230.0];
 const GLASS_INFO_CARD: [f32; 4] = [26.0, 88.0, 256.0, 214.0];
@@ -2048,13 +2050,15 @@ impl GuildWindow {
                 (if hovered { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([tx, ty]), [tw, th]);
             }
             let raw = message(label_id);
-            let label = if raw.is_empty() || raw.eq_ignore_ascii_case("info") || raw.eq_ignore_ascii_case("notice") {
+            let label = if raw.is_empty() || ["info", "notice", "announcement", "announcements"].iter().any(|long| raw.eq_ignore_ascii_case(long)) {
                 fallbacks[tab].to_owned()
             } else {
                 raw.to_uppercase()
             };
-            let label = window::fit(font, &label, tw - 14.0);
-            let lx = tx + ((tw - font.width(&label)) * 0.5).floor();
+            // The open tab's label is bold, between its two dots.
+            let width = |text: &str| if open { font.ui_bold_width(text) } else { font.width(text) };
+            let label = window::fit(font, &label, tw - 16.0 - (width(&label) - font.width(&label)));
+            let lx = tx + ((tw - width(&label)) * 0.5).floor();
             let ly = ty + ((th - font.line_height()) * 0.5).floor();
             let col = if open {
                 crate::glass::TEXT
@@ -2080,7 +2084,7 @@ impl GuildWindow {
             } else {
                 tech.btn_secondary[usize::from(hovered)].draw(layer, at([bx, by]), [bw, bh]);
             }
-            let lx = bx + ((bw - font.width(label)) * 0.5).floor();
+            let lx = bx + ((bw - font.ui_bold_width(label)) * 0.5).floor();
             let ly = by + ((bh - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, label.to_owned(), at([lx, ly]), crate::glass::TEXT, true);
         };
@@ -2121,13 +2125,13 @@ impl GuildWindow {
                         let bw = (font.width(&badge_label) + 12.0).max(34.0);
                         let bx = ix + iw - 12.0 - bw;
                         tech.badge_green.draw(layer, at([bx, ry + 1.0]), [bw, 17.0]);
-                        let blx = bx + ((bw - font.width(&badge_label)) * 0.5).floor();
+                        let blx = bx + ((bw - font.ui_bold_width(&badge_label)) * 0.5).floor();
                         crate::glass::shadowed(layer, badge_label, at([blx, ry + 3.0]), [0xB4, 0xFF, 0xCC], true);
-                        let vx = bx - 6.0 - font.width(&value);
+                        let vx = (bx - 6.0 - font.ui_bold_width(&value)).floor();
                         crate::glass::shadowed(layer, value, at([vx, ry + 3.0]), crate::glass::TEXT, true);
                     } else {
-                        let fit = window::fit(font, &value, iw - 120.0);
-                        let vx = ix + iw - 12.0 - font.width(&fit);
+                        let fit = crate::glass::fit_bold(font, &value, iw - 120.0);
+                        let vx = (ix + iw - 12.0 - font.ui_bold_width(&fit)).floor();
                         crate::glass::shadowed(layer, fit, at([vx, ry + 3.0]), crate::glass::TEXT, true);
                     }
                 }
@@ -2389,7 +2393,7 @@ impl GuildWindow {
                 let sp_pill = [410.0, 318.0, 132.0, 26.0];
                 tech.gold_pill.draw(layer, at([sp_pill[0], sp_pill[1]]), [sp_pill[2], sp_pill[3]]);
                 let sp_str = format!("Skill Points: {}", guild.skill_points);
-                let sx = sp_pill[0] + ((sp_pill[2] - font.width(&sp_str)) * 0.5).floor();
+                let sx = sp_pill[0] + ((sp_pill[2] - font.ui_bold_width(&sp_str)) * 0.5).floor();
                 crate::glass::shadowed(layer, sp_str, at([sx, sp_pill[1] + 6.0]), crate::glass::GOLD_TEXT, true);
             }
 
@@ -2462,7 +2466,8 @@ impl GuildWindow {
 }
 
 fn glass_guild_tab_rect(tab: usize) -> [f32; 4] {
-    [GLASS_MARGIN_X + tab as f32 * (GLASS_TAB_SIZE[0] + GLASS_TAB_GAP), GLASS_TAB_Y, GLASS_TAB_SIZE[0], GLASS_TAB_SIZE[1]]
+    let left = GLASS_TAB_WIDTHS[..tab].iter().map(|width| width + GLASS_TAB_GAP).sum::<f32>();
+    [GLASS_MARGIN_X + left, GLASS_TAB_Y, GLASS_TAB_WIDTHS[tab], GLASS_TAB_HEIGHT]
 }
 
 fn glass_relation_rect(column: usize, row: usize) -> [f32; 4] {

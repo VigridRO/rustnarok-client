@@ -14,7 +14,7 @@ use crate::{Layer, UI, contains};
 // Places inside the window, title bar included, over bg_bank.bmp (280x136 at (0, 17): a white top with the two
 // amounts, a grey band with the money bag, the box and Deposit over Withdraw, a striped footer with the quick buttons).
 const WIDTH: f32 = 280.0;
-pub const HEIGHT: f32 = TITLE_HEIGHT + 136.0;
+const HEIGHT: f32 = TITLE_HEIGHT + 136.0;
 /// The labels; both amounts start at the width of "In Bank:" plus VALUE_GAP.
 const BALANCE: [f32; 2] = [30.0, 29.0];
 const CARRIED: [f32; 2] = [30.0, 46.0];
@@ -67,6 +67,45 @@ const DEPOSIT_TIP: usize = 2774;
 const WITHDRAW_TIP: usize = 2775;
 const UP_TIP: usize = 2776;
 const DOWN_TIP: usize = 2777;
+
+const GLASS_WIDTH: f32 = 340.0;
+const GLASS_HEIGHT: f32 = 234.0;
+
+fn width() -> f32 {
+    if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
+}
+
+pub fn height() -> f32 {
+    if crate::window::glass() { GLASS_HEIGHT } else { HEIGHT }
+}
+
+/// Where a control is in the window.
+fn spot(control: Hit) -> ([f32; 2], [f32; 2]) {
+    if crate::window::glass() {
+        return match control {
+            Hit::Amount => ([14.0, 106.0], [228.0, 28.0]),
+            Hit::Arrow(0) => ([246.0, 106.0], [24.0, 13.0]),
+            Hit::Arrow(_) => ([246.0, 121.0], [24.0, 13.0]),
+            Hit::Max => ([274.0, 106.0], [52.0, 28.0]),
+            Hit::Quick(place) => ([14.0 + place as f32 * 106.0, 140.0], [100.0, 24.0]),
+            Hit::Deposit => ([14.0, 192.0], [152.0, 28.0]),
+            Hit::Withdraw => ([174.0, 192.0], [152.0, 28.0]),
+            Hit::Title(_) | Hit::Window => ([0.0; 2], [0.0; 2]),
+        };
+    }
+    match control {
+        Hit::Amount => (AMOUNT, AMOUNT_SIZE),
+        Hit::Arrow(place) => ARROWS[place.min(1)],
+        Hit::Max => (MAX, QUICK_SIZE),
+        Hit::Quick(place) => ([QUICK[0] + place as f32 * (QUICK_SIZE[0] + 2.0), QUICK[1]], QUICK_SIZE),
+        Hit::Deposit => (DEPOSIT, BUTTON),
+        Hit::Withdraw => (WITHDRAW, BUTTON),
+        Hit::Title(_) | Hit::Window => ([0.0; 2], [0.0; 2]),
+    }
+}
+
+/// Every control, the smaller ones first.
+const CONTROLS: [Hit; 9] = [Hit::Quick(0), Hit::Quick(1), Hit::Quick(2), Hit::Arrow(0), Hit::Arrow(1), Hit::Max, Hit::Amount, Hit::Deposit, Hit::Withdraw];
 
 pub struct Assets {
     background: Texture,
@@ -136,7 +175,7 @@ pub struct Bank {
 impl Bank {
     pub fn new(messages: &[String]) -> Self {
         let [width, height] = crate::screen();
-        let mut frame = Frame::new([(width / 2.0 - 140.0).trunc(), (height / 2.0 - 77.0).trunc()], WIDTH);
+        let mut frame = Frame::new([((width - self::width()) / 2.0).trunc(), ((height - self::height()) / 2.0).trunc()], self::width());
         frame.open = true;
         let max_word = messages.get(MAX_WORD).cloned().unwrap_or_default();
         Self { frame, balance: 0, typed: String::new(), typing: false, status: None, max_word }
@@ -151,29 +190,27 @@ impl Bank {
         }
     }
 
-    fn quick(place: usize) -> [f32; 2] {
-        [QUICK[0] + place as f32 * (QUICK_SIZE[0] + 2.0), QUICK[1]]
-    }
-
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
-        // No minimize button: that spot is title bar.
-        match self.frame.title_hit(local) {
-            Some(TitleHit::Minimize) => return Some(Hit::Title(TitleHit::Title)),
-            Some(hit) => return Some(Hit::Title(hit)),
-            None => {}
-        }
-        let quick = (0..3).find(|&place| contains(Self::quick(place), QUICK_SIZE, local));
-        let arrow = (0..2).find(|&place| contains(ARROWS[place].0, ARROWS[place].1, local));
-        Some(match (quick, arrow) {
-            (Some(place), _) => Hit::Quick(place),
-            (_, Some(place)) => Hit::Arrow(place),
-            _ if contains(MAX, QUICK_SIZE, local) => Hit::Max,
-            _ if contains(AMOUNT, AMOUNT_SIZE, local) => Hit::Amount,
-            _ if contains(DEPOSIT, BUTTON, local) => Hit::Deposit,
-            _ if contains(WITHDRAW, BUTTON, local) => Hit::Withdraw,
-            _ => Hit::Window,
-        })
+        let local = if crate::window::glass() {
+            let local = crate::glass::tech_local(&self.frame, [GLASS_WIDTH, GLASS_HEIGHT], cursor)?;
+            if let Some(hit) = crate::glass::tech_title_hit(GLASS_WIDTH, local) {
+                return Some(Hit::Title(hit));
+            }
+            local
+        } else {
+            let local = self.frame.local(cursor, HEIGHT)?;
+            // No minimize button: that spot is title bar.
+            match self.frame.title_hit(local) {
+                Some(TitleHit::Minimize) => return Some(Hit::Title(TitleHit::Title)),
+                Some(hit) => return Some(Hit::Title(hit)),
+                None => local,
+            }
+        };
+        let on = |control: &Hit| {
+            let (corner, size) = spot(*control);
+            contains(corner, size, local)
+        };
+        Some(CONTROLS.into_iter().find(on).unwrap_or(Hit::Window))
     }
 
     /// `busy`: a window that takes the bank's place is open (Laphine synthesis or upgrade, item reform).
@@ -242,27 +279,89 @@ impl Bank {
 
     /// The box, the buttons and the status line on screen, for the test driver.
     pub fn button_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
-        let place = |local: [f32; 2], size: [f32; 2]| {
+        let area = |(local, size): ([f32; 2], [f32; 2])| {
             let [x, y] = self.frame.at(local);
             [x, y, size[0], size[1]]
         };
-        let mut boxes = vec![
-            ("bank_amount", place(AMOUNT, AMOUNT_SIZE)),
-            ("bank_up", place(ARROWS[0].0, ARROWS[0].1)),
-            ("bank_down", place(ARROWS[1].0, ARROWS[1].1)),
-            ("bank_deposit", place(DEPOSIT, BUTTON)),
-            ("bank_withdraw", place(WITHDRAW, BUTTON)),
-            ("bank_max", place(MAX, QUICK_SIZE)),
-            ("bank_close", place(self.frame.close_button(), BUTTON_SIZE)),
-        ];
-        boxes.extend(["bank_10m", "bank_1m", "bank_100k"].into_iter().enumerate().map(|(index, name)| (name, place(Self::quick(index), QUICK_SIZE))));
+        let close = if crate::window::glass() {
+            let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(GLASS_WIDTH);
+            ([x, y], [w, h])
+        } else {
+            (self.frame.close_button(), BUTTON_SIZE)
+        };
+        let mut boxes = vec![("bank_close", area(close))];
+        if !self.frame.minimized {
+            let names = ["bank_10m", "bank_1m", "bank_100k", "bank_up", "bank_down", "bank_max", "bank_amount", "bank_deposit", "bank_withdraw"];
+            boxes.extend(names.into_iter().zip(CONTROLS).map(|(name, control)| (name, area(spot(control)))));
+        }
         boxes
     }
 
     /// The status line's row on screen, when there is one.
     pub fn status_box(&self) -> Option<[f32; 4]> {
-        let [x, y] = self.frame.at([0.0, STATUS_Y]);
-        self.status.map(|_| [x, y, WIDTH, 12.0])
+        let [x, y] = self.frame.at([0.0, if crate::window::glass() { 171.0 } else { STATUS_Y }]);
+        self.status.map(|_| [x, y, width(), 12.0])
+    }
+
+    /// The Glass look: both amounts in a card, the box with its steps, and Deposit beside Withdraw.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        glass: &'a crate::glass::Assets,
+        messages: &[String],
+        font: &Font,
+        pointer: [f32; 2],
+        caret: bool,
+        carried: u32,
+    ) {
+        use crate::glass::{GOLD_TEXT, HEAVY_TEXT, MUTED, TEXT, centred_text, draw_label_button, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let title = crate::glass::heading(messages, TITLE, "ZENY STORAGE");
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), [GLASS_WIDTH, GLASS_HEIGHT], &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let hit = self.hit(pointer);
+        glass.tech.tab_gold.draw(layer, at([14.0, 44.0]), [GLASS_WIDTH - 28.0, 54.0]);
+        for (id, words, value, y, colour) in
+            [(IN_BANK, "In Bank:", self.balance.max(0), 53.0, GOLD_TEXT), (ON_HAND, "On Hand:", i64::from(carried), 73.0, TEXT)]
+        {
+            let label = messages.get(id).filter(|text| !text.is_empty()).map_or(words, String::as_str);
+            shadowed(layer, label.to_owned(), at([28.0, y]), MUTED, false);
+            let amount = format!("{} z", group(value as u64));
+            let x = GLASS_WIDTH - 28.0 - font.ui_bold_width(&amount).ceil();
+            shadowed(layer, amount, at([x, y]), colour, true);
+        }
+        let (corner, size) = spot(Hit::Amount);
+        (if self.typing { &glass.slot_cyan } else { &glass.input }).draw(layer, at(corner), size);
+        let y = corner[1] + ((size[1] - font.line_height()) * 0.5).floor();
+        if self.typed.is_empty() && !self.typing {
+            shadowed(layer, "Enter an amount...".to_owned(), at([corner[0] + 10.0, y]), MUTED, false);
+        } else {
+            let end = corner[0] + size[0] - 10.0;
+            shadowed(layer, self.typed.clone(), at([end - font.width(&self.typed).ceil(), y]), TEXT, false);
+            if self.typing && caret {
+                layer.sprites.push((&glass.caret, at([end + 1.0, y]), [1.0, font.line_height()]));
+            }
+        }
+        let max = messages.get(MAX_WORD).filter(|word| !word.is_empty()).map_or_else(|| "MAX".to_owned(), |word| word.to_uppercase());
+        for (control, label, primary) in [
+            (Hit::Arrow(0), "+", false),
+            (Hit::Arrow(1), "-", false),
+            (Hit::Max, max.as_str(), false),
+            (Hit::Quick(0), "+10M", false),
+            (Hit::Quick(1), "+1M", false),
+            (Hit::Quick(2), "+100K", false),
+            (Hit::Deposit, "DEPOSIT", true),
+            (Hit::Withdraw, "WITHDRAW", false),
+        ] {
+            let (corner, size) = spot(control);
+            draw_label_button(layer, glass, font, at(corner), size, label, primary, true, hit == Some(control));
+        }
+        if let Some(status) = self.status.and_then(|id| messages.get(id)) {
+            shadowed(layer, status.clone(), at(centred_text(font, [0.0, 169.0], [GLASS_WIDTH, 18.0], status, false)), HEAVY_TEXT, false);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -271,6 +370,7 @@ impl Bank {
         layer: &mut Layer<'a>,
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
         assets: &'a Assets,
         messages: &[String],
         font: &Font,
@@ -278,6 +378,9 @@ impl Bank {
         caret: bool,
         carried: u32,
     ) {
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, messages, font, pointer.0, caret, carried);
+        }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let at = |local: [f32; 2]| self.frame.at(local);
         self.frame.draw_title_no_minimize(layer, chrome, message(TITLE), pointer.0);
@@ -301,7 +404,7 @@ impl Bank {
         }
         layer.sprites.push((&assets.buttons[5][look(Hit::Max)], at(MAX), QUICK_SIZE));
         for place in 0..3 {
-            layer.sprites.push((&assets.buttons[2 + place][look(Hit::Quick(place))], at(Self::quick(place)), QUICK_SIZE));
+            layer.sprites.push((&assets.buttons[2 + place][look(Hit::Quick(place))], at(spot(Hit::Quick(place)).0), QUICK_SIZE));
         }
         layer.sprites.push((&assets.buttons[0][look(Hit::Deposit)], at(DEPOSIT), BUTTON));
         layer.sprites.push((&assets.buttons[1][look(Hit::Withdraw)], at(WITHDRAW), BUTTON));
@@ -314,7 +417,7 @@ impl Bank {
             Some(Hit::Withdraw) => Some((message(WITHDRAW_TIP).to_owned(), WITHDRAW)),
             Some(Hit::Arrow(place)) => Some((message(if place == 0 { UP_TIP } else { DOWN_TIP }).to_owned(), ARROWS[place.min(1)].0)),
             Some(Hit::Max) => Some((message(MAX_WORD).to_owned(), MAX)),
-            Some(Hit::Quick(place)) => Some((format!("+ {}", group(QUICK_AMOUNTS[place.min(2)] as u64)), Self::quick(place))),
+            Some(Hit::Quick(place)) => Some((format!("+ {}", group(QUICK_AMOUNTS[place.min(2)] as u64)), spot(Hit::Quick(place)).0)),
             _ => None,
         };
         if let Some((text, corner)) = tip.filter(|(text, _)| !text.is_empty()) {
@@ -435,5 +538,19 @@ mod tests {
         assert_eq!(bank.as_ref().map(|bank| bank.balance), Some(1234));
         Bank::answer(&mut bank, 1234, &messages());
         assert!(bank.is_none());
+    }
+
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let bank = bank(0);
+        for control in CONTROLS {
+            let (corner, size) = spot(control);
+            assert_eq!(bank.hit([corner[0] + size[0] / 2.0, corner[1] + size[1] / 2.0]), Some(control));
+            assert!(corner[0] + size[0] <= GLASS_WIDTH && corner[1] + size[1] <= GLASS_HEIGHT);
+        }
+        let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(GLASS_WIDTH);
+        assert_eq!(bank.hit([x + w / 2.0, y + h / 2.0]), Some(Hit::Title(TitleHit::Close)));
+        crate::window::TEST_GLASS.set(false);
     }
 }

@@ -32,7 +32,7 @@ const MAJORS: [(usize, usize, usize); 6] = [(2657, 2658, 3), (2661, 2662, 6), (2
 const WIDTH: f32 = 750.0;
 const UPPER: f32 = 46.0;
 const BODY_TOP: f32 = TITLE_HEIGHT + UPPER;
-pub const HEIGHT: f32 = BODY_TOP + 405.0;
+const HEIGHT: f32 = BODY_TOP + 405.0;
 const TABS_WIDTH: f32 = 102.0;
 const TAB: [f32; 2] = [100.0, 40.0];
 const SUB_TAB: [f32; 2] = [100.0, 26.0];
@@ -57,6 +57,25 @@ const RECENT_TOP: f32 = 310.0;
 const TEXT: [u8; 3] = [0, 0, 0];
 const GREY: [u8; 3] = [0x70, 0x70, 0x70];
 const NAVY: [u8; 4] = [0x73, 0x8A, 0xC6, 0xFF];
+
+/// How far the Glass look's taller header moves everything under it down.
+fn lift() -> f32 {
+    if window::glass() { crate::glass::TECH_HEADER_H - TITLE_HEIGHT } else { 0.0 }
+}
+
+pub fn height() -> f32 {
+    // The Glass frame's rim and cut corners need room under the lists.
+    if window::glass() { HEIGHT + lift() + 10.0 } else { HEIGHT }
+}
+
+/// A line of text: a heading or a quieter one, in the skin's colours.
+fn say(layer: &mut Layer<'_>, text: String, place: [f32; 2], quiet: bool) {
+    if window::glass() {
+        crate::glass::shadowed(layer, text, place, if quiet { crate::glass::MUTED } else { crate::glass::TEXT }, false);
+    } else {
+        layer.texts.push((text, place, if quiet { GREY } else { TEXT }));
+    }
+}
 
 pub struct Assets {
     upper: Texture,
@@ -191,18 +210,30 @@ impl AchievementWindow {
         places
     }
 
+    /// Where `cursor` is in the window, title bar included.
+    fn local(&self, cursor: [f32; 2]) -> Option<[f32; 2]> {
+        if window::glass() { crate::glass::tech_local(&self.frame, [WIDTH, height()], cursor) } else { self.frame.local(cursor, HEIGHT) }
+    }
+
+    /// A place under the title bar on screen.
+    fn at(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        self.frame.at([x, y + lift()])
+    }
+
     pub fn covers(&self, cursor: [f32; 2]) -> bool {
-        self.frame.local(cursor, HEIGHT).is_some()
+        self.local(cursor).is_some()
     }
 
     pub fn hit(&self, cursor: [f32; 2], table: &HashMap<u32, AchievementInfo>, progress: &HashMap<u32, Achievement>) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let local = self.local(cursor)?;
+        let title = if window::glass() { crate::glass::tech_title_hit(WIDTH, local) } else { self.frame.title_hit(local) };
+        if let Some(hit) = title {
             return Some(Hit::Title(hit));
         }
         if self.frame.minimized {
             return Some(Hit::Window);
         }
+        let local = [local[0], local[1] - lift()];
         // The last tab drawn is on top.
         let tab = self.tab_places().into_iter().rev().find(|(hit, place)| contains(*place, if matches!(hit, Hit::Tab(_)) { TAB } else { SUB_TAB }, local));
         if let Some((hit, _)) = tab {
@@ -239,7 +270,7 @@ impl AchievementWindow {
     /// The list's scroll bar at the rows' right: shown only while a tab has more than fit.
     fn bar(&self, table: &HashMap<u32, AchievementInfo>) -> window::ScrollBar {
         let rows = if self.tab == 0 || self.frame.minimized { 0 } else { self.shown(table).len() };
-        let at = self.frame.at([TABS_WIDTH + ROW[0], BODY_TOP]);
+        let at = self.at([TABS_WIDTH + ROW[0], BODY_TOP]);
         window::ScrollBar { at, height: ROW[1] * ROWS as f32, shown: ROWS, rows, first: self.scroll, size: SCROLL_BAR }
     }
 
@@ -270,7 +301,7 @@ impl AchievementWindow {
             return Vec::new();
         }
         let place = |local: [f32; 2], size: [f32; 2]| {
-            let [x, y] = self.frame.at(local);
+            let [x, y] = self.at(local);
             [x, y, size[0], size[1]]
         };
         let mut boxes: Vec<(String, [f32; 4])> = self
@@ -311,6 +342,7 @@ impl AchievementWindow {
         &self,
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
         assets: &'a Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         font: &Font,
@@ -326,9 +358,15 @@ impl AchievementWindow {
             return;
         }
         let frame = &self.frame;
-        let at = |local: [f32; 2]| frame.at(local);
+        let skin = window::glass().then_some(glass);
+        let at = |local: [f32; 2]| self.at(local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
-        frame.draw_title(layer, chrome, message(TITLE), pointer.0);
+        if let Some(glass) = skin {
+            let title = crate::glass::heading(messages, TITLE, "ACHIEVEMENTS");
+            glass.tech.draw_frame(layer, glass, frame.at([0.0; 2]), [WIDTH, height()], &title, font.ui_bold_width(&title), frame.minimized, pointer.0);
+        } else {
+            frame.draw_title(layer, chrome, message(TITLE), pointer.0);
+        }
         if frame.minimized {
             return;
         }
@@ -336,29 +374,45 @@ impl AchievementWindow {
         let look = |target: Hit| usize::from(hit == Some(target)) + usize::from(hit == Some(target) && pointer.1);
 
         // The score and rank along the top, the rank on the gold circle.
-        layer.sprites.push((&assets.upper, at([0.0, TITLE_HEIGHT]), [WIDTH, UPPER]));
         let level = totals.level.to_string();
-        layer.texts.push((level.clone(), at([23.0 - font.width(&level) / 2.0, TITLE_HEIGHT + 17.0]), TEXT));
-        layer.texts.push((format!("{} {}", message(SCORE), totals.score), at([48.0, TITLE_HEIGHT + 8.0]), TEXT));
-        layer.texts.push((format!("{} {}", message(RANK), totals.level), at([48.0, TITLE_HEIGHT + 26.0]), TEXT));
+        if let Some(glass) = skin {
+            // The rank in a gold tile of its own.
+            glass.tech.tab_gold.draw(layer, at([12.0, TITLE_HEIGHT + 6.0]), [30.0, 34.0]);
+            let place = crate::glass::centred_text(font, at([12.0, TITLE_HEIGHT + 6.0]), [30.0, 34.0], &level, true);
+            crate::glass::shadowed(layer, level, place, crate::glass::GOLD_TEXT, true);
+            layer.sprites.push((&glass.tech.rule_line, at([12.0, BODY_TOP - 1.0]), [WIDTH - 24.0, 1.0]));
+        } else {
+            layer.sprites.push((&assets.upper, at([0.0, TITLE_HEIGHT]), [WIDTH, UPPER]));
+            say(layer, level.clone(), at([23.0 - font.width(&level) / 2.0, TITLE_HEIGHT + 17.0]), false);
+        }
+        say(layer, format!("{} {}", message(SCORE), totals.score), at([48.0, TITLE_HEIGHT + 8.0]), false);
+        say(layer, format!("{} {}", message(RANK), totals.level), at([48.0, TITLE_HEIGHT + 26.0]), false);
 
         // The tabs; the open one pressed, with its sub-tabs under it.
-        layer.sprites.push((&assets.tabs, at([0.0, BODY_TOP]), assets.tabs.size));
+        if skin.is_none() {
+            layer.sprites.push((&assets.tabs, at([0.0, BODY_TOP]), assets.tabs.size));
+        }
         for (place, at_tab) in self.tab_places() {
             let (images, label, open, text_at) = match place {
                 Hit::Tab(tab) => (&assets.tab, if tab == 0 { SUMMARY } else { MAJORS[tab - 1].0 }, tab == self.tab, [10.0, 13.0]),
                 Hit::Sub(sub) => (&assets.sub_tab, MAJORS[self.tab - 1].1 + sub, sub == self.sub, [16.0, 6.0]),
                 _ => continue,
             };
+            if let Some(glass) = skin {
+                let (left, [width, height]) = if matches!(place, Hit::Tab(_)) { (10.0, [88.0, 32.0]) } else { (18.0, [80.0, 21.0]) };
+                let label = window::fit(font, message(label), width - 14.0);
+                crate::glass::draw_tab(layer, glass, font, at(offset(at_tab, [left, 1.0])), [width, height], &label, open, look(place) > 0);
+                continue;
+            }
             let image = &images[if open { 2 } else { look(place).min(1) }];
             layer.sprites.push((image, at(at_tab), image.size));
-            layer.texts.push((window::fit(font, message(label), 84.0), at(offset(at_tab, text_at)), TEXT));
+            say(layer, window::fit(font, message(label), 84.0), at(offset(at_tab, text_at)), false);
         }
 
         if self.tab == 0 {
-            self.draw_summary(layer, assets, font, messages, table, progress, totals);
+            self.draw_summary(layer, skin, assets, font, messages, table, progress, totals);
         } else {
-            self.draw_list(layer, assets, icons, font, messages, table, progress, titles, items, look(Hit::Claim));
+            self.draw_list(layer, skin, assets, icons, font, messages, table, progress, titles, items, look(Hit::Claim));
         }
     }
 
@@ -366,6 +420,7 @@ impl AchievementWindow {
     fn draw_summary<'a>(
         &self,
         layer: &mut Layer<'a>,
+        skin: Option<&'a crate::glass::Assets>,
         assets: &'a Assets,
         font: &Font,
         messages: &[String],
@@ -375,20 +430,32 @@ impl AchievementWindow {
     ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let corner = [TABS_WIDTH, BODY_TOP];
-        let at = |local: [f32; 2]| self.frame.at(offset(corner, local));
+        let at = |local: [f32; 2]| self.at(offset(corner, local));
         let bar = |layer: &mut Layer<'a>, place: [f32; 4], share: f32| {
-            layer.sprites.push((&assets.fill, at([place[0], place[1]]), [(place[2] * share.clamp(0.0, 1.0)).round(), place[3]]));
+            layer.sprites.push((
+                skin.map_or(&assets.fill, |glass| &glass.tech.cyan_accent),
+                at([place[0], place[1]]),
+                [(place[2] * share.clamp(0.0, 1.0)).round(), place[3]],
+            ));
         };
-        layer.sprites.push((&assets.summary, self.frame.at(corner), assets.summary.size));
+        if let Some(glass) = skin {
+            glass.tech.tab_gold.draw(layer, at([9.0, 8.0]), [626.0, 62.0]);
+            glass.tech.tab_dark.draw(layer, at([9.0, 78.0]), [626.0, 184.0]);
+            for left in RECENT_BOXES {
+                glass.tech.tab_dark.draw(layer, at([left, RECENT_TOP]), [310.0, 82.0]);
+            }
+        } else {
+            layer.sprites.push((&assets.summary, at([0.0; 2]), assets.summary.size));
+        }
         // The background's bars come part filled: white first.
         for place in std::iter::once(RANK_BAR).chain(BAR_TOPS.iter().flat_map(|&top| BAR_LEFTS.map(|left| [left, top, BAR[0], BAR[1]]))) {
-            layer.sprites.push((&assets.white, at([place[0], place[1]]), [place[2], place[3]]));
+            layer.sprites.push((skin.map_or(&assets.white, |glass| &glass.scroll_track), at([place[0], place[1]]), [place[2], place[3]]));
         }
 
         // The rank: its bar, and what the next one needs.
-        layer.texts.push((format!("{} {}", message(RANK), totals.level), at([80.0, 26.0]), TEXT));
+        say(layer, format!("{} {}", message(RANK), totals.level), at([if skin.is_some() { RANK_BAR[0] } else { 80.0 }, 26.0]), false);
         let next = messages::fill(message(TO_NEXT), &[&totals.needed.saturating_sub(totals.points)]);
-        layer.texts.push((next.clone(), at([RANK_BAR[0] + RANK_BAR[2] - font.width(&next), 34.0]), GREY));
+        say(layer, next.clone(), at([RANK_BAR[0] + RANK_BAR[2] - font.width(&next), 34.0]), true);
         bar(layer, RANK_BAR, totals.points as f32 / totals.needed.max(1) as f32);
 
         // Each tab: how many of its achievements are done.
@@ -397,23 +464,23 @@ impl AchievementWindow {
             let ids = table.iter().filter(|(_, info)| usize::from(info.major) == tab + 1).map(|(id, _)| id);
             let (done, total) =
                 ids.fold((0, 0), |(done, total), id| (done + usize::from(progress.get(id).is_some_and(|achievement| achievement.completed)), total + 1));
-            layer.texts.push((message(label).to_owned(), at([left + 33.0, top - 26.0]), TEXT));
+            say(layer, message(label).to_owned(), at(if skin.is_some() { [left, top - 19.0] } else { [left + 33.0, top - 26.0] }), false);
             let count = format!("{done} / {total}");
-            layer.texts.push((count.clone(), at([left + BAR[0] - font.width(&count), top - 14.0]), GREY));
+            say(layer, count.clone(), at([left + BAR[0] - font.width(&count), top - if skin.is_some() { 19.0 } else { 14.0 }]), true);
             bar(layer, [left, top, BAR[0], BAR[1]], done as f32 / total.max(1) as f32);
         }
 
         // The two latest done.
-        layer.texts.push((message(RECENT).to_owned(), at([12.0, RECENT_TOP - 20.0]), TEXT));
+        say(layer, message(RECENT).to_owned(), at([12.0, RECENT_TOP - 20.0]), false);
         let mut recent: Vec<&Achievement> = progress.values().filter(|achievement| achievement.completed).collect();
         recent.sort_by_key(|achievement| std::cmp::Reverse((achievement.completed_at, achievement.id)));
         for (left, achievement) in RECENT_BOXES.into_iter().zip(recent) {
             let info = table.get(&achievement.id);
             let title = info.map_or_else(|| achievement.id.to_string(), |info| info.title.clone());
-            layer.texts.push((window::fit(font, &title, 290.0), at([left + 10.0, RECENT_TOP + 13.0]), TEXT));
+            say(layer, window::fit(font, &title, 290.0), at([left + 10.0, RECENT_TOP + 13.0]), false);
             let summary = info.map_or("", |info| info.summary.as_str());
             for (line, text) in window::wrap(font, summary, 290.0, 2).into_iter().enumerate() {
-                layer.texts.push((text, at([left + 10.0, RECENT_TOP + 46.0 + line as f32 * 14.0]), GREY));
+                say(layer, text, at([left + 10.0, RECENT_TOP + 46.0 + line as f32 * 14.0]), true);
             }
         }
     }
@@ -422,6 +489,7 @@ impl AchievementWindow {
     fn draw_list<'a>(
         &self,
         layer: &mut Layer<'a>,
+        skin: Option<&'a crate::glass::Assets>,
         assets: &'a Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         font: &Font,
@@ -433,10 +501,15 @@ impl AchievementWindow {
         claim_look: usize,
     ) {
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
-        let at = |local: [f32; 2]| self.frame.at(local);
-        layer.sprites.push((&assets.list, at([TABS_WIDTH, BODY_TOP]), assets.list.size));
-        layer.sprites.push((&assets.detail, at([DETAIL_LEFT, BODY_TOP]), assets.detail.size));
-        self.bar(table).draw_with(layer, [&assets.scroll_track[0], &assets.scroll_track[1]], &assets.scroll_arrows, &assets.scroll_thumb);
+        let at = |local: [f32; 2]| self.at(local);
+        if let Some(glass) = skin {
+            glass.tech.tab_gold.draw(layer, at([DETAIL_LEFT + 2.0, BODY_TOP + 2.0]), [316.0, 401.0]);
+            crate::glass::draw_scroll_bar(layer, glass, &self.bar(table));
+        } else {
+            layer.sprites.push((&assets.list, at([TABS_WIDTH, BODY_TOP]), assets.list.size));
+            layer.sprites.push((&assets.detail, at([DETAIL_LEFT, BODY_TOP]), assets.detail.size));
+            self.bar(table).draw_with(layer, [&assets.scroll_track[0], &assets.scroll_track[1]], &assets.scroll_arrows, &assets.scroll_thumb);
+        }
 
         // The tab's achievements: icon, title, summary, progress; done ones badged, a reward box when there's one.
         for (row, id) in self.shown(table).into_iter().enumerate().skip(self.scroll).take(ROWS) {
@@ -444,15 +517,20 @@ impl AchievementWindow {
             let achievement = progress.get(&id);
             let done = achievement.is_some_and(|achievement| achievement.completed);
             let top = BODY_TOP + (row - self.scroll) as f32 * ROW[1];
-            let image = &assets.rows[usize::from(done)][usize::from(self.picked == Some(id))];
-            layer.sprites.push((image, at([TABS_WIDTH, top]), ROW));
+            let picked = self.picked == Some(id);
+            if let Some(glass) = skin {
+                let card = if picked { &glass.slot_cyan } else { &glass.tech.tab_dark };
+                card.draw(layer, at([TABS_WIDTH + 2.0, top + 2.0]), [ROW[0] - 6.0, ROW[1] - 4.0]);
+            } else {
+                layer.sprites.push((&assets.rows[usize::from(done)][usize::from(picked)], at([TABS_WIDTH, top]), ROW));
+            }
             if let Some(Some(icon)) = icons.get(&icon_path(&info.group)) {
                 layer.sprites.push((icon, at([TABS_WIDTH + 8.0, top + 10.0]), icon.size));
             }
-            layer.texts.push((window::fit(font, &info.title, 210.0), at([TABS_WIDTH + 54.0, top + 10.0]), TEXT));
-            layer.texts.push((window::fit(font, &info.summary, 240.0), at([TABS_WIDTH + 54.0, top + 30.0]), GREY));
+            say(layer, window::fit(font, &info.title, 210.0), at([TABS_WIDTH + 54.0, top + 10.0]), false);
+            say(layer, window::fit(font, &info.summary, if skin.is_some() { 210.0 } else { 240.0 }), at([TABS_WIDTH + 54.0, top + 30.0]), true);
             let (objectives, total) = objectives_done(info, achievement);
-            layer.texts.push((format!("{} {objectives} / {total}", message(PROGRESS)), at([TABS_WIDTH + 54.0, top + 54.0]), GREY));
+            say(layer, format!("{} {objectives} / {total}", message(PROGRESS)), at([TABS_WIDTH + 54.0, top + 54.0]), true);
             if done {
                 layer.sprites.push((&assets.badge, at([TABS_WIDTH + 280.0, top + 6.0]), assets.badge.size));
             }
@@ -466,17 +544,17 @@ impl AchievementWindow {
         let Some((id, info)) = self.picked.and_then(|id| Some((id, table.get(&id)?))) else { return };
         let achievement = progress.get(&id);
         let left = DETAIL_LEFT + 12.0;
-        layer.texts.push((window::fit(font, &info.title, DETAIL_TEXT), at([left, BODY_TOP + 12.0]), TEXT));
+        say(layer, window::fit(font, &info.title, DETAIL_TEXT), at([left, BODY_TOP + 12.0]), false);
         for (line, text) in window::wrap(font, &info.details, DETAIL_TEXT, 3).into_iter().enumerate() {
-            layer.texts.push((text, at([left, BODY_TOP + 44.0 + line as f32 * 14.0]), GREY));
+            say(layer, text, at([left, BODY_TOP + 44.0 + line as f32 * 14.0]), true);
         }
         for (objective, (text, target)) in info.objectives.iter().enumerate().take(10) {
             let top = BODY_TOP + 100.0 + objective as f32 * 18.0;
             layer.sprites.push((&assets.bullet, at([left, top + 5.0]), assets.bullet.size));
-            layer.texts.push((window::fit(font, text, DETAIL_TEXT - 70.0), at([left + 10.0, top]), TEXT));
+            say(layer, window::fit(font, text, DETAIL_TEXT - 70.0), at([left + 10.0, top]), false);
             let count = achievement.map_or(0, |achievement| achievement.counts[objective]);
             let state = if *target > 0 { format!("{} / {target}", count.min(*target)) } else { String::new() };
-            layer.texts.push((state.clone(), at([left + DETAIL_TEXT - font.width(&state), top]), GREY));
+            say(layer, state.clone(), at([left + DETAIL_TEXT - font.width(&state), top]), true);
         }
         let rewards = [
             (info.reward_item, inventory::item_name(items, info.reward_item, true, 0)),
@@ -485,9 +563,24 @@ impl AchievementWindow {
         ];
         let shown = rewards.iter().enumerate().filter(|(_, (id, _))| *id != 0);
         for (place, (kind, (_, name))) in shown.enumerate() {
-            let corner = [left + place as f32 * 104.0, BODY_TOP + 296.0];
+            let corner = [left + place as f32 * 104.0, BODY_TOP + if skin.is_some() { 286.0 } else { 296.0 }];
             layer.sprites.push((&assets.rewards[kind], at(corner), assets.rewards[kind].size));
-            layer.texts.push((window::fit(font, name, 100.0), at(offset(corner, [0.0, 64.0])), TEXT));
+            say(layer, window::fit(font, name, 100.0), at(offset(corner, [0.0, 64.0])), false);
+        }
+        if let Some(glass) = skin {
+            let ready = claimable(achievement);
+            crate::glass::draw_label_button(
+                layer,
+                glass,
+                font,
+                at(offset(CLAIM_AT, [0.0, -4.0])),
+                [CLAIM[0], CLAIM[1] + 4.0],
+                "CLAIM REWARD",
+                true,
+                ready,
+                claim_look > 0,
+            );
+            return;
         }
         let claim = &assets.claim[if claimable(achievement) { claim_look } else { 3 }];
         layer.sprites.push((claim, at(CLAIM_AT), CLAIM));

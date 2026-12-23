@@ -366,8 +366,8 @@ impl App {
                     sphere: gpu.try_load_texture(&self.grf, "data\\texture\\effect\\기구.bmp", true).ok(),
                     shield: render::load_image(&self.grf, "data\\texture\\effect\\shield.bmp").ok().map(|image| gpu.texture(&render::glow(image), true)),
                     coin_sprite: SpriteSet::at(&self.grf, "data\\sprite\\이팩트\\동전"),
-                    digits: Digits::load(gpu, &self.grf),
-                    message_sprite: SpriteSet::at(&self.grf, "data\\sprite\\이팩트\\msg"),
+                    message_sprite: SpriteSet::at(&self.grf, &actor::message_path(self.graphics.damage_look)),
+                    message_look: self.graphics.damage_look,
                     dialog: None,
                     say: npc_say::SayWindow::default(),
                     special_popup: None,
@@ -587,6 +587,9 @@ impl App {
                     char_name_queue: names::NameQueue::default(),
                     dress_figure: None,
                     preview_figure: None,
+                    shop_figure: None,
+                    shop_money_asked: 0,
+                    vp_said: None,
                     head_emblems: Vec::new(),
                     bars_drawn: Vec::new(),
                     no_shift: settings_path("noshift").and_then(|path| std::fs::read_to_string(path).ok()).is_some_and(|text| text.trim() == "1"),
@@ -708,8 +711,9 @@ impl App {
                     emotion_list: None,
                     emotion_sent: None,
                     macro_window: None,
+                    attributes: None,
                     macro_lines: macros::load(macros::path().as_deref(), &self.messages),
-                    window_places: [emotion_list::HOME, macros::HOME],
+                    window_places: [emotion_list::HOME, macros::HOME, attributes::HOME],
                     room_tried: false,
                     esc_order: Vec::new(),
                     save_asked: false,
@@ -1288,11 +1292,20 @@ impl App {
                     // ponytail: a driven client keeps the login's own window shut, so a server with an event doesn't
                     // put the calendar into every scenario's shots; the menu's button still opens it.
                     let asked = std::mem::take(&mut game.attendance_asked);
+                    // The month may have turned since the login: its file is read again.
+                    if std::env::var_os("RUSTNAROK_CLIENT_ATTENDANCE").is_none() {
+                        let server = self.account.as_ref().and_then(|account| account.char_servers.get(self.char_server)).map_or("", |server| &server.name);
+                        self.attendance = lua::server_attendance(&|path| grf.read(path), server);
+                    }
                     if let Some(window) = &mut game.attendance {
                         // Again while it's open: the same window, its days refreshed.
                         window.refresh(data, &self.attendance);
                     } else if self.assets.as_ref().is_some_and(|assets| assets.attendance.is_some()) && (asked || !control::driven()) {
-                        game.attendance = Some(attendance::Window::open(data, &self.attendance, memorial::unix_now() as i64, control::now()));
+                        let mut window = attendance::Window::open(data, &self.attendance, memorial::unix_now() as i64, control::now());
+                        if window::glass() {
+                            window.load_figures(grf);
+                        }
+                        game.attendance = Some(window);
                         escape::touch(&mut game.esc_order, escape::WindowId::Attendance);
                     }
                 } else if kind == grade::UI_KIND {
@@ -1312,7 +1325,7 @@ impl App {
             // Today's reward is on its way by mail: the calendar marks the day. A failure says so and shuts it.
             MapEvent::AttendanceRewarded { failed: false, days } => {
                 if let Some(window) = &mut game.attendance {
-                    window.rewarded(days);
+                    window.rewarded(days, &self.attendance);
                 }
             }
             MapEvent::AttendanceRewarded { failed: true, .. } => {
@@ -1624,6 +1637,13 @@ impl App {
                 }
             }
             // In a chat room, talk goes to its window.
+            // The answer to our own question isn't for the log; the last one is about the shop that's open.
+            MapEvent::Chat { id: None, message, .. } if game.shop_money_asked > 0 && shop::shop_money(&message).is_some() => {
+                game.shop_money_asked -= 1;
+                if let (0, Some(store)) = (game.shop_money_asked, game.shop.as_mut().filter(|store| !store.selling)) {
+                    store.money = shop::shop_money(&message).flatten();
+                }
+            }
             MapEvent::Chat { id, message, .. } if game.room.is_some() => {
                 game.room.as_mut().unwrap().lines.push((message, if id.is_none() { chatroom::OWN_LINE } else { chatroom::OTHER_LINE }));
             }
@@ -1734,6 +1754,7 @@ impl App {
             }
             // Each text starts a line, and so does each LF in it; the first after Next wipes the old page.
             MapEvent::NpcSay { npc, text } => {
+                game.vp_said = shop::points_said(&text).or(game.vp_said);
                 let name_of = |item: &links::ItemLink| inventory::item_name(&self.items, item.id, true, item.refine);
                 let text = npc_say::item_names(&npc_say::unescape(&text), |id| inventory::item_name(&self.items, id, true, 0));
                 let text = npc_say::picture_runs(&links::mark(&text, &name_of));
@@ -4566,10 +4587,21 @@ impl App {
                         listed: goods.price,
                         kind: goods.kind,
                         identified: true,
+                        // The item table has the view when the server says none.
+                        view: if goods.view > 0 { goods.view } else { self.items.get(&goods.item).map_or(0, |info| info.class_num as u16) },
+                        location: goods.location,
                         ..Default::default()
                     })
                     .collect();
-                game.open_shop(shop::Shop::new(false, offers));
+                let mut store = shop::Shop::new(false, offers);
+                store.look_over(&self.items);
+                store.vp = game.vp_said.take();
+                game.open_shop(store);
+                // During an NPC's talk the server takes no commands and would say it aloud.
+                let vigrid = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
+                if vigrid && game.dialog.is_none() && game.session.chat(&game.me.name, shop::ASK_MONEY).is_ok() {
+                    game.shop_money_asked = game.shop_money_asked.saturating_add(1);
+                }
                 game.auto_deal();
             }
             MapEvent::ShopWants(wants) => {

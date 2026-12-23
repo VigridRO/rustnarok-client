@@ -46,6 +46,25 @@ impl Framed<'_> {
     /// Whether a press at `cursor` on top window `top` takes hold of this window.
     pub fn grabbed(&self, top: Option<Top>, cursor: [f32; 2]) -> bool {
         let Grab::Title(key) = self.grab else { return false };
+        // The Glass windows with a taller header: the usual strip would take a press on the top of their buttons.
+        if window::glass() && top == Some(key) {
+            match key {
+                // `App::press` drags it by its own `hit`.
+                Top::Esc(escape::WindowId::CashShop) => return false,
+                Top::Esc(
+                    escape::WindowId::OtherEquipment
+                    | escape::WindowId::Macros
+                    | escape::WindowId::Bank
+                    | escape::WindowId::Reputation
+                    | escape::WindowId::Attendance,
+                )
+                | Top::PartyBooking => {
+                    let [x, y, width, _] = self.frame.rect(self.height);
+                    return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
+                }
+                _ => {}
+            }
+        }
         top == Some(key) && self.frame.local(cursor, self.height).is_some_and(|local| self.frame.title_hit(local) == Some(window::TitleHit::Title))
     }
 
@@ -236,7 +255,8 @@ impl Game {
         let mut boxes = Vec::new();
         if let Some(input) = &dialog.input {
             let [x, y] = input.ok_on();
-            boxes.push(("npc_input_ok".to_owned(), [x, y, ok[0], ok[1]]));
+            let [width, height] = if crate::window::glass() { input.ok_size() } else { ok };
+            boxes.push(("npc_input_ok".to_owned(), [x, y, width, height]));
         }
         let name = match dialog.button {
             DialogButton::Next => Some("npc_next"),
@@ -258,6 +278,7 @@ impl Game {
                 boxes.push((format!("npc_menu:{index}"), [x, y, width, height]));
             }
             boxes.extend(bar("npc_menu", menu.bar_boxes(menu.frame(&self.npc_menu).position)));
+            let [ok, cancel] = if crate::window::glass() { [menu.button_size(); 2] } else { [ok, cancel] };
             let [ok_at, cancel_at] = menu.buttons().map(|place| menu.frame(&self.npc_menu).at(place));
             boxes.push(("npc_menu_ok".to_owned(), [ok_at[0], ok_at[1], ok[0], ok[1]]));
             boxes.push(("npc_menu_cancel".to_owned(), [cancel_at[0], cancel_at[1], cancel[0], cancel[1]]));
@@ -940,6 +961,7 @@ impl Game {
             esc(RoomPassword, self.room_password.as_ref().is_some_and(|password| password.hit(cursor).is_some())),
             mail.map(Top::Esc),
             esc(Macros, self.macro_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(Attributes, self.attributes.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(EmotionList, self.emotion_list.as_ref().is_some_and(|list| list.hit(cursor).is_some())),
             esc(Roulette, self.roulette.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(MonsterInfo, self.monster_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1082,7 +1104,8 @@ impl Game {
             ("homunculus", &mut self.homunculus_window.frame),
             ("homunculus_skills", &mut self.homunculus_skill_list.frame),
             ("minimap", &mut self.minimap_window.frame),
-            ("npc_say", &mut self.say.frame),
+            // The Glass look has a wider one, in the middle of the screen.
+            (if crate::window::glass() { "npc_talk" } else { "npc_say" }, &mut self.say.frame),
             ("npc_menu", &mut self.npc_menu),
             ("vigrid_quick", &mut self.vigrid_quick.frame),
         ]
@@ -1119,6 +1142,9 @@ impl Game {
         }
         if let Some(window) = &self.macro_window {
             self.window_places[1] = window.frame.position;
+        }
+        if let Some(window) = &self.attributes {
+            self.window_places[2] = window.frame.position;
         }
         match &self.pick {
             Some((list, Picking::Identify)) => self.pick_places[0] = list.frame.position,
@@ -1160,7 +1186,7 @@ impl Game {
         places += &format!("{QUEST_PLACE} {} {} 0\n", quest[0], quest[1]);
         let [x, y, width, height] = self.talks.place;
         places += &format!("{WHISPER_PLACE} {x} {y} 0\n{WHISPER_SIZE} {width} {height} 0\n");
-        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE].into_iter().zip(self.window_places) {
+        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE].into_iter().zip(self.window_places) {
             places += &format!("{name} {x} {y} 0\n");
         }
         for (name, [x, y]) in SHOP_PLACES.into_iter().zip(self.shop_places) {
@@ -1273,7 +1299,9 @@ impl Game {
         if let Some(&(place, _)) = saved.get(ITEM_PLACE) {
             self.item_place = iteminfo::restored_place(place, screen());
         }
-        for (slot, (name, size)) in [(EMOTION_LIST_PLACE, emotion_list::SIZE), (MACRO_PLACE, macros::SIZE)].into_iter().enumerate() {
+        for (slot, (name, size)) in
+            [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size()), (ATTRIBUTES_PLACE, attributes::SIZE)].into_iter().enumerate()
+        {
             if let Some(&(place, _)) = saved.get(name) {
                 self.window_places[slot] = emotion_list::restored_place(place, size, screen());
             }
@@ -1754,6 +1782,13 @@ impl Game {
         }
     }
 
+    /// Puts a link (an item's, a place's) on the chat line, and opens the line battle mode keeps shut.
+    pub(crate) fn type_link(&mut self, link: &str) {
+        self.chat_mode.open_line();
+        self.chat.mode_icon = self.chat_mode.icon();
+        self.chat.type_whole(link);
+    }
+
     /// Opens the navigation window (open already, it stays as it is).
     pub(crate) fn open_navigation(&mut self) -> &mut navi_window::Window {
         if self.navi_window.is_none() {
@@ -1811,6 +1846,30 @@ impl Game {
             (window.route_view, window.sharing) = (true, None);
         }
         found.outcome != navigation::Outcome::NoWay
+    }
+
+    /// Goes to the target's map by the server's `@warp`. The navigation is under way already: on arrival it leads on to
+    /// the target's cell, and where the server refuses the warp it leads there by the route, if there's one.
+    /// `to_cell`: the warp is to the target's cell itself, when it has one.
+    pub(crate) fn navigate_by_warp(
+        &mut self,
+        tables: &lua::NaviTables,
+        messages: &[String],
+        grf: &Grf,
+        target: navigation::Target,
+        services: u8,
+        to_cell: bool,
+    ) {
+        let _ = self.session.chat(&self.me.name, &navigation::warp_line(&target, to_cell));
+        let found = self.navigation_report(tables, messages, grf, &target, services, true);
+        let mut active = navigation::Active::new(target, services);
+        if found.outcome == navigation::Outcome::Guiding {
+            active.head_for(&self.map, found.next, found.steps);
+        }
+        self.navigation = Some(active);
+        if let Some(window) = &mut self.navi_window {
+            (window.route_view, window.sharing) = (true, None);
+        }
     }
 
     /// `navigation::report` for the player where they stand: this map's walks counted from the player's cell, the
@@ -3425,6 +3484,16 @@ impl Game {
         }
     }
 
+    /// The Equipment Attributes window.
+    pub(crate) fn toggle_attributes(&mut self) {
+        if self.attributes.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::Attributes);
+        } else {
+            self.attributes = Some(attributes::Window::new(self.window_places[2]));
+            escape::touch(&mut self.esc_order, escape::WindowId::Attributes);
+        }
+    }
+
     /// Opens the macro window, or closes it keeping what was typed.
     pub(crate) fn toggle_macro_window(&mut self) {
         if self.close_macro_window() {
@@ -3475,6 +3544,8 @@ impl Game {
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing
+            || self.navi_window.as_ref().is_some_and(|window| window.typing)
+            || self.emotion_list.as_ref().is_some_and(|list| list.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
@@ -3557,6 +3628,7 @@ impl Game {
         self.basic_info.menu_open = false;
         self.equipment.swapping = false;
         self.close_macro_window();
+        self.attributes = None;
         self.emotion_list = None;
         self.world_map = None;
         self.minimap_window.close();
@@ -3597,7 +3669,9 @@ impl Game {
     /// The game menu is up and a click here is its, whatever is under it: all but the settings windows it opened and
     /// the menu button "option", which shuts it.
     pub(crate) fn menu_takes(&self, cursor: [f32; 2]) -> bool {
-        self.escape.is_some() && !self.settings_at(cursor) && self.basic_info.hit(cursor) != Some(basic_info::Hit::Menu("option"))
+        self.escape.as_ref().is_some_and(|menu| menu.holds() || menu.hit(cursor, self.can_resurrect()).is_some())
+            && !self.settings_at(cursor)
+            && self.basic_info.hit(cursor) != Some(basic_info::Hit::Menu("option"))
     }
 
     /// Whether the pointer is over the interface (a window, the chat, a dialog, a chat room or shop sign) rather than
@@ -3618,7 +3692,7 @@ impl Game {
     /// Something holds every click while it's up, wherever the pointer is: an NPC talk, the Amount box, the Esc or death
     /// box, a menu, the cash shop's question.
     pub(crate) fn clicks_held(&self) -> bool {
-        self.talk_blocks() || self.amount.is_some() || self.escape.is_some() || self.menu.is_some() || self.cashshop_buy_asked
+        self.talk_blocks() || self.amount.is_some() || self.escape.as_ref().is_some_and(escape::Menu::holds) || self.menu.is_some() || self.cashshop_buy_asked
     }
 
     /// Moves an item between the inventory and storage, asking how many when there's more than one.
@@ -4198,11 +4272,11 @@ impl Game {
             own(&mut self.pet_window.frame, pet::PetWindow::height()).owned(owners[3]),
             own(&mut self.mercenary_window.frame, mercenary::Window::height()).owned(owners[4]),
             own(&mut self.homunculus_window.frame, homunculus::Window::height()).owned(owners[5]),
-            own(&mut self.quest_window.frame, quest::HEIGHT),
-            own(&mut self.quest_window.detail, quest::DETAIL_HEIGHT).shown(details),
+            own(&mut self.quest_window.frame, quest::size()[1]),
+            own(&mut self.quest_window.detail, quest::detail_height()).shown(details),
             own(&mut self.minimap_window.frame, minimap_window::HEIGHT),
             own(&mut self.say.frame, say).shown(said),
-            own(&mut self.achievement_window.frame, achievement::HEIGHT),
+            own(&mut self.achievement_window.frame, achievement::height()),
             own(&mut self.memorial.frame, memorial),
             own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
@@ -4227,10 +4301,13 @@ impl Game {
             frames.push(own(&mut trade.frame, height));
         }
         if let Some(list) = &mut self.emotion_list {
-            frames.push(own(&mut list.frame, emotion_list::SIZE[1]));
+            frames.push(own(&mut list.frame, emotion_list::size()[1]));
         }
         if let Some(window) = &mut self.macro_window {
-            frames.push(title(&mut window.frame, macros::SIZE[1], Top::Esc(Macros)));
+            frames.push(title(&mut window.frame, macros::size()[1], Top::Esc(Macros)));
+        }
+        if let Some(window) = &mut self.attributes {
+            frames.push(title(&mut window.frame, attributes::SIZE[1], Top::Esc(Attributes)));
         }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
@@ -4252,7 +4329,7 @@ impl Game {
         }
         if let Some(input) = self.dialog.as_mut().and_then(|dialog| dialog.input.as_mut()) {
             let height = input.height();
-            frames.push(own(&mut input.frame, height));
+            frames.push(own(&mut input.frame, height).shown(!crate::window::glass()));
         }
         if let Some(window) = &mut self.refine {
             frames.push(own(&mut window.frame, refine::SIZE[1]));
@@ -4289,10 +4366,10 @@ impl Game {
             frames.push(title(&mut shop.frame, cashshop::window_height(), Top::Esc(CashShop)));
         }
         if let Some(bank) = &mut self.bank {
-            frames.push(title(&mut bank.frame, bank::HEIGHT, Top::Esc(Bank)));
+            frames.push(title(&mut bank.frame, bank::height(), Top::Esc(Bank)));
         }
         if let Some(window) = &mut self.booking {
-            frames.push(title(&mut window.frame, booking_window::HEIGHT, Top::PartyBooking));
+            frames.push(title(&mut window.frame, booking_window::height(), Top::PartyBooking));
         }
         if let Some(catalog) = &mut self.catalog {
             frames.push(title(&mut catalog.frame, catalog::HEIGHT, Top::Esc(Catalog)));
@@ -4302,6 +4379,10 @@ impl Game {
         }
         if let Some(board) = &mut self.ranking {
             frames.push(title(&mut board.frame, ranking::HEIGHT, Top::Esc(Ranking)));
+        }
+        // The classic one stays in the middle of the screen.
+        if let Some(window) = self.attendance.as_mut().filter(|_| window::glass()) {
+            frames.push(title(&mut window.frame, attendance::GLASS_HEIGHT, Top::Esc(Attendance)));
         }
         if let Some(window) = &mut self.reputation_window {
             let height = window.height;
@@ -4413,8 +4494,8 @@ impl Game {
         let party_dialog = self.party_dialog.as_ref().filter(|_| self.party_window.frame.open && !self.party_window.frame.dragging());
         let mut kept_rects = vec![
             self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::SETTINGS_HEIGHT)),
-            self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::SIZE[1])),
-            self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::SIZE[1])),
+            self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::size()[1])),
+            self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
             self.guild_companion.tip.as_ref().and_then(|tip| kept(tip, guild_companion::TIP_SIZE[1])),
             self.guild_companion.create.as_ref().and_then(|create| kept(&create.frame, guild_companion::CREATE_SIZE[1])),
@@ -4429,7 +4510,8 @@ impl Game {
             self.roulette.as_ref().and_then(|window| kept(&window.frame, roulette::HEIGHT)),
             self.deal_confirm.as_ref().and_then(|confirm| kept(&confirm.frame, shop::CONFIRM_SIZE[1])),
             // A `Game` field: the NPC menu's place (or the warp list's own).
-            menu.and_then(|menu| kept(menu.frame(&self.npc_menu), menu.size()[1])),
+            // Not while it hangs under the say window: that would catch on it.
+            menu.filter(|menu| !menu.is_docked()).and_then(|menu| kept(menu.frame(&self.npc_menu), menu.size()[1])),
         ];
         if let Some(window) = &self.navi_window {
             kept_rects.extend(window.side_frames().map(|(frame, height)| kept(frame, height)));
@@ -4526,6 +4608,7 @@ impl Game {
             RoomPassword => self.room_password.is_some(),
             EmotionList => self.emotion_list.is_some(),
             Macros => self.macro_window.is_some(),
+            Attributes => self.attributes.is_some(),
             VendSetup => self.vend_setup.is_some(),
             MyShop => self.my_shop.is_some(),
             SellHistory => self.sell_history.is_some(),
@@ -4848,6 +4931,7 @@ impl Game {
             RoomPassword => self.room_password = None,
             EmotionList => self.emotion_list = None,
             Macros => drop(self.close_macro_window()),
+            Attributes => self.attributes = None,
             VendSetup => {
                 let _ = self.session.open_shop("", false, &[]);
                 self.vend_setup = None;
@@ -5778,6 +5862,8 @@ mod tests {
     /// a frame docked to another window, behind a `drag_to` of its module that does more than move it, or fixed.
     const FRAMES: &[(&str, usize, usize)] = &[
         ("achievement", 1, 0),
+        ("attendance", 1, 0),
+        ("attributes", 1, 0),
         ("bank", 1, 0),
         ("basic_info", 1, 0),
         ("battle_queue", 1, 0),
@@ -5821,6 +5907,8 @@ mod tests {
         // Its side windows go with it.
         ("navi_window", 0, 2),
         ("npc_input", 1, 0),
+        // In Glass it hangs under the say window (`Dialog::dock`), and a press on it drags that.
+        ("npc_menu", 0, 1),
         ("npc_say", 1, 0),
         ("package", 1, 0),
         // The window docked right of the party window.
@@ -5926,10 +6014,10 @@ mod tests {
         // The storage's Search window is a second `Category`, Change Material and Upgrade share one window type, and
         // another player's equipment is a second `Equipment`.
         assert_eq!(entries, FRAMES.iter().map(|&(_, here, _)| here).sum::<usize>() + 1 + 2 + 1);
-        // The frames their modules move are docked to too: one `kept` each in `dock_rects`, and the NPC menu's (a
-        // `Game` field).
+        // The frames their modules move are docked to too: one `kept` each in `dock_rects`. The NPC menu's is
+        // for the place it has now.
         let docked = &source[source.find("pub(crate) fn dock_rects(").unwrap()..source.find("pub(crate) fn esc_open(").unwrap()];
-        assert_eq!(docked.matches("kept(").count(), FRAMES.iter().map(|&(_, _, own)| own).sum::<usize>() + 1, "a frame its module moves isn't in `dock_rects`");
+        assert_eq!(docked.matches("kept(").count(), FRAMES.iter().map(|&(_, _, own)| own).sum::<usize>(), "a frame its module moves isn't in `dock_rects`");
     }
 
     use super::*;

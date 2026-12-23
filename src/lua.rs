@@ -8,6 +8,8 @@ use mlua::Lua;
 
 use crate::grf::Grf;
 
+pub mod gear;
+
 const NPC_IDENTITY: &str = "data\\luafiles514\\lua files\\datainfo\\npcidentity.lub";
 const JOB_NAME: &str = "data\\luafiles514\\lua files\\datainfo\\jobname.lub";
 const PET_INFO: &str = "data\\luafiles514\\lua files\\datainfo\\petinfo.lub";
@@ -115,6 +117,8 @@ const NAVI_MAP: &str = "data\\luafiles514\\lua files\\navigation\\navi_map_krpri
 const NAVI_LINK: &str = "data\\luafiles514\\lua files\\navigation\\navi_link_krpri.lub";
 const NAVI_NPC: &str = "data\\luafiles514\\lua files\\navigation\\navi_npc_krpri.lub";
 const NAVI_MOB: &str = "data\\luafiles514\\lua files\\navigation\\navi_mob_krpri.lub";
+/// A translation's names for them, by the name in the tables (`Navi_Data_Map`, `_NPC`, `_Mob`, `_Link`).
+const NAVI_NAMES: &str = "system\\navi_data.lub";
 const NAVI_DISTANCE: &str = "data\\luafiles514\\lua files\\navigation\\navi_linkdistance_krpri.lub";
 
 /// The navigation tables: maps with their shown names, the ways between maps, NPCs and monsters by map.
@@ -173,6 +177,8 @@ pub fn navigation(grf: &Grf) -> io::Result<NaviTables> {
     let lua = run(grf, &[NAVI_MAP, NAVI_LINK, NAVI_NPC, NAVI_MOB])?;
     // Older data has no distance table: routes then take every way of a map as one that can be walked to.
     let _ = exec(&lua, grf, &[NAVI_DISTANCE]);
+    // Without a translation the tables' own names stay.
+    let _ = exec(&lua, grf, &[NAVI_NAMES]);
     navi_tables(&lua)
 }
 
@@ -189,9 +195,14 @@ fn navi_tables(lua: &Lua) -> io::Result<NaviTables> {
     let text = |row: &mlua::Table, index: i64| row.get::<mlua::LuaString>(index).map(|text| decode(&text)).unwrap_or_default();
     let number = |row: &mlua::Table, index: i64| row.get::<i64>(index).unwrap_or(0);
     let cell = |row: &mlua::Table, x: i64| [number(row, x) as u16, number(row, x + 1) as u16];
+    // A row's name as the translation has it, else its own.
+    let named = |row: &mlua::Table, index: i64, names: &str| {
+        let translated = || lua.globals().get::<mlua::Table>(names).ok()?.get::<Option<mlua::LuaString>>(row.get::<mlua::LuaString>(index).ok()?).ok()?;
+        translated().map(|name| decode(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(row, index))
+    };
     let mut tables = NaviTables::default();
     for row in rows("Navi_Map")? {
-        tables.maps.insert(text(&row, 1), text(&row, 2));
+        tables.maps.insert(text(&row, 1), named(&row, 2, "Navi_Data_Map"));
         tables.sizes.insert(text(&row, 1), cell(&row, 4));
     }
     for row in rows("Navi_Link")? {
@@ -199,20 +210,20 @@ fn navi_tables(lua: &Lua) -> io::Result<NaviTables> {
             id: number(&row, 2) as u32,
             map: text(&row, 1),
             kind: number(&row, 3) as u32,
-            name: text(&row, 5),
+            name: named(&row, 5, "Navi_Data_Link"),
             cell: cell(&row, 7),
             to: text(&row, 9),
             to_cell: cell(&row, 10),
         });
     }
     for row in rows("Navi_Npc")? {
-        tables.npcs.push(NaviNpc { map: text(&row, 1), name: text(&row, 5), cell: cell(&row, 7), job: number(&row, 4) as u16 });
+        tables.npcs.push(NaviNpc { map: text(&row, 1), name: named(&row, 5, "Navi_Data_NPC"), cell: cell(&row, 7), job: number(&row, 4) as u16 });
     }
     for row in rows("Navi_Mob")? {
         tables.monsters.push(NaviMonster {
             map: text(&row, 1),
             id: (number(&row, 4) & 0xFFFF) as u16,
-            name: text(&row, 5),
+            name: named(&row, 5, "Navi_Data_Mob"),
             spawns: (number(&row, 4) >> 16) as u32,
             sprite: text(&row, 6),
             level: number(&row, 7) as u16,
@@ -940,12 +951,14 @@ pub fn auto_feeding(source: Vec<u8>) -> io::Result<HashSet<u32>> {
 }
 
 /// The attendance check's event, from the System folder's CheckAttendance.lub: the days it runs (YYYYMMDD, both
-/// included) and each day's reward (an item and how many), day 1 first.
+/// included) and each day's reward (an item and how many; item 0 is Vigrid's Quest Points), day 1 first.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Attendance {
     pub start: u32,
     pub end: u32,
     pub rewards: Vec<(u32, u32)>,
+    /// Vigrid's reward for claiming every day.
+    pub complete: Option<(u32, u32)>,
 }
 
 const ATTENDANCE: &str = "system\\CheckAttendance.lub";
@@ -973,12 +986,61 @@ pub fn attendance_table(source: Vec<u8>) -> io::Result<Attendance> {
     attendance_over(Attendance::default(), source)
 }
 
+/// The days from 1970-01-01 to a date.
+fn days_to([year, month, day]: [i64; 3]) -> i64 {
+    // Months counted from March, so February's end is the year's.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day - 719_469
+}
+
+/// The date that many days after 1970-01-01.
+fn date_after(days: i64) -> [i64; 3] {
+    let mut year = 1970 + days.div_euclid(366);
+    while days_to([year + 1, 1, 1]) <= days {
+        year += 1;
+    }
+    let month = (1..=12).rev().find(|&month| days_to([year, month, 1]) <= days).unwrap_or(1);
+    [year, month, days - days_to([year, month, 1]) + 1]
+}
+
+/// The two clock functions an attendance file may work its month out with, at Unix time `now`, always in UTC as the
+/// server counts days: `os.date("!*t"[, time])` and `os.time(table)`. Nothing else of `os`.
+fn add_clock(lua: &Lua, now: i64) -> mlua::Result<()> {
+    let os = lua.create_table()?;
+    let date = lua.create_function(move |lua, (_, time): (mlua::Value, Option<f64>)| {
+        let time = time.map_or(now, |time| time as i64);
+        let ([year, month, day], second) = (date_after(time.div_euclid(86_400)), time.rem_euclid(86_400));
+        let table = lua.create_table()?;
+        for (key, value) in [("year", year), ("month", month), ("day", day), ("hour", second / 3600), ("min", second / 60 % 60), ("sec", second % 60)] {
+            table.set(key, value)?;
+        }
+        Ok(table)
+    })?;
+    let time = lua.create_function(move |_, table: Option<mlua::Table>| {
+        let Some(table) = table else { return Ok(now) };
+        let part = |key: &str, missing: i64| Ok::<i64, mlua::Error>(table.get::<Option<i64>>(key)?.unwrap_or(missing));
+        // A month past December is the next year's, as in C.
+        let month = part("month", 1)? - 1;
+        let days = days_to([part("year", 1970)? + month.div_euclid(12), month.rem_euclid(12) + 1, 1]) + part("day", 1)? - 1;
+        Ok(days * 86_400 + part("hour", 12)? * 3600 + part("min", 0)? * 60 + part("sec", 0)?)
+    })?;
+    os.set("date", date)?;
+    os.set("time", time)?;
+    lua.globals().set("os", os)
+}
+
 /// A file run over an event already read: its rewards replace the event's, and its dates (if it gives them) are the
 /// event's.
 fn attendance_over(base: Attendance, source: Vec<u8>) -> io::Result<Attendance> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    attendance_at(base, source, now as i64)
+}
+
+fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Attendance> {
     let lua = new_lua()?;
-    let event = std::rc::Rc::new(std::cell::RefCell::new((Attendance { rewards: Vec::new(), ..base }, BTreeMap::new())));
-    let (dated, rewarded) = (event.clone(), event.clone());
+    add_clock(&lua, now).map_err(lua_error)?;
+    let event = std::rc::Rc::new(std::cell::RefCell::new((Attendance { rewards: Vec::new(), complete: None, ..base }, BTreeMap::new())));
+    let (dated, rewarded, pointed, completed) = (event.clone(), event.clone(), event.clone(), event.clone());
     let config = lua
         .create_function(move |_, (_, start, end): (mlua::Value, f64, f64)| {
             let event = &mut dated.borrow_mut().0;
@@ -994,6 +1056,22 @@ fn attendance_over(base: Attendance, source: Vec<u8>) -> io::Result<Attendance> 
         .map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceConfig", config).map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceReward", reward).map_err(lua_error)?;
+    // Vigrid's own, which the official client has no calls for: a day that gives Quest Points and no item, and the
+    // reward for claiming every day.
+    let points = lua
+        .create_function(move |_, (day, amount): (i64, f64)| {
+            pointed.borrow_mut().1.insert(day, (0, amount as u32));
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    lua.globals().set("InsertCheckAttendanceQuestPoints", points).map_err(lua_error)?;
+    let complete = lua
+        .create_function(move |_, (item, amount): (f64, f64)| {
+            completed.borrow_mut().0.complete = Some((item as u32, amount as u32));
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    lua.globals().set("InsertCheckAttendanceComplete", complete).map_err(lua_error)?;
     exec_bytes(&lua, ATTENDANCE, source)?;
     let main: mlua::Function = lua.globals().get("main").map_err(lua_error)?;
     let (done, message): (bool, Option<String>) = main.call(()).map_err(lua_error)?;
@@ -2755,6 +2833,31 @@ mod tests {
     }
 
     #[test]
+    fn attendance_files_work_their_month_out() {
+        // The server tool's own way: this month by the clock, its last day a day before the next month's first.
+        let source = "function main()
+            local t = os.date('!*t')
+            local y, m = t.year, t.month + 1
+            if m == 13 then y, m = y + 1, 1 end
+            local last = os.date('!*t', os.time({year = y, month = m, day = 1, hour = 12}) - 86400).day
+            InsertCheckAttendanceConfig(nil, t.year * 10000 + t.month * 100 + 1, t.year * 10000 + t.month * 100 + last)
+            for day = 1, last - 1 do InsertCheckAttendanceReward(day, 500 + day, 1) end
+            InsertCheckAttendanceQuestPoints(last, 500)
+            InsertCheckAttendanceComplete(480097, 1)
+            return true, 'good'
+        end";
+        for (days, start, end) in [(20_810, 20261201, 20261231), (20_863, 20270201, 20270228), (21_243, 20280201, 20280229)] {
+            let event = super::attendance_at(Default::default(), source.as_bytes().to_vec(), days * 86_400 + 86_399).unwrap();
+            assert_eq!((event.start, event.end, event.rewards.len()), (start, end, (end % 100) as usize));
+            assert_eq!((event.rewards[0], *event.rewards.last().unwrap(), event.complete), ((501, 1), (0, 500), Some((480097, 1))));
+        }
+        for date in [[1970, 1, 1], [2000, 2, 29], [2026, 12, 31], [2027, 1, 1], [2028, 2, 29], [2100, 3, 1]] {
+            assert_eq!(super::date_after(super::days_to(date)), date);
+        }
+        assert_eq!(super::days_to([2026, 12, 23]), 20_810);
+    }
+
+    #[test]
     fn reads_the_attendance_event() {
         // kRO's shape: {day, item, amount} rows, the config's switch missing.
         let main = "function main()
@@ -2962,6 +3065,12 @@ mod tests {
             boss: true,
         };
         assert_eq!(tables.monsters, [poring]);
+        // A translation names what it knows; the rest keep the tables' names.
+        let names = br#"Navi_Data_Mob = { ["Poring"] = "Pink Blob" } Navi_Data_Map = { ["Prontera"] = "Capital" } Navi_Data_NPC = {}"#;
+        super::exec_bytes(&lua, "names", names.to_vec()).unwrap();
+        let tables = super::navi_tables(&lua).unwrap();
+        assert_eq!((tables.monsters[0].name.as_str(), tables.npcs[0].name.as_str()), ("Pink Blob", "Tool Dealer"));
+        assert_eq!((tables.maps["prontera"].as_str(), tables.maps["prt_fild08"].as_str()), ("Capital", "Prontera Field"));
     }
 
     #[test]

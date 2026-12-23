@@ -49,6 +49,17 @@ const TEXT: [u8; 3] = [0, 0, 0];
 /// "hour" / "minute" / "second" (newer data: "%d hour(s)" and so on). The status tooltip uses the same lines.
 const UNITS: [usize; 3] = [1697, 1807, 1808];
 
+/// The Glass look: one recessed box under the header, as tall as what it says, and Destroy under it.
+const GLASS_WIDTH: f32 = 440.0;
+const GLASS_BOX: [f32; 2] = [14.0, 43.0];
+const GLASS_EMPTY_HEIGHT: f32 = 92.0;
+const GLASS_WAIT_HEIGHT: f32 = 108.0;
+const GLASS_PROGRESS_HEIGHT: f32 = 184.0;
+
+fn width() -> f32 {
+    if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
+}
+
 /// Seconds from `now` until a Unix `deadline`. 0 once the deadline has passed.
 pub fn seconds_left(deadline: u32, now: u64) -> u64 {
     u64::from(deadline).saturating_sub(now)
@@ -154,29 +165,45 @@ pub struct Window {
 
 impl Default for Window {
     fn default() -> Self {
-        Self { frame: Frame::new([((screen()[0] - WIDTH) / 2.0).floor(), 160.0], WIDTH), instance: None }
+        Self { frame: Frame::new([((screen()[0] - width()) / 2.0).floor(), 160.0], width()), instance: None }
     }
 }
 
 impl Window {
     pub fn height(&self) -> f32 {
+        let [empty, wait, progress] =
+            if crate::window::glass() { [GLASS_EMPTY_HEIGHT, GLASS_WAIT_HEIGHT, GLASS_PROGRESS_HEIGHT] } else { [EMPTY_HEIGHT, WAIT_HEIGHT, PROGRESS_HEIGHT] };
         match &self.instance {
-            Some(instance) if instance.made_up() => PROGRESS_HEIGHT,
-            Some(_) => WAIT_HEIGHT,
-            None => EMPTY_HEIGHT,
+            Some(instance) if instance.made_up() => progress,
+            Some(_) => wait,
+            None => empty,
         }
     }
 
     fn destroy_at() -> [f32; 2] {
+        if crate::window::glass() {
+            let [width, height] = crate::glass::HEX_SIZE;
+            return [((GLASS_WIDTH - width) / 2.0).floor(), GLASS_PROGRESS_HEIGHT - height - 11.0];
+        }
         [((WIDTH - BUTTON[0]) / 2.0).floor(), PROGRESS_HEIGHT - BUTTON[1] - 8.0]
     }
 
+    fn destroy_size() -> [f32; 2] {
+        if crate::window::glass() { crate::glass::HEX_SIZE } else { BUTTON }
+    }
+
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, self.height())?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let (local, title) = if crate::window::glass() {
+            let local = crate::glass::tech_local(&self.frame, [GLASS_WIDTH, self.height()], cursor)?;
+            (local, crate::glass::tech_title_hit(GLASS_WIDTH, local))
+        } else {
+            let local = self.frame.local(cursor, self.height())?;
+            (local, self.frame.title_hit(local))
+        };
+        if let Some(hit) = title {
             return Some(Hit::Title(hit));
         }
-        if self.instance.as_ref().is_some_and(Instance::made_up) && contains(Self::destroy_at(), BUTTON, local) {
+        if self.instance.as_ref().is_some_and(Instance::made_up) && contains(Self::destroy_at(), Self::destroy_size(), local) {
             return Some(Hit::Destroy);
         }
         Some(Hit::Window)
@@ -188,10 +215,80 @@ impl Window {
             return Vec::new();
         }
         let [x, y] = self.frame.at(Self::destroy_at());
-        vec![("destroy".to_owned(), [x, y, BUTTON[0], BUTTON[1]])]
+        let [width, height] = Self::destroy_size();
+        vec![("destroy".to_owned(), [x, y, width, height])]
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, font: &Font, messages: &[String], pointer: [f32; 2], now: u64) {
+    /// The Glass look: with no dungeon it says so; waiting, its name and place in line; made, its limits and Destroy.
+    fn draw_glass<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, messages: &[String], pointer: [f32; 2], now: u64) {
+        use crate::glass::{GOLD_TEXT, HEAVY_TEXT, HexLook, MUTED, TEXT, draw_hex_button, shadowed};
+        let message = |id: usize| messages.get(id).map_or("", String::as_str);
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let title = crate::glass::heading(messages, TITLE, "MEMORIAL DUNGEON");
+        let height = self.height();
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), [GLASS_WIDTH, height], &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let [left, top] = GLASS_BOX;
+        let made = self.instance.as_ref().is_some_and(Instance::made_up);
+        let bottom = if made { Self::destroy_at()[1] - 7.0 } else { height - 13.0 };
+        let inner = GLASS_WIDTH - left * 2.0;
+        glass.tech.row_bar.draw(layer, at([left, top]), [inner, bottom - top]);
+        let Some(instance) = &self.instance else {
+            let (gate, words) = (&glass.tech.gate, "No active memorial dungeon");
+            let x = ((GLASS_WIDTH - gate.size[0] - 10.0 - font.width(words)) / 2.0).floor();
+            let middle = |size: f32| top + ((bottom - top - size) / 2.0).floor();
+            layer.sprites.push((gate, at([x, middle(gate.size[1])]), gate.size));
+            shadowed(layer, words.to_owned(), at([x + gate.size[0] + 10.0, middle(font.line_height())]), MUTED, false);
+            return;
+        };
+        let x = left + 12.0;
+        let line = |row: usize| top + 9.0 + row as f32 * LINE;
+        let heading = |layer: &mut Layer<'a>, id: usize| {
+            let text = crate::window::fit(font, &plain(&messages::fill(message(id), &[&instance.name])), inner - 40.0);
+            shadowed(layer, text, at([x, line(0)]), GOLD_TEXT, true);
+        };
+        if !made {
+            heading(layer, STANDBY);
+            if let Some(place) = instance.place {
+                shadowed(layer, plain(&messages::fill(message(PLACE), &[&place])), at([x, line(1) + 4.0]), TEXT, false);
+            }
+            return;
+        }
+        heading(layer, PROGRESS);
+        // The time left at the box's right end, red in the last minute.
+        shadowed(layer, crate::window::fit(font, message(MISSION), 210.0), at([x, line(1) + 4.0]), MUTED, false);
+        if let Some(deadline) = instance.time_limit {
+            let text = countdown_text(messages, deadline, now);
+            let color = if seconds_left(deadline, now) < 60 { HEAVY_TEXT } else { TEXT };
+            shadowed(layer, text.clone(), at([left + inner - 12.0 - font.ui_bold_width(&text), line(1) + 4.0]), color, true);
+        }
+        // The server sends 0 once someone is inside: nothing to wait for then.
+        if let Some(deadline) = instance.idle_limit.filter(|&deadline| deadline != 0) {
+            let entry = plain(&messages::fill(message(ENTRY), &[&countdown_text(messages, deadline, now)]));
+            for (row, text) in wrap(font, &entry, inner - 24.0).into_iter().take(2).enumerate() {
+                shadowed(layer, text, at([x, line(2 + row) + 10.0]), TEXT, false);
+            }
+        }
+        let hovered = self.hit(pointer) == Some(Hit::Destroy);
+        draw_hex_button(layer, glass, font, at(Self::destroy_at()), "DESTROY", HexLook::Gold, true, hovered);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw<'a>(
+        &self,
+        layer: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        pointer: [f32; 2],
+        now: u64,
+    ) {
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, font, messages, pointer, now);
+        }
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let at = |local: [f32; 2]| self.frame.at(local);
         self.frame.draw_title(layer, chrome, message(TITLE), pointer);
@@ -299,6 +396,22 @@ mod tests {
         assert_eq!([0, 1, 2, 3, 4, 9].map(notify_message), [None, Some(LIVE_EXPIRED), Some(ENTER_EXPIRED), Some(REMOVED), Some(CREATE_FAIL), None]);
         assert!(!closes(IN_NOTIFY));
         assert!(closes(IN_CREATE_FAIL));
+    }
+
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut window = Window::default();
+        window.frame.open = true;
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_WIDTH).map(|[x, y, ..]| window.frame.at([x + 5.0, y + 5.0]));
+        assert_eq!(window.hit(close), Some(Hit::Title(TitleHit::Close)));
+        assert_eq!(window.hit(minimize), Some(Hit::Title(TitleHit::Minimize)));
+        assert_eq!(window.hit(window.frame.at([20.0, 30.0])), Some(Hit::Title(TitleHit::Title)));
+        window.instance = Some(Instance::made("Endless Tower".into(), 2_000, 1_300));
+        let [x, y, width, height] = window.button_boxes()[0].1;
+        assert_eq!(window.hit([x + width / 2.0, y + height / 2.0]), Some(Hit::Destroy));
+        window.frame.minimized = true;
+        assert_eq!(window.hit([x + width / 2.0, y + height / 2.0]), None);
     }
 
     #[test]

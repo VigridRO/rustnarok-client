@@ -25,6 +25,9 @@ impl App {
             game.pet_window.typing = false;
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
+            if let Some(list) = &mut game.emotion_list {
+                list.typing = false;
+            }
             game.vigrid_db.typing = false;
             // A number typed in the Auto window is sent when the keys go elsewhere.
             game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
@@ -158,9 +161,18 @@ impl App {
                         }
                         None => {}
                     },
-                    // A place a player shared: the window, with that place picked.
+                    // A place a player shared: the window, with that place picked. Glass goes there by the server's warp,
+                    // to its cell when it has one. Only a map the tables know goes into the command.
                     links::Target::Place { map, cell } => {
-                        if let Some(place) = navigation::place_found(&self.navi_tables, &map, cell) {
+                        let kind = if cell.is_some() { 0 } else { 1 };
+                        if crate::window::glass() {
+                            let Ok(target) = navigation::target_of(&self.navi_tables, &map, kind, cell.unwrap_or_default(), 0) else { return };
+                            if cell.is_none() && navigation::on_target_map(&self.navi_tables, &game.map, &target) {
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                            } else {
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
+                            }
+                        } else if let Some(place) = navigation::place_found(&self.navi_tables, &map, cell) {
                             let window = game.open_navigation();
                             window.choose(place);
                         }
@@ -277,6 +289,11 @@ impl App {
             // The option menu keeps the pointer until it's closed (`menu_takes`).
             // ponytail: a click off its buttons does nothing.
             Scene::Game(game) if game.menu_takes(cursor) => {
+                let menu = game.escape.as_mut().unwrap();
+                if menu.on_minimize(cursor) {
+                    menu.frame.click_title(window::TitleHit::Minimize);
+                    return;
+                }
                 let menu = game.escape.as_ref().unwrap();
                 let choice = if menu.on_close(cursor) { Some(escape::Choice::Return) } else { menu.hit(cursor, game.can_resurrect()).flatten() };
                 match choice {
@@ -331,6 +348,15 @@ impl App {
                         if let Some(gpu) = &self.gpu {
                             gpu.window.set_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
                         }
+                    }
+                    // Opened as the Quick bar's Config does, and over this window. The game menu this window came from would
+                    // hold every click on it, so it shuts (the death box stays).
+                    Some(game_settings::Action::OpenAuto) => {
+                        if game.escape.as_ref().is_some_and(|menu| !menu.dead) {
+                            game.escape = None;
+                        }
+                        game.vigrid_auto.open();
+                        game.press_esc(Some(Top::Esc(W::VigridAuto)));
                     }
                     Some(game_settings::Action::Close) => game.settings_window = None,
                     None => {}
@@ -661,6 +687,11 @@ impl App {
                 Some(emotion_list::Hit::Title(TitleHit::Close)) => game.toggle_emotion_list(),
                 Some(emotion_list::Hit::Tab(tab)) => game.emotion_list.as_mut().unwrap().pick_tab(tab),
                 Some(emotion_list::Hit::ShortUi) => game.toggle_macro_window(),
+                Some(emotion_list::Hit::Title(TitleHit::Minimize)) if window::glass() => {
+                    game.emotion_list.as_mut().unwrap().frame.click_title(TitleHit::Minimize)
+                }
+                Some(emotion_list::Hit::Search) => game.emotion_list.as_mut().unwrap().typing = true,
+                Some(emotion_list::Hit::Clear) => game.emotion_list.as_mut().unwrap().clear_search(),
                 Some(emotion_list::Hit::Emotion(kind, command)) => {
                     let double = game.emotion_list.as_mut().unwrap().clicks.double(kind.into());
                     if let Some(command) = command {
@@ -675,9 +706,20 @@ impl App {
             // The macro window: a line's field takes the typing.
             Scene::Game(game) if on(Esc(W::Macros)) => match game.macro_window.as_ref().unwrap().hit(cursor) {
                 Some(macros::Hit::Title(TitleHit::Close)) => game.toggle_macro_window(),
+                Some(macros::Hit::Title(TitleHit::Minimize)) if window::glass() => {
+                    let window = game.macro_window.as_mut().unwrap();
+                    window.editing = None;
+                    window.frame.click_title(TitleHit::Minimize);
+                }
                 Some(macros::Hit::Line(line)) => game.macro_window.as_mut().unwrap().editing = Some(line),
                 Some(macros::Hit::View) => game.toggle_emotion_list(),
                 _ => game.macro_window.as_mut().unwrap().editing = None,
+            },
+            Scene::Game(game) if on(Esc(W::Attributes)) => match game.attributes.as_ref().unwrap().hit(cursor) {
+                Some(attributes::Hit::Title(TitleHit::Close)) => game.toggle_attributes(),
+                Some(attributes::Hit::Title(TitleHit::Minimize)) => game.attributes.as_mut().unwrap().frame.click_title(TitleHit::Minimize),
+                Some(attributes::Hit::Tab(tab)) => game.attributes.as_mut().unwrap().pick_tab(tab),
+                _ => {}
             },
             // The password box: OK asks to enter with what's typed.
             Scene::Game(game) if on(Esc(W::RoomPassword)) => {
@@ -824,7 +866,12 @@ impl App {
                     Some(hit) if window.claims(hit) => {
                         let _ = game.session.attendance_reward();
                     }
-                    Some(attendance::Hit::Close) => {
+                    Some(attendance::Hit::Title(title)) if title != TitleHit::Close => {
+                        if let Some(window) = &mut game.attendance {
+                            window.frame.click_title(title);
+                        }
+                    }
+                    Some(attendance::Hit::Close | attendance::Hit::Title(_)) => {
                         game.attendance = None;
                         game.sync_esc();
                     }
@@ -1023,7 +1070,15 @@ impl App {
                     navi_window::Hit::Find => {
                         window.click(navi_window::Hit::Find);
                         let (target, services) = (window.target(&self.navi_tables), window.services());
-                        game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services);
+                        // Glass: its server lets every player warp to a map, so Find goes there.
+                        match target {
+                            Ok(target) if crate::window::glass() && !navigation::on_target_map(&self.navi_tables, &game.map, &target) => {
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, services, false);
+                            }
+                            target => {
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services);
+                            }
+                        }
                     }
                     // An arrow set picked: it's the one on the ground from now on, and kept.
                     navi_window::Hit::Side(navi_window::Side::Sets, navi_window::SideHit::Set(set)) => {
@@ -1041,7 +1096,7 @@ impl App {
                         };
                         if let Some(link) = link {
                             game.chat.naming = false;
-                            game.chat.type_whole(&link);
+                            game.type_link(&link);
                         }
                     }
                     hit => {
@@ -1242,8 +1297,14 @@ impl App {
             // The Gold PC Cafe box asks for the server's Gold PC Cafe NPC.
             // ponytail: the game skips this on a map of type 20 (rathena's MAPTYPE_PVP_TOURNAMENT), which rathena never sends.
             Scene::Game(game) if on(Top::GoldPc) => _ = game.session.dynamic_npc(goldpc::NPC),
-            // The cash shop button opens the cash shop.
-            Scene::Game(game) if on(Top::CashShopButton) => _ = game.session.open_cashshop(0),
+            // The cash shop button opens the cash shop, or closes it.
+            Scene::Game(game) if on(Top::CashShopButton) => {
+                if game.cashshop.is_some() {
+                    game.close_cashshop();
+                } else {
+                    let _ = game.session.open_cashshop(0);
+                }
+            }
             // Its icon asks for it.
             Scene::Game(game) if on(Top::RouletteIcon) => {
                 if game.roulette.is_none() {
@@ -1460,6 +1521,11 @@ impl App {
                         }
                     }
                     Some(shop::Action::Close) => game.close_shop(),
+                    Some(shop::Action::Page(address)) => {
+                        if let Some(page) = links::page(&address) {
+                            open_page(game, page);
+                        }
+                    }
                     Some(shop::Action::Ask(row, fill)) => {
                         let amount = (fill > 0).then_some(fill);
                         game.amount = if shop.plain()
@@ -1617,7 +1683,7 @@ impl App {
                             && let Some(item) = game.inventory.get(index)
                         {
                             let name = inventory::item_name(&self.items, item.id, item.identified, item.refine);
-                            game.chat.type_whole(&item_link(item.id, &name));
+                            game.type_link(&item_link(item.id, &name));
                         } else if hit == inventory::Hit::Expand {
                             // The same question a voucher opens comes back from the server.
                             let _ = game.session.ask_expansion();
@@ -1664,6 +1730,22 @@ impl App {
                                         both.iter().map(|&(kind, id)| Some((self.messages.get(id).cloned().unwrap_or_default(), Choice::Uninstall(kind))));
                                     game.menu = Some(menu::Menu::new(offset(cursor, [1.0, 1.0]), lines.collect(), &self.font));
                                 }
+                            }
+                        }
+                        // The Damage tab: how this client draws its numbers, kept with its settings.
+                        if let equipment::Hit::DamageLook(look) = hit {
+                            self.graphics.damage_look = look;
+                            self.graphics.save();
+                        }
+                        if let equipment::Hit::DamageSide(side) = hit {
+                            self.graphics.damage_side = side;
+                            self.graphics.save();
+                        }
+                        if hit == equipment::Hit::Attributes {
+                            game.toggle_attributes();
+                            let (equipment, room) = (game.equipment.frame.position, screen());
+                            if let Some(window) = &mut game.attributes {
+                                window.stand_beside(equipment, equipment::GLASS_WIDTH, room);
                             }
                         }
                         if hit == equipment::Hit::CartItems {
@@ -1985,16 +2067,22 @@ impl App {
             Scene::Game(game) if game.dialog.is_some() && (on(Top::NpcDialog) || game.talk_blocks()) => {
                 // NPC windows take the click; the map doesn't react while talking.
                 let dialog = game.dialog.as_mut().unwrap();
-                if dialog.input.as_ref().is_some_and(|input| hit(input.ok_on(), &assets.ok)) {
+                if dialog
+                    .input
+                    .as_ref()
+                    .is_some_and(|input| if window::glass() { contains(input.ok_on(), input.ok_size(), cursor) } else { hit(input.ok_on(), &assets.ok) })
+                {
                     game.submit_input();
                 } else if dialog.button != DialogButton::None && dialog.say_window() && game.say.on_button(cursor) {
                     game.press_dialog_button(true);
                 } else if let Some(menu) = &dialog.menu {
                     // Rows go on the press; the buttons on the click.
                     let [ok, cancel] = menu.buttons().map(|place| menu.frame(&game.npc_menu).at(place));
-                    if hit(ok, &assets.ok) {
+                    let glass = window::glass().then(|| menu.button_size());
+                    let pressed = |at, images| glass.map_or_else(|| hit(at, images), |size| contains(at, size, cursor));
+                    if pressed(ok, &assets.ok) {
                         game.menu_ok(false);
-                    } else if hit(cancel, &assets.cancel) {
+                    } else if pressed(cancel, &assets.cancel) {
                         game.choose(true);
                     }
                 }
@@ -2177,6 +2265,10 @@ impl App {
             if let Some(list) = &mut game.emotion_list {
                 list.drag_thumb(self.cursor[1]);
             }
+            if let Some(window) = &mut game.attributes {
+                window.drag_thumb(self.cursor[1]);
+            }
+            game.quest_window.drag_thumb(self.cursor[1]);
             if let Some(window) = &mut game.enchant {
                 window.drag_thumb(self.cursor, &game.inventory.items);
             }
@@ -2667,7 +2759,7 @@ impl App {
                 _ => None,
             });
             // A trade's, a letter's, a vending window's or a catalog result's item; an attendance slot's reward.
-            let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance));
+            let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance)).filter(|&(item, _)| item != 0);
             let listed = game.listed_item_at(self.cursor).or(reward.map(|(id, amount)| net::InventoryItem {
                 id,
                 amount: amount as u16,
@@ -2866,7 +2958,11 @@ impl App {
                 _ if on_pick => game.pick.as_mut().unwrap().0.scroll_by(rows),
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
+                _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
+                _ if window::glass() && game.shortcuts_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => {
+                    game.shortcuts_window.as_mut().unwrap().wheel(rows);
+                }
                 _ if game.quest_window.on_details(self.cursor) => game.quest_window.scroll_details(rows, self.cursor, &game.quests, &self.quest_texts),
                 _ if game.quest_window.covers(self.cursor) => game.quest_window.scroll_by(rows, &game.quests, &self.quest_texts),
                 Some(Panel::Inventory) => game.inventory.wheel(rows),
@@ -3177,6 +3273,8 @@ impl App {
                     | game.reform.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.achievement_window.drop_thumb()
                     | game.emotion_list.as_mut().is_some_and(emotion_list::List::drop_thumb)
+                    | game.attributes.as_mut().is_some_and(attributes::Window::drop_thumb)
+                    | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
                     | game.merge.as_mut().is_some_and(merge::Merge::drop_drag)
@@ -3537,7 +3635,7 @@ impl App {
             }
             return;
         }
-        // The attendance check can't be moved; a press on today's slot leaves it pressed.
+        // The classic attendance check can't be moved, the Glass one goes by its title (`Game::frames`); a press on today's slot leaves it pressed.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::Attendance))
         {
@@ -3546,7 +3644,9 @@ impl App {
             {
                 window.press(hit);
             }
-            return;
+            if !crate::window::glass() {
+                return;
+            }
         }
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::Stylist))
@@ -3598,7 +3698,8 @@ impl App {
             && input.contains(cursor)
         {
             if input.grips(cursor) {
-                input.frame.start_drag(cursor);
+                // In Glass it hangs under the say window, and drags that.
+                if window::glass() { &mut game.say.frame } else { &mut input.frame }.start_drag(cursor);
             }
             return;
         }
@@ -3610,7 +3711,7 @@ impl App {
             && let Some(local) = menu.frame(&game.npc_menu).local(cursor, menu.size()[1])
         {
             if menu.grips(local) {
-                menu.frame_mut(&mut game.npc_menu).start_drag(cursor);
+                if menu.is_docked() { &mut game.say.frame } else { menu.frame_mut(&mut game.npc_menu) }.start_drag(cursor);
             } else if menu.press(local, Instant::now()) {
                 game.menu_ok(false);
             }
@@ -3826,6 +3927,13 @@ impl App {
             }
             return;
         }
+        // The attributes' scroll bar; the title bar's press comes with the other frames'.
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::Attributes))
+            && game.attributes.as_mut().is_some_and(|window| window.press(cursor))
+        {
+            return;
+        }
         // The emotion list: its scroll bar, or a spot that's no control drags it.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::EmotionList))
@@ -3845,12 +3953,13 @@ impl App {
             && let Some(hit) = game.quest_window.hit(cursor, &game.quests, &self.quest_texts)
         {
             // Each drags from anywhere that isn't a control (the details stay put when the list moves).
-            if hit == quest::Hit::Window && game.quest_window.frame.local(cursor, 466.0).is_some() {
+            if hit == quest::Hit::Window && game.quest_window.local(cursor).is_some() {
                 game.quest_window.frame.start_drag(cursor);
             }
             if hit == quest::Hit::Detail {
                 game.quest_window.detail.start_drag(cursor);
             }
+            game.quest_window.press_bar(cursor, &game.quests, &self.quest_texts);
             return;
         }
         if let Scene::Game(game) = &mut self.scene
@@ -4285,6 +4394,7 @@ impl App {
             shortcuts::Action::Emotions => game.toggle_emotion_list(),
             shortcuts::Action::Sit => game.toggle_sit(),
             shortcuts::Action::Macros => game.toggle_macro_window(),
+            shortcuts::Action::Attributes => game.toggle_attributes(),
             shortcuts::Action::CloseWindows => game.close_tabs(),
             shortcuts::Action::HotkeyBar => game.hotkeys.frame.toggle(),
             shortcuts::Action::Chat => game.chat.toggle_hidden(),
@@ -4890,6 +5000,15 @@ impl App {
                 Key::Named(NamedKey::Backspace) => game.quest_window.backspace(),
                 _ => game.quest_window.type_text(event.text.as_deref().unwrap_or_default()),
             },
+            // The emotion search box lists as you type; Enter and Esc leave it.
+            Scene::Game(game) if game.emotion_list.as_ref().is_some_and(|list| list.typing) => {
+                let list = game.emotion_list.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Escape) => list.typing = false,
+                    Key::Named(NamedKey::Backspace) => list.backspace(&self.messages),
+                    _ => list.type_text(event.text.as_deref().unwrap_or_default(), &self.messages),
+                }
+            }
             // Vigrid's Database search box: it searches as you type; Enter and Esc leave it.
             // The Auto window's number and name boxes: Enter sends, Esc lets go.
             Scene::Game(game) if game.vigrid_auto.typing() => match key {

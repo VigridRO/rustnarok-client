@@ -507,7 +507,7 @@ impl Tab {
                 layer.texts.push((piece, [x, y], color));
                 if let Some(item) = item {
                     let under = y + font.line_height() - 1.0;
-                    let line = if item.item().is_some() { &assets.link } else { &assets.navi_link };
+                    let line = if item.item().is_some() { &assets.link } else { &assets.navi_link[usize::from(crate::window::glass())] };
                     layer.sprites.push((line, [x, under], [width, 1.0]));
                     link_boxes.push(([x, y, width, font.line_height()], item));
                 }
@@ -905,7 +905,8 @@ pub struct Assets {
     frame_line: Texture,
     /// Item and navigation links' underlines.
     link: Texture,
-    navi_link: Texture,
+    /// The classic look's, the Glass look's.
+    navi_link: [Texture; 2],
     /// The scrollbar: its arrows (up, down), black track and thumb; the whisper list's picked row.
     arrows: [Texture; 2],
     track: Texture,
@@ -948,7 +949,7 @@ impl Assets {
             tab_border: gpu.solid(TAB_BORDER),
             frame_line: gpu.solid(FRAME_LINE),
             link: gpu.solid([crate::links::COLOR[0], crate::links::COLOR[1], crate::links::COLOR[2], 0xFF]),
-            navi_link: gpu.solid([crate::links::NAVI_COLOR[0], crate::links::NAVI_COLOR[1], crate::links::NAVI_COLOR[2], 0xFF]),
+            navi_link: [crate::links::NAVI_COLOR, crate::links::GLASS_NAVI_COLOR].map(|[r, g, b]| gpu.solid([r, g, b, 0xFF])),
             arrows: [image("dialscr_up"), image("dialscr_down")],
             track: gpu.solid([0, 0, 0, 0xFF]),
             thumb: gpu.solid([165, 170, 175, 0xFF]),
@@ -1304,7 +1305,7 @@ impl Chat {
         let base = self.tab_widths.get(tab).copied().unwrap_or(UNMEASURED_TAB);
         if crate::window::glass() {
             let max_total = 210.0;
-            let raw = (base + 14.0).clamp(54.0, 82.0);
+            let raw = (base + 10.0).clamp(54.0, 100.0);
             let max_each = ((max_total - self.tabs.len().saturating_sub(1) as f32 * GLASS_TAB_GAP) / self.tabs.len().max(1) as f32).max(40.0);
             return raw.min(max_each).round();
         }
@@ -1931,7 +1932,7 @@ impl Chat {
         self.list_row(cursor).is_some() || self.group_at(cursor).is_some()
     }
 
-    /// A row of the dropped send-to list: 112 wide at the window's right (or over `[Public]` under Glass).
+    /// A row of the dropped send-to list: 112 wide at the window's right (or over the channel button under Glass).
     // ponytail: the game's list is 48 tall and scrolls (it has Ally too); here its four rows all show.
     fn group_box(&self, row: usize) -> [f32; 4] {
         let height = SendTo::ALL.len() as f32 * LIST_ROW;
@@ -2539,7 +2540,7 @@ impl Chat {
                     }
                 }
                 let label = crate::window::fit(font, self.tabs[tab].label.text(messages), self.label_room());
-                let x = (left + (width - font.width(&label)) / 2.0).round();
+                let x = (left + (width - font.label_width(&label, is_glass && shown)) / 2.0).round();
                 let y = top + if shown { 1.0 } else { 2.0 };
                 if is_glass {
                     crate::glass::shadowed(layer, label, [x, y], if shown { crate::glass::TEXT } else { crate::glass::MUTED }, shown);
@@ -2653,7 +2654,7 @@ impl Chat {
     }
 
     /// Minimalist PvP/WoE Glass main Chat: frameless soft smoke-fade log with delicate gold left hairline & diamond
-    /// tips, paired with a single slim chamfered bottom bar holding `[Public]`, input, inline tab pills (`PUBLIC`,
+    /// tips, paired with a single slim chamfered bottom bar holding the channel, input, inline tab pills (`PUBLIC`,
     /// `BATTLE`, …), and 3 compact icons (`⚙`, `🔒`, `⤢`).
     #[allow(clippy::too_many_arguments)]
     fn draw_glass<'a>(
@@ -2698,23 +2699,21 @@ impl Chat {
             }
         }
 
-        // Single-row chamfered bottom bar (`[Public] Press Enter to chat...   [PUBLIC] [BATTLE]  ⚙ 🔒 ⤢`).
+        // Single-row chamfered bottom bar (`(Public) [Press Enter to chat...]  [PUBLIC] [BATTLE]  ⚙ 🔒 ⤢`).
         let bar_y = h - GLASS_FOOT_H;
         tech.chat_bar.draw(layer, at([4.0, bar_y]), [WIDTH - 8.0, GLASS_BAR_H]);
         let text_top = bar_y + ((GLASS_BAR_H - font.line_height()) * 0.5).floor();
 
-        // Channel label (`[Public]`, `[Party]`, `[Guild]`, `[Clan]`).
+        // Channel button (`Public`, `Party`, `Guild`, `Clan`).
         let chan_active = self.groups_open || hovered == Some(Hit::SendTo);
-        if chan_active {
-            tech.chat_pill[0].draw(layer, at([12.0, bar_y + 4.0]), [GLASS_CHAN_W, 18.0]);
-        }
+        tech.chat_pill[usize::from(chan_active)].draw(layer, at([12.0, bar_y + 4.0]), [GLASS_CHAN_W, 18.0]);
         let (chan_label, chan_col) = match self.send_to {
-            SendTo::Public => ("[Public]", [0x88, 0xD6, 0xFF]),
-            SendTo::Party => ("[Party]", [0xFF, 0xCA, 0x80]),
-            SendTo::Guild => ("[Guild]", [0x88, 0xF0, 0xAE]),
-            SendTo::Clan => ("[Clan]", [0xFF, 0xB4, 0xB4]),
+            SendTo::Public => ("Public", [0x88, 0xD6, 0xFF]),
+            SendTo::Party => ("Party", [0xFF, 0xCA, 0x80]),
+            SendTo::Guild => ("Guild", [0x88, 0xF0, 0xAE]),
+            SendTo::Clan => ("Clan", [0xFF, 0xB4, 0xB4]),
         };
-        let chan_x = 12.0 + ((GLASS_CHAN_W - font.bold_width(chan_label)) * 0.5).floor();
+        let chan_x = 12.0 + ((GLASS_CHAN_W - font.ui_bold_width(chan_label)) * 0.5).floor();
         crate::glass::shadowed(layer, chan_label.to_owned(), at([chan_x, text_top]), chan_col, true);
 
         // Inline compact tab pills (`PUBLIC`, `BATTLE`, …).
@@ -2725,7 +2724,7 @@ impl Chat {
             tech.chat_pill[usize::from(shown)].draw(layer, at([tx, ty]), [tw, GLASS_TAB_H]);
             let upper = self.tabs[tab].label.text(messages).to_uppercase();
             let label = crate::window::fit(font, &upper, (tw - 12.0).max(16.0));
-            let lw = if shown { font.bold_width(&label) } else { font.width(&label) };
+            let lw = font.label_width(&label, shown);
             let lx = tx + ((tw - lw) * 0.5).floor();
             let ly = ty + ((GLASS_TAB_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, label, at([lx, ly]), if shown { [0xF6, 0xEC, 0xCE] } else { [0x92, 0xA8, 0xC6] }, shown);
@@ -2759,11 +2758,15 @@ impl Chat {
         // Optional contextual whisper box + message input area cleanly bounded left of the inline tab pills.
         let tabs_left = self.glass_tabs_start();
         let whisper_shown = open && (self.naming || !self.whisper.is_empty());
-        let msg_x_local = if whisper_shown { 154.0 } else { 74.0 };
+        let msg_x_local = if whisper_shown { 160.0 } else { 82.0 };
         if whisper_shown {
             (if self.naming { &glass.slot_cyan } else { &glass.input }).draw(layer, at([72.0, bar_y + 4.0]), [78.0, 18.0]);
         }
-        let max_msg_w = (tabs_left - 8.0 - msg_x_local).max(40.0);
+        // The line you type in, lit while it's open.
+        let field_x = if whisper_shown { 152.0 } else { 74.0 };
+        let field = if open && !self.naming { &glass.slot_cyan } else { &glass.input };
+        field.draw(layer, at([field_x, bar_y + 4.0]), [(tabs_left - 6.0 - field_x).max(40.0), 18.0]);
+        let max_msg_w = (tabs_left - 14.0 - msg_x_local).max(40.0);
         let name_x = at([76.0, text_top])[0];
         let message_x = at([msg_x_local, text_top])[0];
         let text_y = at([0.0, text_top])[1];
@@ -2792,11 +2795,17 @@ impl Chat {
             other => other,
         };
         if typed.is_empty() && !self.naming {
-            let prompt = crate::window::fit(font, "Press Enter to chat...", max_msg_w);
-            layer.texts.push((prompt.clone(), [message_x, text_y], crate::glass::MUTED));
+            // The caret stands where the words will go, the hint after it.
+            let hint = match self.send_to {
+                _ if !self.whisper.is_empty() => format!("Whisper to {}...", self.whisper),
+                SendTo::Public => "Say something...".to_owned(),
+                SendTo::Party => "Message your party...".to_owned(),
+                SendTo::Guild => "Message your guild...".to_owned(),
+                SendTo::Clan => "Message your clan...".to_owned(),
+            };
+            layer.texts.push((crate::window::fit(font, &hint, max_msg_w - 5.0), [message_x + 5.0, text_y], crate::glass::MUTED));
             if caret && !renaming {
-                let cx = message_x + font.width(&prompt) + 3.0;
-                layer.sprites.push((&glass.caret, [cx, text_y + 1.0], [1.0, font.line_height() - 2.0]));
+                layer.sprites.push((&glass.caret, [message_x, text_y + 1.0], [1.0, font.line_height() - 2.0]));
             }
         } else {
             let mut display = typed;

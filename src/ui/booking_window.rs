@@ -18,7 +18,7 @@ const MEMO_TOP: f32 = ROLES_TOP + ROW + 4.0;
 const BUTTONS_TOP: f32 = MEMO_TOP + ROW + 4.0;
 const POSTS_TOP: f32 = BUTTONS_TOP + ROW + 8.0;
 const STATUS_TOP: f32 = POSTS_TOP + ROWS as f32 * ROW + 4.0;
-pub const HEIGHT: f32 = STATUS_TOP + ROW + 4.0;
+const HEIGHT: f32 = STATUS_TOP + ROW + 4.0;
 /// The two level fields, the purpose, the roles and the buttons along their rows.
 const LEVEL_FIELDS: [[f32; 2]; 2] = [[LEFT + 24.0, 40.0], [LEFT + 80.0, 40.0]];
 const PURPOSE: [f32; 2] = [LEFT + 140.0, 120.0];
@@ -28,6 +28,16 @@ const JOIN_WIDTH: f32 = 40.0;
 /// The most a note and a level take.
 const MEMO_MOST: usize = 40;
 const LEVEL_MOST: u16 = 275;
+/// What a level field takes: a server may go past the game's own most.
+const LEVEL_TOP: u16 = 999;
+// The Glass look's own places.
+const GLASS_WIDTH: f32 = 440.0;
+const GLASS_HEIGHT: f32 = 430.0;
+const GLASS_LEFT: f32 = 14.0;
+const GLASS_ROOM: f32 = GLASS_WIDTH - 2.0 * GLASS_LEFT;
+const GLASS_LIST_TOP: f32 = 182.0;
+const GLASS_ROW: f32 = 26.0;
+const GLASS_LIST_HEIGHT: f32 = ROWS as f32 * GLASS_ROW + 8.0;
 const TEXT: [u8; 3] = [0, 0, 0];
 const GREY: [u8; 3] = [0x80, 0x80, 0x80];
 const ON: [u8; 3] = [0x30, 0x50, 0xC0];
@@ -35,6 +45,14 @@ const ON: [u8; 3] = [0x30, 0x50, 0xC0];
 pub const PURPOSE_NAMES: [&str; PURPOSES] = ["Any", "Quest", "Field", "Dungeon", "Memorial", "Paradise", "Other"];
 pub const ROLE_NAMES: [&str; 4] = ["Tank", "Healer", "Dealer", "Assist"];
 const BUTTONS: [&str; 3] = ["Search", "Post", "Delete"];
+
+fn width() -> f32 {
+    if crate::window::glass() { GLASS_WIDTH } else { WIDTH }
+}
+
+pub fn height() -> f32 {
+    if crate::window::glass() { GLASS_HEIGHT } else { HEIGHT }
+}
 
 /// A field that takes typing.
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -93,11 +111,11 @@ pub struct BookingWindow {
 impl BookingWindow {
     pub fn new(me: u32, level: u16) -> Self {
         // ponytail: where it opens, and the level range it starts with (the player's level to the most).
-        let mut frame = Frame::new([340.0, 140.0], WIDTH);
+        let mut frame = Frame::new([340.0, 140.0], width());
         frame.open = true;
         Self {
             frame,
-            levels: [level.max(1).to_string(), LEVEL_MOST.to_string()],
+            levels: [level.max(1).to_string(), LEVEL_MOST.max(level).to_string()],
             purpose: 0,
             roles: [false; 4],
             memo: String::new(),
@@ -109,7 +127,7 @@ impl BookingWindow {
     }
 
     fn level(&self, which: usize) -> u16 {
-        self.levels[which].parse::<u16>().unwrap_or(1).clamp(1, LEVEL_MOST)
+        self.levels[which].parse::<u16>().unwrap_or(1).clamp(1, LEVEL_TOP)
     }
 
     /// The level range typed, the lower first.
@@ -118,50 +136,83 @@ impl BookingWindow {
         (a.min(b), a.max(b))
     }
 
+    fn level_box(index: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            return ([[56.0, 44.0], [126.0, 44.0]][index], [52.0, 26.0]);
+        }
+        let [x, width] = LEVEL_FIELDS[index];
+        ([x, LEVELS_TOP], [width, ROW])
+    }
+
+    fn purpose_box() -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() { ([262.0, 44.0], [164.0, 26.0]) } else { ([PURPOSE[0], LEVELS_TOP], [PURPOSE[1], ROW]) }
+    }
+
     fn role_box(index: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            return ([GLASS_LEFT + index as f32 * 105.0, 78.0], [97.0, 26.0]);
+        }
         ([LEFT + index as f32 * (ROLE_WIDTH + 6.0), ROLES_TOP], [ROLE_WIDTH, ROW])
     }
 
+    fn memo_box() -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() { ([GLASS_LEFT, 112.0], [GLASS_ROOM, 26.0]) } else { ([LEFT, MEMO_TOP], [WIDTH - 2.0 * LEFT, ROW]) }
+    }
+
     fn button_box(index: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            return ([GLASS_LEFT + index as f32 * 140.0, 146.0], [132.0, 26.0]);
+        }
         ([LEFT + index as f32 * (BUTTON_WIDTH + 8.0), BUTTONS_TOP], [BUTTON_WIDTH, ROW])
     }
 
+    fn row_box(row: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            return ([GLASS_LEFT + 4.0, GLASS_LIST_TOP + 4.0 + row as f32 * GLASS_ROW], [GLASS_ROOM - 8.0, GLASS_ROW]);
+        }
+        ([0.0, POSTS_TOP + row as f32 * ROW], [WIDTH, ROW])
+    }
+
     fn join_box(row: usize) -> ([f32; 2], [f32; 2]) {
+        if crate::window::glass() {
+            let ([x, y], [width, _]) = Self::row_box(row);
+            return ([x + width - 56.0, y + 2.0], [52.0, GLASS_ROW - 4.0]);
+        }
         ([WIDTH - LEFT - JOIN_WIDTH, POSTS_TOP + row as f32 * ROW], [JOIN_WIDTH, ROW])
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
-        if let Some(hit) = self.frame.title_hit(local) {
+        let (local, title) = if crate::window::glass() {
+            let local = crate::glass::tech_local(&self.frame, [GLASS_WIDTH, GLASS_HEIGHT], cursor)?;
+            (local, crate::glass::tech_title_hit(GLASS_WIDTH, local))
+        } else {
+            let local = self.frame.local(cursor, HEIGHT)?;
+            (local, self.frame.title_hit(local))
+        };
+        if let Some(hit) = title {
             return Some(Hit::Title(hit));
         }
         let on = |(corner, size): ([f32; 2], [f32; 2])| crate::contains(corner, size, local);
-        let fields = [(Field::MinLevel, LEVEL_FIELDS[0]), (Field::MaxLevel, LEVEL_FIELDS[1])];
-        if let Some((field, _)) = fields.into_iter().find(|(_, [x, w])| on(([*x, LEVELS_TOP], [*w, ROW]))) {
-            return Some(Hit::Field(field));
+        if let Some(field) = (0..2).find(|&field| on(Self::level_box(field))) {
+            return Some(Hit::Field([Field::MinLevel, Field::MaxLevel][field]));
         }
-        if on(([PURPOSE[0], LEVELS_TOP], [PURPOSE[1], ROW])) {
+        if on(Self::purpose_box()) {
             return Some(Hit::Purpose);
         }
         if let Some(role) = (0..4).find(|&role| on(Self::role_box(role))) {
             return Some(Hit::Role(role));
         }
-        if on(([LEFT, MEMO_TOP], [WIDTH - 2.0 * LEFT, ROW])) {
+        if on(Self::memo_box()) {
             return Some(Hit::Field(Field::Memo));
         }
         if let Some(button) = (0..BUTTONS.len()).find(|&button| on(Self::button_box(button))) {
             return Some([Hit::Search, Hit::Post, Hit::Delete][button]);
         }
-        if let Some(row) = (0..self.posts.len().min(ROWS)).find(|&row| on(Self::join_box(row))) {
+        let shown = self.posts.len().min(ROWS);
+        if let Some(row) = (0..shown).find(|&row| on(Self::join_box(row))) {
             return Some(if self.posts[row].account == self.me { Hit::Row(row) } else { Hit::Join(row) });
         }
-        if (POSTS_TOP..POSTS_TOP + ROWS as f32 * ROW).contains(&local[1]) {
-            let row = ((local[1] - POSTS_TOP) / ROW) as usize;
-            if row < self.posts.len() {
-                return Some(Hit::Row(row));
-            }
-        }
-        Some(Hit::Window)
+        Some((0..shown).find(|&row| on(Self::row_box(row))).map_or(Hit::Window, Hit::Row))
     }
 
     pub fn click(&mut self, hit: Hit) -> Option<Action> {
@@ -220,10 +271,10 @@ impl BookingWindow {
             [x, y, size[0], size[1]]
         };
         let mut boxes = vec![
-            ("booking_min".to_owned(), area(([LEVEL_FIELDS[0][0], LEVELS_TOP], [LEVEL_FIELDS[0][1], ROW]))),
-            ("booking_max".to_owned(), area(([LEVEL_FIELDS[1][0], LEVELS_TOP], [LEVEL_FIELDS[1][1], ROW]))),
-            ("booking_purpose".to_owned(), area(([PURPOSE[0], LEVELS_TOP], [PURPOSE[1], ROW]))),
-            ("booking_memo".to_owned(), area(([LEFT, MEMO_TOP], [WIDTH - 2.0 * LEFT, ROW]))),
+            ("booking_min".to_owned(), area(Self::level_box(0))),
+            ("booking_max".to_owned(), area(Self::level_box(1))),
+            ("booking_purpose".to_owned(), area(Self::purpose_box())),
+            ("booking_memo".to_owned(), area(Self::memo_box())),
         ];
         boxes.extend(ROLE_NAMES.iter().enumerate().map(|(role, name)| (format!("booking_role_{}", name.to_lowercase()), area(Self::role_box(role)))));
         boxes.extend(BUTTONS.iter().enumerate().map(|(button, name)| (format!("booking_{}", name.to_lowercase()), area(Self::button_box(button)))));
@@ -238,9 +289,78 @@ impl BookingWindow {
         boxes
     }
 
-    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, font: &Font, pointer: [f32; 2], caret: bool) {
+    /// The Glass look: the fields along the top, the buttons, and the posts in a list with Join at their right.
+    fn draw_glass<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, pointer: [f32; 2], caret: bool) {
+        use crate::glass::{GOLD_TEXT, MUTED, TEXT, centred_text, draw_label_button, fit_bold, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let title = "PARTY BOOKING";
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), [GLASS_WIDTH, GLASS_HEIGHT], title, font.ui_bold_width(title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        let hit = self.hit(pointer);
+        let middle = |size: [f32; 2]| ((size[1] - font.line_height()) * 0.5).floor();
+        let field = |layer: &mut Layer<'a>, field: Field, (corner, size): ([f32; 2], [f32; 2]), text: &str, hint: &str| {
+            let typing = self.focus == Some(field);
+            (if typing { &glass.slot_cyan } else { &glass.input }).draw(layer, at(corner), size);
+            let place = at([corner[0] + 8.0, corner[1] + middle(size)]);
+            if text.is_empty() && !typing {
+                return shadowed(layer, hint.to_owned(), place, MUTED, false);
+            }
+            let shown = window::fit(font, text, size[0] - 16.0);
+            let end = font.width(&shown);
+            shadowed(layer, shown, place, TEXT, false);
+            if typing && caret {
+                layer.sprites.push((&glass.caret, [place[0] + end + 1.0, place[1]], [1.0, font.line_height()]));
+            }
+        };
+        let label = |layer: &mut Layer<'a>, text: &str, x: f32| shadowed(layer, text.to_owned(), at([x, 44.0 + middle([0.0, 26.0])]), MUTED, false);
+        label(layer, "Level", GLASS_LEFT + 2.0);
+        field(layer, Field::MinLevel, Self::level_box(0), &self.levels[0], "");
+        label(layer, "~", 113.0);
+        field(layer, Field::MaxLevel, Self::level_box(1), &self.levels[1], "");
+        label(layer, "Purpose", 204.0);
+        let (corner, size) = Self::purpose_box();
+        draw_label_button(layer, glass, font, at(corner), size, PURPOSE_NAMES[usize::from(self.purpose)], false, true, hit == Some(Hit::Purpose));
+        for (role, name) in ROLE_NAMES.iter().enumerate() {
+            let (corner, size) = Self::role_box(role);
+            crate::glass::draw_tab(layer, glass, font, at(corner), size, name, self.roles[role], hit == Some(Hit::Role(role)));
+        }
+        field(layer, Field::Memo, Self::memo_box(), &self.memo, "Write a note...");
+        for (button, (name, target)) in ["SEARCH", "POST", "DELETE"].into_iter().zip([Hit::Search, Hit::Post, Hit::Delete]).enumerate() {
+            let (corner, size) = Self::button_box(button);
+            draw_label_button(layer, glass, font, at(corner), size, name, button == 0, true, hit == Some(target));
+        }
+        glass.slot.draw(layer, at([GLASS_LEFT, GLASS_LIST_TOP]), [GLASS_ROOM, GLASS_LIST_HEIGHT]);
+        if self.posts.is_empty() {
+            let words = "No parties posted yet.";
+            layer.texts.push((words.to_owned(), at(centred_text(font, [GLASS_LEFT, GLASS_LIST_TOP], [GLASS_ROOM, GLASS_LIST_HEIGHT], words, false)), MUTED));
+        }
+        for (row, post) in self.posts.iter().take(ROWS).enumerate() {
+            let (corner, size) = Self::row_box(row);
+            if row % 2 == 0 {
+                layer.sprites.push((&glass.tech.grid_line, at(corner), size));
+            }
+            let (own, y) = (post.account == self.me, corner[1] + middle(size));
+            shadowed(layer, fit_bold(font, &post.name, 104.0), at([corner[0] + 8.0, y]), if own { GOLD_TEXT } else { TEXT }, true);
+            shadowed(layer, format!("Lv {}~{}", post.min_level, post.max_level), at([corner[0] + 120.0, y]), [0x7E, 0xDC, 0xFF], false);
+            let purpose = PURPOSE_NAMES.get(usize::from(post.purpose)).unwrap_or(&"");
+            shadowed(layer, (*purpose).to_owned(), at([corner[0] + 200.0, y]), MUTED, false);
+            shadowed(layer, window::fit(font, &post.memo, size[0] - 262.0 - 62.0), at([corner[0] + 262.0, y]), TEXT, false);
+            if !own {
+                let (corner, size) = Self::join_box(row);
+                draw_label_button(layer, glass, font, at(corner), size, "JOIN", true, true, hit == Some(Hit::Join(row)));
+            }
+        }
+        shadowed(layer, window::fit(font, &self.status, GLASS_ROOM - 4.0), at([GLASS_LEFT + 2.0, GLASS_LIST_TOP + GLASS_LIST_HEIGHT + 9.0]), MUTED, false);
+    }
+
+    pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, glass: &'a crate::glass::Assets, font: &Font, pointer: [f32; 2], caret: bool) {
         if !self.frame.open {
             return;
+        }
+        if crate::window::glass() {
+            return self.draw_glass(layer, glass, font, pointer, caret);
         }
         let at = |local: [f32; 2]| self.frame.at(local);
         self.frame.draw_title(layer, chrome, "Party Booking", pointer);
@@ -335,5 +455,21 @@ mod tests {
         let join = window.click(window.hit(middle(&window, "booking_join:Bob")).unwrap());
         assert_eq!(join, Some(Action::Join(window.posts[1].clone())));
         assert_eq!(window.click(Hit::Title(TitleHit::Close)), Some(Action::Close));
+    }
+
+    #[test]
+    fn the_glass_look_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut window = BookingWindow::new(7, 500);
+        window.posts = vec![Post { account: 8, name: "Bob".into(), ..Post::default() }; ROWS];
+        // Past the game's own most level: the range still holds the player.
+        assert_eq!(window.level_range(), (500, 500));
+        for (name, [x, y, w, h]) in window.button_boxes() {
+            let hit = window.hit([x + w / 2.0, y + h / 2.0]);
+            assert!(!matches!(hit, None | Some(Hit::Window | Hit::Title(_) | Hit::Row(_))), "{name}: {hit:?}");
+            let [left, top] = window.frame.position;
+            assert!(x >= left && y >= top && x + w <= left + GLASS_WIDTH && y + h <= top + GLASS_HEIGHT, "{name}");
+        }
+        crate::window::TEST_GLASS.set(false);
     }
 }

@@ -93,7 +93,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use actor::{Actor, Digits, Look, SpriteSet, Timing};
+use actor::{Actor, Look, SpriteSet, Timing};
 use basic_info::BasicInfo;
 use equipment::Equipment;
 use image::{Rgba, RgbaImage};
@@ -1241,9 +1241,10 @@ struct Game {
     sphere: Option<Texture>,
     shield: Option<Texture>,
     coin_sprite: Option<SpriteSet>,
-    digits: Option<Digits>,
     /// The message sprite: a critical hit's burst and Lucky (`actor::BURST_ACTION`, `LUCKY_ACTION`).
     message_sprite: Option<SpriteSet>,
+    /// The damage look `message_sprite` was loaded for.
+    message_look: u8,
     /// The NPC conversation on screen.
     dialog: Option<Dialog>,
     /// The NPC say window's place, scroll and button throttle.
@@ -1572,6 +1573,12 @@ struct Game {
     dress_figure: Option<SpriteSet>,
     /// The equipment window's figure and the look it was made from.
     preview_figure: Option<(Look, Option<SpriteSet>)>,
+    /// The costume shop's figure in the clothes tried on.
+    shop_figure: Option<(Look, Option<SpriteSet>)>,
+    /// How many times Vigrid's server was asked what the open shop takes (`shop::ASK_MONEY`) and hasn't answered.
+    shop_money_asked: u8,
+    /// The Vigrid Points a dealer last said the player has, until a shop opens.
+    vp_said: Option<u64>,
     /// The emblems drawn over heads this frame: whose, their guild, the box (for the test driver).
     head_emblems: Vec<(String, u32, [f32; 4])>,
     /// The bars drawn under units this frame: whose ("player", a summon's kind, else the unit ID), the box, each row's
@@ -1733,9 +1740,11 @@ struct Game {
     emotion_sent: Option<Instant>,
     /// The macro window (Alt+M), when open, and the ten lines Alt+1 to Alt+0 send.
     macro_window: Option<macros::Window>,
+    /// What the worn gear gives in all.
+    attributes: Option<attributes::Window>,
     macro_lines: [String; macros::COUNT],
     /// Where the emotion list and the macro window were left (`save_places`).
-    window_places: [[f32; 2]; 2],
+    window_places: [[f32; 2]; 3],
     /// Dev switch RUSTNAROK_CLIENT_ROOM ran.
     room_tried: bool,
     /// The map's weather, from the server's weather effects until the map changes.
@@ -2902,6 +2911,17 @@ struct Dialog {
 }
 
 impl Dialog {
+    /// Glass: the menu and the input box hang under the say window and go where it goes.
+    fn dock(&mut self, say: &npc_say::SayWindow) {
+        let shown = self.say_window();
+        if let Some(menu) = &mut self.menu {
+            menu.dock(say.dock(shown, menu.size()));
+        }
+        if let Some(input) = &mut self.input {
+            input.dock(say.dock(shown, input.size()));
+        }
+    }
+
     fn new(npc: u32) -> Self {
         Self { npc, talking: false, lines: Vec::new(), wipe: false, button: DialogButton::None, menu: None, input: None, warp: None, said: false }
     }
@@ -3576,6 +3596,7 @@ const WHISPER_PLACE: &str = "whisper_place";
 const WHISPER_SIZE: &str = "whisper_size";
 const EMOTION_LIST_PLACE: &str = "emotion_list";
 const MACRO_PLACE: &str = "macros";
+const ATTRIBUTES_PLACE: &str = "attributes";
 const CARD_PLACE: &str = "card_info";
 const IDENTIFY_LIST_PLACE: &str = "identify_list";
 const CARD_LIST_PLACE: &str = "card_list";
@@ -4825,6 +4846,8 @@ impl Layer<'_> {
 
 struct App {
     grf: Grf,
+    /// The Equipment Attributes tables, once that window has been open; none inside when the data has none.
+    gear_tables: Option<Option<rustnarok_client::lua::gear::Tables>>,
     /// NPC and monster sprite names by job ID, from the client's Lua tables.
     job_names: HashMap<u16, String>,
     /// Sprite scale by monster job. A job that isn't listed is drawn at 1×.
@@ -5248,6 +5271,7 @@ impl App {
                 None if game.pet_window.typing => game.pet_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),
+                None if game.emotion_list.as_ref().is_some_and(|list| list.typing) => game.emotion_list.as_mut().unwrap().type_text(text, &self.messages),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
                 None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
                     let naming = (&self.card_names, &game.char_names);
@@ -6172,6 +6196,7 @@ fn main() {
     let skill_trees = lua::skill_trees(&grf).unwrap_or_default();
     let reputation_tables = reputation::Tables::load(&grf);
     let navi_tables = lua::navigation(&grf).unwrap_or_default();
+    let _ = links::PLACES.set(links::place_names(&navi_tables.maps));
     let status_icon_files = lua::status_icons(&grf).unwrap_or_default();
     let state_infos = lua::state_info(&grf).unwrap_or_else(|error| {
         eprintln!("no status icon descriptions: {error}");
@@ -6205,6 +6230,7 @@ fn main() {
     let window_place = window_place::Kept::load(keeps_windows() && window_size().is_none());
     let mut app = App {
         grf,
+        gear_tables: None,
         job_names,
         monster_sizes,
         shadow_factors,

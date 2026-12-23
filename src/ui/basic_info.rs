@@ -133,7 +133,7 @@ const FOURTH: Layout = Layout {
     label_messages: Some([3068, 3069, 3628]),
 };
 /// The Glass Status HUD's layout: stepped navy/gold plate (`glass::StatusHud`), hexagonal crest, chevron bars and tab.
-const GLASS_MINI_BTN: [f32; 2] = [22.0, 16.0];
+const GLASS_MINI_BTN: [f32; 2] = crate::glass::TECH_BTN_SIZE;
 const GLASS_TAB: [f32; 2] = [54.0, 14.0];
 const GLASS_DIVIDER_GAP: f32 = 8.0;
 const GLASS_HEX_ICON_MAX: f32 = 34.0;
@@ -623,7 +623,7 @@ impl BasicInfo {
 
     /// The minimize button's corner inside the window.
     pub fn minimize_button(&self) -> [f32; 2] {
-        if crate::window::glass() { if self.frame.minimized { [self.width - 36.0, 12.0] } else { [self.width - 38.0, 23.0] } } else { [self.width - 14.0, 3.0] }
+        if crate::window::glass() { if self.frame.minimized { [self.width - 29.0, 13.0] } else { [self.width - 31.0, 24.0] } } else { [self.width - 14.0, 3.0] }
     }
 
     fn minimize_button_size(&self) -> [f32; 2] {
@@ -986,15 +986,12 @@ impl BasicInfo {
         let plate = if self.frame.minimized { &hud.plate_mini[usize::from(self.fourth)] } else { &hud.plate_full[usize::from(self.fourth)] };
         layer.sprites.push((plate, at([0.0, 0.0]), [w, h]));
 
-        // 2. Chamfered hexagonal gold-rimmed minimise (`−`) / expand (`+`) button.
+        // 2. The minimise (`−`) / expand (`+`) button, as on the other windows.
         let minimize = self.minimize_button();
         let mini_hover = contains(at(minimize), GLASS_MINI_BTN, cursor);
-        layer.sprites.push((&hud.hex_btn[usize::from(mini_hover)], at(minimize), GLASS_MINI_BTN));
-        let mid_x = minimize[0] + (GLASS_MINI_BTN[0] * 0.5).floor();
-        let mid_y = minimize[1] + (GLASS_MINI_BTN[1] * 0.5).floor();
-        layer.sprites.push((&glass.arrow, at([mid_x - 3.0, mid_y]), [7.0, 1.0]));
+        crate::glass::draw_title_button(layer, glass, at(minimize), GLASS_MINI_BTN, false, mini_hover);
         if self.frame.minimized {
-            layer.sprites.push((&glass.arrow, at([mid_x, mid_y - 3.0]), [1.0, 7.0]));
+            layer.sprites.push((&glass.arrow, at([minimize[0] + 7.0, minimize[1] + 4.0]), [1.0, GLASS_MINI_BTN[1] - 8.0]));
         }
 
         let base_lv = value(net::STATUS_BASE_LEVEL);

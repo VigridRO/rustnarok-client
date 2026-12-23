@@ -22,8 +22,8 @@ const GLASS_W: f32 = 760.0;
 const GLASS_H: f32 = 532.0;
 const GLASS_HEADER_H: f32 = 34.0;
 const GLASS_SPLIT_X: f32 = 540.0;
-const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 50.0, 7.0, 20.0, 20.0];
-const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 26.0, 7.0, 20.0, 20.0];
+const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 45.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
 const GLASS_BANNER: [f32; 4] = [18.0, 44.0, 510.0, 50.0];
 const GLASS_TABS_AT: [f32; 2] = [18.0, 102.0];
 const GLASS_TAB_SIZE: [f32; 2] = [54.0, 30.0];
@@ -209,9 +209,14 @@ pub fn has_button(map: &str) -> bool {
     map != "new_event" && HAS_BUTTON_PICTURE.load(Ordering::Relaxed)
 }
 
+/// How much further left the buttons beside the minimap stand under the Glass skin, whose minimap has a frame.
+pub fn beside_minimap() -> f32 {
+    if crate::window::glass() { 14.0 } else { 0.0 }
+}
+
 /// The cash shop button's box on a screen `screen` big.
 pub fn button_box(screen: [f32; 2]) -> [f32; 4] {
-    [screen[0] - BUTTON_FROM_RIGHT, BUTTON_TOP, BUTTON_SIZE[0], BUTTON_SIZE[1]]
+    [screen[0] - BUTTON_FROM_RIGHT - beside_minimap(), BUTTON_TOP, BUTTON_SIZE[0], BUTTON_SIZE[1]]
 }
 
 /// The cash shop button; it looks the same pointed at or pressed.
@@ -939,15 +944,8 @@ impl CashShop {
         crate::glass::shadowed(layer, "CASH SHOP".to_owned(), at([b_left.size[0] + 6.0, ty]), crate::glass::GOLD_TEXT, true);
 
         // Minimize (`—`) & Close (`×`) buttons.
-        for (rect, glyph, target) in [(GLASS_MIN_BTN, "—", Hit::Title(TitleHit::Minimize)), (GLASS_CLOSE_BTN, "×", Hit::Title(TitleHit::Close))] {
-            let hov = hit == Some(target);
-            let pos = at([rect[0], rect[1]]);
-            if hov {
-                glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
-            }
-            let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
-            let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+        for (rect, close, target) in [(GLASS_MIN_BTN, false, Hit::Title(TitleHit::Minimize)), (GLASS_CLOSE_BTN, true, Hit::Title(TitleHit::Close))] {
+            crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hit == Some(target));
         }
 
         if self.frame.minimized {
@@ -1159,7 +1157,7 @@ impl CashShop {
             if contains(at([rx + 44.0, ry + 4.0]), [108.0, 18.0], pointer.0) {
                 window::tooltip(tooltip, chrome, font, &name, at([rx, ry - 18.0]), WHITE);
             }
-            crate::glass::shadowed(layer, window::fit(font, &name, 108.0), at([rx + 44.0, ry + 6.0]), crate::glass::TEXT, true);
+            crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, 108.0), at([rx + 44.0, ry + 6.0]), crate::glass::TEXT, true);
 
             // Remove `×` top-right.
             let rm_hov = hit == Some(Hit::CartRemove(line));
@@ -1180,7 +1178,7 @@ impl CashShop {
                 crate::glass::shadowed(layer, glyph.to_owned(), at([gx, gy]), crate::glass::TEXT, true);
             }
             let qty = amount.to_string();
-            let qx = rx + 60.0 + ((24.0 - font.width(&qty)) * 0.5).floor();
+            let qx = rx + 60.0 + ((24.0 - font.ui_bold_width(&qty)) * 0.5).floor();
             crate::glass::shadowed(layer, qty, at([qx, ry + 30.0]), [0x7E, 0xDC, 0xFF], true);
             let pstr = format!("{} C", group(u64::from(price) * u64::from(amount)));
             crate::glass::shadowed(layer, pstr.clone(), at([rx + GLASS_CART_ROW_W - 6.0 - font.width(&pstr), ry + 30.0]), crate::glass::GOLD_TEXT, false);
@@ -1250,6 +1248,11 @@ mod tests {
     fn the_button_keeps_to_the_right_edge_but_not_on_new_event() {
         assert_eq!(button_box([1024.0, 768.0]), [837.0, 16.0, 43.0, 43.0]);
         assert_eq!(button_box([1920.0, 1080.0]), [1733.0, 16.0, 43.0, 43.0]);
+        // Under Glass it clears the minimap's frame, which starts 150 px from the right.
+        crate::window::TEST_GLASS.set(true);
+        let [x, _, width, _] = button_box([1024.0, 768.0]);
+        crate::window::TEST_GLASS.set(false);
+        assert_eq!(x + width, 1024.0 - 150.0 - 8.0);
         assert!(has_button("prontera") && has_button("izlude"));
         assert!(!has_button("new_event"));
     }

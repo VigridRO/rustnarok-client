@@ -44,9 +44,33 @@ fn draw_pregame_glass_btn<'a>(
     let hovered = contains(at, size, ptr.0);
     let skin = if primary { &glass.tech.btn_primary[usize::from(hovered)] } else { &glass.tech.btn_secondary[usize::from(hovered)] };
     skin.draw(layer, at, size);
-    let tx = at[0] + ((size[0] - font.width(label)) * 0.5).floor();
+    let tx = at[0] + ((size[0] - font.label_width(label, primary)) * 0.5).floor();
     let ty = at[1] + ((size[1] - font.line_height()) * 0.5).floor();
     glass::shadowed(layer, label.to_owned(), [tx, ty], if primary { [0xFF; 3] } else { glass::TEXT }, primary);
+}
+
+/// A question's box in the game: the skin's frame (titled `title` in Glass) with OK and Cancel.
+fn question_box<'a>(layer: &mut Layer<'a>, assets: &'a crate::Assets, font: &Font, dialog: [f32; 2], title: &str, pointer: ([f32; 2], bool)) {
+    if window::glass() {
+        let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
+        assets.glass.tech.draw_panel_frame(layer, [dialog[0] - 8.0, dialog[1] - 24.0], frame_size, title, font.ui_bold_width(title));
+        draw_pregame_glass_btn(layer, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
+        draw_pregame_glass_btn(layer, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
+    } else {
+        layer.sprites.push((&assets.message, dialog, assets.message.size));
+        layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+        layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+    }
+}
+
+/// A piece of a `question_box`'s text, its color made readable on the skin.
+fn question_text(layer: &mut Layer, text: String, at: [f32; 2], color: [u8; 3]) {
+    if window::glass() {
+        let color = if color == TEXT_COLOR { glass::TEXT } else { glass::adapt_text_color(color) };
+        glass::shadowed(layer, text, at, color, false);
+    } else {
+        layer.texts.push((text, at, color));
+    }
 }
 
 /// Scales an artwork texture proportionally to cover the entire canvas without black sidebars, centered.
@@ -80,9 +104,9 @@ fn render_loading_frame(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: b
         let bar_x = ((sw - bar_w) * 0.5).floor();
         let bar_y = (sh - 78.0).floor();
 
-        // Map title header plate above the bar: Vigrid diamond crest + bold 22px gold title + subtle map ID + gold hairline.
+        // Map title header plate above the bar: the crest + bold 22px gold title + subtle map ID + gold hairline.
         let crest = &assets.glass.loading.crest;
-        layer.sprites.push((crest, [bar_x, bar_y - 54.0], crest.size));
+        layer.sprites.push((crest, [bar_x, bar_y - 45.0 - (crest.size[1] * 0.5).floor()], crest.size));
         let title_x = bar_x + crest.size[0] + 10.0;
         let title_y = bar_y - 59.0;
         if let (Some(sh_tex), Some(fg_tex)) = (title_shadow.as_ref(), title_tex.as_ref()) {
@@ -101,7 +125,7 @@ fn render_loading_frame(gpu: &mut Gpu, assets: &Assets, font: &Font, is_glass: b
         // Stage label (left) and crisp bold percentage (right) immediately above the progress bar.
         glass::shadowed(&mut layer, loading.stage.to_owned(), [bar_x + 2.0, bar_y - 20.0], [0xC2, 0xD8, 0xF2], false);
         let pct_text = format!("{pct}%");
-        let pct_x = (bar_x + bar_w - font.width(&pct_text) - 4.0).floor();
+        let pct_x = (bar_x + bar_w - font.ui_bold_width(&pct_text) - 4.0).floor();
         glass::shadowed(&mut layer, pct_text, [pct_x, bar_y - 20.0], [0xFF, 0xEA, 0xB4], true);
 
         // Diamond-chamfered 2× HD progress bar with continuous diagonal shimmer animation.
@@ -197,6 +221,12 @@ impl App {
             self.icons.clear();
             if let Some(gpu) = &self.gpu {
                 self.assets = Some(Assets::load(gpu, &self.grf, &self.font, &self.messages));
+            }
+            // Game Settings is open as its own skin box picks: it takes the new look's size.
+            if let Scene::Game(game) = &mut self.scene
+                && let Some(window) = &mut game.settings_window
+            {
+                window.fit_look(screen());
             }
         }
         // The Extras' UI scale, switched or set to another size (or Reset), refits the canvas from this frame on: the
@@ -445,7 +475,7 @@ impl App {
                     assets.glass.slot.draw(&mut base, [list[0] - 2.0, list[1] - 2.0], [SERVER_ROW[0] + 4.0, (assets.service.size[1] - 54.0).max(58.0)]);
                     assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, *selected as f32 * SERVER_ROW[1]]), SERVER_ROW);
                     draw_glass_btn(&mut base, &assets.glass, font, offset(service, LEFT_BUTTON), assets.ok[0].size, "OK", true, base_pointer);
-                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(service, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, base_pointer);
                     for (row, connection) in self.connections.iter().enumerate() {
                         let col = if row == *selected { glass::GOLD_TEXT } else { glass::TEXT };
                         glass::shadowed(&mut base, connection.display.clone(), offset(list, [6.0, row as f32 * SERVER_ROW[1] + 2.0]), col, row == *selected);
@@ -477,7 +507,7 @@ impl App {
                         assets.glass.slot_cyan.draw(&mut base, offset(list, [0.0, band]), servers::BAND);
                     }
                     draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::OK), assets.ok[0].size, "OK", true, base_pointer);
-                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::CANCEL), assets.cancel[0].size, "CANCEL", false, base_pointer);
+                    draw_glass_btn(&mut base, &assets.glass, font, offset(place, servers::CANCEL), assets.cancel[0].size, "Cancel", false, base_pointer);
                     for row in servers::shown(*scroll, accepted.char_servers.len()) {
                         let server = &accepted.char_servers[row];
                         let text = servers::row(&server.name, server.users, server.kind, server.new, &words);
@@ -490,7 +520,7 @@ impl App {
                             let crowd_col = [text.color[0].saturating_add(70), text.color[1].saturating_add(70), text.color[2].saturating_add(70)];
                             glass::shadowed(&mut base, text.crowd.clone(), at, crowd_col, is_sel);
                             if !text.rest.is_empty() {
-                                glass::shadowed(&mut base, text.rest, [at[0] + font.width(&text.crowd), at[1]], main_col, is_sel);
+                                glass::shadowed(&mut base, text.rest, [at[0] + font.label_width(&text.crowd, is_sel), at[1]], main_col, is_sel);
                             }
                         }
                     }
@@ -554,7 +584,7 @@ impl App {
         let (text, buttons) = match &self.scene {
             Scene::Message(text, _) => (Some(text), vec![(RIGHT_BUTTON, &assets.ok, "OK", true)]),
             Scene::Confirm(text, ..) | Scene::Prompt { text, .. } => {
-                (Some(text), vec![(LEFT_BUTTON, &assets.ok, "OK", true), (RIGHT_BUTTON, &assets.cancel, "CANCEL", false)])
+                (Some(text), vec![(LEFT_BUTTON, &assets.ok, "OK", true), (RIGHT_BUTTON, &assets.cancel, "Cancel", false)])
             }
             _ => (None, Vec::new()),
         };
@@ -600,7 +630,7 @@ impl App {
                 let frame_at = [at[0] - 8.0, at[1] - 24.0];
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(&mut overlay, frame_at, frame_size, "CONNECTING", font.width("CONNECTING"));
-                draw_glass_btn(&mut overlay, &assets.glass, font, offset(at, WAIT_CANCEL), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_glass_btn(&mut overlay, &assets.glass, font, offset(at, WAIT_CANCEL), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, text, WAIT_TEXT_WIDTH).into_iter().enumerate() {
                     glass::shadowed(
                         &mut overlay,
@@ -856,6 +886,15 @@ impl App {
             .collect();
         let own_look = preview_feet.and(game.player.look.as_ref()).map(|look| game.equipment.preview_look(look, &own_views));
         dress_preview(&mut game.preview_figure, own_look, grf, &self.look_tables);
+        // The costume shop's figure, in the clothes tried on.
+        let fitting = game.shop.as_ref().filter(|shop| shop.feet().is_some());
+        let fitting_look = fitting.zip(game.player.look.as_ref()).map(|(shop, look)| shop.fitted(look, &own_views));
+        let fitting_direction = fitting.map_or(0, shop::Shop::direction);
+        dress_preview(&mut game.shop_figure, fitting_look, grf, &self.look_tables);
+        let fitting_placements = match game.shop_figure.as_mut().and_then(|(_, sprites)| sprites.as_mut()) {
+            Some(sprites) => sprites.flat_frame(gpu, actor::IDLE, fitting_direction, 0, Timing::Loop(preview_ms)),
+            None => Vec::new(),
+        };
         if let Some(viewed) = &mut game.viewing {
             let look = viewed_feet.map(|_| viewed.window.preview_look(&viewed.look, &viewed.views));
             dress_preview(&mut viewed.figure, look, grf, &self.look_tables);
@@ -910,8 +949,8 @@ impl App {
                 actor.rot = (actor.rot + turned).rem_euclid(360.0);
             }
             let seen = seen_direction(actor.rot, yaw, rounds_facing(actor.drawn_job(), action));
-            // NPC names show under them; players' and monsters' on hover (below).
-            if !silhouette && !actor.hidden && (actor.kind == NPC || actor.sprites.is_none()) {
+            // A unit with no picture shows its name; the others', NPCs' too, on hover (below).
+            if !silhouette && !actor.hidden && actor.kind != NPC && actor.sprites.is_none() {
                 labels.push((actor.name.clone(), feet, name_color(actor.kind, actor.job, actor.level, our_summons.contains(&Some(id)), own_level)));
             }
             if !silhouette && let Some(cart) = &mut actor.cart {
@@ -1081,6 +1120,12 @@ impl App {
             game.hit_boxes.push(picking::Target { owner: Owner::Unit(id), kind, sprite, area: picking::area(sprite, picking::UNIT_MIN), depth });
         }
 
+        // The Damage tab's choice, for its window and for the message sprite.
+        let look = self.graphics.damage_look;
+        game.equipment.set_damage(look, self.graphics.damage_side);
+        if game.message_look != look {
+            (game.message_sprite, game.message_look) = (SpriteSet::at(grf, &actor::message_path(look)), look);
+        }
         // The message sprite's frames for critical bursts and Lucky, posed while the sprite can still decode them.
         let message_frames: Vec<Vec<actor::Placed>> = match &mut game.message_sprite {
             Some(sprite) => game
@@ -1405,6 +1450,24 @@ impl App {
             }));
         }
         billboards.extend(in_front);
+        // The Glass look draws the emotions' own frames sharpened, wherever they show.
+        if let Some(sprite) = &mut game.emotion_sprite {
+            sprite.sharpen(crate::window::glass());
+        }
+        // The attributes are added up again when the gear or its wearer changes. The tables load once, the first time.
+        if let Some(window) = &mut game.attributes {
+            let skills = game.skills.iter().map(|skill| (skill.id, skill.level)).collect();
+            let status = game.status.iter().map(|(&id, &value)| (id.into(), value)).collect();
+            let pieces = attributes::pieces(&game.inventory.items, |id| self.items.contains_key(&id));
+            window.refresh(rustnarok_client::lua::gear::Worn { pieces, status, job: game.player.job, skills }, |worn| {
+                let tables = self.gear_tables.get_or_insert_with(|| {
+                    let tables = rustnarok_client::lua::gear::Tables::load(&|file| self.grf.read(file));
+                    tables.inspect_err(|error| eprintln!("no equipment attribute tables: {error}")).ok()
+                });
+                let skill = |id: u32| u16::try_from(id).ok().and_then(|id| skill_info.get(&id)).map_or_else(|| id.to_string(), |info| info.name.clone());
+                tables.as_ref().map(|tables| tables.totals(worn, &skill))
+            });
+        }
         // The emotion list's pictures, posed while the sprite can still decode them.
         let emotion_icons = match (&game.emotion_list, &mut game.emotion_sprite) {
             (Some(list), Some(sprite)) => list.icons(gpu, sprite),
@@ -1498,7 +1561,8 @@ impl App {
         // Emotions play once over heads.
         let mut shown = Vec::new();
         if let Some(sprite) = &mut game.emotion_sprite {
-            game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), sprite.index_ms(*action).unwrap_or(emotion::SHOWN_MS)));
+            let length = |action: usize| sprite.index_ms(action).unwrap_or(emotion::SHOWN_MS);
+            game.emotions.retain(|_, (action, start)| head_marks::playing(now.duration_since(*start), length(*action)));
             for (unit, (action, start)) in &game.emotions {
                 let feet = match unit {
                     None => player_feet,
@@ -1593,7 +1657,7 @@ impl App {
         // over the attacker; heals rise slowly; a multi-hit's total pops up high (the newest only); a critical's burst
         // follows its number; Lucky plays once over the dodger. Heals take the depth test; the rest draw over walls.
         let mut over_numbers: Vec<Billboard> = Vec::new();
-        if let Some(digits) = &game.digits {
+        if let Some(digits) = assets.equipment.digits(look).filter(|_| look != actor::NO_NUMBERS) {
             let mut newest_combo: HashMap<Option<u32>, Instant> = HashMap::new();
             for damage in game.damages.iter().filter(|damage| damage.start <= now && damage.kind == DamageKind::Combo) {
                 let newest = newest_combo.entry(damage.target).or_insert(damage.start);
@@ -1616,7 +1680,7 @@ impl App {
                 }
                 let ticks = elapsed / 0.024;
                 let at = |motion: &actor::NumberMotion| {
-                    let [east, north] = damage.drift.map(|sign| sign * motion.drift);
+                    let [east, north] = actor::drift_to(self.graphics.damage_side, damage.drift, yaw).map(|sign| sign * motion.drift);
                     [feet[0] + east, feet[1] + motion.height, feet[2] + north]
                 };
                 let extended_damage = self.graphics.extended_damage;
@@ -1705,7 +1769,7 @@ impl App {
         if self.graphics.kill_exp {
             game.exp_shown.prepare(gpu, font);
         }
-        if let (true, Some(digits), Some(labels)) = (self.graphics.kill_exp, &game.digits, &game.exp_shown.labels) {
+        if let (true, Some(digits), Some(labels)) = (self.graphics.kill_exp, assets.equipment.digits(look), &game.exp_shown.labels) {
             for &(at, start, base, job) in game.exp_shown.shown.iter().filter(|(_, start, ..)| *start <= now) {
                 let elapsed = now.duration_since(start);
                 if elapsed >= crate::exp_shown::SHOWN {
@@ -1756,7 +1820,7 @@ impl App {
             _ => Vec::new(),
         };
 
-        // A monster or another player under the pointer shows its name at its feet (NPCs show theirs always). A
+        // A unit under the pointer shows its name at its feet. A
         // player's is a block: `[Title] Name (Party)` over `Guild [Position]` (in /showname's type 1 the position over
         // the name), their guild's (or our clan's) emblem left of the lines (drawn with the names below); the server
         // tells those each time the pointer comes onto them, as what it sends unasked can be stale.
@@ -1776,8 +1840,7 @@ impl App {
             Some(Owner::Unit(id)) => game
                 .units
                 .get(&id)
-                // A hidden NPC has no name under it: it shows on hover.
-                .filter(|actor| hidden_npc(actor) || (!actor.hidden && actor.kind != NPC && actor.sprites.is_some()))
+                .filter(|actor| hidden_npc(actor) || (!actor.hidden && (actor.kind == NPC || actor.sprites.is_some())))
                 .zip(feet_of.get(&id))
                 .map(|(actor, &feet)| (id, actor, feet)),
             Some(Owner::Player) => Some((game.account_id, &game.player, player_feet)),
@@ -2093,7 +2156,7 @@ impl App {
             .map(|item| (item.id, item.identified))
             .chain(game.hotkeys.keys.iter().flatten().filter(|key| !key.skill).map(|key| (key.id, true)))
             .chain(game.viewing.iter().flat_map(|viewed| viewed.items.iter()).map(|item| (item.id, item.identified)))
-            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter()).map(|&(item, _)| (item, true)))
+            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter().chain(&self.attendance.complete)).map(|&(item, _)| (item, true)))
             .chain(game.vigrid_db.shown_items(font).into_iter().map(|id| (id, true)));
         for (id, identified) in shown_items {
             if let Some(info) = items.get(&id) {
@@ -2125,6 +2188,11 @@ impl App {
         let style_rows =
             game.stylist.as_ref().map(|window| stylist::list(&self.styling_shop, style_job, window.picks, style_zeny, style_has)).unwrap_or_default();
         let mut shop_icons = game.shop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default();
+        if let Some(path) = game.shop.as_ref().and_then(|shop| shop.picture(items, pointer.0)) {
+            icons
+                .entry(shop::cut_out_key(&path))
+                .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&crate::render::cut_out(image), true)));
+        }
         shop_icons.extend(game.stylist.as_ref().map(|window| window.icons(items, &style_rows)).unwrap_or_default());
         shop_icons.extend(game.cashshop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default());
         let mut pick_icons = game.pick.as_ref().map(|(list, _)| list.icons(items, skill_info)).unwrap_or_default();
@@ -2202,27 +2270,38 @@ impl App {
         if let Some(dialog) = &game.dialog {
             // The say window, once something was said: a menu or an input box alone has none, nor has a warp list.
             if dialog.say_window() {
-                let lines: links::LinkedLines = dialog
-                    .lines
-                    .iter()
-                    .flat_map(|line| wrap_linked_by(font, &npc_say::font_tags(line), game.say.wrap_width(), true, links::Target::npc_color))
+                game.say.answering = dialog.button == DialogButton::None && (dialog.menu.is_some() || dialog.input.is_some());
+                // Glass has the speaker's name for its title, and breaks lines between words.
+                let (speaker, said) = if is_glass { npc_say::speaker(&dialog.lines) } else { (None, dialog.lines.iter().collect()) };
+                let title = speaker.unwrap_or_else(|| {
+                    let name = game.units.get(&dialog.npc).map_or("", |unit| unit.name.split('#').next().unwrap_or_default().trim());
+                    if name.is_empty() { "NPC".to_owned() } else { name.to_owned() }
+                });
+                let title = window::fit(font, &title.to_uppercase(), game.say.size()[0] - 160.0);
+                let wrapped: Vec<links::LinkedLines> = said
+                    .into_iter()
+                    .map(|line| wrap_linked_by(font, &npc_say::font_tags(line), game.say.wrap_width(), !is_glass, links::Target::npc_color))
                     .collect();
+                let gaps = npc_say::paragraph_gaps(&wrapped.iter().map(|rows| if npc_say::blank(rows) { 0 } else { rows.len() }).collect::<Vec<_>>());
+                let gap = |row: usize| if is_glass { gaps[row] } else { 0.0 };
+                let lines: links::LinkedLines = wrapped.into_iter().flatten().collect();
                 let heights: Vec<f32> = lines.iter().map(|pieces| npc_say::line_height(font.line_height(), pieces)).collect();
-                game.say.text_height = heights.iter().map(|height| height + npc_say::LINE_GAP).sum();
-                game.say.scroll_by(0.0);
-                game.say.draw(&mut overlay, &assets.chrome, &assets.pickup, &assets.say, glass_ref);
+                game.say.set_text_height(heights.iter().enumerate().map(|(row, height)| gap(row) + height + npc_say::LINE_GAP).sum());
+                game.say.draw(&mut overlay, &assets.chrome, &assets.pickup, &assets.say, glass_ref, (&title, font.ui_bold_width(&title)));
                 // The text is cut at the panel's edges: a line half out shows its inside part, and only that part of
                 // a link or a picture takes a click.
                 let panel = game.say.panel_box();
                 overlay.clipped(Some(panel));
                 let mut drawn = Vec::new();
                 let mut above = 0.0;
-                for (pieces, height) in lines.iter().zip(heights) {
+                for (row, (pieces, height)) in lines.iter().zip(heights).enumerate() {
+                    above += gap(row);
                     let place = game.say.line_at(above, height);
                     above += height + npc_say::LINE_GAP;
                     let Some([mut x, top]) = place else { continue };
                     let left = x;
                     let y = top + height - font.line_height();
+                    let faded = is_glass && game.say.fades(top, height);
                     for (color, piece, item) in pieces {
                         // An item's picture: its icon in a box of its own, pointed and right-clicked like an item.
                         if let Some(links::Target::Picture(id)) = item {
@@ -2253,7 +2332,8 @@ impl App {
                         }
                         let width = font.width(piece);
                         if is_glass {
-                            let fg = if item.is_some() { [0x76, 0xD8, 0xFF] } else { glass::adapt_text_color(*color) };
+                            let fg = if item.is_some() { [0x76, 0xD8, 0xFF] } else { npc_say::glass_color(*color) };
+                            let fg = if faded { fg.map(|part| (f32::from(part) * 0.55) as u8) } else { fg };
                             glass::shadowed(&mut overlay, piece.clone(), [x, y], fg, false);
                         } else {
                             overlay.texts.push((piece.clone(), [x, y], *color));
@@ -2280,18 +2360,18 @@ impl App {
                 }
                 game.say.drawn = drawn;
                 overlay.clipped(None);
-                let [x, y, _, _] = game.say.button_box();
+                let [x, y, width, height] = game.say.button_box();
                 match dialog.button {
                     DialogButton::Next => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.next[0].size, "NEXT", true, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], [width, height], "NEXT  »", true, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.next));
                         }
                     }
                     DialogButton::Close => {
                         if is_glass {
-                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], assets.close[0].size, "CLOSE", false, pointer);
+                            draw_pregame_glass_btn(&mut overlay, &assets.glass, font, [x, y], [width, height], "CLOSE", false, pointer);
                         } else {
                             overlay.sprites.push(button_sprite(pointer, [x, y], &assets.close));
                         }
@@ -2299,13 +2379,18 @@ impl App {
                     DialogButton::None => {}
                 }
             }
+        }
+        if is_glass && let Some(dialog) = &mut game.dialog {
+            dialog.dock(&game.say);
+        }
+        if let Some(dialog) = &game.dialog {
             if let Some(menu) = &dialog.menu {
                 let corner = menu.frame(&game.npc_menu).position;
                 menu.draw(overlay.window(), &assets.chrome, &assets.pickup, &assets.npc_menu, glass_ref, corner, font);
                 let [ok, cancel] = menu.buttons().map(|place| offset(corner, place));
                 if is_glass {
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, ok, assets.ok[0].size, "OK", true, pointer);
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, assets.cancel[0].size, "CANCEL", false, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, ok, menu.button_size(), "OK", true, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, cancel, menu.button_size(), "CANCEL", false, pointer);
                 } else {
                     overlay.sprites.push(button_sprite(pointer, ok, &assets.ok));
                     overlay.sprites.push(button_sprite(pointer, cancel, &assets.cancel));
@@ -2314,7 +2399,7 @@ impl App {
             if let Some(input) = &dialog.input {
                 input.draw(overlay.window(), &assets.chrome, &assets.pickup, &assets.npc_input, glass_ref);
                 if is_glass {
-                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, input.ok_on(), assets.ok[0].size, "OK", true, pointer);
+                    draw_pregame_glass_btn(&mut overlay, &assets.glass, font, input.ok_on(), input.ok_size(), "OK", true, pointer);
                 } else {
                     overlay.sprites.push(button_sprite(pointer, input.ok_on(), &assets.ok));
                 }
@@ -2361,7 +2446,8 @@ impl App {
         game.basic_info.save_if_changed();
         game.chat.save_if_changed();
         game.chat.layout(&|text| font.width(text), &name_of);
-        game.chat.measure_tabs(messages, &|text| font.width(text));
+        // The Glass look writes them in bold capitals.
+        game.chat.measure_tabs(messages, &|text| if crate::window::glass() { font.ui_bold_width(&text.to_uppercase()) } else { font.width(text) });
         game.chat.mode_icon = game.chat_mode.icon();
         game.chat_links = game.chat.draw(&mut chat_window, &assets.chat, &assets.glass, font, messages, open, caret, pointer.0, &name_of);
         let mut chat_lists = Layer::of(Top::Chat);
@@ -2592,7 +2678,7 @@ impl App {
         game.announcements.expire(now);
         game.announcements.prepare(gpu, font, &|item: &links::ItemLink| inventory::item_name(items, item.id, true, item.refine));
         if let Some(window) = &mut game.attendance {
-            window.prepare(gpu, font);
+            window.prepare(gpu, font, &self.attendance, memorial::unix_now() as i64, now);
         }
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
@@ -2816,12 +2902,24 @@ impl App {
                 }
                 Panel::Storage => {
                     let names = (&messages[..], card_names, &game.char_names);
-                    game.storage.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.storage, icons, items, names, font, pointer, caret);
+                    game.storage.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.storage, &assets.glass, icons, items, names, font, pointer, caret);
                 }
                 Panel::StorageCategory(_) | Panel::StorageSearch => {
                     let names = (&messages[..], card_names, &game.char_names);
                     if let Some(which) = storage_list(id) {
-                        game.storage.draw_category(which, &mut layer, &mut tooltip, &assets.chrome, &assets.storage, icons, items, names, font, pointer.0);
+                        game.storage.draw_category(
+                            which,
+                            &mut layer,
+                            &mut tooltip,
+                            &assets.chrome,
+                            &assets.storage,
+                            &assets.glass,
+                            icons,
+                            items,
+                            names,
+                            font,
+                            pointer.0,
+                        );
                     }
                 }
                 Panel::Equipment => game.equipment.draw(
@@ -2834,7 +2932,8 @@ impl App {
                     items,
                     messages,
                     font,
-                    pointer.0,
+                    // Under another window it isn't pointed at.
+                    if game.top_at(pointer.0, assets.message.size) == Some(Top::Panel(Panel::Equipment)) { pointer.0 } else { [-1.0; 2] },
                     &game.inventory.items,
                     preview.take().unwrap_or_default(),
                     (card_names, &game.char_names),
@@ -2995,6 +3094,12 @@ impl App {
             forge.draw(shop_layer.window_of(Top::MakingMaterial), &assets.chrome, &assets.forge, icons, items, messages, font, pointer);
         }
         if let Some(shop) = &game.shop {
+            let figure = match (shop.feet(), game.shop_figure.as_ref().and_then(|(_, sprites)| sprites.as_ref())) {
+                (Some(feet), Some(sprites)) => {
+                    fitting_placements.iter().map(|(key, position, size, _)| (sprites.texture(*key), offset(feet, *position), *size)).collect()
+                }
+                _ => Vec::new(),
+            };
             shop.draw(
                 shop_layer.esc(W::Shop),
                 &assets.chrome,
@@ -3005,6 +3110,7 @@ impl App {
                 (card_names, &game.char_names),
                 messages,
                 font,
+                figure,
                 pointer,
                 caret,
             );
@@ -3033,9 +3139,9 @@ impl App {
                     let hov = hit == Some(kind);
                     let btn = if primary { &glass.tech.btn_primary[usize::from(hov)] } else { &glass.tech.btn_secondary[usize::from(hov)] };
                     btn.draw(dst, offset(dialog, place), shop::BUTTON);
-                    let lx = place[0] + ((shop::BUTTON[0] - font.width(label)) * 0.5).floor();
+                    let lx = place[0] + ((shop::BUTTON[0] - font.label_width(label, primary)) * 0.5).floor();
                     let ly = place[1] + ((shop::BUTTON[1] - font.line_height()) * 0.5).floor();
-                    crate::glass::shadowed(dst, label.to_owned(), offset(dialog, [lx, ly]), crate::glass::TEXT, true);
+                    crate::glass::shadowed(dst, label.to_owned(), offset(dialog, [lx, ly]), crate::glass::TEXT, primary);
                 }
             } else {
                 dst.sprites.push((&assets.message, dialog, assets.message.size));
@@ -3092,6 +3198,7 @@ impl App {
             &mut tooltip,
             &assets.chrome,
             &assets.quest,
+            &assets.glass,
             icons,
             items,
             font,
@@ -3099,10 +3206,12 @@ impl App {
             &game.quests,
             quest_texts,
             pointer,
+            caret,
         );
         game.achievement_window.draw(
             shop_layer.esc(W::Achievements),
             &assets.chrome,
+            &assets.glass,
             &assets.achievement,
             icons,
             font,
@@ -3129,13 +3238,28 @@ impl App {
             window.draw(shop_layer.esc(W::Roulette), &mut tooltip, &assets.chrome, &assets.roulette, icons, items, font, messages, control::now(), pointer);
         }
         if let Some(list) = &game.emotion_list {
-            list.draw(shop_layer.esc(W::EmotionList), &assets.chrome, &assets.emotion_list, messages, game.emotion_sprite.as_ref(), &emotion_icons, pointer.0);
+            list.draw(
+                shop_layer.esc(W::EmotionList),
+                &assets.chrome,
+                &assets.emotion_list,
+                &assets.glass,
+                font,
+                messages,
+                game.emotion_sprite.as_ref(),
+                &emotion_icons,
+                pointer.0,
+                caret,
+            );
+        }
+        if let Some(window) = &game.attributes {
+            let over = if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attributes)) { pointer.0 } else { [-1.0; 2] };
+            window.draw(shop_layer.esc(W::Attributes), &mut tooltip, &assets.chrome, &assets.glass, &assets.game_settings.art, font, over);
         }
         if let Some(window) = &game.macro_window {
             // Each row's label is the key that sends its line, "Alt + 1" while none does.
             let labels =
                 std::array::from_fn(|n| self.keybinds.keys_for(shortcuts::Action::Macro(n as u8)).unwrap_or_else(|| format!("Alt + {}", (n + 1) % 10)));
-            window.draw(shop_layer.esc(W::Macros), &assets.chrome, &assets.emotion_list, font, messages, &labels, pointer.0, caret);
+            window.draw(shop_layer.esc(W::Macros), &assets.chrome, &assets.emotion_list, &assets.glass, font, messages, &labels, pointer.0, caret);
         }
         game.mail.draw(
             shop_layer.esc(W::Mailbox),
@@ -3160,7 +3284,7 @@ impl App {
         }
         if let Some(bank) = &game.bank {
             let carried = game.status.get(&net::STATUS_ZENY).copied().unwrap_or(0).max(0) as u32;
-            bank.draw(shop_layer.esc(W::Bank), &mut tooltip, &assets.chrome, &assets.bank, messages, font, pointer, caret, carried);
+            bank.draw(shop_layer.esc(W::Bank), &mut tooltip, &assets.chrome, &assets.glass, &assets.bank, messages, font, pointer, caret, carried);
         }
         if let Some(shop) = &game.cashshop {
             shop.draw(shop_layer.esc(W::CashShop), &mut tooltip, &assets.chrome, &assets.cashshop, glass_ref, icons, items, messages, font, pointer, caret);
@@ -3271,6 +3395,7 @@ impl App {
                 &mut tooltip,
                 &assets.chrome,
                 &assets.trade,
+                &assets.glass,
                 icons,
                 items,
                 (card_names, &game.char_names),
@@ -3284,24 +3409,22 @@ impl App {
         // ponytail: the question's words are plain English; the client's own aren't identified.
         if let Some((_, _, name, level, job)) = &game.booking_asked {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "PARTY", pointer);
             let job_name = self.pc_job_names.get(job).cloned().unwrap_or_default();
             let lines = [format!("{name} asks to join your party."), format!("Lv.{level} {job_name}")];
             for (row, line) in lines.into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Someone asks for a deal: who, their C-Code and level, OK or cancel.
         if let Some((name, id, level)) = &game.trade_asked {
             let dialog = party::invitation_at(screen());
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "TRADE", pointer);
             let lines = [format!("({name}){}", message(TRADE_ASKS)), format!("C-Code : {}     Lv.{level}", trade::c_code(*id))];
             for (row, line) in lines.into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         if game.cashshop_buy_asked
@@ -3316,7 +3439,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PURCHASE", font.width("PURCHASE"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3338,11 +3461,10 @@ impl App {
         if let Some(question) = guild_question {
             // The invitation sits where the party's does.
             let dialog = if game.guild_invite.is_some() { party::invitation_at(screen()) } else { dialog_position(&assets.message) };
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "GUILD", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Growing the inventory (which voucher, from how many slots to how many) or a pet question, in the message's
@@ -3369,16 +3491,15 @@ impl App {
         };
         if let Some(question) = colored_question {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "CONFIRM", pointer);
             for (row, pieces) in wrap_colored(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                 let mut x = dialog[0] + MESSAGE_TEXT[0];
                 for (color, piece) in pieces {
                     let width = font.width(&piece);
                     // The message's black is the box's text color.
                     let color = if color == [0, 0, 0] { TEXT_COLOR } else { color };
-                    shop_layer.texts.push((piece, [x, dialog[1] + MESSAGE_TEXT[1] + row as f32 * font.line_height()], color));
+                    question_text(win, piece, [x, dialog[1] + MESSAGE_TEXT[1] + row as f32 * font.line_height()], color);
                     x += width;
                 }
             }
@@ -3386,12 +3507,11 @@ impl App {
         // Someone asks to be friends.
         if let Some((_, _, name)) = &game.friend_asked {
             let dialog = friend_box_position(screen());
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "FRIEND", pointer);
             let question = messages::fill(message(FRIEND_ASKS), &[name]);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Vigrid's Gacha machine: painted on the CPU when its look changes, drawn as one picture.
@@ -3407,20 +3527,21 @@ impl App {
         }
         if let (Some(window), Some(images)) = (&game.attendance, &assets.attendance) {
             let server = self.account.as_ref().and_then(|account| account.char_servers.get(self.char_server)).map_or("", |server| server.name.as_str());
-            window.draw(shop_layer.esc(W::Attendance), images, icons, items, font, messages, &self.attendance, server, pointer, now);
+            window.draw(shop_layer.esc(W::Attendance), images, &assets.glass, icons, items, font, messages, &self.attendance, server, pointer, now);
             window.draw_taken(shop_layer.esc(W::Attendance), images, &self.attendance);
             // A slot's reward by name, over the pointer.
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attendance))
-                && let Some(name) = window.reward_at(pointer.0, &self.attendance).and_then(|(item, _)| items.get(&item)).map(|info| info.name(true))
+                && let Some((item, amount)) = window.reward_at(pointer.0, &self.attendance)
+                && let Some(name) = if item == 0 { Some(format!("{amount} Quest Points")) } else { items.get(&item).map(|info| info.name(true).to_owned()) }
             {
-                window::tooltip(&mut tooltip, &assets.chrome, font, name, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+                window::tooltip(&mut tooltip, &assets.chrome, font, &name, offset(pointer.0, [0.0, -20.0]), [255; 3]);
             }
         }
         if let Some(pick) = &game.package_pick {
             pick.draw(shop_layer.esc(W::PackagePick), &assets.chrome, &assets.package, icons, items, messages, font, pointer.0);
         }
         if game.memorial.frame.open {
-            game.memorial.draw(shop_layer.esc(W::Memorial), &assets.chrome, font, messages, pointer.0, memorial::unix_now());
+            game.memorial.draw(shop_layer.esc(W::Memorial), &assets.chrome, &assets.glass, font, messages, pointer.0, memorial::unix_now());
         }
         if let Some(log) = &game.storage_log {
             let names = (&messages[..], card_names, &game.char_names);
@@ -3475,11 +3596,10 @@ impl App {
         };
         if let Some(question) = queue_question {
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "BATTLE", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // Asked to be adopted: who asks, then whether they're sure (what a baby class gives up is in the chat).
@@ -3488,11 +3608,10 @@ impl App {
         if let Some((_, _, name, again)) = &game.adopt_asked {
             let question = if *again { last_sentence(message(ADOPT_ASKS_AGAIN)).to_owned() } else { format!("({name}){}", message(ADOPT_ASKS)) };
             let dialog = dialog_position(&assets.message);
-            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            let win = shop_layer.window();
+            question_box(win, assets, font, dialog, "ADOPTION", pointer);
             for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
+                question_text(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR);
             }
         }
         // The Guild Companion and its windows.
@@ -3515,7 +3634,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PARTY INVITE", font.width("PARTY INVITE"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3618,7 +3737,7 @@ impl App {
                 let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "CONFIRM", font.width("CONFIRM"));
                 draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "CANCEL", false, pointer);
+                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
                 for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
                 }
@@ -3663,7 +3782,7 @@ impl App {
         }
         if let Some(window) = &game.booking {
             let caret = (game.entered.elapsed().as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
-            window.draw(shop_layer.window_of(Top::PartyBooking), &assets.chrome, font, pointer.0, caret);
+            window.draw(shop_layer.window_of(Top::PartyBooking), &assets.chrome, &assets.glass, font, pointer.0, caret);
         }
         // The navigation window, in a layer of its own: its small form is see-through. It shows the route of the
         // navigation under way on the picture of the map the player is on.
@@ -3688,6 +3807,7 @@ impl App {
             window.draw(
                 &mut navi_layer,
                 &assets.chrome,
+                &assets.glass,
                 &assets.navi_window,
                 font,
                 &self.navi_tables,
@@ -3702,6 +3822,7 @@ impl App {
             window.draw(
                 shop_layer.esc(W::Reputation),
                 &assets.chrome,
+                &assets.glass,
                 &assets.reputation,
                 font,
                 messages,
@@ -3724,6 +3845,7 @@ impl App {
                 &assets.chrome,
                 &assets.game_settings,
                 &assets.options,
+                &assets.glass,
                 font,
                 messages,
                 (sound, &self.graphics),
@@ -3735,6 +3857,7 @@ impl App {
                 shop_layer.esc(W::ShortcutSettings),
                 &assets.chrome,
                 &assets.shortcut_window,
+                &assets.glass,
                 &assets.options.check,
                 font,
                 messages,
@@ -3753,7 +3876,7 @@ impl App {
                 assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, title, font.width(title));
                 for (place, yes) in box_buttons(asked.asks()) {
                     let size = if yes { assets.ok[0].size } else { assets.cancel[0].size };
-                    draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, place), size, if yes { "OK" } else { "CANCEL" }, yes, pointer);
+                    draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, place), size, if yes { "OK" } else { "Cancel" }, yes, pointer);
                 }
                 for (row, line) in message_lines(font, &asked.text(messages), MESSAGE_WIDTH).into_iter().enumerate() {
                     glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);

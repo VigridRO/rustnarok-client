@@ -35,7 +35,7 @@ const GLASS_BUTTON_SIZE: [f32; 2] = [106.0, 26.0];
 const GLASS_LIST_BUTTON_SIZE: [f32; 2] = [76.0, 24.0];
 const GLASS_APPLY_AT: [f32; 2] = [534.0, 450.0];
 const GLASS_RESET_AT: [f32; 2] = [648.0, 450.0];
-const GLASS_ARROWS: [[f32; 2]; 2] = [[-17.0, 29.0], [30.0, 29.0]];
+const GLASS_ARROWS: [[f32; 2]; 2] = [[-21.0, 29.0], [34.0, 29.0]];
 const GLASS_ICE: [u8; 3] = [0x78, 0xD2, 0xFA];
 const GLASS_SILVER: [u8; 3] = [0xC6, 0xD4, 0xE8];
 const GLASS_DIM: [u8; 3] = [0x7E, 0x90, 0xAC];
@@ -361,6 +361,46 @@ fn skill_type_target(kind: Option<u32>, has_sp: bool) -> (&'static str, &'static
         None if has_sp => ("Active", "Target"),
         None => ("Passive", "Self"),
     }
+}
+
+/// The data's description lines with each paragraph's lines joined, for a box that wraps them to its own width. The data
+/// cuts a paragraph at a fixed width and closes it with `^000000`: a line that ends in another colour goes on in the next.
+fn joined_paragraphs(lines: &[String]) -> Vec<String> {
+    let mut joined: Vec<String> = Vec::new();
+    let mut open = false;
+    let mut color = "000000";
+    for line in lines {
+        let mut plain = String::new();
+        let mut rest = line.as_str();
+        while let Some(at) = rest.find('^') {
+            plain.push_str(&rest[..at]);
+            rest = &rest[at + 1..];
+            match rest.get(..6).filter(|code| code.bytes().all(|digit| digit.is_ascii_hexdigit())) {
+                Some(code) => {
+                    color = code;
+                    rest = &rest[6..];
+                }
+                None => plain.push('^'),
+            }
+        }
+        plain.push_str(rest);
+        let plain = plain.trim();
+        match joined.last_mut() {
+            Some(last) if open && !plain.is_empty() && !starts_entry(plain) => {
+                last.push(' ');
+                last.push_str(line.trim_start());
+            }
+            _ => joined.push(line.clone()),
+        }
+        open = color != "000000" && !plain.is_empty();
+    }
+    joined
+}
+
+/// Whether a description line starts an entry of its own: a level's row (`[Lv 1]: ...`) or a short label (`AoE: ...`).
+fn starts_entry(plain: &str) -> bool {
+    let label = plain.split(':').next().filter(|label| label.len() < plain.len());
+    plain.starts_with(['[', '-', '*']) || (plain.starts_with(char::is_uppercase) && label.is_some_and(|label| label.chars().count() <= 25))
 }
 
 /// Brightens dark/grey description text colours (`^000000`, `^777777`) so `skilldescript.lub` stays crisp on dark glass.
@@ -1254,7 +1294,7 @@ impl SkillWindow {
                 TIER_NAMES.get(tier - 1).map_or_else(|| format!("{tier}TH"), |name| name.to_uppercase())
             };
             (if active { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at(corner), GLASS_TAB_SIZE);
-            let tx = corner[0] + ((GLASS_TAB_SIZE[0] - font.width(&label)) * 0.5).floor();
+            let tx = corner[0] + ((GLASS_TAB_SIZE[0] - font.label_width(&label, active)) * 0.5).floor();
             text(layer, label, [tx, corner[1] + 3.0], if active { GLASS_ICE } else { GLASS_DIM }, active);
         }
 
@@ -1287,7 +1327,7 @@ impl SkillWindow {
             if !has_pending {
                 layer.sprites.push((&tech.dark_veil, at(offset(at_pos, [1.0, 1.0])), [btn_size[0] - 2.0, btn_size[1] - 2.0]));
             }
-            let lx = at_pos[0] + ((btn_size[0] - font.width(label)) * 0.5).floor();
+            let lx = at_pos[0] + ((btn_size[0] - font.ui_bold_width(label)) * 0.5).floor();
             let ly = at_pos[1] + ((btn_size[1] - 14.0) * 0.5).floor();
             let col = if has_pending { crate::glass::TEXT } else { GLASS_DIM };
             text(layer, label.to_owned(), [lx, ly], col, true);
@@ -1391,7 +1431,7 @@ impl SkillWindow {
 
             let mid_x = corner[0] + ICON * 0.5;
             let name = skill_info.map_or_else(|| id.to_string(), |info| info.name.clone());
-            let fit_name = window::fit(font, &name, 64.0);
+            let fit_name = short_name(&name, 64.0, |text| font.width(text));
             text(
                 layer,
                 fit_name.clone(),
@@ -1401,7 +1441,7 @@ impl SkillWindow {
             );
 
             // Level pill (`5 / 5` or `use / lv`).
-            let pill_w = 42.0;
+            let pill_w = 46.0;
             let pill_at = [(mid_x - pill_w * 0.5).floor(), corner[1] + ICON + 4.0];
             tech.tag_pill.draw(layer, at(pill_at), [pill_w, 14.0]);
             let (lv_text, lv_col) = if let Some(step_lv) = sheet.steppable(id).filter(|_| self.pending.is_empty()) {
@@ -1435,7 +1475,7 @@ impl SkillWindow {
         let [ix, iy, iw, ih] = GLASS_INSPECTOR_BOX;
         tech.panel.draw(layer, at([ix, iy]), [iw, ih]);
         let hdr = "SKILL INSPECTOR";
-        let hdr_w = font.width(hdr);
+        let hdr_w = font.ui_bold_width(hdr);
         let hdr_x = ix + ((iw - hdr_w - 16.0) * 0.5).floor();
         layer.sprites.push((&tech.icon_swords, at([hdr_x, iy + 11.0]), tech.icon_swords.size));
         text(layer, hdr.to_owned(), [hdr_x + 16.0, iy + 10.0], crate::glass::GOLD_TEXT, true);
@@ -1464,7 +1504,7 @@ impl SkillWindow {
         // Centered bold skill name + level subtitle.
         let name = skill_info.map_or_else(|| format!("Skill #{id}"), |info| info.name.clone());
         let fit_title = window::fit(font, &name, iw - 20.0);
-        text(layer, fit_title.clone(), [ix + ((iw - font.width(&fit_title)) * 0.5).floor(), iy + 90.0], crate::glass::TEXT, true);
+        text(layer, fit_title.clone(), [ix + ((iw - font.ui_bold_width(&fit_title)) * 0.5).floor(), iy + 90.0], crate::glass::TEXT, true);
 
         let lv_sub = if max_lv > 0 && learned >= max_lv {
             format!("Level {learned} / {max_lv} (MAX)")
@@ -1516,7 +1556,7 @@ impl SkillWindow {
         let mut dy = iy + 176.0;
         let max_y = iy + ih - 32.0;
         let raw_lines = descriptions.get(&id).map(Vec::as_slice).unwrap_or(&[]);
-        let colored_lines = crate::skill_descript::colored(raw_lines);
+        let colored_lines = crate::skill_descript::colored(&joined_paragraphs(raw_lines));
         let skip_first = colored_lines.first().is_some_and(|runs| {
             let plain: String = runs.iter().map(|(_, s)| s.as_str()).collect();
             plain.trim().eq_ignore_ascii_case(name.trim())
@@ -1760,6 +1800,30 @@ pub fn refusal_lines(skill: u16, btype: i32, cause: u8, skill_fail: bool) -> Vec
         116 | 117 => vec![(4377, Fill::Number(btype))],
         _ => Vec::new(),
     }
+}
+
+/// A skill's name for a narrow cell: whole if it fits, else its first words as initials ("Servant Weapon" as
+/// "S. Weapon"), else its last word alone, so skills of one family still read apart; cut with "..." past that.
+fn short_name(name: &str, room: f32, width: impl Fn(&str) -> f32) -> String {
+    if width(name) <= room {
+        return name.to_owned();
+    }
+    let words: Vec<&str> = name.split_whitespace().filter(|word| word.contains(char::is_alphanumeric)).collect();
+    for initials in 1..words.len() {
+        let first = words[..initials].iter().filter_map(|word| word.chars().next()).map(|letter| format!("{letter}. ")).collect::<String>();
+        let short = format!("{first}{}", words[initials..].join(" "));
+        if width(&short) <= room {
+            return short;
+        }
+    }
+    let mut short = words.last().map_or(name, |word| word).to_owned();
+    if width(&short) <= room {
+        return short;
+    }
+    while !short.is_empty() && width(&format!("{short}...")) > room {
+        short.pop();
+    }
+    format!("{}...", short.trim_end())
 }
 
 #[cfg(test)]
@@ -2131,6 +2195,39 @@ mod tests {
     }
 
     #[test]
+    fn joins_a_description_paragraph_the_data_cut() {
+        let lines = [
+            "Test Slash",
+            "Max Level: 2",
+            "^CC3399Requirement: Test Stance 1^000000",
+            "Description: ^777777Swings at the",
+            "^0000FFnearest^777777 target twice.^000000",
+            " ",
+            "[Lv 1]: ^777777ATK 10%,",
+            "slows for a while,",
+            "Duration: 5 seconds",
+            "[Lv 2]: ^777777ATK 20%^000000",
+            "A note.",
+        ]
+        .map(str::to_owned);
+        let joined = joined_paragraphs(&lines);
+        let expected = [
+            "Test Slash",
+            "Max Level: 2",
+            "^CC3399Requirement: Test Stance 1^000000",
+            "Description: ^777777Swings at the ^0000FFnearest^777777 target twice.^000000",
+            " ",
+            "[Lv 1]: ^777777ATK 10%, slows for a while,",
+            "Duration: 5 seconds",
+            "[Lv 2]: ^777777ATK 20%^000000",
+            "A note.",
+        ];
+        assert_eq!(joined, expected);
+        assert!(joined_paragraphs(&[]).is_empty());
+        assert_eq!(joined_paragraphs(&["^777777เมื่อ^".to_owned(), "โจมตี".to_owned()]), ["^777777เมื่อ^ โจมตี"]);
+    }
+
+    #[test]
     fn glass_skill_tree_maps_types_and_brightens_grey_descriptions() {
         assert_eq!(skill_type_target(Some(0), false), ("Passive", "Self"));
         assert_eq!(skill_type_target(Some(1), true), ("Active", "Enemy"));
@@ -2142,5 +2239,15 @@ mod tests {
         // Right-aligned Glass tier tabs stay inside the window width.
         let last = glass_tab_corner(3, 4, GLASS_WIDTH);
         assert_eq!(last[0] + GLASS_TAB_SIZE[0], GLASS_WIDTH - 14.0);
+    }
+
+    #[test]
+    fn long_names_keep_the_word_that_tells_them_apart() {
+        let short = |name: &str| short_name(name, 11.0, |text| text.chars().count() as f32);
+        assert_eq!(short("Vigor"), "Vigor");
+        assert_eq!(short("Servant Weapon"), "S. Weapon");
+        assert_eq!(short("Two Hand Defending"), "Defending");
+        assert_eq!(short("Servant Weapon - Sign"), "S. W. Sign");
+        assert_eq!(short("Incomprehensible"), "Incompre...");
     }
 }

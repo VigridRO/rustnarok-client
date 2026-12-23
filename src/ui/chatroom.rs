@@ -1265,13 +1265,13 @@ impl Make {
         let mid_y = GLASS_MAKE_OK[1] + (GLASS_MAKE_OK[3] * 0.5).floor() - 1.0;
         layer.sprites.push((&tech.line_cyan, at([GLASS_MAKE_OK[0] + 5.0, mid_y]), [3.0, 3.0]));
         layer.sprites.push((&tech.line_cyan, at([GLASS_MAKE_OK[0] + GLASS_MAKE_OK[2] - 8.0, mid_y]), [3.0, 3.0]));
-        let ok_x = GLASS_MAKE_OK[0] + ((GLASS_MAKE_OK[2] - font.width("OK")) * 0.5).floor();
+        let ok_x = GLASS_MAKE_OK[0] + ((GLASS_MAKE_OK[2] - font.ui_bold_width("OK")) * 0.5).floor();
         let btn_ty = GLASS_MAKE_OK[1] + ((GLASS_MAKE_OK[3] - font.line_height()) * 0.5).floor();
         crate::glass::shadowed(layer, "OK".to_owned(), at([ok_x, btn_ty]), crate::glass::TEXT, true);
 
         let cancel_hov = hit == Some(MakeHit::Cancel);
         tech.btn_secondary[usize::from(cancel_hov)].draw(layer, at([GLASS_MAKE_CANCEL[0], GLASS_MAKE_CANCEL[1]]), [GLASS_MAKE_CANCEL[2], GLASS_MAKE_CANCEL[3]]);
-        let cx = GLASS_MAKE_CANCEL[0] + ((GLASS_MAKE_CANCEL[2] - font.width("CANCEL")) * 0.5).floor();
+        let cx = GLASS_MAKE_CANCEL[0] + ((GLASS_MAKE_CANCEL[2] - font.ui_bold_width("CANCEL")) * 0.5).floor();
         crate::glass::shadowed(layer, "CANCEL".to_owned(), at([cx, btn_ty]), crate::glass::TEXT, true);
     }
 }

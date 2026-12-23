@@ -28,9 +28,9 @@ pub const LETTER_SIZE: [f32; 2] = [300.0, 400.0];
 const GLASS_LIST_SIZE: [f32; 2] = [436.0, 444.0];
 const GLASS_LETTER_SIZE: [f32; 2] = [344.0, 424.0];
 const GLASS_HEADER_H: f32 = 34.0;
-const GLASS_LIST_MIN: [f32; 4] = [GLASS_LIST_SIZE[0] - 50.0, 7.0, 20.0, 20.0];
-const GLASS_LIST_CLOSE: [f32; 4] = [GLASS_LIST_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
-const GLASS_LETTER_CLOSE: [f32; 4] = [GLASS_LETTER_SIZE[0] - 26.0, 7.0, 20.0, 20.0];
+const GLASS_LIST_MIN: [f32; 4] = [GLASS_LIST_SIZE[0] - 45.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_LIST_CLOSE: [f32; 4] = [GLASS_LIST_SIZE[0] - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
+const GLASS_LETTER_CLOSE: [f32; 4] = [GLASS_LETTER_SIZE[0] - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
 const GLASS_CHECK_TITLE: [f32; 4] = [18.0, 46.0, 58.0, 22.0];
 const GLASS_CHECK_SENDER: [f32; 4] = [80.0, 46.0, 68.0, 22.0];
 const GLASS_SEARCH_FIELD: [f32; 4] = [152.0, 45.0, 174.0, 24.0];
@@ -68,6 +68,21 @@ const GLASS_TITLE_FIELD: [f32; 4] = [62.0, 68.0, 266.0, 22.0];
 
 pub fn list_size() -> [f32; 2] {
     if crate::window::glass() { GLASS_LIST_SIZE } else { LIST_SIZE }
+}
+
+/// Where a read mail opens beside the Glass mailbox at `list`: right of it, else left, else over it against the screen's
+/// right edge, below the mailbox's title bar and toolbar so their buttons stay in reach.
+fn glass_letter_position([x, y]: [f32; 2], [screen_width, screen_height]: [f32; 2]) -> [f32; 2] {
+    let [width, height] = GLASS_LETTER_SIZE;
+    let (right, left) = (x + GLASS_LIST_SIZE[0] + 10.0, x - 10.0 - width);
+    let [x, y] = if right + width <= screen_width {
+        [right, y]
+    } else if left >= 0.0 {
+        [left, y]
+    } else {
+        [screen_width - width, y + GLASS_WRITE_BTN[1] + GLASS_WRITE_BTN[3] + 3.0]
+    };
+    [x.max(0.0), y.min(screen_height - height).max(0.0)]
 }
 
 pub fn letter_size() -> [f32; 2] {
@@ -846,7 +861,7 @@ impl Mail {
                 let mut frame = Frame::new(
                     self.letter.as_ref().map_or_else(
                         || {
-                            if crate::window::glass() { [list.frame.position[0] + GLASS_LIST_SIZE[0] + 10.0, list.frame.position[1]] } else { LETTER_POSITION }
+                            if crate::window::glass() { glass_letter_position(list.frame.position, crate::screen()) } else { LETTER_POSITION }
                         },
                         |letter| letter.frame.position,
                     ),
@@ -1155,6 +1170,8 @@ impl Mail {
         };
 
         if let Some(letter) = &self.letter {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &letter.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: LetterHit| hit == Some(Hit::Letter(target));
@@ -1189,6 +1206,8 @@ impl Mail {
         }
 
         if let Some(compose) = &self.compose {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &compose.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: ComposeHit| hit == Some(Hit::Compose(target));
@@ -1360,16 +1379,10 @@ impl Mail {
             crate::glass::shadowed(layer, subtitle.to_owned(), at([sub_x, ty]), [0xB4, 0xC6, 0xDC], false);
 
             // Minimize & Close header controls.
-            for (rect, glyph, target) in [(GLASS_LIST_MIN, "—", ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, "×", ListHit::Title(TitleHit::Close))]
+            for (rect, close, target) in
+                [(GLASS_LIST_MIN, false, ListHit::Title(TitleHit::Minimize)), (GLASS_LIST_CLOSE, true, ListHit::Title(TitleHit::Close))]
             {
-                let hov = hovered(target);
-                let pos = at([rect[0], rect[1]]);
-                if hov {
-                    glass.button_hover.draw(layer, pos, [rect[2], rect[3]]);
-                }
-                let gx = pos[0] + ((rect[2] - font.width(glyph)) * 0.5).floor();
-                let gy = pos[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, glyph.to_owned(), [gx, gy], if hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+                crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hovered(target));
             }
 
             if !list.frame.minimized {
@@ -1551,7 +1564,7 @@ impl Mail {
                 }
                 if item.amount > 1 {
                     let amount = item.amount.to_string();
-                    let ax = corner[0] + GLASS_SLOT_SZ - 4.0 - font.width(&amount);
+                    let ax = corner[0] + GLASS_SLOT_SZ - 4.0 - font.ui_bold_width(&amount).ceil();
                     crate::glass::shadowed(layer, amount, [ax, corner[1] + GLASS_SLOT_SZ - 15.0], crate::glass::TEXT, true);
                 }
                 if hovered == Some(slot) {
@@ -1576,6 +1589,8 @@ impl Mail {
 
         // 2. RODEX Read Letter window.
         if let Some(letter) = &self.letter {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &letter.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: LetterHit| hit == Some(Hit::Letter(target));
@@ -1590,18 +1605,12 @@ impl Mail {
             let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, "READ MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
-            let close_hov = hovered(LetterHit::Title(TitleHit::Close));
-            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
-            if close_hov {
-                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
-            }
-            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
-            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            let [close_x, close_y, close_w, close_h] = GLASS_LETTER_CLOSE;
+            crate::glass::draw_title_button(layer, glass, at([close_x, close_y]), [close_w, close_h], true, hovered(LetterHit::Title(TitleHit::Close)));
 
             let title = resolve_msg_tags(&letter.mail.title, messages);
             let sender = resolve_msg_tags(&letter.mail.sender, messages);
-            crate::glass::shadowed(layer, window::fit(font, &title, w - 36.0), at([18.0, 44.0]), crate::glass::GOLD_TEXT, true);
+            crate::glass::shadowed(layer, crate::glass::fit_bold(font, &title, w - 36.0), at([18.0, 44.0]), crate::glass::GOLD_TEXT, true);
             let from_lbl = message(SENDER_LABEL);
             let from_lbl = if from_lbl.is_empty() { "From:" } else { from_lbl };
             crate::glass::shadowed(layer, from_lbl.to_owned(), at([18.0, 66.0]), crate::glass::MUTED, false);
@@ -1647,6 +1656,8 @@ impl Mail {
 
         // 3. RODEX Compose / Write Mail window.
         if let Some(compose) = &self.compose {
+            // Over the mail windows before it, their text included.
+            let layer = layer.window();
             let frame = &compose.frame;
             let at = |local: [f32; 2]| frame.at(local);
             let hovered = |target: ComposeHit| hit == Some(Hit::Compose(target));
@@ -1661,14 +1672,8 @@ impl Mail {
             let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
             crate::glass::shadowed(layer, "WRITE MAIL".to_owned(), at([b_left.size[0] + 4.0, ty]), crate::glass::GOLD_TEXT, true);
 
-            let close_hov = hovered(ComposeHit::Title(TitleHit::Close));
-            let cpos = at([GLASS_LETTER_CLOSE[0], GLASS_LETTER_CLOSE[1]]);
-            if close_hov {
-                glass.button_hover.draw(layer, cpos, [GLASS_LETTER_CLOSE[2], GLASS_LETTER_CLOSE[3]]);
-            }
-            let cx = cpos[0] + ((GLASS_LETTER_CLOSE[2] - font.width("×")) * 0.5).floor();
-            let cy = cpos[1] + ((GLASS_LETTER_CLOSE[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, "×".to_owned(), [cx, cy], if close_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            let [close_x, close_y, close_w, close_h] = GLASS_LETTER_CLOSE;
+            crate::glass::draw_title_button(layer, glass, at([close_x, close_y]), [close_w, close_h], true, hovered(ComposeHit::Title(TitleHit::Close)));
 
             let typed = |field: Field, text: &str| if caret && compose.field == Some(field) { format!("{text}|") } else { text.to_owned() };
             for (label_id, fallback, field, rect) in [(TO_LABEL, "To", Field::To, GLASS_TO_FIELD), (TITLE_LABEL, "Title", Field::Title, GLASS_TITLE_FIELD)] {
@@ -1734,7 +1739,7 @@ impl Mail {
             crate::glass::shadowed(
                 layer,
                 zeny.clone(),
-                at([GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 - font.width(&zeny), zy]),
+                at([GLASS_ZENY_BOX[0] + GLASS_ZENY_BOX[2] - 10.0 - font.ui_bold_width(&zeny).ceil(), zy]),
                 crate::glass::GOLD_TEXT,
                 true,
             );
@@ -1751,6 +1756,16 @@ mod tests {
 
     fn mail(id: u64, kind: u8, flags: u8, title: &str) -> MailHeader {
         MailHeader { id, kind, flags, title: title.to_owned(), sender: "Tester".to_owned(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_read_mail_opens_on_screen_beside_the_glass_mailbox() {
+        // Room on the right; only on the left; on neither side of a mailbox in the middle of a small screen.
+        assert_eq!(glass_letter_position([742.0, 278.0], [1920.0, 1000.0]), [1188.0, 278.0]);
+        assert_eq!(glass_letter_position([580.0, 100.0], [1024.0, 768.0]), [226.0, 100.0]);
+        assert_eq!(glass_letter_position([294.0, 162.0], [1024.0, 768.0]), [680.0, 234.0]);
+        // Never past the bottom.
+        assert_eq!(glass_letter_position([0.0, 700.0], [1024.0, 768.0]), [446.0, 344.0]);
     }
 
     #[test]

@@ -5,8 +5,9 @@
 
 use rustnarok_client::grf::Grf;
 
+use crate::glass::{MENU_BUTTON, MENU_MAIN, MenuIcon, TECH_HEADER_H, tech_local, tech_title_buttons, tech_title_hit};
 use crate::render::{Gpu, Texture};
-use crate::window::{BUTTON_SIZE, Chrome, Frame};
+use crate::window::{BUTTON_SIZE, Chrome, Frame, TitleHit};
 use crate::{Layer, UI, contains, screen};
 
 const WIDTH: f32 = 280.0;
@@ -18,6 +19,14 @@ const STEP: f32 = 23.0;
 /// After the last button's step: the frame is 139 px with five buttons, 93 with three, 70 with two.
 const BOTTOM: f32 = 2.0;
 const TITLE_MESSAGE: usize = 1483;
+/// The Glass menu: its width, the first button's top, the step to the next, and what's under the last. The last button,
+/// back to the game, is the bigger pointed one (`MENU_MAIN`).
+const GLASS_WIDTH: f32 = 300.0;
+const GLASS_TOP: f32 = 48.0;
+const GLASS_STEP: f32 = 43.0;
+const GLASS_BOTTOM: f32 = 10.0;
+/// The icons' middle from a button's left, and the room the label keeps clear of on both sides.
+const GLASS_ICON: f32 = 26.0;
 /// "Do you really want to go back to your savepoint?"
 pub const SAVE_QUESTION: usize = 1548;
 
@@ -88,6 +97,7 @@ pub enum WindowId {
     RoomPassword,
     EmotionList,
     Macros,
+    Attributes,
     VendSetup,
     MyShop,
     SellHistory,
@@ -228,6 +238,7 @@ impl WindowId {
         Self::RoomPassword,
         Self::EmotionList,
         Self::Macros,
+        Self::Attributes,
         Self::VendSetup,
         Self::MyShop,
         Self::SellHistory,
@@ -335,6 +346,7 @@ impl WindowId {
             Self::RoomPassword => "RoomPassword",
             Self::EmotionList => "EmotionList",
             Self::Macros => "Macros",
+            Self::Attributes => "Attributes",
             Self::VendSetup => "VendSetup",
             Self::MyShop => "MyShop",
             Self::SellHistory => "SellHistory",
@@ -529,6 +541,31 @@ impl Choice {
         }
     }
 
+    /// The Glass button's words and icon.
+    fn label(self) -> &'static str {
+        match self {
+            Self::CharSelect => "CHARACTER SELECT",
+            Self::GameSettings => "GAME SETTINGS",
+            Self::Shortcuts => "SHORTCUT SETTINGS",
+            Self::Exit => "EXIT TO WINDOWS",
+            Self::Return => "RETURN TO GAME",
+            Self::SavePoint => "RETURN TO SAVE POINT",
+            Self::Resurrect => "RESURRECT HERE",
+        }
+    }
+
+    fn icon(self) -> MenuIcon {
+        match self {
+            Self::CharSelect => MenuIcon::People,
+            Self::GameSettings => MenuIcon::Gear,
+            Self::Shortcuts => MenuIcon::Keyboard,
+            Self::Exit => MenuIcon::Power,
+            Self::Return => MenuIcon::Play,
+            Self::SavePoint => MenuIcon::Flag,
+            Self::Resurrect => MenuIcon::Rise,
+        }
+    }
+
     pub fn button(self) -> &'static str {
         match self {
             Self::CharSelect => "char_select",
@@ -568,13 +605,23 @@ pub struct Menu {
 
 impl Menu {
     pub fn new(dead: bool) -> Self {
-        let mut frame = Frame::new(menu_origin(screen()), WIDTH);
+        let glass = crate::window::glass();
+        let mut frame = Frame::new(menu_origin(screen()), if glass { GLASS_WIDTH } else { WIDTH });
         frame.open = true;
-        Self { dead, frame }
+        let mut menu = Self { dead, frame };
+        if glass {
+            // In the middle of the screen, by the tallest it gets.
+            let size = [GLASS_WIDTH, menu.height(true)];
+            menu.frame.position = std::array::from_fn(|axis| ((screen()[axis] - size[axis]) * 0.5).floor().max(0.0));
+        }
+        menu
     }
 
     /// The title bar off its buttons: a press there drags the menu.
     pub fn on_title(&self, cursor: [f32; 2]) -> bool {
+        if crate::window::glass() {
+            return self.glass_title(cursor) == Some(TitleHit::Title);
+        }
         self.frame.local(cursor, crate::window::TITLE_HEIGHT).and_then(|local| self.frame.title_hit(local)) == Some(crate::window::TitleHit::Title)
     }
 
@@ -595,7 +642,40 @@ impl Menu {
     }
 
     pub fn height(&self, resurrect: bool) -> f32 {
-        BUTTON_Y + self.choices(resurrect).len() as f32 * STEP + BOTTOM
+        let rows = self.choices(resurrect).len() as f32;
+        if !crate::window::glass() {
+            BUTTON_Y + rows * STEP + BOTTOM
+        } else if self.frame.minimized {
+            TECH_HEADER_H
+        } else {
+            GLASS_TOP + rows * GLASS_STEP + GLASS_BOTTOM
+        }
+    }
+
+    /// The part of the Glass menu's header under the pointer.
+    fn glass_title(&self, cursor: [f32; 2]) -> Option<TitleHit> {
+        tech_title_hit(GLASS_WIDTH, tech_local(&self.frame, [GLASS_WIDTH, TECH_HEADER_H], cursor)?)
+    }
+
+    /// The Glass header's minimize button is under the pointer.
+    pub fn on_minimize(&self, cursor: [f32; 2]) -> bool {
+        crate::window::glass() && self.glass_title(cursor) == Some(TitleHit::Minimize)
+    }
+
+    /// Whether the menu keeps the pointer wherever it is: not while only its header shows.
+    pub fn holds(&self) -> bool {
+        !self.frame.minimized
+    }
+
+    /// A choice's box on screen, `row` down the menu.
+    fn button_box(&self, row: usize, choice: Choice) -> [f32; 4] {
+        if !crate::window::glass() {
+            let [x, y] = self.button_corner(row);
+            return [x, y, BUTTON[0], BUTTON[1]];
+        }
+        let [w, h] = if choice == Choice::Return { MENU_MAIN } else { MENU_BUTTON };
+        let [x, y] = self.frame.at([(GLASS_WIDTH - w) * 0.5, GLASS_TOP + row as f32 * GLASS_STEP]);
+        [x, y, w, h]
     }
 
     fn corner(&self) -> [f32; 2] {
@@ -608,31 +688,40 @@ impl Menu {
 
     /// The buttons, for the control socket: name and box.
     pub fn button_boxes(&self, resurrect: bool) -> Vec<(&'static str, [f32; 4])> {
-        let [x, y] = self.frame.at(self.frame.close_button());
-        self.choices(resurrect)
-            .into_iter()
-            .enumerate()
-            .map(|(row, choice)| {
-                let corner = self.button_corner(row);
-                (choice.button(), [corner[0], corner[1], BUTTON[0], BUTTON[1]])
-            })
-            .chain([("menu_close", [x, y, BUTTON_SIZE[0], BUTTON_SIZE[1]])])
-            .collect()
+        let mut title = Vec::new();
+        if crate::window::glass() {
+            for (name, [x, y, w, h]) in ["menu_minimize", "menu_close"].into_iter().zip(tech_title_buttons(GLASS_WIDTH)) {
+                let [x, y] = self.frame.at([x, y]);
+                title.push((name, [x, y, w, h]));
+            }
+        } else {
+            let [x, y] = self.frame.at(self.frame.close_button());
+            title.push(("menu_close", [x, y, BUTTON_SIZE[0], BUTTON_SIZE[1]]));
+        }
+        let choices = if self.frame.minimized { Vec::new() } else { self.choices(resurrect) };
+        choices.into_iter().enumerate().map(|(row, choice)| (choice.button(), self.button_box(row, choice))).chain(title).collect()
     }
 
     /// The title's close button under the pointer: it does what Return does.
-    // ponytail: the title's minimize is drawn but does nothing.
+    // ponytail: the classic title's minimize is drawn but does nothing.
     pub fn on_close(&self, cursor: [f32; 2]) -> bool {
+        if crate::window::glass() {
+            return self.glass_title(cursor) == Some(TitleHit::Close);
+        }
         contains(self.frame.at(self.frame.close_button()), BUTTON_SIZE, cursor)
     }
 
     /// Over the menu: the button under the pointer, if any. `Some(None)` is the menu, off a button.
     pub fn hit(&self, cursor: [f32; 2], resurrect: bool) -> Option<Option<Choice>> {
         let corner = self.corner();
-        if !contains(corner, [WIDTH, self.height(resurrect)], cursor) {
+        if !contains(corner, [if crate::window::glass() { GLASS_WIDTH } else { WIDTH }, self.height(resurrect)], cursor) {
             return None;
         }
-        Some(self.choices(resurrect).into_iter().enumerate().find(|(row, _)| contains(self.button_corner(*row), BUTTON, cursor)).map(|(_, choice)| choice))
+        let under = |&(row, choice): &(usize, Choice)| {
+            let [x, y, w, h] = self.button_box(row, choice);
+            !self.frame.minimized && contains([x, y], [w, h], cursor)
+        };
+        Some(self.choices(resurrect).into_iter().enumerate().find(under).map(|(_, choice)| choice))
     }
 
     /// The title: "Game Options" and the player's C-Code, the same code a trade request shows.
@@ -657,33 +746,31 @@ impl Menu {
         let height = self.height(resurrect);
         let hovered = self.hit(pointer.0, resurrect).flatten();
         if let Some(glass) = glass {
-            glass.tech.panel.draw(layer, corner, [WIDTH, height]);
-            self.frame.draw_title(layer, chrome, &Self::title(messages.get(TITLE_MESSAGE).map_or("Game Options", String::as_str), character), pointer.0);
+            let title = crate::glass::heading(messages, TITLE_MESSAGE, "GAME OPTIONS");
+            glass.tech.draw_frame(layer, glass, corner, [GLASS_WIDTH, height], &title, font.ui_bold_width(&title), self.frame.minimized, pointer.0);
+            // The player's C-Code, quiet, left of the header's buttons.
+            let code = crate::trade::c_code(character);
+            let left = tech_title_buttons(GLASS_WIDTH)[0][0] - 8.0 - font.width(&code);
+            crate::glass::shadowed(layer, code, self.frame.at([left.floor(), 15.0]), crate::glass::MUTED, false);
+            if self.frame.minimized {
+                return;
+            }
             for (row, choice) in self.choices(resurrect).into_iter().enumerate() {
-                let at = self.button_corner(row);
-                let is_hov = hovered == Some(choice);
-                let is_exit = matches!(choice, Choice::Exit);
-                let is_return = matches!(choice, Choice::Return | Choice::Resurrect);
-                let skin = if is_exit {
-                    &glass.tech.btn_danger[usize::from(is_hov)]
-                } else if is_return {
-                    &glass.tech.btn_primary[usize::from(is_hov)]
-                } else {
-                    &glass.tech.btn_secondary[usize::from(is_hov)]
+                let [x, y, w, h] = self.button_box(row, choice);
+                let lit = hovered == Some(choice);
+                let art = &glass.tech.menu;
+                let skins = match choice {
+                    Choice::Return => &art.main,
+                    Choice::Exit => &art.danger,
+                    _ => &art.plain,
                 };
-                skin.draw(layer, at, BUTTON);
-                let label = match choice {
-                    Choice::CharSelect => "Character Select",
-                    Choice::GameSettings => "Game Settings",
-                    Choice::Shortcuts => "Shortcut Settings",
-                    Choice::Exit => "Exit to Windows",
-                    Choice::Return => "Return to Game",
-                    Choice::SavePoint => "Return to Save Point",
-                    Choice::Resurrect => "Resurrect Here",
-                };
-                let tx = at[0] + ((BUTTON[0] - font.width(label)) * 0.5).floor();
-                let ty = at[1] + ((BUTTON[1] - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, label.to_owned(), [tx, ty], if is_return { [0xFF; 3] } else { crate::glass::TEXT }, is_return || is_exit);
+                layer.sprites.push((&skins[usize::from(lit)], [x, y], [w, h]));
+                let icon = art.icon(choice.icon());
+                let middle = (GLASS_ICON + (w - MENU_BUTTON[0]) * 0.5).floor();
+                layer.sprites.push((icon, [x + middle - icon.size[0] * 0.5, y + ((h - icon.size[1]) * 0.5).floor()], icon.size));
+                let color = if lit || choice == Choice::Return { crate::glass::GOLD_TEXT } else { crate::glass::TEXT };
+                let label = choice.label();
+                crate::glass::shadowed(layer, label.to_owned(), crate::glass::centred_text(font, [x, y], [w, h], label, true), color, true);
             }
             return;
         }
@@ -830,6 +917,38 @@ mod tests {
         }
         for id in [Inventory, Shop, Stylist, Bank, CashShop, VendSetup, DealChoice, GameMenu, QuestNotice, ChatSettings, PartyBooking, Navigation, RoomMake] {
             assert!(!left_alone(id), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn the_glass_menu_is_clicked_where_it_is_drawn() {
+        crate::window::TEST_GLASS.set(true);
+        let font = rustnarok_client::text::Font::load();
+        for (dead, resurrect) in [(false, false), (true, false), (true, true)] {
+            let mut menu = Menu::new(dead);
+            let [left, top] = menu.frame.position;
+            let height = menu.height(resurrect);
+            assert!(top >= 0.0 && top + height <= screen()[1] && left + GLASS_WIDTH <= screen()[0]);
+            let mut under = top + TECH_HEADER_H;
+            for (row, choice) in menu.choices(resurrect).into_iter().enumerate() {
+                let [x, y, w, h] = menu.button_box(row, choice);
+                assert!(x > left && x + w < left + GLASS_WIDTH && y >= under && y + h < top + height, "{choice:?}");
+                under = y + h;
+                for at in [[x + 1.0, y + 1.0], [x + w - 1.0, y + h - 1.0]] {
+                    assert_eq!(menu.hit(at, resurrect), Some(Some(choice)));
+                }
+                // The label keeps clear of the icon.
+                assert!(font.label_width(choice.label(), true) < w - 2.0 * (GLASS_ICON + 12.0), "{choice:?}: {}", font.label_width(choice.label(), true));
+            }
+            let boxes = menu.button_boxes(resurrect);
+            let middle = |name: &str| boxes.iter().find(|(which, _)| *which == name).map(|(_, [x, y, w, h])| [x + w * 0.5, y + h * 0.5]).unwrap();
+            assert!(menu.on_close(middle("menu_close")) && !menu.on_close(middle("menu_minimize")) && menu.on_minimize(middle("menu_minimize")));
+            assert!(menu.on_title([left + 100.0, top + 20.0]) && !menu.on_title(middle("menu_close")));
+            // Minimized, its header is all there is of it, and it lets go of the pointer.
+            let first = menu.button_box(0, menu.choices(resurrect)[0]);
+            menu.frame.click_title(TitleHit::Minimize);
+            assert_eq!((menu.hit([first[0] + 5.0, first[1] + 5.0], resurrect), menu.height(resurrect), menu.holds()), (None, TECH_HEADER_H, false));
+            assert_eq!(menu.button_boxes(resurrect).len(), 2);
         }
     }
 
