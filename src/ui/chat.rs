@@ -3295,7 +3295,7 @@ fn glass_label(kind: Kind, messages: &[String]) -> (String, &'static str) {
         Kind::General => ("System messages".into(), ""),
         Kind::Ally => ("Alliance Chat".into(), ""),
         Kind::GuildExp => ("Max repayment experience".into(), "When repaid EXP is at its most"),
-        Kind::EquipProperties => ("Equipment attributes".into(), "When gear is put on or off"),
+        Kind::EquipProperties => ("Equipment attribute changes".into(), "When gear is put on or off"),
         _ => (kind.label(messages), ""),
     }
 }

@@ -56,9 +56,13 @@ impl Framed<'_> {
                     | escape::WindowId::Macros
                     | escape::WindowId::Bank
                     | escape::WindowId::Reputation
-                    | escape::WindowId::Attendance,
+                    | escape::WindowId::Attendance
+                    | escape::WindowId::TipBox
+                    | escape::WindowId::EquipPreview
+                    | escape::WindowId::AdventureGuide,
                 )
-                | Top::PartyBooking => {
+                | Top::PartyBooking
+                | Top::ChatSettings => {
                     let [x, y, width, _] = self.frame.rect(self.height);
                     return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
                 }
@@ -4427,6 +4431,9 @@ impl Game {
         if let Some(window) = &mut self.guide {
             frames.push(title(&mut window.frame, guide::SIZE[1], Top::Esc(AdventureGuide)));
         }
+        if let Some(settings) = &mut self.chat.settings {
+            frames.push(title(&mut settings.frame, chat::settings_size()[1], Top::ChatSettings));
+        }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
             frames.push(own(&mut menu.frame, height));
@@ -4611,7 +4618,6 @@ impl Game {
         let menu = self.dialog.as_ref().and_then(|dialog| dialog.menu.as_ref());
         let party_dialog = self.party_dialog.as_ref().filter(|_| self.party_window.frame.open && !self.party_window.frame.dragging());
         let mut kept_rects = vec![
-            self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::settings_size()[1])),
             self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::size()[1])),
             self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
@@ -5997,7 +6003,7 @@ mod tests {
         ("cashshop", 1, 0),
         ("catalog", 1, 0),
         // A torn-off tab's window moves with the chat's own code.
-        ("chat", 0, 1),
+        ("chat", 1, 0),
         ("chatroom", 1, 0),
         ("clan", 1, 0),
         ("cutin", 1, 0),

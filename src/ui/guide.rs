@@ -265,12 +265,13 @@ impl Window {
         let shown = section.entries.iter().filter(|entry| section.lists.len() < 2 || entry.list == self.list);
         self.rows = shown.map(|entry| row(entry, names, &homes)).collect();
         if self.tab == EPISODE {
-            // The quest named like the episode is its main one. Without a place of its own it starts where the others are.
+            // The quest named like the episode is its main one, or else its first. Without a place of its own it starts where the others are.
             let list = section.lists.iter().find(|(list, _)| *list == self.list).map_or("", |(_, name)| name);
             let own = self.episodes.get(list).map_or("", |(_, name)| name);
             let hub = self.rows.iter().find_map(|row| Some(row.second.first().filter(|_| row.place.is_some())?.1.clone()));
-            for row in &mut self.rows {
-                row.main = row.name.eq_ignore_ascii_case(own);
+            let main = self.rows.iter().position(|row| row.name.eq_ignore_ascii_case(own)).unwrap_or(0);
+            for (nth, row) in self.rows.iter_mut().enumerate() {
+                row.main = nth == main;
                 if row.second.is_empty() {
                     let hub = hub.as_ref().filter(|_| row.main).map_or("Its page tells where it starts.".to_owned(), |hub| format!("{hub} · Episode hub"));
                     row.second.push(([0x66; 3], hub, None));
@@ -1027,6 +1028,7 @@ mod tests {
             (3, tip("Episode Quests of old")),
             (4, tip("Q Illusion (110)")),
             (5, tip("Q Guest of the mansion (130)")),
+            (6, tip("Q Eagle Patrol (200)")),
         ]);
         let found = episodes(&tips);
         assert_eq!((found.len(), &found["17.1"], &found["19"]), (2, &(1, "Illusion".to_owned()), &(2, "Issgard".to_owned())));
@@ -1036,7 +1038,12 @@ mod tests {
         let episode = Section {
             title: "Episode".into(),
             lists: vec![(0, "17.1".into()), (1, "19".into())],
-            entries: vec![entry(Subject::Tip(4), 0, "", &[]), entry(Subject::Tip(5), 0, "izlude,1,2", &[])],
+            entries: vec![
+                entry(Subject::Tip(4), 0, "", &[]),
+                entry(Subject::Tip(5), 0, "izlude,1,2", &[]),
+                entry(Subject::Tip(5), 1, "izlude,1,2", &[]),
+                entry(Subject::Tip(6), 1, "izlude,1,2", &[]),
+            ],
             ..Section::default()
         };
         let guide = Rc::new(vec![episode]);
@@ -1045,6 +1052,13 @@ mod tests {
         window.refresh(&guide, &names, &done, 5);
         assert_eq!(window.heading(), ("STORY ARC".to_owned(), "EP 17.1 · Illusion".to_owned(), Some(1)));
         assert_eq!((window.rows[0].main, window.rows[0].second[0].1.as_str(), window.rows[1].main), (true, "Izlude · Episode hub", false));
+
+        // Episode 19 has no quest of its own name: the first is its main one.
+        window.click(Hit::List(1));
+        window.refresh(&guide, &names, &done, 5);
+        assert_eq!(window.rows.iter().map(|row| row.main).collect::<Vec<_>>(), [true, false]);
+        window.click(Hit::List(0));
+        window.refresh(&guide, &names, &done, 5);
 
         // A row ticked is done, and no longer among those to do; the ticks are kept as text.
         done.toggle(5, 0);
