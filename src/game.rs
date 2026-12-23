@@ -3507,6 +3507,7 @@ impl Game {
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing
+            || self.navi_window.as_ref().is_some_and(|window| window.typing)
             || self.emotion_list.as_ref().is_some_and(|list| list.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
