@@ -168,34 +168,36 @@ static CLASSIC: Places = Places {
 };
 
 static GLASS: Places = Places {
-    size: [430.0, 418.0],
+    size: [520.0, 460.0],
     mini: [230.0, 86.0],
     filter: [50.0, 46.0, 86.0, 26.0],
-    field: [142.0, 46.0, 238.0, 26.0],
-    search: [386.0, 46.0, 30.0, 26.0],
+    field: [142.0, 46.0, 328.0, 26.0],
+    search: [476.0, 46.0, 30.0, 26.0],
     row: 20.0,
-    groups: [14.0, 108.0, 196.0, 260.0],
-    members: [222.0, 234.0, 194.0, 80.0],
-    figure: [228.0, 110.0, 116.0, 116.0],
-    service: [222.0, 321.0, 120.0, 18.0],
-    share: [222.0, 344.0, 92.0, 26.0],
-    find: [322.0, 344.0, 94.0, 26.0],
+    groups: [14.0, 108.0, 196.0, 300.0],
+    members: [222.0, 296.0, 284.0, 80.0],
+    figure: [228.0, 112.0, 96.0, 96.0],
+    service: [222.0, 384.0, 88.0, 26.0],
+    share: [318.0, 384.0, 90.0, 26.0],
+    find: [414.0, 384.0, 92.0, 26.0],
     back: [14.0, 46.0, 30.0, 26.0],
-    auto: [14.0, 384.0, 110.0, 20.0],
-    map: [82.0, 94.0, 266.0, 266.0],
-    help: [365.0, 14.0, 15.0, 15.0],
-    list: [346.0, 382.0, 32.0, 24.0],
-    sets: [384.0, 382.0, 32.0, 24.0],
+    auto: [14.0, 428.0, 110.0, 20.0],
+    map: [127.0, 114.0, 266.0, 266.0],
+    help: [455.0, 14.0, 15.0, 15.0],
+    list: [436.0, 426.0, 32.0, 24.0],
+    sets: [474.0, 426.0, 32.0, 24.0],
     sets_off: [13.0, 25.0],
-    sides: [[460.0, 330.0], [184.0, 140.0], [220.0, 418.0]],
+    sides: [[460.0, 330.0], [184.0, 140.0], [220.0, 460.0]],
 };
 /// The Glass help's Close button.
 const GLASS_HELP_CLOSE: [f32; 4] = [356.0, 292.0, 90.0, 26.0];
 /// The card of the picked place, and the whole right side while nothing is picked.
-const GLASS_CARD: [f32; 4] = [222.0, 88.0, 194.0, 140.0];
-const GLASS_EMPTY: [f32; 4] = [222.0, 88.0, 194.0, 226.0];
+const GLASS_CARD: [f32; 4] = [222.0, 88.0, 284.0, 202.0];
+/// The picked place's map in the card, at the right: big enough to read.
+const GLASS_MAP: [f32; 4] = [328.0, 112.0, 170.0, 170.0];
+const GLASS_EMPTY: [f32; 4] = [222.0, 88.0, 284.0, 288.0];
 /// The route list's box.
-const GLASS_LIST_BOX: [f32; 4] = [12.0, 46.0, 196.0, 360.0];
+const GLASS_LIST_BOX: [f32; 4] = [12.0, 46.0, 196.0, 400.0];
 
 fn places() -> &'static Places {
     if crate::window::glass() { &GLASS } else { &CLASSIC }
@@ -1437,7 +1439,7 @@ impl Window {
         icon_button(layer, spots.search, &tech.icon_search, true, hit == Some(Hit::Search));
         layer.sprites.push((&tech.rule_line, at([12.0, 80.0]), [spots.size[0] - 24.0, 1.0]));
         // The bottom bar.
-        layer.sprites.push((&tech.rule_line, at([12.0, 376.0]), [spots.size[0] - 24.0, 1.0]));
+        layer.sprites.push((&tech.rule_line, at([12.0, 418.0]), [spots.size[0] - 24.0, 1.0]));
         let check = |layer: &mut Layer<'a>, area: [f32; 4], on: bool, label: &str| {
             let tick = &tech.tick[usize::from(on)];
             layer.sprites.push((tick, at([area[0], area[1] + ((area[3] - tick.size[1]) * 0.5).floor()]), tick.size));
@@ -1494,7 +1496,7 @@ impl Window {
         shadowed(layer, "SEARCH RESULT".to_owned(), at([14.0, 88.0]), GOLD_TEXT, true);
         let count = format!("[{}]", self.rows.len());
         shadowed(layer, count.clone(), at([spots.groups[0] + spots.groups[2] - font.ui_bold_width(&count).ceil(), 88.0]), CYAN, true);
-        layer.sprites.push((&tech.line_gold, at([216.0, 90.0]), [1.0, 278.0]));
+        layer.sprites.push((&tech.line_gold, at([216.0, 90.0]), [1.0, 320.0]));
         let empty = |layer: &mut Layer<'a>, area: [f32; 4], icon: &'a Texture, lines: &[&str]| {
             let top = area[1] + ((area[3] - icon.size[1] - 8.0 - lines.len() as f32 * 16.0) * 0.5).floor();
             layer.sprites.push((icon, at([area[0] + ((area[2] - icon.size[0]) * 0.5).floor(), top]), icon.size));
@@ -1555,23 +1557,33 @@ impl Window {
                 shadowed(layer, fit_bold(font, name, GLASS_CARD[2] - 16.0), at([GLASS_CARD[0] + 8.0, GLASS_CARD[1] + 5.0]), GOLD_TEXT, true);
             }
             let [x, y, side, _] = spots.figure;
-            let square = match (place.kind, &self.figure) {
-                (2 | 3, _) => [GLASS_CARD[0] + GLASS_CARD[2] - 46.0, y + side - 42.0, 40.0, 40.0],
-                (1, _) => [GLASS_CARD[0] + ((GLASS_CARD[2] - 112.0) * 0.5).floor(), y + 1.0, 112.0, 112.0],
-                _ => [x, y + 1.0, 112.0, 112.0],
-            };
-            // The ellipse under the feet has a white ground, made for the game's white window: left out here.
             if let Some((sprites, ..)) = &self.figure {
                 layer.sprites.extend(self.pieces.iter().filter_map(|(key, corner, size)| Some((sprites.texture_of(*key)?, at(*corner), *size))));
             }
-            layer.sprites.push((&assets.black, corner(square), extent(square)));
-            if let Some((_, Some(picture))) = &self.picture {
-                layer.sprites.push((picture, corner(square), extent(square)));
-            }
+            // What's known of it, under the sprite; a cell has none, so it starts at the top.
+            let top = if matches!(place.kind, 2 | 3) { y + side + 4.0 } else { y + 2.0 };
             for (row, (line, _, boss)) in lines.enumerate() {
                 let colour = if *boss { BOSS_COLORS[0] } else { TEXT };
-                shadowed(layer, crate::window::fit(font, line, 68.0), at([x + side + 2.0, y + 2.0 + row as f32 * 14.0]), colour, false);
+                let line = crate::window::fit(font, line, side);
+                let left = x + ((side - font.width(&line)) * 0.5).floor();
+                shadowed(layer, line, at([left, top + row as f32 * 14.0]), colour, false);
             }
+            // Its map with the map's name, a map alone in the middle, and a pin on an NPC's or a cell's spot.
+            let [mut left, top, wide, high] = GLASS_MAP;
+            if place.kind == 1 {
+                left = GLASS_CARD[0] + ((GLASS_CARD[2] - wide) * 0.5).floor();
+            }
+            tech.tab_gold.draw(layer, at([left - 2.0, top - 2.0]), [wide + 4.0, high + 4.0]);
+            layer.sprites.push((&assets.black, at([left, top]), [wide, high]));
+            if let Some((_, Some(picture))) = &self.picture {
+                layer.sprites.push((picture, at([left, top]), [wide, high]));
+            }
+            if let Some(&[cells_wide, cells_high]) = tables.sizes.get(&place.map).filter(|_| matches!(place.kind, 0 | 2)) {
+                let [pin_x, pin_y] = on_picture(place.cell.map(i32::from), [cells_wide.into(), cells_high.into()], wide, high);
+                layer.sprites.push((&assets.destination, at([left + pin_x - 8.0, top + pin_y - 21.0]), assets.destination.size));
+            }
+            let shown = tables.maps.get(&place.map).unwrap_or(&place.map);
+            layer.outlined(&crate::window::fit(font, shown, wide - 10.0), at([left + 5.0, top + high - 17.0]));
         } else {
             glass.slot.draw(layer, corner(GLASS_EMPTY), extent(GLASS_EMPTY));
             empty(layer, GLASS_EMPTY, tech.menu.icon(MenuIcon::Flag), &["Select a result to", "preview the route"]);
