@@ -72,6 +72,8 @@ pub struct Window {
     pieces: Vec<Piece>,
     /// RO's direction, 0 the front.
     pub direction: u8,
+    /// The screen is too narrow for it and the compare window too, so that one doesn't show.
+    pub alone: bool,
 }
 
 fn dot_at(direction: u8) -> Rect {
@@ -80,14 +82,26 @@ fn dot_at(direction: u8) -> Rect {
 }
 
 impl Window {
-    /// Opens with nothing tried on, beside the item window: on its left when there is room, else on its right.
-    pub fn new([x, y, width, _]: Rect) -> Self {
-        let [across, down] = screen();
-        let left = if x >= SIZE[0] || x + width + SIZE[0] > across { x - SIZE[0] } else { x + width };
-        let place = [left.clamp(0.0, (across - SIZE[0]).max(0.0)), y.clamp(0.0, (down - SIZE[1]).max(0.0))];
-        let mut frame = Frame::new(place, SIZE[0]);
+    /// Opens with nothing tried on; `settle` gives it its place.
+    pub fn new() -> Self {
+        let mut frame = Frame::new([0.0; 2], SIZE[0]);
         frame.open = true;
-        Self { frame, pieces: Vec::new(), direction: 0 }
+        Self { frame, pieces: Vec::new(), direction: 0, alone: false }
+    }
+
+    /// Goes beside the item window, and the compare window with it: `from` and `to` are the edges of what they take up.
+    /// On their left when there is room, else on their right. False when neither side has room.
+    pub fn settle(&mut self, [from, to]: [f32; 2], y: f32) -> bool {
+        let [across, down] = screen();
+        let left = if from >= SIZE[0] { from - SIZE[0] } else { to };
+        self.frame.position = [left.min(across - SIZE[0]).max(0.0), y.min(down - SIZE[1]).max(0.0)];
+        left + SIZE[0] <= across
+    }
+
+    /// Whether it lies over any of a window.
+    pub fn covers(&self, [x, y, width, height]: Rect) -> bool {
+        let [own_x, own_y] = self.frame.position;
+        own_x < x + width && x < own_x + SIZE[0] && own_y < y + height && y < own_y + SIZE[1]
     }
 
     /// Puts a piece on, in place of what is in its slots, or takes it off again.
@@ -206,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_piece_takes_its_slots_and_comes_off_again() {
-        let mut window = Window::new([400.0, 50.0, 440.0, 400.0]);
+        let mut window = Window::new();
         window.toggle(piece(1, 0x0C00));
         window.toggle(piece(2, 0x2000));
         assert_eq!(window.items(), [2, 1]);
@@ -237,9 +251,16 @@ mod tests {
 
     #[test]
     fn opens_beside_the_item_window_and_turns() {
-        assert_eq!(Window::new([400.0, 50.0, 440.0, 400.0]).frame.position, [100.0, 50.0]);
-        assert_eq!(Window::new([0.0, 50.0, 200.0, 400.0]).frame.position, [200.0, 50.0]);
-        let mut window = Window::new([400.0, 50.0, 440.0, 400.0]);
+        let across = screen()[0];
+        let mut window = Window::new();
+        assert!(window.settle([400.0, 840.0], 50.0));
+        assert_eq!(window.frame.position, [100.0, 50.0]);
+        assert!(!window.covers([400.0, 50.0, 440.0, 400.0]) && window.covers([399.0, 50.0, 440.0, 400.0]));
+        // No room on the left: on the right, when that has it.
+        assert!(window.settle([0.0, across - SIZE[0]], 50.0));
+        assert_eq!(window.frame.position, [across - SIZE[0], 50.0]);
+        assert!(!window.settle([100.0, across - 100.0], 50.0));
+        window.settle([400.0, 840.0], 50.0);
         for (name, [x, y, w, h]) in window.button_boxes() {
             let hit = window.hit([x + w * 0.5, y + h * 0.5]).unwrap();
             assert!(!matches!(hit, Hit::Window | Hit::Title(_)), "{name}: {hit:?}");

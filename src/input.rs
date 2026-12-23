@@ -510,13 +510,6 @@ impl App {
                 }
                 Some(iteminfo::Hit::Id) => set_clipboard(&game.card_window.as_mut().unwrap().copy_id()),
                 Some(iteminfo::Hit::Moves) => game.card_window.as_mut().unwrap().toggle_moves(),
-                Some(iteminfo::Hit::Preview) => {
-                    let window = game.card_window.as_ref().unwrap();
-                    if let Some(piece) = window.piece {
-                        let beside = window.area();
-                        game.toggle_preview(piece, beside);
-                    }
-                }
                 Some(iteminfo::Hit::Page) => {
                     let page = iteminfo::page_address(game.card_window.as_ref().unwrap().shown.item);
                     open_page(game, &page);
@@ -536,10 +529,8 @@ impl App {
                 Some(iteminfo::Hit::Id) => set_clipboard(&game.item_window.as_mut().unwrap().copy_id()),
                 Some(iteminfo::Hit::Moves) => game.item_window.as_mut().unwrap().toggle_moves(),
                 Some(iteminfo::Hit::Preview) => {
-                    let window = game.item_window.as_ref().unwrap();
-                    if let Some(piece) = window.piece {
-                        let beside = window.area();
-                        game.toggle_preview(piece, beside);
+                    if let Some(piece) = game.item_window.as_ref().unwrap().piece {
+                        game.toggle_preview(piece);
                     }
                 }
                 Some(iteminfo::Hit::Page) => {
@@ -1725,6 +1716,7 @@ impl App {
                     }
                     Panel::Inventory => {
                         let hit = game.inventory.hit(cursor).unwrap();
+                        let compares = hit == inventory::Hit::Compare;
                         // Shift + click puts the item's link on the chat line.
                         if shift
                             && let inventory::Hit::Item(index) = hit
@@ -1739,6 +1731,8 @@ impl App {
                             game.inventory.sort_items(&self.items);
                         } else if let Some(index) = game.inventory.click(hit) {
                             game.use_item(index, &self.messages);
+                        } else if compares {
+                            game.settle_preview(false);
                         }
                     }
                     Panel::Equipment => {

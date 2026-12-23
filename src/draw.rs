@@ -2235,7 +2235,7 @@ impl App {
         let compared = game
             .item_window
             .as_ref()
-            .filter(|window| game.inventory.compare && !window.compare)
+            .filter(|window| game.inventory.compare && !window.compare && !game.equip_preview.as_ref().is_some_and(|preview| preview.alone))
             .and_then(|window| Some((window.position, iteminfo::compared(&window.shown, &game.inventory.items)?)))
             .map(|(position, worn)| {
                 let mut window = iteminfo::ItemWindow::new(iteminfo::Shown::of(worn));

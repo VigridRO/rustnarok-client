@@ -1256,6 +1256,7 @@ impl Game {
         // Over the inventory it was picked in, also when it was open under it.
         escape::touch(&mut self.esc_order, escape::WindowId::ItemInfo);
         self.front.raise(Top::Esc(escape::WindowId::ItemInfo));
+        self.settle_preview(false);
     }
 
     /// Puts the windows where they were left last time.
@@ -3522,9 +3523,39 @@ impl Game {
         }
     }
 
+    /// Keeps the Equip Preview off the item window and the compare window: when it `opens`, or when one of them came up
+    /// under it. With no room on either side the two move to the screen's left edge, and on a screen too narrow for all
+    /// three the compare window doesn't show.
+    pub(crate) fn settle_preview(&mut self, opens: bool) {
+        let (Some(preview), Some(item)) = (&mut self.equip_preview, &mut self.item_window) else { return };
+        preview.alone = false;
+        let compares = self.inventory.compare && iteminfo::compared(&item.shown, &self.inventory.items).is_some();
+        let [x, y, width, height] = item.area();
+        let other = if compares { iteminfo::compare_place([x, y])[0] } else { x };
+        if !opens && !preview.covers([x, y, width, height]) && !preview.covers([other, y, width, height]) {
+            return;
+        }
+        if preview.settle([x.min(other), x.max(other) + width], y) {
+            return;
+        }
+        let both = if compares { width * 2.0 } else { width };
+        if both + equip_preview::SIZE[0] <= screen()[0] {
+            item.position[0] = both - width;
+            preview.settle([0.0, both], y);
+        } else {
+            preview.alone = compares;
+            if !preview.settle([x, x + width], y) {
+                item.position[0] = 0.0;
+                preview.settle([0.0, width], y);
+            }
+        }
+    }
+
     /// The item window's PREVIEW: tries a piece on in the Equip Preview, opened beside that window, or takes it off.
-    pub(crate) fn toggle_preview(&mut self, piece: equip_preview::Piece, beside: [f32; 4]) {
-        self.equip_preview.get_or_insert_with(|| equip_preview::Window::new(beside)).toggle(piece);
+    pub(crate) fn toggle_preview(&mut self, piece: equip_preview::Piece) {
+        let opens = self.equip_preview.is_none();
+        self.equip_preview.get_or_insert_with(equip_preview::Window::new).toggle(piece);
+        self.settle_preview(opens);
         escape::touch(&mut self.esc_order, escape::WindowId::EquipPreview);
         self.front.raise(Top::Esc(escape::WindowId::EquipPreview));
     }
