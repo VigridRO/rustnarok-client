@@ -1482,7 +1482,13 @@ fn game_state(app: &App, game: &Game) -> Value {
             game.emotion_list.iter().flat_map(crate::emotion_list::List::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
         .chain(
-            game.attributes.iter().flat_map(crate::attributes::Window::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
+            game.attributes
+                .iter()
+                .flat_map(crate::attributes::Window::button_boxes)
+                .chain(game.tip_box.iter().flat_map(crate::tipbox::Window::button_boxes))
+                .chain(game.equip_preview.iter().flat_map(crate::equip_preview::Window::button_boxes))
+                .chain(game.guide.iter().flat_map(crate::guide::Window::button_boxes))
+                .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
         .chain(game.macro_window.iter().flat_map(crate::macros::Window::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
@@ -1589,16 +1595,18 @@ fn game_state(app: &App, game: &Game) -> Value {
             };
             json!({"kind": "button", "name": name, "box": [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]})
         }))
-        .chain(game.dialog_links.iter().chain(&game.item_links).chain(&game.chat_links).map(|(area, target)| match target {
-            crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
-            crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
-            crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
-            crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
-            crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
-            crate::links::Target::Tip => json!({"kind": "tip_link", "box": area}),
-            crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
-            crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
-        }))
+        .chain(game.dialog_links.iter().chain(&game.item_links).chain(&game.tip_links).chain(&game.guide_links).chain(&game.chat_links).map(
+            |(area, target)| match target {
+                crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
+                crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
+                crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
+                crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
+                crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
+                crate::links::Target::Tip(id) => json!({"kind": "tip_link", "id": id, "box": area}),
+                crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
+                crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
+            },
+        ))
         .chain(
             // The navigation window's controls; a row comes with its words and the place it stands for.
             game.navi_window.iter().flat_map(|window| window.button_boxes(&app.navi_tables, &app.messages)).map(|(name, area, words, place)| match place {
@@ -2195,6 +2203,16 @@ fn game_state(app: &App, game: &Game) -> Value {
         // The basic info window: where it is, whether it's minimised, and the job name it shows.
         "basic_info": json!({"position": game.basic_info.frame.position, "width": game.basic_info.width, "minimized": game.basic_info.frame.minimized, "job_name": app.pc_job_names.get(&game.me.job)}),
         // The attendance check, when open: the days attended, whether today's reward waits, and the days left.
+        "equip_preview": game.equip_preview.as_ref().map(|window| json!({"items": window.items(), "direction": window.direction, "position": window.frame.position})),
+        "tip_box": game.tip_box.as_ref().map(|window| {
+            let (page, title, found, typed) = window.state();
+            json!({"page": page, "title": title, "found": found, "typed": typed, "typing": window.typing})
+        }),
+        "adventure_guide": game.guide.as_ref().map(|window| {
+            let (tab, list, count, names) = window.state();
+            let (title, done, total, typed) = window.progress();
+            json!({"tab": tab, "list": list, "rows": count, "shown": names, "title": title, "done": done, "total": total, "typed": typed, "typing": window.typing})
+        }),
         "attendance": game.attendance.as_ref().map(|window| json!({"claimed": window.claimed, "claimable": window.claimable, "days_left": window.days_left()})),
         // The chat room the player is in: its title (and its window's), size limit, whether it's public, and who owns it.
         "room": game.room.as_ref().map(|room| json!({
@@ -2694,6 +2712,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("chat_whisper", Fair),
         ("cooldowns", Assist),
         ("costumes_shown", Fair),
+        ("equip_preview", Fair),
         ("equipment_shown", Fair),
         ("cursor", Fair),
         ("cutin", Fair),
@@ -2797,6 +2816,8 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("room_make", Fair),
         ("room_password", Fair),
         ("attendance", Fair),
+        ("tip_box", Fair),
+        ("adventure_guide", Fair),
         ("roulette", Fair),
         ("rsm1_moving", Test),
         ("rsm2_models", Test),

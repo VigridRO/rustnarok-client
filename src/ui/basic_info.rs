@@ -396,13 +396,16 @@ pub const ORDER: [&str; 24] = [
 /// The buttons that show, in the game's order: all of its list but battle and booking (rows of 5, 5, 5, 5 and 2). The
 /// shop button opens the cash shop, as /cashshop does; the battleground queue stays on /battleground, the party board
 /// on its shortcut.
+/// The Glass look leaves out the ones that will have no window: recording, the party board (Party Booking is one) and
+/// the boxes' odds (the data has the official server's).
 pub fn visible() -> Vec<&'static str> {
-    ORDER.into_iter().filter(|&name| name != "battle" && name != "booking").collect()
+    let left_out = |name: &str| crate::window::glass() && ["rec", "adventurerAgency", "probability"].contains(&name);
+    ORDER.into_iter().filter(|&name| name != "battle" && name != "booking" && !left_out(name)).collect()
 }
 
 /// ponytail: the buttons whose windows the client doesn't have yet. They keep their place on the grid but show dimmed,
 /// and a click does nothing; take a name out when its window lands.
-pub const UNAVAILABLE: [&str; 5] = ["rec", "tip", "adventurerAgency", "adventureguide", "probability"];
+pub const UNAVAILABLE: [&str; 3] = ["rec", "adventurerAgency", "probability"];
 
 /// Whether a button shows dimmed: its window isn't in the client yet, or not in the data (iRO's has no bank).
 fn unavailable(name: &str) -> bool {
@@ -1395,6 +1398,12 @@ mod tests {
         );
         // The ones without a window yet are on the grid, dimmed.
         assert!(UNAVAILABLE.iter().all(|name| visible().contains(name)));
+        // The Glass look has 19, none of them without a window to come.
+        crate::window::TEST_GLASS.set(true);
+        let glass = visible();
+        crate::window::TEST_GLASS.set(false);
+        assert_eq!(glass.len(), 19);
+        assert!(!glass.iter().any(|name| ["rec", "adventurerAgency", "probability"].contains(name)));
         // Five a row, 42 and 43 apart, from (9, 19) under the window.
         let mut window = BasicInfo::default();
         let first = window.button_corner(0);

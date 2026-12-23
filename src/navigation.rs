@@ -3,7 +3,7 @@
 //! `/navi prontera 150/150` (the window itself is `ui/navi_window.rs`), says where it stands in the chat, and shows as arrows on the ground along the way to the
 //! next warp or the target, with a marker on the cell it heads for.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use rustnarok_client::lua::{NaviLink, NaviTables};
 use rustnarok_client::messages::fill;
@@ -119,6 +119,52 @@ pub fn warp_line(target: &Target, to_cell: bool) -> String {
     format!("@warp {}{cell}", target.map)
 }
 
+/// What the server says to an `@warp` to a map that's closed to it, and after any that failed (rathena's messages 247
+/// and 154).
+pub const BARRED: &str = "You are not authorized to warp to this map.";
+pub const WARP_FAILED: &str = "@warp failed.";
+
+/// The place nearest to the target to warp to when its map, and any other in `barred`, is closed to warps: the way into
+/// it, or the way to that one, as few ways off as there is. `to_target` as in `Walks`; when no way arrives where the
+/// target can be walked to, any way into its map will do.
+pub fn way_in(
+    tables: &NaviTables,
+    target: &str,
+    barred: &HashSet<String>,
+    services: u8,
+    to_target: &dyn Fn([u16; 2]) -> Option<u32>,
+) -> Option<(String, [u16; 2])> {
+    let target = navi_map(tables, target);
+    let mut links: Vec<&NaviLink> = tables.links.iter().filter(|link| allowed(link.kind, services)).collect();
+    // Portals first: the server may not have an NPC of the tables.
+    links.sort_by_key(|link| link.kind != 200);
+    let by_id: HashMap<u32, usize> = links.iter().enumerate().map(|(index, link)| (link.id, index)).collect();
+    // The ways that lead to each way.
+    let mut before: Vec<Vec<usize>> = vec![Vec::new(); links.len()];
+    for (index, link) in links.iter().enumerate() {
+        if tables.passes.is_empty() {
+            links.iter().enumerate().filter(|(_, next)| next.map == link.to).for_each(|(next, _)| before[next].push(index));
+        } else {
+            tables.passes.get(&link.id).into_iter().flatten().filter_map(|(id, _)| by_id.get(id)).for_each(|&next| before[next].push(index));
+        }
+    }
+    let search = |mut queue: VecDeque<usize>| {
+        let mut seen: HashSet<usize> = queue.iter().copied().collect();
+        while let Some(index) = queue.pop_front() {
+            let link = links[index];
+            if link.map != target && !barred.contains(&link.map) {
+                return Some((link.map.clone(), link.cell));
+            }
+            queue.extend(before[index].iter().filter(|&&way| seen.insert(way)));
+        }
+        None
+    };
+    let into = |reaches: bool| -> VecDeque<usize> {
+        links.iter().enumerate().filter(|(_, link)| link.to == target && (!reaches || to_target(link.to_cell).is_some())).map(|(index, _)| index).collect()
+    };
+    search(into(true)).or_else(|| search(into(false)))
+}
+
 /// What a `<NAVI>` link asks for.
 #[derive(Debug, PartialEq)]
 pub enum Linked {
@@ -221,6 +267,11 @@ pub fn route<'a>(tables: &'a NaviTables, here: &str, to: &str, services: u8, wal
 
 fn near(cell: [i32; 2], goal: [u16; 2], within: i32) -> bool {
     (cell[0] - i32::from(goal[0])).abs() <= within && (cell[1] - i32::from(goal[1])).abs() <= within
+}
+
+/// Whether a cell of `map` is on a portal or so near that standing there may set it off.
+pub fn by_portal(tables: &NaviTables, map: &str, cell: [i32; 2]) -> bool {
+    tables.links.iter().any(|link| link.kind == 200 && link.map == map && near(cell, link.cell, 3))
 }
 
 /// Whether a move ordered to `to` on `here` ends the navigation: its target is a cell on this map, `REACHED` or nearer
@@ -576,11 +627,14 @@ pub struct Active {
     next_for: Option<(String, Option<[u16; 2]>)>,
     /// The route from that map on: each way's map and cell.
     pub steps: Vec<(String, [u16; 2])>,
+    /// The map an `@warp` was asked to and not answered yet, and the maps the server wouldn't warp to.
+    pub warping: Option<String>,
+    pub barred: HashSet<String>,
 }
 
 impl Active {
     pub fn new(target: Target, services: u8) -> Self {
-        Self { target, services, trail: Vec::new(), trail_for: None, next_for: None, steps: Vec::new() }
+        Self { target, services, trail: Vec::new(), trail_for: None, next_for: None, steps: Vec::new(), warping: None, barred: HashSet::new() }
     }
 
     /// The cell `report` found to head for on `here` and the route from there: kept until the next map's report.
@@ -673,6 +727,30 @@ mod tests {
             maps(route(&tables, "prontera", "prontera", 0, &OPEN)).unwrap().iter().map(|way| way.0.as_str()).collect::<Vec<_>>(),
             ["prontera", "prt_fild08"]
         );
+    }
+
+    #[test]
+    fn keeps_off_the_portals() {
+        let tables = tables();
+        assert!(by_portal(&tables, "prontera", [159, 25]) && by_portal(&tables, "prontera", [156, 22]));
+        assert!(!by_portal(&tables, "prontera", [160, 22]) && !by_portal(&tables, "izlude", [156, 22]) && !by_portal(&tables, "prontera", [150, 100]));
+    }
+
+    #[test]
+    fn finds_the_way_into_a_map_closed_to_warps() {
+        let mut tables = tables();
+        let barred = |maps: &[&str]| maps.iter().map(|map| (*map).to_owned()).collect::<HashSet<_>>();
+        let way = |tables: &NaviTables, maps: &[&str], open: bool| way_in(tables, "prt_in", &barred(maps), 0, &|_| open.then_some(1));
+        assert_eq!(way(&tables, &["prt_in"], true), Some(("prontera".into(), [100, 50])));
+        // Prontera closed as well: the way to Prontera.
+        assert_eq!(way(&tables, &["prt_in", "prontera"], true), Some(("prt_fild08".into(), [170, 375])));
+        assert_eq!(way(&tables, &["prt_in", "prontera", "prt_fild08"], true), None);
+        // A portal goes before an NPC.
+        tables.links.insert(0, link("izlude", 201, [5, 5], "prt_in"));
+        assert_eq!(way_in(&tables, "prt_in", &barred(&["prt_in"]), 0, &|_| Some(1)), Some(("prontera".into(), [100, 50])));
+        tables.links.remove(0);
+        // No way arrives where the target is: still the way into its map.
+        assert_eq!(way(&tables, &["prt_in"], false), Some(("prontera".into(), [100, 50])));
     }
 
     #[test]

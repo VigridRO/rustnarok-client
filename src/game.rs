@@ -56,9 +56,13 @@ impl Framed<'_> {
                     | escape::WindowId::Macros
                     | escape::WindowId::Bank
                     | escape::WindowId::Reputation
-                    | escape::WindowId::Attendance,
+                    | escape::WindowId::Attendance
+                    | escape::WindowId::TipBox
+                    | escape::WindowId::EquipPreview
+                    | escape::WindowId::AdventureGuide,
                 )
-                | Top::PartyBooking => {
+                | Top::PartyBooking
+                | Top::ChatSettings => {
                     let [x, y, width, _] = self.frame.rect(self.height);
                     return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
                 }
@@ -900,6 +904,7 @@ impl Game {
             esc(if notice { Notice } else { PartyAsked }, asked(self.question_box.is_some())),
             esc(ShortcutSettings, self.shortcuts_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(GameSettings, self.settings_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(EquipPreview, self.equip_preview.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(DressRoom, self.dressroom.as_ref().is_some_and(|room| room.hit(cursor).is_some())),
             esc(Reputation, self.reputation_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Navigation, self.navi_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -961,6 +966,8 @@ impl Game {
             esc(RoomPassword, self.room_password.as_ref().is_some_and(|password| password.hit(cursor).is_some())),
             mail.map(Top::Esc),
             esc(Macros, self.macro_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(TipBox, self.tip_box.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(AdventureGuide, self.guide.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Attributes, self.attributes.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(EmotionList, self.emotion_list.as_ref().is_some_and(|list| list.hit(cursor).is_some())),
             esc(Roulette, self.roulette.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1146,6 +1153,12 @@ impl Game {
         if let Some(window) = &self.attributes {
             self.window_places[2] = window.frame.position;
         }
+        if let Some(window) = &self.tip_box {
+            self.window_places[3] = window.frame.position;
+        }
+        if let Some(window) = &self.guide {
+            self.window_places[4] = window.frame.position;
+        }
         match &self.pick {
             Some((list, Picking::Identify)) => self.pick_places[0] = list.frame.position,
             Some((list, Picking::Card(_))) => self.pick_places[1] = list.frame.position,
@@ -1186,7 +1199,7 @@ impl Game {
         places += &format!("{QUEST_PLACE} {} {} 0\n", quest[0], quest[1]);
         let [x, y, width, height] = self.talks.place;
         places += &format!("{WHISPER_PLACE} {x} {y} 0\n{WHISPER_SIZE} {width} {height} 0\n");
-        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE].into_iter().zip(self.window_places) {
+        for (name, [x, y]) in [EMOTION_LIST_PLACE, MACRO_PLACE, ATTRIBUTES_PLACE, TIP_BOX_PLACE, GUIDE_PLACE].into_iter().zip(self.window_places) {
             places += &format!("{name} {x} {y} 0\n");
         }
         for (name, [x, y]) in SHOP_PLACES.into_iter().zip(self.shop_places) {
@@ -1240,7 +1253,14 @@ impl Game {
         }
         let mut window = iteminfo::ItemWindow::new(shown);
         window.position = self.item_place;
+        if self.inventory.compare && iteminfo::compared(&window.shown, &self.inventory.items).is_some() {
+            window.position = iteminfo::place_for_two(window.position);
+        }
         self.item_window = Some(window);
+        // Over the inventory it was picked in, also when it was open under it.
+        escape::touch(&mut self.esc_order, escape::WindowId::ItemInfo);
+        self.front.raise(Top::Esc(escape::WindowId::ItemInfo));
+        self.settle_preview(false);
     }
 
     /// Puts the windows where they were left last time.
@@ -1299,8 +1319,15 @@ impl Game {
         if let Some(&(place, _)) = saved.get(ITEM_PLACE) {
             self.item_place = iteminfo::restored_place(place, screen());
         }
-        for (slot, (name, size)) in
-            [(EMOTION_LIST_PLACE, emotion_list::size()), (MACRO_PLACE, macros::size()), (ATTRIBUTES_PLACE, attributes::SIZE)].into_iter().enumerate()
+        for (slot, (name, size)) in [
+            (EMOTION_LIST_PLACE, emotion_list::size()),
+            (MACRO_PLACE, macros::size()),
+            (ATTRIBUTES_PLACE, attributes::SIZE),
+            (TIP_BOX_PLACE, tipbox::SIZE),
+            (GUIDE_PLACE, guide::SIZE),
+        ]
+        .into_iter()
+        .enumerate()
         {
             if let Some(&(place, _)) = saved.get(name) {
                 self.window_places[slot] = emotion_list::restored_place(place, size, screen());
@@ -1550,7 +1577,7 @@ impl Game {
                 let _ = self.session.pick_store(account, store, item);
             }
             BoxQuestion::ResetSettings => self.reset_settings = true,
-            BoxQuestion::StopNavigation => self.navigation = None,
+            BoxQuestion::StopNavigation => (self.navigation, self.guide_goal) = (None, None),
             BoxQuestion::BuyStyle(picks) => {
                 let _ = self.session.buy_style(picks);
             }
@@ -1856,20 +1883,74 @@ impl Game {
         tables: &lua::NaviTables,
         messages: &[String],
         grf: &Grf,
-        target: navigation::Target,
+        mut target: navigation::Target,
         services: u8,
         to_cell: bool,
     ) {
+        target.cell = target.cell.map(|cell| self.standing_cell(tables, grf, &target.map, cell));
         let _ = self.session.chat(&self.me.name, &navigation::warp_line(&target, to_cell));
         let found = self.navigation_report(tables, messages, grf, &target, services, true);
         let mut active = navigation::Active::new(target, services);
         if found.outcome == navigation::Outcome::Guiding {
             active.head_for(&self.map, found.next, found.steps);
         }
+        active.warping = Some(navigation::navi_map(tables, &active.target.map));
         self.navigation = Some(active);
         if let Some(window) = &mut self.navi_window {
             (window.route_view, window.sharing) = (true, None);
         }
+    }
+
+    /// Where to stand for `cell` on `map`: itself, or the nearest cell that can be walked on and isn't by a portal,
+    /// which would take the player off the map again. Itself too with none 10 cells off.
+    fn standing_cell(&self, tables: &lua::NaviTables, grf: &Grf, map: &str, cell: [u16; 2]) -> [u16; 2] {
+        let map = navigation::navi_map(tables, map);
+        let Some(gat) = grf.read(&format!("data\\{map}.gat")).ok().and_then(|bytes| rustnarok_client::map::Gat::parse(&bytes).ok()) else { return cell };
+        let goal = cell.map(i32::from);
+        // Counted on foot, so it's on the same side of a wall; the tables put some NPCs on cells nobody stands on.
+        let walked = gat.walkable(goal).then(|| world::walk_counts(&gat, goal));
+        let far = |[x, y]: [i32; 2]| match &walked {
+            Some(walked) => walked([x, y]),
+            None => Some(((x - goal[0]).pow(2) + (y - goal[1]).pow(2)) as u32),
+        };
+        let around = (-10..=10).flat_map(|dy| (-10..=10).map(move |dx| [goal[0] + dx, goal[1] + dy]));
+        let near = around.filter(|&at| gat.walkable(at) && !navigation::by_portal(tables, &map, at)).filter_map(|at| Some((far(at)?, at))).min();
+        near.and_then(|(_, [x, y])| Some([u16::try_from(x).ok()?, u16::try_from(y).ok()?])).unwrap_or(cell)
+    }
+
+    /// The server won't warp to the map a navigation asked for: it asks for the way into that map instead, one map
+    /// further back each time, until one is open. From there the trail leads on.
+    /// Whether it took care of the refusal; else the chat says it.
+    pub(crate) fn warp_refused(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) -> bool {
+        let Some(mut active) = self.navigation.take() else { return false };
+        let Some(map) = active.warping.take() else {
+            self.navigation = Some(active);
+            return false;
+        };
+        active.barred.insert(map);
+        // Inside a closed map with a way on, or on the target's own: on foot, as a warp would only lead out of it.
+        let found = self.navigation_report(tables, messages, grf, &active.target, active.services, true);
+        let inside = active.barred.contains(&navigation::navi_map(tables, &self.map));
+        if !(inside && found.outcome == navigation::Outcome::Guiding)
+            && let Some((map, [x, y])) = self.with_walks(tables, grf, &active.target, |walks| {
+                navigation::way_in(tables, &active.target.map, &active.barred, active.services, walks.to_target)
+            })
+        {
+            let _ = self.session.chat(&self.me.name, &format!("@warp {map} {x} {y}"));
+            active.warping = Some(map);
+            self.navigation = Some(active);
+            return true;
+        }
+        // On foot from here, if there's a way.
+        for line in found.lines {
+            self.chat_line(line, CHAT_NAVIGATION);
+        }
+        let guiding = found.outcome == navigation::Outcome::Guiding;
+        if guiding {
+            active.head_for(&self.map, found.next, found.steps);
+            self.navigation = Some(active);
+        }
+        guiding
     }
 
     /// `navigation::report` for the player where they stand: this map's walks counted from the player's cell, the
@@ -1883,6 +1964,10 @@ impl Game {
         services: u8,
         start: bool,
     ) -> navigation::Report {
+        self.with_walks(tables, grf, target, |walks| navigation::report(tables, messages, &self.map, self.player.cell, target, services, start, walks))
+    }
+
+    fn with_walks<R>(&self, tables: &lua::NaviTables, grf: &Grf, target: &navigation::Target, search: impl FnOnce(&navigation::Walks) -> R) -> R {
         let here = world::walk_counts(&self.world.gat, self.player.cell);
         let there = std::cell::OnceCell::new();
         let to_target = |cell: [u16; 2]| {
@@ -1897,13 +1982,14 @@ impl Game {
             });
             counts.as_ref().and_then(|counts| counts(cell.map(i32::from)))
         };
-        let walks = navigation::Walks { from_player: &|cell| here(cell.map(i32::from)), to_target: &to_target };
-        navigation::report(tables, messages, &self.map, self.player.cell, target, services, start, &walks)
+        search(&navigation::Walks { from_player: &|cell| here(cell.map(i32::from)), to_target: &to_target })
     }
 
     /// A map loaded under a navigation: the chat says where it stands, and on its target's map (for a map or a monster;
     /// for a cell, right on it) it's over.
     pub(crate) fn navigation_loaded(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) {
+        let Some(active) = &mut self.navigation else { return };
+        active.warping = None;
         let Some(active) = &self.navigation else { return };
         let found = self.navigation_report(tables, messages, grf, &active.target, active.services, false);
         for line in found.lines {
@@ -1939,6 +2025,8 @@ impl Game {
     pub(crate) fn link_for(&self, top: Option<Top>, cursor: [f32; 2]) -> Option<&links::Target> {
         match top {
             Some(Top::Esc(escape::WindowId::ItemInfo | escape::WindowId::CardInfo)) => links::at(&self.item_links, cursor),
+            Some(Top::Esc(escape::WindowId::TipBox)) => links::at(&self.tip_links, cursor),
+            Some(Top::Esc(escape::WindowId::AdventureGuide)) => links::at(&self.guide_links, cursor),
             top if crate::takes_link(top) => self.link_at(cursor),
             _ => None,
         }
@@ -3446,6 +3534,10 @@ impl Game {
                 self.achievement_window.frame.toggle();
                 Ok(())
             }
+            chat::Command::TipBox => {
+                self.toggle_tip_box();
+                Ok(())
+            }
             chat::Command::EmotionList => {
                 self.toggle_emotion_list();
                 Ok(())
@@ -3491,6 +3583,115 @@ impl Game {
         } else {
             self.attributes = Some(attributes::Window::new(self.window_places[2]));
             escape::touch(&mut self.esc_order, escape::WindowId::Attributes);
+        }
+    }
+
+    /// Keeps the Equip Preview off the item window and the compare window: when it `opens`, or when one of them came up
+    /// under it. With no room on either side the two move to the screen's left edge, and on a screen too narrow for all
+    /// three the compare window doesn't show.
+    pub(crate) fn settle_preview(&mut self, opens: bool) {
+        let (Some(preview), Some(item)) = (&mut self.equip_preview, &mut self.item_window) else { return };
+        preview.alone = false;
+        let compares = self.inventory.compare && iteminfo::compared(&item.shown, &self.inventory.items).is_some();
+        let [x, y, width, height] = item.area();
+        let other = if compares { iteminfo::compare_place([x, y])[0] } else { x };
+        if !opens && !preview.covers([x, y, width, height]) && !preview.covers([other, y, width, height]) {
+            return;
+        }
+        if preview.settle([x.min(other), x.max(other) + width], y) {
+            return;
+        }
+        let both = if compares { width * 2.0 } else { width };
+        if both + equip_preview::SIZE[0] <= screen()[0] {
+            item.position[0] = both - width;
+            preview.settle([0.0, both], y);
+        } else {
+            preview.alone = compares;
+            if !preview.settle([x, x + width], y) {
+                item.position[0] = 0.0;
+                preview.settle([0.0, width], y);
+            }
+        }
+    }
+
+    /// The item window's PREVIEW: tries a piece on in the Equip Preview, opened beside that window, or takes it off.
+    pub(crate) fn toggle_preview(&mut self, piece: equip_preview::Piece) {
+        let opens = self.equip_preview.is_none();
+        self.equip_preview.get_or_insert_with(equip_preview::Window::new).toggle(piece);
+        self.settle_preview(opens);
+        escape::touch(&mut self.esc_order, escape::WindowId::EquipPreview);
+        self.front.raise(Top::Esc(escape::WindowId::EquipPreview));
+    }
+
+    pub(crate) fn toggle_tip_box(&mut self) {
+        if self.tip_box.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::TipBox);
+        } else {
+            self.open_tip(None);
+        }
+    }
+
+    /// Opens the Tip Box on a page, or on its first without one. One already open turns to the page.
+    pub(crate) fn open_tip(&mut self, page: Option<u32>) {
+        match (&mut self.tip_box, page) {
+            (Some(window), Some(page)) => window.open(page),
+            (Some(_), None) => {}
+            (closed, page) => *closed = Some(tipbox::Window::new(self.window_places[3], page)),
+        }
+        escape::touch(&mut self.esc_order, escape::WindowId::TipBox);
+    }
+
+    /// Changes what's ticked in the Adventure Guide, and saves it when that changed anything.
+    pub(crate) fn change_guide(&mut self, change: impl FnOnce(&mut guide::Done)) {
+        let done = self.guide_done.get_or_insert_with(|| guide::Done::parse(&read_guide_done(&self.me.name)));
+        let before = done.text();
+        change(done);
+        let saved = done.text();
+        if saved != before {
+            write_guide_done(&self.me.name, &saved);
+        }
+    }
+
+    pub(crate) fn toggle_guide(&mut self) {
+        if self.guide.take().is_some() {
+            escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        } else {
+            self.guide = Some(self.guide_kept.take().unwrap_or_else(|| guide::Window::new(self.window_places[4])));
+            escape::touch(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        }
+    }
+
+    /// GO was pressed in the guide: it closes, so the way there can be seen, and opens again as it was. A
+    /// quest's NPC on `cell` is looked for on arrival (`miss_guide_npc`).
+    pub(crate) fn leave_guide(&mut self, map: String, cell: Option<[u16; 2]>) {
+        let quests = self.guide.as_ref().is_some_and(guide::Window::on_quests);
+        self.guide_goal = cell.filter(|_| quests).map(|cell| (map, cell, None));
+        let kept = self.guide.take();
+        escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        self.guide_kept = kept.map(|mut window| {
+            window.typing = false;
+            window
+        });
+    }
+
+    /// Says so when nobody is where the guide sent the player, three seconds after they got there: the guide's lists
+    /// are the game's, and the server may not have that quest, or not show its NPC yet.
+    pub(crate) fn miss_guide_npc(&mut self, tables: &lua::NaviTables, now: Instant) {
+        let Some((map, cell, since)) = &mut self.guide_goal else { return };
+        let goal = cell.map(i32::from);
+        let near = |at: [i32; 2]| (at[0] - goal[0]).abs() <= 12 && (at[1] - goal[1]).abs() <= 12;
+        if navigation::navi_map(tables, &self.map) != *map || !near(self.player.cell) {
+            *since = None;
+            return;
+        }
+        if now.saturating_duration_since(*since.get_or_insert(now)).as_secs() < 3 {
+            return;
+        }
+        self.guide_goal = None;
+        // A warp portal is nobody.
+        let npc = |job: u16| job != 45 && (actor::is_npc_job(job) || (10_000..20_000).contains(&job));
+        if !self.units.values().any(|unit| npc(unit.job) && near(unit.cell)) {
+            self.chat_line("Navigation >: Nobody is here now. An earlier quest may come first, or this server doesn't have this one.".into(), CHAT_NAVIGATION);
         }
     }
 
@@ -3546,6 +3747,8 @@ impl Game {
             || self.quest_window.typing
             || self.navi_window.as_ref().is_some_and(|window| window.typing)
             || self.emotion_list.as_ref().is_some_and(|list| list.typing)
+            || self.tip_box.as_ref().is_some_and(|window| window.typing)
+            || self.guide.as_ref().is_some_and(|window| window.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
@@ -3629,6 +3832,8 @@ impl Game {
         self.equipment.swapping = false;
         self.close_macro_window();
         self.attributes = None;
+        self.tip_box = None;
+        self.guide = None;
         self.emotion_list = None;
         self.world_map = None;
         self.minimap_window.close();
@@ -3640,6 +3845,7 @@ impl Game {
         self.ranking = None;
         self.dressroom = None;
         self.dress_figure = None;
+        self.equip_preview = None;
         self.party_dialog = None;
         self.talks = whisper::Talks::default();
         self.friend_setup = None;
@@ -4309,6 +4515,18 @@ impl Game {
         if let Some(window) = &mut self.attributes {
             frames.push(title(&mut window.frame, attributes::SIZE[1], Top::Esc(Attributes)));
         }
+        if let Some(window) = &mut self.tip_box {
+            frames.push(title(&mut window.frame, tipbox::SIZE[1], Top::Esc(TipBox)));
+        }
+        if let Some(window) = &mut self.equip_preview {
+            frames.push(title(&mut window.frame, equip_preview::SIZE[1], Top::Esc(EquipPreview)));
+        }
+        if let Some(window) = &mut self.guide {
+            frames.push(title(&mut window.frame, guide::SIZE[1], Top::Esc(AdventureGuide)));
+        }
+        if let Some(settings) = &mut self.chat.settings {
+            frames.push(title(&mut settings.frame, chat::settings_size()[1], Top::ChatSettings));
+        }
         if let Some(menu) = &mut self.escape {
             let height = menu.height(resurrect);
             frames.push(own(&mut menu.frame, height));
@@ -4493,7 +4711,6 @@ impl Game {
         let menu = self.dialog.as_ref().and_then(|dialog| dialog.menu.as_ref());
         let party_dialog = self.party_dialog.as_ref().filter(|_| self.party_window.frame.open && !self.party_window.frame.dragging());
         let mut kept_rects = vec![
-            self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::SETTINGS_HEIGHT)),
             self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::size()[1])),
             self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),
@@ -4587,6 +4804,7 @@ impl Game {
             FriendSetup => self.friend_setup.is_some(),
             AwayMessage => self.away_prompt.is_some(),
             DressRoom => self.dressroom.is_some(),
+            EquipPreview => self.equip_preview.is_some(),
             Ranking => self.ranking.is_some(),
             Reputation => self.reputation_window.is_some(),
             Navigation => self.navi_window.is_some(),
@@ -4609,6 +4827,8 @@ impl Game {
             EmotionList => self.emotion_list.is_some(),
             Macros => self.macro_window.is_some(),
             Attributes => self.attributes.is_some(),
+            TipBox => self.tip_box.is_some(),
+            AdventureGuide => self.guide.is_some(),
             VendSetup => self.vend_setup.is_some(),
             MyShop => self.my_shop.is_some(),
             SellHistory => self.sell_history.is_some(),
@@ -4891,6 +5111,7 @@ impl Game {
             VigridGachaRewards => self.vigrid_gacha.close_rewards(),
             Materials => self.materials = None,
             PartySetup | PartyCreate | PartyInviteName => self.party_dialog = None,
+            EquipPreview => self.equip_preview = None,
             DressRoom => {
                 self.dressroom = None;
                 self.dress_figure = None;
@@ -4932,6 +5153,8 @@ impl Game {
             EmotionList => self.emotion_list = None,
             Macros => drop(self.close_macro_window()),
             Attributes => self.attributes = None,
+            TipBox => self.tip_box = None,
+            AdventureGuide => self.guide = None,
             VendSetup => {
                 let _ = self.session.open_shop("", false, &[]);
                 self.vend_setup = None;
@@ -5873,19 +6096,21 @@ mod tests {
         ("cashshop", 1, 0),
         ("catalog", 1, 0),
         // A torn-off tab's window moves with the chat's own code.
-        ("chat", 0, 1),
+        ("chat", 1, 0),
         ("chatroom", 1, 0),
         ("clan", 1, 0),
         ("cutin", 1, 0),
         ("dressroom", 1, 0),
         ("emotion_list", 1, 0),
         ("enchant", 1, 0),
+        ("equip_preview", 1, 0),
         ("equipment", 1, 0),
         ("escape", 1, 0),
         ("forge", 1, 0),
         // Its sliders are dragged with it.
         ("game_settings", 0, 1),
         ("grade", 1, 0),
+        ("guide", 1, 0),
         ("guild", 1, 0),
         // The companion, its tip and its create window keep their places by each other.
         ("guild_companion", 0, 3),
@@ -5930,6 +6155,7 @@ mod tests {
         ("status", 1, 0),
         ("storage", 2, 0),
         ("stylist", 1, 0),
+        ("tipbox", 1, 0),
         ("trade", 1, 0),
         ("vend", 4, 0),
         ("vigrid_auto", 1, 0),

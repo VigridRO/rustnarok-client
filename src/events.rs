@@ -469,7 +469,7 @@ impl App {
                     card_view: None,
                     item_lines: 0,
                     quick_moving: false,
-                    item_place: iteminfo::DEFAULT_PLACE,
+                    item_place: iteminfo::first_place(),
                     pick_places: [pick_list::icon_position(screen()); 2],
                     whispered: whisper::Sent::default(),
                     whisper_named: String::new(),
@@ -565,6 +565,8 @@ impl App {
                     map_property: None,
                     dress_lists: dress_lists.map(|[hair, hair_color, clothes_color]| dressroom::Lists { hair, hair_color, clothes_color }).unwrap_or_default(),
                     dressroom: None,
+                    equip_preview: None,
+                    equip_figure: None,
                     ranking: None,
                     reputation: HashMap::new(),
                     reputation_window: None,
@@ -704,16 +706,24 @@ impl App {
                     chat_links: Vec::new(),
                     dialog_links: Vec::new(),
                     item_links: Vec::new(),
+                    tip_links: Vec::new(),
+                    guide_links: Vec::new(),
+                    guide_done: None,
+                    guide_kept: None,
+                    hide_warp_failed: false,
+                    guide_goal: None,
                     room: None,
                     room_make: None,
                     room_password: None,
                     room_settings: chatroom::Settings::default(),
                     emotion_list: None,
+                    tip_box: None,
+                    guide: None,
                     emotion_sent: None,
                     macro_window: None,
                     attributes: None,
                     macro_lines: macros::load(macros::path().as_deref(), &self.messages),
-                    window_places: [emotion_list::HOME, macros::HOME, attributes::HOME],
+                    window_places: [emotion_list::HOME, macros::HOME, attributes::HOME, tipbox::HOME, guide::HOME],
                     room_tried: false,
                     esc_order: Vec::new(),
                     save_asked: false,
@@ -1285,7 +1295,7 @@ impl App {
                 game.refine = Some(window);
                 game.raise(Panel::Inventory);
             }
-            // Kind 8 is grade enchanting and opens the inventory beside it. Kind 1 is the stylist. Kind 7 is the
+            // Kind 5 is a page of the Tip Box (a script's `opentips`). Kind 8 is grade enchanting and opens the inventory beside it. Kind 1 is the stylist. Kind 7 is the
             // attendance check, with the days attended: at login while today's reward waits, or when the menu asks.
             MapEvent::UiOpen { kind, data } => {
                 if kind == attendance::UI_KIND {
@@ -1308,6 +1318,8 @@ impl App {
                         game.attendance = Some(window);
                         escape::touch(&mut game.esc_order, escape::WindowId::Attendance);
                     }
+                } else if kind == tipbox::UI_KIND {
+                    game.open_tip(Some(data).filter(|&page| page != 0));
                 } else if kind == grade::UI_KIND {
                     let window = grade::GradeEnchant::new(crate::screen(), control::now());
                     game.inventory.frame.open = true;
@@ -1647,6 +1659,13 @@ impl App {
             MapEvent::Chat { id, message, .. } if game.room.is_some() => {
                 game.room.as_mut().unwrap().lines.push((message, if id.is_none() { chatroom::OWN_LINE } else { chatroom::OTHER_LINE }));
             }
+            // A navigation's warp was refused: it goes by the way in, and the refusal isn't shown.
+            MapEvent::Chat { message, .. }
+                if message == navigation::BARRED && {
+                    game.hide_warp_failed = game.warp_refused(&self.navi_tables, &self.messages, &self.grf);
+                    game.hide_warp_failed
+                } => {}
+            MapEvent::Chat { message, .. } if message == navigation::WARP_FAILED && std::mem::take(&mut game.hide_warp_failed) => {}
             // Others' plain public chat stays out of the log under /notalkmsg or /notalkmsg2; the balloon shows anyway.
             MapEvent::Chat { id, message, color } => {
                 game.say(id, message.clone(), color.unwrap_or(CHAT_WHITE));
@@ -2034,6 +2053,7 @@ impl App {
             MapEvent::Quests(quests) => game.quests = quests,
             // A new quest: its line and icon; one already known is refreshed in place.
             MapEvent::QuestAdded(quest) => {
+                game.change_guide(|done| done.quest(quest.id, false));
                 if quest_notice::add(&mut game.quests, quest) {
                     game.chat_line_kind(self.messages.get(quest_notice::RECEIVED).cloned().unwrap_or_default(), quest_notice::YELLOW, chat::Kind::Quest);
                     game.quest_icon = true;
@@ -2041,6 +2061,7 @@ impl App {
             }
             MapEvent::QuestRemoved(id) => {
                 if game.quests.iter().any(|quest| quest.id == id) {
+                    game.change_guide(|done| done.quest(id, true));
                     let title = self.quest_texts.get(&id).map_or_else(|| id.to_string(), |text| text.title.clone());
                     let line = messages::fill(self.messages.get(quest_notice::DELETED).map_or("", String::as_str), &[&title]);
                     game.chat_line_kind(line, quest_notice::YELLOW, chat::Kind::Quest);

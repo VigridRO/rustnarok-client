@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::text::Font;
 
+use crate::glass::{self, GOLD_TEXT, LogIcon, MUTED, TEXT, shadowed};
+use crate::item_card::BLUE;
 use crate::line_edit::{Caret, History, Move};
 use crate::links::{self, ItemLink, Target};
 use crate::render::{Gpu, Texture};
@@ -2975,6 +2977,65 @@ const SETTINGS_KINDS: [Kind; 24] = [
     Kind::EquipProperties,
 ];
 
+/// The Glass look shows every kind at once: three cards of eight, a switch a row.
+const GLASS_SETTINGS: [f32; 2] = [872.0, 446.0];
+const LOG_META: [f32; 4] = [16.0, 47.0, 840.0, 26.0];
+const LOG_CARD: [f32; 4] = [16.0, 81.0, 272.0, 306.0];
+const LOG_CARD_PITCH: f32 = 284.0;
+/// The first row's top in a card, and how tall each is.
+const LOG_ROWS: f32 = 30.0;
+const LOG_ROW: f32 = 34.0;
+const LOG_SWITCH: [f32; 2] = [46.0, 18.0];
+const LOG_FOOT: f32 = 399.0;
+const LOG_ALL: [f32; 4] = [18.0, 410.0, 170.0, 20.0];
+const LOG_CLOSE: [f32; 4] = [772.0, 408.0, 84.0, 25.0];
+const LOG_CARDS: [(&str, [(Kind, LogIcon); 8]); 3] = [
+    (
+        "CHAT & SOCIAL",
+        [
+            (Kind::General, LogIcon::Bubble),
+            (Kind::Public, LogIcon::Bubble),
+            (Kind::Whisper, LogIcon::Bubble),
+            (Kind::Party, LogIcon::People),
+            (Kind::Guild, LogIcon::Shield),
+            (Kind::Ally, LogIcon::Flag),
+            (Kind::Clan, LogIcon::People),
+            (Kind::DisplayCall, LogIcon::Horn),
+        ],
+    ),
+    (
+        "COMBAT & GEAR",
+        [
+            (Kind::Battle, LogIcon::Swords),
+            (Kind::PartyBattle, LogIcon::Swords),
+            (Kind::Battlefield, LogIcon::Shield),
+            (Kind::SkillFailure, LogIcon::Pulse),
+            (Kind::Status, LogIcon::Pulse),
+            (Kind::Equipment, LogIcon::Armor),
+            (Kind::DamagedEquipment, LogIcon::Armor),
+            (Kind::EquipProperties, LogIcon::Armor),
+        ],
+    ),
+    (
+        "PROGRESSION & PARTY",
+        [
+            (Kind::Experience, LogIcon::Star),
+            (Kind::Quest, LogIcon::Scroll),
+            (Kind::ItemLog, LogIcon::Bag),
+            (Kind::Woe, LogIcon::Flag),
+            (Kind::PartyItemLog, LogIcon::Bag),
+            (Kind::PartyStatus, LogIcon::Pulse),
+            (Kind::PartyConfig, LogIcon::People),
+            (Kind::GuildExp, LogIcon::Gauge),
+        ],
+    ),
+];
+
+/// The settings window's size in the look shown.
+pub fn settings_size() -> [f32; 2] {
+    if crate::window::glass() { GLASS_SETTINGS } else { [SETTINGS_WIDTH, SETTINGS_HEIGHT] }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SettingsHit {
     Title(TitleHit),
@@ -2990,7 +3051,13 @@ impl Settings {
     /// At ((W − 640) / 2 + 400, 200·H / 480): (592, 320) on 1024×768.
     pub fn new(tab: usize) -> Self {
         let [width, height] = screen();
-        let mut frame = Frame::new([(width - 640.0) / 2.0 + 400.0, 200.0 * height / 480.0], SETTINGS_WIDTH);
+        let [own_width, own_height] = settings_size();
+        let place = if crate::window::glass() {
+            [((width - own_width) * 0.5).floor().max(0.0), ((height - own_height) * 0.4).floor().max(0.0)]
+        } else {
+            [(width - 640.0) / 2.0 + 400.0, 200.0 * height / 480.0]
+        };
+        let mut frame = Frame::new(place, own_width);
         frame.open = true;
         Self { frame, tab, first: 0, picked: None }
     }
@@ -3010,7 +3077,33 @@ impl Settings {
         ([SETTINGS_WIDTH - 15.0, y], [SETTINGS_ARROW, SETTINGS_ARROW])
     }
 
+    /// Glass: each kind's row, with its icon and its corner in the window.
+    fn glass_rows() -> impl Iterator<Item = (Kind, LogIcon, [f32; 2])> {
+        LOG_CARDS.iter().enumerate().flat_map(|(card, (_, kinds))| {
+            let x = LOG_CARD[0] + card as f32 * LOG_CARD_PITCH;
+            kinds.iter().enumerate().map(move |(row, &(kind, icon))| (kind, icon, [x, LOG_CARD[1] + LOG_ROWS + row as f32 * LOG_ROW]))
+        })
+    }
+
+    fn glass_hit(&self, cursor: [f32; 2]) -> Option<SettingsHit> {
+        let local = glass::tech_local(&self.frame, GLASS_SETTINGS, cursor)?;
+        if let Some(hit) = glass::tech_title_hit(GLASS_SETTINGS[0], local) {
+            return Some(SettingsHit::Title(hit));
+        }
+        if contains_box(LOG_ALL, local) {
+            return Some(SettingsHit::All);
+        }
+        if contains_box(LOG_CLOSE, local) {
+            return Some(SettingsHit::Title(TitleHit::Close));
+        }
+        let row = Self::glass_rows().find(|&(.., corner)| contains(corner, [LOG_CARD[2], LOG_ROW], local));
+        Some(row.map_or(SettingsHit::Window, |(kind, ..)| SettingsHit::Kind(kind)))
+    }
+
     pub fn hit(&self, cursor: [f32; 2]) -> Option<SettingsHit> {
+        if crate::window::glass() {
+            return self.glass_hit(cursor);
+        }
         let local = self.frame.local(cursor, SETTINGS_HEIGHT)?;
         if let Some(hit) = self.frame.title_hit(local) {
             return Some(SettingsHit::Title(hit));
@@ -3036,6 +3129,10 @@ impl Settings {
     /// The pointer resting at `cursor` over the window: the row there is picked; off the rows (the title bar, under
     /// them) none is. Its buttons, scroll arrows and column and the "all on" box keep the one picked.
     pub fn rest(&mut self, cursor: [f32; 2]) {
+        if crate::window::glass() {
+            self.picked = if let Some(SettingsHit::Kind(kind)) = self.hit(cursor) { Some(kind) } else { None };
+            return;
+        }
         match self.hit(cursor) {
             Some(SettingsHit::Kind(kind)) => self.picked = Some(kind),
             Some(SettingsHit::Title(TitleHit::Title)) => self.picked = None,
@@ -3054,6 +3151,14 @@ impl Settings {
             let [x, y] = self.frame.at(at);
             (name, [x, y, size[0], size[1]])
         };
+        if crate::window::glass() {
+            if self.frame.minimized {
+                return Vec::new();
+            }
+            let rows = Self::glass_rows().map(|(kind, _, corner)| boxed(format!("tab_{}", kind.name()), corner, [LOG_CARD[2], LOG_ROW]));
+            let buttons = [("tab_all", LOG_ALL), ("tab_close", LOG_CLOSE)].map(|(name, [x, y, w, h])| boxed(name.to_owned(), [x, y], [w, h]));
+            return rows.chain(buttons).collect();
+        }
         let mut boxes: Vec<_> = self
             .rows()
             .map(|(row, kind)| boxed(format!("tab_{}", kind.name()), [8.0, TITLE_HEIGHT + row as f32 * SETTINGS_ROW], [SETTINGS_WIDTH - 26.0, SETTINGS_ROW]))
@@ -3062,6 +3167,78 @@ impl Settings {
             boxes.push(boxed(name.to_owned(), at, size));
         }
         boxes
+    }
+
+    /// The Glass look. A kind's switch shows whether the tab has its lines.
+    pub fn draw_glass<'a>(&self, layer: &mut Layer<'a>, glass: &'a glass::Assets, font: &Font, messages: &[String], tab: &Tab, pointer: [f32; 2]) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let line = font.line_height();
+        let name = tab.label.text(messages).trim().to_uppercase();
+        let title = glass::fit_bold(font, &format!("{name} LOG SETTINGS"), 300.0);
+        glass.tech.draw_frame(layer, glass, at([0.0; 2]), GLASS_SETTINGS, &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        glass.item_card.draw_corners(layer, at([0.0; 2]), GLASS_SETTINGS);
+        // Which tab it's about, and how many kinds that shows.
+        let [x, y, w, h] = LOG_META;
+        glass.tech.row_bar.draw(layer, at([x, y]), [w, h]);
+        let bubble = glass.log.icon(LogIcon::Bubble);
+        let words = glass::fit_bold(font, &format!("TAB: {name}"), 260.0);
+        glass.slot.draw(layer, at([x + 4.0, y + 3.0]), [font.ui_bold_width(&words).ceil() + 38.0, h - 6.0]);
+        layer.sprites.push((bubble, at([x + 11.0, y + 5.0]), bubble.size));
+        let middle = |top: f32, height: f32| top + ((height - line) * 0.5).floor();
+        shadowed(layer, words, at([x + 32.0, middle(y, h)]), BLUE, true);
+        let on = SETTINGS_KINDS.iter().filter(|kind| tab.kinds.contains(kind)).count();
+        let words = format!("{on} / {} ENABLED", SETTINGS_KINDS.len());
+        let color = if on == 0 { MUTED } else { BLUE };
+        shadowed(layer, words.clone(), at([x + w - 12.0 - font.ui_bold_width(&words).ceil(), middle(y, h)]), color, true);
+
+        let [x, y, w, h] = LOG_CARD;
+        for (card, (heading, _)) in LOG_CARDS.iter().enumerate() {
+            let x = x + card as f32 * LOG_CARD_PITCH;
+            glass.tech.row_bar.draw(layer, at([x, y]), [w, h]);
+            shadowed(layer, (*heading).to_owned(), at([x + 12.0, y + 8.0]), GOLD_TEXT, true);
+            let from = x + 22.0 + font.ui_bold_width(heading).ceil();
+            layer.sprites.push((&glass.log.rule, at([from, y + 15.0]), [x + w - 12.0 - from, 1.0]));
+        }
+        // The row under the pointer, while no other window is over it.
+        let hit = self.hit(pointer);
+        let lit = self.picked.filter(|kind| hit == Some(SettingsHit::Kind(*kind)));
+        for (row, (kind, icon, [x, y])) in Self::glass_rows().enumerate() {
+            let over = lit == Some(kind);
+            if over {
+                glass.slot_cyan.draw(layer, at([x + 3.0, y + 1.0]), [w - 6.0, LOG_ROW - 2.0]);
+            } else if row % 8 > 0 && lit != Self::glass_rows().nth(row - 1).map(|(kind, ..)| kind) {
+                layer.sprites.push((&glass.tech.line_slate, at([x + 12.0, y]), [w - 24.0, 1.0]));
+            }
+            let on = tab.kinds.contains(&kind);
+            let icon = glass.log.icon(icon);
+            layer.sprites.push((icon, at([x + 12.0, y + 9.0]), icon.size));
+            let switch = [x + w - 12.0 - LOG_SWITCH[0], y + 8.0];
+            let room = switch[0] - x - 42.0;
+            let ink = if over { GOLD_TEXT } else { TEXT };
+            let (label, note) = glass_label(kind, messages);
+            let top = if note.is_empty() { middle(y, LOG_ROW) } else { y + 2.0 };
+            shadowed(layer, glass::fit_text(&label, room, font), at([x + 36.0, top]), ink, false);
+            if !note.is_empty() {
+                shadowed(layer, glass::fit_text(note, room, font), at([x + 36.0, top + line]), MUTED, false);
+            }
+            layer.sprites.push((&glass.log.switch[usize::from(on)], at(switch), LOG_SWITCH));
+            // The word is on the side the knob isn't.
+            let word = if on { "ON" } else { "OFF" };
+            let from = if on { switch[0] + 9.0 } else { switch[0] + 19.0 };
+            shadowed(layer, word.to_owned(), at([from, middle(switch[1], LOG_SWITCH[1])]), if on { TEXT } else { MUTED }, false);
+        }
+
+        layer.sprites.push((&glass.tech.line_slate, at([16.0, LOG_FOOT]), [GLASS_SETTINGS[0] - 32.0, 1.0]));
+        let [x, y, _, h] = LOG_ALL;
+        let tick = &glass.tech.tick[usize::from(all_on(&tab.kinds))];
+        layer.sprites.push((tick, at([x, y + ((h - tick.size[1]) * 0.5).floor()]), tick.size));
+        shadowed(layer, "All".into(), at([x + 22.0, middle(y, h)]), if hit == Some(SettingsHit::All) { GOLD_TEXT } else { TEXT }, true);
+        shadowed(layer, "Toggle all options".into(), at([x + 46.0, middle(y, h)]), MUTED, false);
+        let [x, y, w, h] = LOG_CLOSE;
+        glass::draw_label_button(layer, glass, font, at([x, y]), [w, h], "CLOSE", false, true, contains(at([x, y]), [w, h], pointer));
     }
 
     pub fn draw<'a>(&self, layer: &mut Layer<'a>, chrome: &'a Chrome, assets: &'a Assets, messages: &[String], tab: &Tab, pointer: [f32; 2]) {
@@ -3108,6 +3285,18 @@ impl Settings {
         layer.sprites.push((check, at(SETTINGS_ALL.0), check.size));
         // ponytail: the box's label is ours.
         layer.texts.push(("All".into(), at([SETTINGS_ALL.0[0] + check.size[0] + 4.0, SETTINGS_ALL.0[1] - 1.0]), [0, 0, 0]));
+    }
+}
+
+/// A kind's name in the Glass look, and a line under it: some of the data's names are too long for a row.
+fn glass_label(kind: Kind, messages: &[String]) -> (String, &'static str) {
+    match kind {
+        // The data calls this one "Public", as the chat.
+        Kind::General => ("System messages".into(), ""),
+        Kind::Ally => ("Alliance Chat".into(), ""),
+        Kind::GuildExp => ("Max repayment experience".into(), "When repaid EXP is at its most"),
+        Kind::EquipProperties => ("Equipment attribute changes".into(), "When gear is put on or off"),
+        _ => (kind.label(messages), ""),
     }
 }
 
@@ -3176,6 +3365,8 @@ pub enum Command {
     AuraOff,
     /// /emo: the emotion list, open or closed.
     EmotionList,
+    /// `/tip`: the Tip Box.
+    TipBox,
     /// /emotion, /이모션: the emotion commands, a line each.
     EmotionHelp,
     /// /memo: where the player stands becomes a Warp Portal destination.
@@ -3412,6 +3603,7 @@ pub fn command(text: &str) -> Option<Command> {
         "/aura" => Command::Aura,
         "/aura2" => Command::AuraOff,
         "/emo" => Command::EmotionList,
+        "/tip" => Command::TipBox,
         "/emotion" | "/이모션" => Command::EmotionHelp,
         "/achievement" => Command::Achievements,
         "/memo" => Command::Memo,
@@ -4021,6 +4213,23 @@ mod tests {
         chat.drop_stale();
         assert_eq!(chat.input, "");
         assert!(Settings::new(0).button_boxes().iter().all(|(name, _)| name != "tab_party_search"));
+    }
+
+    #[test]
+    fn the_glass_settings_show_every_kind_at_once() {
+        crate::window::TEST_GLASS.set(true);
+        let settings = Settings::new(0);
+        let listed: HashSet<Kind> = Settings::glass_rows().map(|(kind, ..)| kind).collect();
+        assert_eq!((listed.len(), &listed), (SETTINGS_KINDS.len(), &SETTINGS_KINDS.into_iter().collect()));
+        for (name, [x, y, w, h]) in settings.button_boxes() {
+            let hit = settings.hit([x + w * 0.5, y + h * 0.5]).unwrap();
+            match hit {
+                SettingsHit::Kind(kind) => assert_eq!(name, format!("tab_{}", kind.name())),
+                SettingsHit::All => assert_eq!(name, "tab_all"),
+                _ => assert_eq!((name.as_str(), hit), ("tab_close", SettingsHit::Title(TitleHit::Close))),
+            }
+        }
+        crate::window::TEST_GLASS.set(false);
     }
 
     /// The tab settings window's side strips: 20 pieces down the left, 21 down the right at its 200 px; none on a
@@ -4677,7 +4886,7 @@ mod tests {
         assert_eq!(command("/mineffect"), Some(Command::MinEffect));
         assert_eq!(command("/fog"), Some(Command::Fog));
         assert_eq!(command("/mable"), Some(Command::Mable));
-        assert_eq!(command("/emo"), Some(Command::EmotionList));
+        assert_eq!([command("/emo"), command("/tip")], [Some(Command::EmotionList), Some(Command::TipBox)]);
         assert_eq!([command("/eqopen"), command("/장비공개")], [Some(Command::ShowEquipment), Some(Command::ShowEquipment)]);
         assert_eq!(command("/str+ 5"), Some(Command::RaiseStat { stat: 13, amount: 5 }));
         assert_eq!(command("/luk+ 3 more"), Some(Command::RaiseStat { stat: 18, amount: 3 }));
