@@ -1082,7 +1082,7 @@ impl App {
                         };
                         if let Some(link) = link {
                             game.chat.naming = false;
-                            game.chat.type_whole(&link);
+                            game.type_link(&link);
                         }
                     }
                     hit => {
@@ -1669,7 +1669,7 @@ impl App {
                             && let Some(item) = game.inventory.get(index)
                         {
                             let name = inventory::item_name(&self.items, item.id, item.identified, item.refine);
-                            game.chat.type_whole(&item_link(item.id, &name));
+                            game.type_link(&item_link(item.id, &name));
                         } else if hit == inventory::Hit::Expand {
                             // The same question a voucher opens comes back from the server.
                             let _ = game.session.ask_expansion();

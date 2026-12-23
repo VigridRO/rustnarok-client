@@ -1776,6 +1776,13 @@ impl Game {
         }
     }
 
+    /// Puts a link (an item's, a place's) on the chat line, and opens the line battle mode keeps shut.
+    pub(crate) fn type_link(&mut self, link: &str) {
+        self.chat_mode.open_line();
+        self.chat.mode_icon = self.chat_mode.icon();
+        self.chat.type_whole(link);
+    }
+
     /// Opens the navigation window (open already, it stays as it is).
     pub(crate) fn open_navigation(&mut self) -> &mut navi_window::Window {
         if self.navi_window.is_none() {

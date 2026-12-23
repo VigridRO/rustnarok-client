@@ -40,6 +40,11 @@ impl Mode {
         self.line_open = false;
     }
 
+    /// Something was put on the line for the player to send: it opens, so they see it.
+    pub fn open_line(&mut self) {
+        self.line_open = self.on;
+    }
+
     /// Turns battle mode on or off; either way the line is open (the next Enter on an empty box closes it). The
     /// message to print.
     pub fn toggle(&mut self) -> usize {
@@ -379,6 +384,16 @@ mod tests {
         draft.clear();
         assert_eq!(apply_draft(&mut mode, &mut draft, KeyKind::Enter, false, &bindings), Delivery::Closed);
         assert!(!mode.chat_line_open());
+    }
+
+    #[test]
+    fn a_link_put_on_the_line_opens_it() {
+        let mut mode = Mode { on: true, line_open: false };
+        mode.open_line();
+        assert!(mode.battle_line_open());
+        let mut off = Mode::default();
+        off.open_line();
+        assert_eq!(off, Mode::default());
     }
 
     #[test]
