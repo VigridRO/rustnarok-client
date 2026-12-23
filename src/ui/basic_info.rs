@@ -140,6 +140,25 @@ const GLASS_HEX_ICON_MAX: f32 = 34.0;
 const GLASS_HEX_MINI_ICON_MAX: f32 = 30.0;
 /// The recessed tile behind each real RO icon in the open Glass menu grid.
 const GLASS_MENU_TILE: [f32; 2] = [36.0, 36.0];
+/// The Glass menu's grid: how many to a row, how far apart, and the room over and under the tiles.
+const GLASS_MENU_COLUMNS: usize = 7;
+const GLASS_MENU_STEP: f32 = 42.0;
+const GLASS_MENU_PAD: f32 = 14.0;
+/// How far its panel is in from the window's sides.
+const GLASS_MENU_EDGE: f32 = 4.0;
+
+/// The `place`th of `count` buttons in the Glass menu, under its top edge, in a window `width` wide: every row stands in
+/// the middle, the short last one too.
+fn glass_menu_corner(width: f32, place: usize, count: usize) -> [f32; 2] {
+    let (row, column) = (place / GLASS_MENU_COLUMNS, place % GLASS_MENU_COLUMNS);
+    let here = (count - row * GLASS_MENU_COLUMNS).min(GLASS_MENU_COLUMNS);
+    let across = here as f32 * GLASS_MENU_STEP - (GLASS_MENU_STEP - MENU_BUTTON_SIZE[0]);
+    [((width - across) * 0.5).floor() + column as f32 * GLASS_MENU_STEP, GLASS_MENU_PAD + 1.0 + row as f32 * GLASS_MENU_STEP]
+}
+
+fn glass_menu_height(count: usize) -> f32 {
+    count.div_ceil(GLASS_MENU_COLUMNS) as f32 * GLASS_MENU_STEP - (GLASS_MENU_STEP - GLASS_MENU_TILE[1]) + 2.0 * GLASS_MENU_PAD
+}
 
 /// The Glass panel's height: its stepped plate down to the footer trapezoid, for two bars or three (4th jobs' AP).
 pub fn glass_height(fourth: bool) -> f32 {
@@ -690,7 +709,13 @@ impl BasicInfo {
 
     /// The window, plus the menu toggle and the open menu under it.
     pub fn height(&self) -> f32 {
-        if self.menu_open { self.button_corner(0)[1] + visible().len().div_ceil(MENU_COLUMNS) as f32 * MENU_STEP[1] } else { self.menu_top() }
+        if self.menu_open && crate::window::glass() {
+            self.menu_top() + glass_menu_height(visible().len())
+        } else if self.menu_open {
+            self.button_corner(0)[1] + visible().len().div_ceil(MENU_COLUMNS) as f32 * MENU_STEP[1]
+        } else {
+            self.menu_top()
+        }
     }
 
     /// The menu is its own strip at the window's bottom edge (minimised or not): its toggle bar at the edge, the menu's
@@ -706,6 +731,9 @@ impl BasicInfo {
     /// The `place`th visible button's corner in the window. In a window wider than 220 (a long zeny line) the grid moves
     /// right by half the extra width, centred on the stretched menu back.
     pub fn button_corner(&self, place: usize) -> [f32; 2] {
+        if crate::window::glass() {
+            return offset([0.0, self.menu_top()], glass_menu_corner(self.width, place, visible().len()));
+        }
         let shift = ((self.width - WIDTH) / 2.0).floor().max(0.0);
         [
             shift + MENU_BUTTONS[0] + (place % MENU_COLUMNS) as f32 * MENU_STEP[0],
@@ -1159,7 +1187,8 @@ impl BasicInfo {
         let at = |local: [f32; 2]| self.frame.at(local);
         let top = self.toggle_top();
         if self.menu_open {
-            glass.panel.draw(layer, at([0.0, self.menu_top()]), [self.width, self.height() - self.menu_top()]);
+            let (left, size) = (GLASS_MENU_EDGE, [self.width - 2.0 * GLASS_MENU_EDGE, self.height() - self.menu_top()]);
+            glass.tech.panel.draw(layer, at([left, self.menu_top()]), size);
         }
         let x = ((self.width - GLASS_TAB[0]) / 2.0).floor();
         layer.sprites.push((&glass.status_hud.menu_tab, at([x, top]), GLASS_TAB));
@@ -1289,6 +1318,17 @@ pub fn menu_tip(button: &str, messages: &[String], keys: impl Fn(Action) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_glass_menus_rows_stand_in_the_middle() {
+        let middle = |places: std::ops::Range<usize>| {
+            let [first, last] = [places.start, places.end - 1].map(|place| glass_menu_corner(328.0, place, 19)[0]);
+            (first + last + MENU_BUTTON_SIZE[0]) * 0.5
+        };
+        assert_eq!([middle(0..7), middle(7..14), middle(14..19)], [164.0; 3]);
+        assert_eq!(glass_menu_corner(328.0, 7, 19)[1] - glass_menu_corner(328.0, 0, 19)[1], GLASS_MENU_STEP);
+        assert_eq!([glass_menu_height(14), glass_menu_height(19)], [106.0, 148.0]);
+    }
 
     #[test]
     fn alt_v_switches_small_and_full() {
