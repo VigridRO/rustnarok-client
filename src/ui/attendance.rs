@@ -16,6 +16,7 @@ use rustnarok_client::lua::{Attendance, ItemInfo};
 use rustnarok_client::messages;
 use rustnarok_client::text::Font;
 
+use crate::actor::{Placed, SpriteSet, Timing};
 use crate::render::{Gpu, Texture};
 use crate::window::{Frame, TitleHit};
 use crate::{Layer, UI, contains, inventory, offset, screen, window};
@@ -35,6 +36,8 @@ const DAYS: usize = 3471;
 pub const FAILED: usize = 3472;
 const CLOSE: usize = 3045;
 
+/// The Glass window's keeper: the Kafra the classic window's picture shows.
+pub const KEEPER: &str = "data\\sprite\\npc\\4_f_kafra9";
 /// The Glass window's height.
 pub const GLASS_HEIGHT: f32 = look::SIZE[1];
 /// The window is its picture, 488 × 413 in the middle of the screen; it can't be moved.
@@ -76,9 +79,9 @@ pub struct Assets {
     /// Over a slot whose reward was taken: plain, and the one taken today.
     taken: [Texture; 2],
     close: [Texture; 2],
-    /// The Glass look's: its own art, and the keeper and a chest out of the picture.
+    /// The Glass look's: its own art, and the keeper's chests and one of them out of the picture.
     art: crate::glass::AttendanceArt,
-    keeper: Option<Texture>,
+    chests: Option<Texture>,
     chest: Option<Texture>,
 }
 
@@ -92,8 +95,8 @@ impl Assets {
             today: [image("bt_slot_a.bmp")?, image("bt_slot_b.bmp")?, image("bt_slot_press.bmp")?],
             taken: [image("bt_slot_off.tga")?, image("bt_slot_complete.tga")?],
             close: [image("bt_ok_normal.bmp")?, image("bt_ok_press.bmp")?],
-            art: crate::glass::AttendanceArt::load(gpu, look::TILE),
-            keeper: picture.as_ref().and_then(look::keeper).map(|image| gpu.texture(&image, false)),
+            art: crate::glass::AttendanceArt::load(gpu, look::TILE, look::BAND, look::CHEST, look::SIDE[1]),
+            chests: picture.as_ref().and_then(look::chests).map(|image| gpu.texture(&image, false)),
             chest: picture.as_ref().and_then(look::chest).map(|image| gpu.texture(&image, false)),
         })
     }
@@ -103,6 +106,8 @@ impl Assets {
 pub enum Hit {
     /// A slot, by its day − 1.
     Slot(usize),
+    /// The reward for every day (Glass).
+    Complete,
     Close,
     /// The Glass window's title bar and its buttons.
     Title(TitleHit),
@@ -117,6 +122,12 @@ pub struct Window {
     pub claimable: bool,
     /// Today's reward was taken.
     taken_today: bool,
+    /// Every day is claimed: the reward for that waits, or was taken.
+    complete_waits: bool,
+    complete_taken: bool,
+    /// The Glass window's keeper, a sprite of the game's own, and how it stands this frame.
+    pub keeper: Option<SpriteSet>,
+    pose: Vec<Placed>,
     /// The event's days (Glass), kept up to date as it's drawn.
     period: look::Period,
     /// The Glass window's days left, with the words it was made of.
@@ -189,6 +200,10 @@ impl Window {
             claimed: 0,
             claimable: false,
             taken_today: false,
+            complete_waits: false,
+            complete_taken: false,
+            keeper: None,
+            pose: Vec::new(),
             period,
             glass_left: None,
             pressed: false,
@@ -206,6 +221,14 @@ impl Window {
         self.claimed = (data / 10) as usize;
         self.taken_today = !data.is_multiple_of(10);
         self.claimable = !self.taken_today && self.claimed < event.rewards.len();
+        self.see_complete(event);
+    }
+
+    /// The reward for every day waits once they're all claimed; the server then counts it as one day more.
+    fn see_complete(&mut self, event: &Attendance) {
+        let days = event.rewards.len();
+        self.complete_waits = event.complete.is_some() && days > 0 && self.claimed == days;
+        self.complete_taken = event.complete.is_some() && days > 0 && self.claimed > days;
     }
 
     /// The days left it shows (0 shows no number).
@@ -214,9 +237,10 @@ impl Window {
     }
 
     /// Today's reward was given: `days` attended now.
-    pub fn rewarded(&mut self, days: u32) {
+    pub fn rewarded(&mut self, days: u32, event: &Attendance) {
         self.claimed = days as usize;
         (self.claimable, self.taken_today) = (false, true);
+        self.see_complete(event);
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
@@ -237,9 +261,9 @@ impl Window {
         Some(if inside && (x / PITCH[0]) < COLUMNS as f32 && index < MOST { Hit::Slot(index) } else { Hit::Window })
     }
 
-    /// Whether `hit` is today's slot with its reward waiting.
+    /// Whether `hit` is today's slot, or the reward for every day, with its reward waiting.
     pub fn claims(&self, hit: Hit) -> bool {
-        self.claimable && hit == Hit::Slot(self.claimed)
+        self.claimable && hit == Hit::Slot(self.claimed) || self.complete_waits && hit == Hit::Complete
     }
 
     /// A press on today's slot leaves it pressed.
@@ -251,6 +275,7 @@ impl Window {
     pub fn reward_at(&self, cursor: [f32; 2], event: &Attendance) -> Option<(u32, u32)> {
         match self.hit(cursor)? {
             Hit::Slot(index) => event.rewards.get(index).copied(),
+            Hit::Complete => event.complete,
             _ => None,
         }
     }
@@ -269,8 +294,10 @@ impl Window {
     }
 
     /// Rasterizes the days left (they're larger than the UI's text).
-    pub fn prepare(&mut self, gpu: &Gpu, font: &Font, event: &Attendance, unix: i64) {
+    pub fn prepare(&mut self, gpu: &Gpu, font: &Font, event: &Attendance, unix: i64, now: Instant) {
         if window::glass() {
+            let ms = now.saturating_duration_since(self.opened).as_secs_f32() * 1000.0;
+            self.pose = self.keeper.as_mut().map(|keeper| keeper.frame(gpu, 0, 0, 0, Timing::Loop(ms))).unwrap_or_default();
             // The day and the month may turn while it's open.
             self.period = look::Period::at(event, unix);
             self.days_left = self.period.left;
@@ -301,7 +328,7 @@ impl Window {
         now: Instant,
     ) {
         if window::glass() {
-            return self.draw_glass(layer, assets, glass, icons, items, font, event, pointer);
+            return self.draw_glass(layer, assets, glass, icons, items, font, event, pointer, now);
         }
         let at = |local: [f32; 2]| offset(corner(), local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -377,7 +404,7 @@ mod tests {
     }
 
     pub(super) fn event() -> Attendance {
-        Attendance { start: 20261101, end: 20261130, rewards: (0..20).map(|day| (501 + day, 1)).collect() }
+        Attendance { start: 20261101, end: 20261130, rewards: (0..20).map(|day| (501 + day, 1)).collect(), complete: None }
     }
 
     #[test]
@@ -395,7 +422,7 @@ mod tests {
         assert_eq!(window.hit(offset(corner(), [200.0, 390.0])), Some(Hit::Close));
         assert_eq!(window.hit(offset(corner(), [-1.0, 10.0])), None);
         // The reward given: 4 days, nothing waiting.
-        window.rewarded(4);
+        window.rewarded(4, &event());
         assert_eq!((window.claimed, window.claimable), (4, false));
         // Today's reward already taken (the 1), or every day done: nothing to click.
         assert!(!Window::open(31, &event(), utc(20261115, 0, 0), now).claimable);

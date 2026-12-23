@@ -2156,7 +2156,7 @@ impl App {
             .map(|item| (item.id, item.identified))
             .chain(game.hotkeys.keys.iter().flatten().filter(|key| !key.skill).map(|key| (key.id, true)))
             .chain(game.viewing.iter().flat_map(|viewed| viewed.items.iter()).map(|item| (item.id, item.identified)))
-            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter()).map(|&(item, _)| (item, true)))
+            .chain(game.attendance.iter().flat_map(|_| self.attendance.rewards.iter().chain(&self.attendance.complete)).map(|&(item, _)| (item, true)))
             .chain(game.vigrid_db.shown_items(font).into_iter().map(|id| (id, true)));
         for (id, identified) in shown_items {
             if let Some(info) = items.get(&id) {
@@ -2678,7 +2678,7 @@ impl App {
         game.announcements.expire(now);
         game.announcements.prepare(gpu, font, &|item: &links::ItemLink| inventory::item_name(items, item.id, true, item.refine));
         if let Some(window) = &mut game.attendance {
-            window.prepare(gpu, font, &self.attendance, memorial::unix_now() as i64);
+            window.prepare(gpu, font, &self.attendance, memorial::unix_now() as i64, now);
         }
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);

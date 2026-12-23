@@ -1301,7 +1301,9 @@ impl App {
                         // Again while it's open: the same window, its days refreshed.
                         window.refresh(data, &self.attendance);
                     } else if self.assets.as_ref().is_some_and(|assets| assets.attendance.is_some()) && (asked || !control::driven()) {
-                        game.attendance = Some(attendance::Window::open(data, &self.attendance, memorial::unix_now() as i64, control::now()));
+                        let mut window = attendance::Window::open(data, &self.attendance, memorial::unix_now() as i64, control::now());
+                        window.keeper = window::glass().then(|| actor::SpriteSet::at(grf, attendance::KEEPER)).flatten();
+                        game.attendance = Some(window);
                         escape::touch(&mut game.esc_order, escape::WindowId::Attendance);
                     }
                 } else if kind == grade::UI_KIND {
@@ -1321,7 +1323,7 @@ impl App {
             // Today's reward is on its way by mail: the calendar marks the day. A failure says so and shuts it.
             MapEvent::AttendanceRewarded { failed: false, days } => {
                 if let Some(window) = &mut game.attendance {
-                    window.rewarded(days);
+                    window.rewarded(days, &self.attendance);
                 }
             }
             MapEvent::AttendanceRewarded { failed: true, .. } => {

@@ -957,6 +957,8 @@ pub struct Attendance {
     pub start: u32,
     pub end: u32,
     pub rewards: Vec<(u32, u32)>,
+    /// Vigrid's reward for claiming every day.
+    pub complete: Option<(u32, u32)>,
 }
 
 const ATTENDANCE: &str = "system\\CheckAttendance.lub";
@@ -1037,8 +1039,8 @@ fn attendance_over(base: Attendance, source: Vec<u8>) -> io::Result<Attendance> 
 fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Attendance> {
     let lua = new_lua()?;
     add_clock(&lua, now).map_err(lua_error)?;
-    let event = std::rc::Rc::new(std::cell::RefCell::new((Attendance { rewards: Vec::new(), ..base }, BTreeMap::new())));
-    let (dated, rewarded, pointed) = (event.clone(), event.clone(), event.clone());
+    let event = std::rc::Rc::new(std::cell::RefCell::new((Attendance { rewards: Vec::new(), complete: None, ..base }, BTreeMap::new())));
+    let (dated, rewarded, pointed, completed) = (event.clone(), event.clone(), event.clone(), event.clone());
     let config = lua
         .create_function(move |_, (_, start, end): (mlua::Value, f64, f64)| {
             let event = &mut dated.borrow_mut().0;
@@ -1054,7 +1056,8 @@ fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Atte
         .map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceConfig", config).map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceReward", reward).map_err(lua_error)?;
-    // Vigrid's own: a day that gives Quest Points and no item. The official client has no such call.
+    // Vigrid's own, which the official client has no calls for: a day that gives Quest Points and no item, and the
+    // reward for claiming every day.
     let points = lua
         .create_function(move |_, (day, amount): (i64, f64)| {
             pointed.borrow_mut().1.insert(day, (0, amount as u32));
@@ -1062,6 +1065,13 @@ fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Atte
         })
         .map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceQuestPoints", points).map_err(lua_error)?;
+    let complete = lua
+        .create_function(move |_, (item, amount): (f64, f64)| {
+            completed.borrow_mut().0.complete = Some((item as u32, amount as u32));
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    lua.globals().set("InsertCheckAttendanceComplete", complete).map_err(lua_error)?;
     exec_bytes(&lua, ATTENDANCE, source)?;
     let main: mlua::Function = lua.globals().get("main").map_err(lua_error)?;
     let (done, message): (bool, Option<String>) = main.call(()).map_err(lua_error)?;
@@ -2833,12 +2843,13 @@ mod tests {
             InsertCheckAttendanceConfig(nil, t.year * 10000 + t.month * 100 + 1, t.year * 10000 + t.month * 100 + last)
             for day = 1, last - 1 do InsertCheckAttendanceReward(day, 500 + day, 1) end
             InsertCheckAttendanceQuestPoints(last, 500)
+            InsertCheckAttendanceComplete(480097, 1)
             return true, 'good'
         end";
         for (days, start, end) in [(20_810, 20261201, 20261231), (20_863, 20270201, 20270228), (21_243, 20280201, 20280229)] {
             let event = super::attendance_at(Default::default(), source.as_bytes().to_vec(), days * 86_400 + 86_399).unwrap();
             assert_eq!((event.start, event.end, event.rewards.len()), (start, end, (end % 100) as usize));
-            assert_eq!((event.rewards[0], *event.rewards.last().unwrap()), ((501, 1), (0, 500)));
+            assert_eq!((event.rewards[0], *event.rewards.last().unwrap(), event.complete), ((501, 1), (0, 500), Some((480097, 1))));
         }
         for date in [[1970, 1, 1], [2000, 2, 29], [2026, 12, 31], [2027, 1, 1], [2028, 2, 29], [2100, 3, 1]] {
             assert_eq!(super::date_after(super::days_to(date)), date);

@@ -3495,10 +3495,21 @@ impl TechWindow {
 /// The attendance check's own pictures.
 pub struct AttendanceArt {
     /// Round a day's tile, 6 past each side: today's, the last day's.
-    pub glow: [Texture; 2],
+    /// The third is round the chest for every day.
+    pub glow: [Texture; 3],
+    /// A day's tile: plain, a bonus day's, today's.
+    pub tiles: [Texture; 3],
     pub check: Texture,
     pub calendar: Texture,
-    pub info: Texture,
+    pub clock: Texture,
+    /// What fills the month's bar, the bar for every day, and the line beside the days.
+    pub bars: [Texture; 3],
+    pub diamond: Texture,
+    /// The window's gold corners and the days-left card's: top left, top right, bottom left, bottom right.
+    pub corners: [Texture; 4],
+    pub brackets: [Texture; 4],
+    /// The falling stars: two sizes, each from faint to bright.
+    pub stars: [[Texture; 5]; 2],
     /// The legend's: claimed, today, bonus.
     pub dots: [Texture; 3],
     /// The light the keeper stands in.
@@ -3512,7 +3523,7 @@ pub struct AttendanceArt {
 }
 
 impl AttendanceArt {
-    pub fn load(gpu: &Gpu, tile: [f32; 2]) -> Self {
+    pub fn load(gpu: &Gpu, tile: [f32; 2], band: f32, chest: f32, side: f32) -> Self {
         let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
         let disc = |size: f32, colour: [u8; 3]| {
             tex(ssaa_image(size as u32, size as u32, |px, py| {
@@ -3529,9 +3540,44 @@ impl AttendanceArt {
             }))
         };
         Self {
-            glow: [[0x5C, 0xD6, 0xFF], [0xFF, 0xC8, 0x5A]].map(|colour| tex(bake_tile_glow(tile.map(|side| side as u32), colour))),
+            glow: [(tile, [0x5C, 0xD6, 0xFF]), (tile, [0xFF, 0xC8, 0x5A]), ([chest; 2], [0xFF, 0xC8, 0x5A])]
+                .map(|(size, colour)| tex(bake_tile_glow(size.map(|side| side as u32), colour))),
+            tiles: [
+                [[0x1C, 0x2E, 0x4A], [0x12, 0x20, 0x36], [0x24, 0x38, 0x58], [0x56, 0x74, 0x9C]],
+                [[0x3E, 0x3A, 0x34], [0x26, 0x26, 0x28], [0x4C, 0x45, 0x38], [0xD8, 0xB0, 0x60]],
+                [[0x1E, 0x4E, 0x78], [0x14, 0x34, 0x56], [0x22, 0x5C, 0x8C], [0x7E, 0xDC, 0xFF]],
+            ]
+            .map(|colours| tex(bake_day_tile(tile, band, colours))),
             check: round([0x2E, 0xB0, 0x6C], &[[[4.0, 7.2], [6.2, 9.4]], [[6.2, 9.4], [10.2, 4.8]]], 1.2),
-            info: round([0x2C, 0x84, 0xBC], &[[[7.0, 6.6], [7.0, 10.2]], [[7.0, 3.9], [7.0, 4.1]]], 1.2),
+            clock: tex(ssaa_image(13, 13, |px, py| {
+                let ring = 1.0 - ((px - 6.5).hypot(py - 6.5) - 5.2).abs();
+                let hands = 1.0 - seg_dist(px, py, [6.5, 3.4], [6.5, 6.8]).min(seg_dist(px, py, [6.5, 6.8], [8.8, 7.8]));
+                [0x9C, 0xB4, 0xD0, (235.0 * ring.max(hands).clamp(0.0, 1.0)) as u8]
+            })),
+            bars: [
+                (true, [0x3A, 0x90, 0xE8, 0xFF], [0x86, 0xEC, 0xFF, 0xFF]),
+                (true, [0x3A, 0xA0, 0xEC, 0xFF], [0xF4, 0xCE, 0x78, 0xFF]),
+                (false, [0x7E, 0xDC, 0xFF, 0xF0], [0x3A, 0x78, 0xA8, 0x90]),
+            ]
+            .map(|(across, from, to)| tex(ssaa_image(48, 48, move |px, py| lerp_rgba(from, to, if across { px } else { py } / 48.0)))),
+            diamond: tex(ssaa_image(9, 9, |px, py| {
+                let inside = 4.3 - (px - 4.5).abs() - (py - 4.5).abs();
+                let col = if inside < 1.4 { [0xF0, 0xCC, 0x7C] } else { [0x7E, 0xDC, 0xFF] };
+                [col[0], col[1], col[2], (255.0 * inside.clamp(0.0, 1.0)) as u8]
+            })),
+            corners: std::array::from_fn(|corner| tex(bake_bracket(30, 9.0, 3.4, corner))),
+            brackets: std::array::from_fn(|corner| tex(bake_bracket(16, 5.0, 2.2, corner))),
+            stars: [11_u32, 7].map(|size| {
+                std::array::from_fn(|level| {
+                    tex(ssaa_image(size, size, |px, py| {
+                        let half = size as f32 * 0.5;
+                        // Four points: thin arms from a bright middle.
+                        let far = ((px - half).abs() / half).sqrt() + ((py - half).abs() / half).sqrt();
+                        let bright = ((1.0 - far) * 4.0).clamp(0.0, 1.0) * (level + 1) as f32 / 5.0;
+                        [0xEC, 0xFA, 0xFF, (255.0 * bright) as u8]
+                    }))
+                })
+            }),
             calendar: tex(bake_pixel_icon(
                 [
                     "..#......#..",
@@ -3551,7 +3597,7 @@ impl AttendanceArt {
                 [0xDC, 0xF4, 0xFF, 0xFF],
             )),
             dots: [[0x4E, 0xD0, 0x8A], [0x5C, 0xD6, 0xFF], [0xF2, 0xCE, 0x7A]].map(|colour| disc(7.0, colour)),
-            stage: tex(bake_stage()),
+            stage: tex(bake_stage(side)),
             tail: tex(ssaa_image(14, 10, |px, py| {
                 let inside = -poly_sdf(px, py, &[[1.0, 0.0], [13.0, 0.0], [3.0, 9.0]]);
                 let rim = py > 1.0 && inside < 1.1;
@@ -3588,24 +3634,54 @@ fn bake_tile_glow([w, h]: [u32; 2], [r, g, b]: [u8; 3]) -> RgbaImage {
     })
 }
 
-/// The stage (`184×140`): a round plate with a gold and a cyan ring, and the light standing up from it.
-fn bake_stage() -> RgbaImage {
-    ssaa_image(184, 140, |px, py| {
-        let (dx, dy) = (px - 92.0, py - 112.0);
+/// A day's tile: its fill from top to bottom, the lighter band its number stands on, and its rim.
+fn bake_day_tile([w, h]: [f32; 2], band: f32, [top, bottom, label, rim]: [[u8; 3]; 4]) -> RgbaImage {
+    let solid = |[r, g, b]: [u8; 3], a: u8| [r, g, b, a];
+    ssaa_image(w as u32, h as u32, |px, py| {
+        let d = rounded_box_sdf(px, py, w, h, [5.0; 4]);
+        let mut col = if py < band { lerp_rgba(solid(top, 0xF0), solid(bottom, 0xF4), py / band) } else { solid(label, 0xF4) };
+        col = over(col, solid(rim, (220.0 * (1.2 + d).clamp(0.0, 1.0)) as u8));
+        [col[0], col[1], col[2], (f32::from(col[3]) * (0.5 - d).clamp(0.0, 1.0)) as u8]
+    })
+}
+
+/// A gold corner piece, `thick` wide along the edges with its corner cut by `cut`: 0 top left, 1 top right, 2 bottom
+/// left, 3 bottom right.
+fn bake_bracket(size: u32, cut: f32, thick: f32, corner: usize) -> RgbaImage {
+    let side = size as f32;
+    ssaa_image(size, size, |px, py| {
+        let (x, y) = (if corner % 2 == 1 { side - px } else { px }, if corner >= 2 { side - py } else { py });
+        // How far inside the cut corner, and the slanted ends of the arms.
+        let inside = x.min(y).min((x + y - cut) * std::f32::consts::FRAC_1_SQRT_2);
+        let end = side - 1.0 - x.max(y) - x.min(y) * 0.8;
+        let on = (inside + 0.5).min(thick - inside + 0.5).min(end + 0.5).clamp(0.0, 1.0);
+        let col = lerp_rgba([0xFF, 0xE8, 0xAE, 0xFF], [0xB4, 0x80, 0x38, 0xFF], (inside / thick).clamp(0.0, 1.0));
+        [col[0], col[1], col[2], (255.0 * on) as u8]
+    })
+}
+
+/// How far down the stage its plate's middle is.
+pub const STAGE_FEET: f32 = 142.0;
+
+/// The stage, `w` wide: a round plate with a gold and two cyan rings, and the light standing up from it.
+fn bake_stage(w: f32) -> RgbaImage {
+    ssaa_image(w as u32, 176, |px, py| {
+        let (dx, dy) = (px - w * 0.5, py - STAGE_FEET);
         // How far out on the plate: 1 at its edge.
-        let out = (dx / 84.0).hypot(dy / 22.0);
+        let out = (dx / (w * 0.5 - 6.0)).hypot(dy / 28.0);
         let mut col = [0, 0, 0, 0];
         if dy < 0.0 {
             // The light widens as it rises, and fades to the top and to its sides.
-            let half = 66.0 - dy * 0.16;
+            let half = w * 0.34 - dy * 0.24;
             let side = (1.0 - (dx / half).abs()).clamp(0.0, 1.0).sqrt();
-            col = [0x3C, 0xA8, 0xE8, (78.0 * side * (1.0 + dy / 112.0).clamp(0.0, 1.0)) as u8];
+            col = [0x3C, 0xA8, 0xE8, (92.0 * side * (1.0 + dy / STAGE_FEET).clamp(0.0, 1.0)) as u8];
         }
-        if out < 1.0 {
-            let fill = lerp_rgba([0x4C, 0xC4, 0xF4, 0xB4], [0x10, 0x2C, 0x4E, 0xE0], out);
-            col = over(col, fill);
+        if out < 0.8 {
+            col = over(col, lerp_rgba([0x5C, 0xD4, 0xFF, 0xC8], [0x12, 0x3C, 0x68, 0xD8], out / 0.8));
+        } else if out < 1.0 {
+            col = over(col, [0x0C, 0x1E, 0x36, 0xC0]);
         }
-        for (at, wide, ring) in [(0.98, 0.022, [0xF2, 0xCE, 0x7A]), (0.84, 0.018, [0x7E, 0xDC, 0xFF])] {
+        for (at, wide, ring) in [(0.98, 0.016, [0xF2, 0xCE, 0x7A]), (0.8, 0.018, [0x8E, 0xE6, 0xFF]), (0.66, 0.01, [0x5C, 0xC0, 0xF0])] {
             let on = (1.0 - (out - at).abs() / wide).clamp(0.0, 1.0);
             col = over(col, [ring[0], ring[1], ring[2], (235.0 * on) as u8]);
         }

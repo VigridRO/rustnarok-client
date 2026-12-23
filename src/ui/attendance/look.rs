@@ -2,6 +2,7 @@
 //! days left. It takes any month's length; the days go by the server's count of claims, not by the date.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use rustnarok_client::lua::{Attendance, ItemInfo};
 use rustnarok_client::text::Font;
@@ -11,21 +12,27 @@ use crate::glass::{self, GOLD_TEXT, MUTED, TEXT, centred_text, draw_label_button
 use crate::render::Texture;
 use crate::{Layer, contains, inventory};
 
-pub const SIZE: [f32; 2] = [720.0, 460.0];
+pub const SIZE: [f32; 2] = [940.0, 480.0];
 const COLUMNS: usize = 7;
 /// The most days it has room for: five rows.
 pub const MOST: usize = 35;
-const TILES_AT: [f32; 2] = [16.0, 78.0];
-const PITCH: [f32; 2] = [70.0, 66.0];
-pub const TILE: [f32; 2] = [66.0, 62.0];
-/// The side's left edge and width, and the pieces down it: the bubble, the keeper's stage, the days left.
-const SIDE: [f32; 2] = [520.0, 184.0];
-const BUBBLE: [f32; 2] = [78.0, 44.0];
-const STAGE_TOP: f32 = 126.0;
-const LEFT_CARD: [f32; 2] = [272.0, 78.0];
-const LEGEND_Y: f32 = 366.0;
-const FOOT_Y: f32 = 414.0;
-const CLOSE: [f32; 4] = [600.0, 421.0, 104.0, 26.0];
+const TILES_AT: [f32; 2] = [16.0, 82.0];
+const PITCH: [f32; 2] = [92.0, 78.0];
+/// A day's tile, and how far down it the band with its number starts.
+pub const TILE: [f32; 2] = [84.0, 70.0];
+pub const BAND: f32 = 49.0;
+/// The slot of the chest for every day.
+pub const CHEST: f32 = 56.0;
+const DIVIDER: f32 = 663.0;
+/// The side's left edge and width, and the pieces down it: the bubble, the keeper's stage, the days left, the legend.
+pub const SIDE: [f32; 2] = [676.0, 248.0];
+const BUBBLE: [f32; 2] = [82.0, 46.0];
+const STAGE_TOP: f32 = 124.0;
+const LEFT_CARD: [f32; 2] = [306.0, 76.0];
+const LEGEND: [f32; 2] = [390.0, 28.0];
+const CLOSE: [f32; 4] = [804.0, 432.0, 120.0, 32.0];
+/// How many stars fall in the light.
+const STARS: usize = 18;
 const CYAN: [u8; 3] = [0x7E, 0xDC, 0xFF];
 const GREEN: [u8; 3] = [0x6E, 0xE0, 0xA0];
 
@@ -92,10 +99,34 @@ fn summary(days: usize) -> Option<[f32; 4]> {
     })
 }
 
-/// The keeper and the chests out of the window's own picture, without the blue room behind them; none for a picture of
-/// another size.
-pub fn keeper(picture: &image::RgbaImage) -> Option<image::RgbaImage> {
-    cut(picture, [346, 172, 104, 100])
+/// The chests round the keeper's feet, without the keeper and the room's white sparkles.
+pub fn chests(picture: &image::RgbaImage) -> Option<image::RgbaImage> {
+    const LEFT: u32 = 348;
+    // Where the keeper stands in front of them.
+    const KEEPER: std::ops::Range<u32> = 386..410;
+    let mut chests = cut(picture, [LEFT, 238, 102, 34])?;
+    for (x, _, pixel) in chests.enumerate_pixels_mut() {
+        if KEEPER.contains(&(x + LEFT)) {
+            *pixel = image::Rgba([0; 4]);
+        }
+    }
+    // The sparkles are pale and reach the picture's edge, level with the lids; the chests' own white is lower.
+    const LIDS: u32 = 14;
+    let (wide, high) = (chests.width(), LIDS);
+    let mut seen = vec![false; (wide * high) as usize];
+    let mut next: Vec<(u32, u32)> = (0..wide).map(|x| (x, 0)).chain((0..high).flat_map(|y| [(0, y), (wide - 1, y)])).collect();
+    while let Some((x, y)) = next.pop() {
+        if x >= wide || y >= high || std::mem::replace(&mut seen[(y * wide + x) as usize], true) {
+            continue;
+        }
+        let pixel = chests.get_pixel_mut(x, y);
+        if pixel[3] > 0 && pixel.0[..3].iter().any(|&part| part < 200) {
+            continue;
+        }
+        *pixel = image::Rgba([0; 4]);
+        next.extend([(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]);
+    }
+    Some(chests)
 }
 
 /// The golden chest at the keeper's left.
@@ -103,18 +134,28 @@ pub fn chest(picture: &image::RgbaImage) -> Option<image::RgbaImage> {
     cut(picture, [349, 244, 24, 25])
 }
 
+/// A part of the window's own picture, without the blue room behind it; none for a picture of another size.
 fn cut(picture: &image::RgbaImage, [left, top, wide, high]: [u32; 4]) -> Option<image::RgbaImage> {
-    // The bubble's tail, white as the keeper's outline.
-    const TAIL: [u32; 2] = [417, 184];
     if picture.dimensions() != (super::SIZE[0] as u32, super::SIZE[1] as u32) {
         return None;
     }
     Some(image::RgbaImage::from_fn(wide, high, |x, y| {
-        let (x, y) = (x + left, y + top);
-        let pixel = *picture.get_pixel(x, y);
-        let blue = i32::from(pixel[2]) > i32::from(pixel[0]) + 20;
-        if blue || (x >= TAIL[0] && y < TAIL[1]) { image::Rgba([0; 4]) } else { pixel }
+        let pixel = *picture.get_pixel(x + left, y + top);
+        if i32::from(pixel[2]) > i32::from(pixel[0]) + 20 { image::Rgba([0; 4]) } else { pixel }
     }))
+}
+
+/// Star `index` of the light at `seconds`: its place across and down the light (0 to 1) and how bright it is (0 to 1).
+/// Each falls at its own pace, over and over, swaying a little, and fades in at the top and out at the plate.
+fn star(index: usize, seconds: f32) -> ([f32; 2], f32) {
+    let seed = |salt: f32| ((index as f32 + 1.0) * salt).fract();
+    let turn = seconds / (3.2 + 2.6 * seed(0.618)) + seed(0.755);
+    let down = turn.fract();
+    // Another way down each time.
+    let across = (seed(0.414) + turn.floor() * 0.382).fract();
+    let sway = (seconds * 1.4 + index as f32).sin() * 0.02;
+    let twinkle = 0.75 + 0.25 * (seconds * 5.0 + index as f32 * 1.7).sin();
+    ([(across + sway).clamp(0.0, 1.0), down], (down * 6.0).min((1.0 - down) * 4.0).min(1.0) * twinkle)
 }
 
 impl Window {
@@ -125,6 +166,9 @@ impl Window {
         }
         if contains([CLOSE[0], CLOSE[1]], [CLOSE[2], CLOSE[3]], local) {
             return Some(Hit::Close);
+        }
+        if summary(self.period.days).is_some_and(|[x, y, w, h]| contains([x, y], [w, h], local)) {
+            return Some(Hit::Complete);
         }
         Some((0..self.period.days).find(|&index| contains(tile(index), TILE, local)).map_or(Hit::Window, Hit::Slot))
     }
@@ -139,13 +183,14 @@ impl Window {
         if !self.frame.minimized {
             boxes.push(("attendance_close".to_owned(), place([CLOSE[0], CLOSE[1]], [CLOSE[2], CLOSE[3]])));
             boxes.extend((0..self.period.days).map(|index| (format!("attendance_day_{}", index + 1), place(tile(index), TILE))));
+            boxes.extend(summary(self.period.days).map(|[x, y, w, h]| ("attendance_complete".to_owned(), place([x, y], [w, h]))));
         }
         boxes
     }
 
     /// Today's day, by its number − 1: the one to claim, or the one claimed today.
     pub(super) fn today(&self) -> Option<usize> {
-        if self.claimable { Some(self.claimed) } else { self.claimed.checked_sub(1).filter(|_| self.taken_today) }
+        if self.claimable { Some(self.claimed) } else { self.claimed.min(self.period.days).checked_sub(1).filter(|_| self.taken_today) }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -159,6 +204,7 @@ impl Window {
         font: &Font,
         event: &Attendance,
         pointer: [f32; 2],
+        now: Instant,
     ) {
         let (tech, art, period) = (&glass.tech, &assets.art, &self.period);
         let at = |local: [f32; 2]| self.frame.at(local);
@@ -172,25 +218,38 @@ impl Window {
         if self.frame.minimized {
             return;
         }
+        // Gold on three of the window's corners; the crest has the fourth.
+        let edge = art.corners[0].size[0];
+        for (corner, place) in [(1, [SIZE[0] - edge, 8.0]), (2, [0.0, SIZE[1] - edge]), (3, [SIZE[0] - edge, SIZE[1] - edge])] {
+            layer.sprites.push((&art.corners[corner], at(place), [edge; 2]));
+        }
         let hit = self.glass_hit(pointer);
         let days = period.days;
         let claimed = self.claimed.min(days);
+        let share = claimed as f32 / days as f32;
+        // What waits to be claimed breathes: its light twice as strong half of the time.
+        let seconds = now.saturating_duration_since(self.opened).as_secs_f32();
+        let lights = |over: bool| 1 + usize::from(over || seconds.fract() < 0.5);
 
         // The dates, how many days, and how far the claims are.
         let [start, end] = [period.start, period.end].map(|date| format!("{:02}/{:02}", date / 100 % 100, date % 100));
-        layer.sprites.push((&art.calendar, at([16.0, 46.0]), art.calendar.size));
+        layer.sprites.push((&art.calendar, at([16.0, 50.0]), art.calendar.size));
         let dates = format!("Event Period: {start} ~ {end} 24:00");
-        shadowed(layer, dates.clone(), at([36.0, 46.0]), TEXT, false);
-        let pill = [44.0 + font.width(&dates).ceil(), 43.0, font.ui_bold_width(&format!("{days} DAYS")).ceil() + 18.0, 20.0];
+        shadowed(layer, dates.clone(), at([36.0, 50.0]), TEXT, false);
+        let pill = [44.0 + font.width(&dates).ceil(), 47.0, font.ui_bold_width(&format!("{days} DAYS")).ceil() + 18.0, 20.0];
         tech.gold_pill.draw(layer, at([pill[0], pill[1]]), [pill[2], pill[3]]);
         middle(layer, pill, &format!("{days} DAYS"), GOLD_TEXT, true);
-        let bar = [544.0, 49.0, 160.0, 8.0];
+        let progress = |layer: &mut Layer<'a>, [x, y, w, h]: [f32; 4], fill: &'a Texture| {
+            glass.input.draw(layer, at([x, y]), [w, h]);
+            layer.sprites.push((fill, at([x + 2.0, y + 2.0]), [((w - 4.0) * share).floor(), h - 4.0]));
+        };
+        let bar = [690.0, 52.0, 194.0, 10.0];
         let count = format!("{claimed} / {days} CLAIMED");
-        shadowed(layer, count.clone(), at([bar[0] - 10.0 - font.ui_bold_width(&count).ceil(), 46.0]), CYAN, true);
-        glass.input.draw(layer, at([bar[0], bar[1]]), [bar[2], bar[3]]);
-        let filled = ((bar[2] - 4.0) * claimed as f32 / days as f32).floor();
-        layer.sprites.push((&tech.line_cyan, at([bar[0] + 2.0, bar[1] + 2.0]), [filled, bar[3] - 4.0]));
-        layer.sprites.push((&tech.rule_line, at([12.0, 70.0]), [SIZE[0] - 24.0, 1.0]));
+        shadowed(layer, count.clone(), at([bar[0] - 10.0 - font.ui_bold_width(&count).ceil(), 50.0]), CYAN, true);
+        progress(layer, bar, &art.bars[0]);
+        let percent = format!("{}%", claimed * 100 / days);
+        shadowed(layer, percent.clone(), at([SIZE[0] - 16.0 - font.ui_bold_width(&percent).ceil(), 50.0]), CYAN, true);
+        layer.sprites.push((&tech.rule_line, at([12.0, 73.0]), [SIZE[0] - 24.0, 1.0]));
 
         // The days.
         let today = self.today();
@@ -198,103 +257,159 @@ impl Window {
         for index in 0..days {
             let [x, y] = tile(index);
             let (number, taken, last) = (index + 1, index < claimed, index + 1 == days);
-            let bonus = last || (number >= 14 && number % 7 == 0);
-            let over = hit == Some(Hit::Slot(index)) && self.claims(Hit::Slot(index));
-            (if bonus || over { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([x, y]), TILE);
             let reward = event.rewards.get(index);
-            if let Some((0, _)) = reward {
-                let place = [x + ((TILE[0] - art.points.size[0]) * 0.5).floor(), y + 7.0];
-                layer.sprites.push((&art.points, at(place), art.points.size));
-            } else if let Some(icon) = reward.and_then(|&(item, _)| icon_of(item)) {
-                layer.sprites.push((icon, at([x + ((TILE[0] - icon.size[0]) * 0.5).floor(), y + ((42.0 - icon.size[1]) * 0.5).floor() + 3.0]), icon.size));
+            let bonus = last || (number >= 14 && number % 7 == 0) || matches!(reward, Some((0, _)));
+            let look = if today == Some(index) { 2 } else { usize::from(bonus && !taken) };
+            layer.sprites.push((&art.tiles[look], at([x, y]), TILE));
+            let icon = match reward {
+                Some((0, _)) => Some(&art.points),
+                Some((item, _)) => icon_of(*item),
+                None => None,
+            };
+            if let Some(icon) = icon {
+                let place = [x + ((TILE[0] - icon.size[0]) * 0.5).floor(), y + 2.0 + ((BAND - icon.size[1]) * 0.5).floor()];
+                layer.sprites.push((icon, at(place), icon.size));
             }
-            if taken {
+            if taken && today != Some(index) {
                 layer.sprites.push((&art.shade, at([x + 1.0, y + 1.0]), [TILE[0] - 2.0, TILE[1] - 2.0]));
             }
             if today == Some(index) || (last && !taken) {
                 let glow = &art.glow[usize::from(today != Some(index))];
-                layer.sprites.push((glow, at([x - 6.0, y - 6.0]), glow.size));
+                let lights = if self.claims(Hit::Slot(index)) { lights(hit == Some(Hit::Slot(index))) } else { 1 };
+                for _ in 0..lights {
+                    layer.sprites.push((glow, at([x - 6.0, y - 6.0]), glow.size));
+                }
             }
-            let quiet = if taken { MUTED } else { TEXT };
+            let quiet = if taken && today != Some(index) { MUTED } else { TEXT };
             match reward {
                 Some((_, amount)) => {
                     let amount = format!("x{amount}");
-                    let left = x + TILE[0] - 5.0 - font.ui_bold_width(&amount).ceil();
-                    layer.bold.push(layer.texts.len());
-                    layer.texts.push((amount.clone(), at([left + 1.0, y + 29.0]), [0; 3]));
-                    layer.bold.push(layer.texts.len());
-                    layer.texts.push((amount, at([left, y + 28.0]), quiet));
+                    let wide = font.ui_bold_width(&amount).ceil();
+                    let left = x + TILE[0] - 7.0 - wide;
+                    layer.sprites.push((&art.shade, at([left - 3.0, y + 31.0]), [wide + 6.0, 15.0]));
+                    shadowed(layer, amount, at([left, y + 31.0]), quiet, true);
                 }
-                None => middle(layer, [x, y + 4.0, TILE[0], 40.0], "No reward", MUTED, false),
+                None => middle(layer, [x, y, TILE[0], BAND], "No reward", MUTED, false),
             }
             let label = if bonus && !taken { GOLD_TEXT } else { quiet };
-            middle(layer, [x, y + 43.0, TILE[0], 16.0], &format!("Day {number}"), label, false);
+            middle(layer, [x, y + BAND, TILE[0], TILE[1] - BAND], &format!("Day {number}"), label, false);
             if taken {
-                layer.sprites.push((&art.check, at([x + TILE[0] - 17.0, y + 3.0]), art.check.size));
+                layer.sprites.push((&art.check, at([x + TILE[0] - 18.0, y + 4.0]), art.check.size));
             }
             if today == Some(index) {
-                layer.sprites.push((&art.dots[1], at([x + TILE[0] - 11.0, y + TILE[1] - 11.0]), art.dots[1].size));
+                layer.sprites.push((&art.dots[1], at([x + TILE[0] - 13.0, y + TILE[1] - 13.0]), art.dots[1].size));
             }
             if last {
                 let crown = &glass.status_hud.crown;
-                layer.sprites.push((crown, at([x + 5.0, y + 5.0]), crown.size));
+                layer.sprites.push((crown, at([x + 6.0, y + 6.0]), crown.size));
             }
         }
-        // What the row has left: the month's goal.
+        // What the row has left: the reward for every day, its chest claimed here once they all are.
         if let Some([x, y, w, h]) = summary(days) {
             tech.tab_gold.draw(layer, at([x, y]), [w, h]);
-            let mut room = w - 24.0;
+            let ready = self.claims(Hit::Complete);
+            let slot = [x + w - 8.0 - CHEST, y + ((h - CHEST) * 0.5).floor()];
+            tech.tab_gold.draw(layer, at(slot), [CHEST; 2]);
             if let Some(chest) = &assets.chest {
                 let size = chest.size.map(|side| side * 2.0);
-                layer.sprites.push((chest, at([x + w - 12.0 - size[0], y + ((h - size[1]) * 0.5).floor()]), size));
-                room -= size[0] + 8.0;
+                layer.sprites.push((chest, at([0, 1].map(|side| slot[side] + ((CHEST - size[side]) * 0.5).floor())), size));
             }
-            shadowed(layer, fit_bold(font, "MONTHLY MILESTONE", room), at([x + 12.0, y + 14.0]), GOLD_TEXT, true);
-            let goal = format!("Claim all {days} days this month");
-            shadowed(layer, crate::window::fit(font, &goal, room), at([x + 12.0, y + 33.0]), MUTED, false);
+            if ready {
+                for _ in 0..lights(hit == Some(Hit::Complete)) {
+                    layer.sprites.push((&art.glow[2], at([slot[0] - 6.0, slot[1] - 6.0]), art.glow[2].size));
+                }
+            }
+            if self.complete_taken {
+                layer.sprites.push((&art.check, at([slot[0] + CHEST - 16.0, slot[1] + 2.0]), art.check.size));
+            }
+            let room = slot[0] - x - 26.0;
+            shadowed(layer, fit_bold(font, "MONTHLY MILESTONE", room), at([x + 14.0, y + 9.0]), GOLD_TEXT, true);
+            let (goal, colour) = match event.complete {
+                Some(_) if self.complete_taken => ("Costume box claimed!".to_owned(), GREEN),
+                Some(_) if ready => ("Click to claim your costume box!".to_owned(), CYAN),
+                Some(_) => (format!("Claim all {days} days for a costume box"), MUTED),
+                None => (format!("Claim all {days} days this month"), MUTED),
+            };
+            shadowed(layer, crate::window::fit(font, &goal, room), at([x + 14.0, y + 27.0]), colour, false);
+            let count = format!("{claimed} / {days}");
+            let wide = font.width("31 / 31").ceil();
+            progress(layer, [x + 14.0, y + 48.0, room - wide - 10.0, 10.0], &art.bars[1]);
+            shadowed(layer, count, at([x + 14.0 + room - wide, y + 46.0]), TEXT, false);
+        }
+
+        // The line between the days and the side, a diamond at each end.
+        let (top, bottom) = (TILES_AT[1], SIZE[1] - 16.0);
+        layer.sprites.push((&art.bars[2], at([DIVIDER, top + 4.0]), [2.0, bottom - top - 8.0]));
+        for y in [top, bottom - 9.0] {
+            layer.sprites.push((&art.diamond, at([DIVIDER - 3.5, y]), art.diamond.size));
         }
 
         // The side: what to do, the keeper, the days left.
-        layer.sprites.push((&tech.rule_line, at([512.0, 80.0]), [1.0, FOOT_Y - 90.0]));
-        glass.slot_cyan.draw(layer, at([SIDE[0], BUBBLE[0]]), [SIDE[1], BUBBLE[1]]);
-        layer.sprites.push((&art.tail, at([SIDE[0] + 112.0, BUBBLE[0] + BUBBLE[1] - 1.0]), art.tail.size));
+        let [left, wide] = SIDE;
+        layer.sprites.push((&art.stage, at([left, STAGE_TOP]), art.stage.size));
+        let feet = [left + wide * 0.5, STAGE_TOP + glass::STAGE_FEET];
+        let stars = |layer: &mut Layer<'a>, front: bool| {
+            for index in (0..STARS).filter(|index| (index % 3 == 0) == front) {
+                let ([across, down], bright) = star(index, seconds);
+                let level = (bright * art.stars[0].len() as f32) as usize;
+                let Some(level) = level.checked_sub(1) else { continue };
+                let star = &art.stars[index % 2][level.min(art.stars[0].len() - 1)];
+                let place = [left + 34.0 + across * (wide - 68.0) - star.size[0] * 0.5, STAGE_TOP + 6.0 + down * (glass::STAGE_FEET - 8.0)];
+                layer.sprites.push((star, at(place), star.size));
+            }
+        };
+        stars(layer, false);
+        if let Some(chests) = &assets.chests {
+            layer.sprites.push((chests, at([feet[0] - 50.0, feet[1] - 22.0]), chests.size));
+        }
+        if let Some(keeper) = &self.keeper {
+            // The sprite's own place is its middle, a little over its feet.
+            layer.sprites.extend(self.pose.iter().map(|&(key, [x, y], size, _)| (keeper.texture(key), at([feet[0] + x, feet[1] + 8.0 + y]), size)));
+        }
+        stars(layer, true);
+        glass.slot_cyan.draw(layer, at([left, BUBBLE[0]]), [wide, BUBBLE[1]]);
+        layer.sprites.push((&art.tail, at([left + wide * 0.62, BUBBLE[0] + BUBBLE[1] - 1.0]), art.tail.size));
         let words = if self.claimable {
             [format!("Day {} is ready!", self.claimed + 1), "Click it to claim.".to_owned()]
+        } else if self.claims(Hit::Complete) {
+            [format!("All {days} days claimed!"), "Your costume box is ready.".to_owned()]
         } else if self.claimed >= event.rewards.len().min(days) {
             ["You have claimed".to_owned(), "every reward!".to_owned()]
         } else {
             ["You have claimed".to_owned(), format!("day {} reward!", self.claimed)]
         };
         for (line, text) in words.iter().enumerate() {
-            middle(layer, [SIDE[0], BUBBLE[0] + 6.0 + line as f32 * 16.0, SIDE[1], 16.0], text, TEXT, false);
-        }
-        layer.sprites.push((&art.stage, at([SIDE[0], STAGE_TOP]), art.stage.size));
-        if let Some(keeper) = &assets.keeper {
-            layer.sprites.push((keeper, at([SIDE[0] + ((SIDE[1] - keeper.size[0]) * 0.5).floor(), STAGE_TOP + 18.0]), keeper.size));
+            middle(layer, [left, BUBBLE[0] + 7.0 + line as f32 * 16.0, wide, 16.0], text, TEXT, false);
         }
         let [top, high] = LEFT_CARD;
-        tech.tab_gold.draw(layer, at([SIDE[0], top]), [SIDE[1], high]);
-        middle(layer, [SIDE[0], top + 6.0, SIDE[1], 16.0], "ENDS IN", MUTED, false);
-        if let Some((_, left)) = &self.glass_left {
-            let place = [SIDE[0] + ((SIDE[1] - left.size[0]) * 0.5).floor(), top + 23.0 + ((30.0 - left.size[1]) * 0.5).floor()];
-            layer.sprites.push((left, at(place), left.size));
+        tech.tab_dark.draw(layer, at([left, top]), [wide, high]);
+        let edge = art.brackets[0].size[0];
+        for (corner, bracket) in art.brackets.iter().enumerate() {
+            let place = [left + (corner % 2) as f32 * (wide - edge), top + (corner / 2) as f32 * (high - edge)];
+            layer.sprites.push((bracket, at(place), bracket.size));
+        }
+        let heading = "ENDS IN";
+        let across = left + ((wide - font.width(heading) - 16.0) * 0.5).floor();
+        layer.sprites.push((&art.clock, at([across, top + 8.0]), art.clock.size));
+        shadowed(layer, heading.to_owned(), at([across + 17.0, top + 7.0]), MUTED, false);
+        if let Some((_, words)) = &self.glass_left {
+            let place = [left + ((wide - words.size[0]) * 0.5).floor(), top + 23.0 + ((30.0 - words.size[1]) * 0.5).floor()];
+            layer.sprites.push((words, at(place), words.size));
         }
         let reset = period.reset();
-        middle(layer, [SIDE[0], top + 55.0, SIDE[1], 16.0], &format!("Resets {:02}/{:02} 00:00", reset / 100 % 100, reset % 100), MUTED, false);
+        middle(layer, [left, top + 54.0, wide, 16.0], &format!("Resets {:02}/{:02} 00:00", reset / 100 % 100, reset % 100), MUTED, false);
+        let [top, high] = LEGEND;
+        tech.tab_dark.draw(layer, at([left, top]), [wide, high]);
         let legend = [("Claimed", GREEN), ("Today", CYAN), ("Bonus", GOLD_TEXT)];
         let widths = legend.map(|(name, _)| art.dots[0].size[0] + 5.0 + font.width(name).ceil());
-        let gap = ((SIDE[1] - widths.iter().sum::<f32>()) / 4.0).floor();
-        let mut x = SIDE[0] + gap;
-        for (((name, colour), wide), dot) in legend.into_iter().zip(widths).zip(&art.dots) {
-            layer.sprites.push((dot, at([x, LEGEND_Y + 4.0]), dot.size));
-            shadowed(layer, name.to_owned(), at([x + dot.size[0] + 5.0, LEGEND_Y]), colour, false);
-            x += wide + gap;
+        let gap = ((wide - widths.iter().sum::<f32>()) / 4.0).floor();
+        let mut x = left + gap;
+        for (((name, colour), across), dot) in legend.into_iter().zip(widths).zip(&art.dots) {
+            layer.sprites.push((dot, at([x, top + ((high - dot.size[1]) * 0.5).floor()]), dot.size));
+            let text = centred_text(font, at([x + dot.size[0] + 5.0, top]), [across - dot.size[0] - 5.0, high], name, false);
+            shadowed(layer, name.to_owned(), text, colour, false);
+            x += across + gap;
         }
-
-        // The foot.
-        layer.sprites.push((&tech.rule_line, at([12.0, FOOT_Y]), [SIZE[0] - 24.0, 1.0]));
-        layer.sprites.push((&art.info, at([16.0, FOOT_Y + 13.0]), art.info.size));
-        shadowed(layer, "Log in daily to claim monthly rewards.".to_owned(), at([36.0, FOOT_Y + 13.0]), MUTED, false);
         let [x, y, w, h] = CLOSE;
         draw_label_button(layer, glass, font, at([x, y]), [w, h], "CLOSE", false, true, hit == Some(Hit::Close));
     }
@@ -316,7 +431,7 @@ mod tests {
     use crate::window::TitleHit;
 
     fn event(start: u32, end: u32, rewards: u32) -> Attendance {
-        Attendance { start, end, rewards: (0..rewards).map(|day| (501 + day, 1)).collect() }
+        Attendance { start, end, rewards: (0..rewards).map(|day| (501 + day, 1)).collect(), complete: Some((480_097, 1)) }
     }
 
     #[test]
@@ -341,9 +456,9 @@ mod tests {
 
     #[test]
     fn the_summary_fills_the_last_row() {
-        let across = |days: usize| summary(days).map(|[x, _, w, _]| ((x - TILES_AT[0]) / PITCH[0], (w + 4.0) / PITCH[0]));
+        let across = |days: usize| summary(days).map(|[x, _, w, _]| ((x - TILES_AT[0]) / PITCH[0], (w + PITCH[0] - TILE[0]) / PITCH[0]));
         assert_eq!([31, 30, 29, 28, 35].map(across), [Some((3.0, 4.0)), Some((2.0, 5.0)), Some((1.0, 6.0)), Some((0.0, 7.0)), None]);
-        assert!(summary(28).is_some_and(|[_, y, _, h]| y == tile(28)[1] && y + h < FOOT_Y));
+        assert!(summary(28).is_some_and(|[_, y, _, h]| y == tile(28)[1] && y + h < SIZE[1]));
     }
 
     #[test]
@@ -357,12 +472,13 @@ mod tests {
             let want = match name.as_str() {
                 "attendance_minimize" => Hit::Title(TitleHit::Minimize),
                 "attendance_close" => Hit::Close,
+                "attendance_complete" => Hit::Complete,
                 day => Hit::Slot(day.trim_start_matches("attendance_day_").parse::<usize>().unwrap() - 1),
             };
             assert_eq!(hit, want, "{name}");
         }
         assert!(window.claims(Hit::Slot(8)) && !window.claims(Hit::Slot(9)));
-        window.rewarded(9);
+        window.rewarded(9, &event);
         assert_eq!((window.today(), window.claimable), (Some(8), false));
         // The server's own word that today's is taken; and the next day's opening.
         window.refresh(91, &event);
@@ -376,12 +492,55 @@ mod tests {
     }
 
     #[test]
-    fn cuts_the_keeper_out_of_the_room() {
+    fn the_box_is_claimed_after_every_day() {
+        crate::window::TEST_GLASS.set(true);
+        let event = event(20261201, 20261231, 31);
+        let mut window = Window::open(300, &event, utc(20261231, 0, 0), std::time::Instant::now());
+        assert!(window.claims(Hit::Slot(30)) && !window.claims(Hit::Complete), "a day is left");
+        window.rewarded(31, &event);
+        assert!(window.claims(Hit::Complete), "the last day claimed");
+        window.rewarded(32, &event);
+        assert!(!window.claims(Hit::Complete) && window.complete_taken);
+        assert_eq!(window.today(), Some(30));
+        // The server's own words for the same; and an event without a box.
+        window.refresh(311, &event);
+        assert!(window.claims(Hit::Complete));
+        window.refresh(321, &event);
+        assert!(!window.claims(Hit::Complete) && window.complete_taken);
+        window.refresh(311, &Attendance { complete: None, ..event });
+        assert!(!window.claims(Hit::Complete) && !window.complete_taken);
+        crate::window::TEST_GLASS.set(false);
+    }
+
+    #[test]
+    fn stars_fall_and_start_again() {
+        for index in 0..STARS {
+            let mut before = star(index, 0.0).0[1];
+            let mut starts = 0;
+            for step in 1..200 {
+                let ([across, down], bright) = star(index, step as f32 * 0.1);
+                assert!((0.0..=1.0).contains(&across) && (0.0..=1.0).contains(&bright));
+                starts += usize::from(down < before);
+                before = down;
+            }
+            assert!((3..=7).contains(&starts), "star {index} fell {starts} times in 20 s");
+        }
+    }
+
+    #[test]
+    fn cuts_the_chests_out_of_the_room() {
         let mut picture = image::RgbaImage::from_pixel(488, 413, image::Rgba([120, 150, 230, 255]));
-        picture.put_pixel(400, 220, image::Rgba([200, 90, 100, 255]));
-        picture.put_pixel(425, 175, image::Rgba([255; 4]));
-        let cut = keeper(&picture).unwrap();
-        assert_eq!(cut.pixels().filter(|pixel| pixel[3] > 0).count(), 1, "the blue room and the bubble's tail go");
-        assert!(keeper(&image::RgbaImage::new(10, 10)).is_none());
+        for x in [355, 400] {
+            picture.put_pixel(x, 250, image::Rgba([200, 90, 60, 255]));
+        }
+        // A sparkle, and a chest's white inside its dark line.
+        picture.put_pixel(440, 240, image::Rgba([250, 250, 250, 255]));
+        for (x, y) in (419..422).flat_map(|x| (249..252).map(move |y| (x, y))) {
+            let white = (x, y) == (420, 250);
+            picture.put_pixel(x, y, image::Rgba(if white { [250, 250, 250, 255] } else { [90, 40, 30, 255] }));
+        }
+        let cut = chests(&picture).unwrap();
+        assert_eq!(cut.pixels().filter(|pixel| pixel[3] > 0).count(), 10, "the blue room, the keeper and the sparkle go");
+        assert!(chests(&image::RgbaImage::new(10, 10)).is_none());
     }
 }
