@@ -1249,6 +1249,9 @@ impl Game {
         }
         let mut window = iteminfo::ItemWindow::new(shown);
         window.position = self.item_place;
+        if self.inventory.compare && iteminfo::compared(&window.shown, &self.inventory.items).is_some() {
+            window.position = iteminfo::place_for_two(window.position);
+        }
         self.item_window = Some(window);
         // Over the inventory it was picked in, also when it was open under it.
         escape::touch(&mut self.esc_order, escape::WindowId::ItemInfo);

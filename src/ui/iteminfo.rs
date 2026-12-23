@@ -674,6 +674,15 @@ pub fn restored_card_place(saved: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
     if on_screen { saved } else { CARD_PLACE }
 }
 
+/// Where a description opens that has a compare window: moved over when neither side of it has room for that one, but
+/// the screen has for both.
+pub fn place_for_two([x, y]: [f32; 2]) -> [f32; 2] {
+    let across = crate::screen()[0];
+    let off = compare_place([x, y])[0];
+    let moved = window::glass() && (off < 0.0 || off + GLASS_WIDTH > across) && across >= GLASS_WIDTH * 2.0;
+    [if moved { GLASS_WIDTH } else { x }, y]
+}
+
 /// The compare window's place: flush left of the description's; the wider Glass one goes to its right when only that side
 /// has room.
 pub fn compare_place(description: [f32; 2]) -> [f32; 2] {
@@ -951,7 +960,9 @@ impl ItemWindow {
         self.card = item_card::Card::of(lines, timed, info.map_or("", |info| &info.name), category, rules, &|text| font.width(text), font.line_height());
         self.glass_lines.set((self.card.height / GLASS_LINE).ceil() as usize);
         let known = self.shown.identified && !self.compare;
-        self.piece = info.filter(|_| known).and_then(|info| equip_preview::Piece::of(&self.shown, info, self.card.position.as_deref()));
+        // A garment's text has no position, only its type.
+        let kind = description_type(lines);
+        self.piece = info.filter(|_| known).and_then(|info| equip_preview::Piece::of(&self.shown, info, self.card.position.as_deref().or(kind.as_deref())));
         let weight = self.card.weight.as_ref().map_or(0.0, |weight| font.width(&item_card::weight_words(weight)).ceil() + 34.0 + 8.0);
         let chip = [GLASS_NAME[0] + weight, font.width(&format!("Item ID: {}", self.shown.item)).ceil() + 34.0];
         let page = font.width(PAGE_WORDS).ceil() + 36.0;
@@ -1982,8 +1993,14 @@ mod tests {
         crate::window::TEST_GLASS.set(true);
         let across = crate::screen()[0];
         assert_eq!(compare_place([GLASS_WIDTH + 5.0, 9.0]), [5.0, 9.0]);
-        let turned = if across >= GLASS_WIDTH * 2.0 { GLASS_WIDTH } else { -GLASS_WIDTH };
-        assert_eq!(compare_place([0.0, 9.0]), [turned, 9.0]);
+        let two = across >= GLASS_WIDTH * 2.0;
+        assert_eq!(compare_place([0.0, 9.0]), [if two { GLASS_WIDTH } else { -GLASS_WIDTH }, 9.0]);
+        // Wherever it was left, both are on the screen when it opens.
+        for x in [0.0, 100.0, 280.0, 439.0, 440.0, across - GLASS_WIDTH] {
+            let place = place_for_two([x, 9.0]);
+            let beside = compare_place(place)[0];
+            assert!(!two || (beside >= 0.0 && beside + GLASS_WIDTH <= across), "{x}: {place:?} {beside}");
+        }
         crate::window::TEST_GLASS.set(false);
         assert_eq!(compare_place([0.0, 9.0]), [-WIDTH, 9.0]);
     }

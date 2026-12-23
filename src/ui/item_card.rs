@@ -202,20 +202,20 @@ fn sort(lines: &[LinkedLine]) -> Sorted {
                         "position" => sorted.position = Some(value.clone()),
                         _ => {}
                     }
-                    wants_value = value.is_empty();
+                    wants_value = value.is_empty() || key.starts_with("requirement");
                     sorted.plain |= !matches!(key.as_str(), "weight" | "type");
                     sorted.facts.push(line.clone());
                 }
             }
             continue;
         }
-        // A fact's value on the next line ("Requirement:").
+        // A fact's value on the next lines ("Requirement:", then a level, then the jobs), up to a heading.
+        wants_value &= !text.trim_end().ends_with(':');
         if wants_value && let Some(last) = sorted.facts.last_mut() {
-            push_piece(last, [0; 3], " ", &None);
+            push_piece(last, [0; 3], if words(last).trim_end().ends_with(':') { " " } else { ", " }, &None);
             for (color, text, link) in line {
                 push_piece(last, *color, text, link);
             }
-            wants_value = false;
             continue;
         }
         effect |= tells_bonus(line) && (section > 0 || divided || !sorted.about.is_empty() || sorted.weight.is_none());
@@ -597,12 +597,13 @@ mod tests {
             "^0000CCType:^000000 Dagger",
             "^0000CCAttack:^000000 17",
             "^0000CCRequirement:^000000",
+            "Base Level 3",
             "Swordsman and Thief",
         ];
         let sorted = sort(&lines(&knife));
         assert_eq!(sorted.about.len(), 1);
         assert_eq!(sorted.effects.iter().map(|(bullet, _)| *bullet).collect::<Vec<_>>(), [true, false, true]);
-        assert_eq!(sorted.facts.iter().map(words).collect::<Vec<_>>(), ["Type: Dagger", "Attack: 17", "Requirement: Swordsman and Thief"]);
+        assert_eq!(sorted.facts.iter().map(words).collect::<Vec<_>>(), ["Type: Dagger", "Attack: 17", "Requirement: Base Level 3, Swordsman and Thief"]);
         assert!(sorted.warnings.is_empty());
         let split = |text: &[&str], subtitle: &str, is_costume: bool| {
             let card = Card::of(&lines(text), false, "", GlassCategory { is_costume, ..category(subtitle) }, None, &measure, 15.0);
