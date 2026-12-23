@@ -1292,6 +1292,11 @@ impl App {
                     // ponytail: a driven client keeps the login's own window shut, so a server with an event doesn't
                     // put the calendar into every scenario's shots; the menu's button still opens it.
                     let asked = std::mem::take(&mut game.attendance_asked);
+                    // The month may have turned since the login: its file is read again.
+                    if std::env::var_os("RUSTNAROK_CLIENT_ATTENDANCE").is_none() {
+                        let server = self.account.as_ref().and_then(|account| account.char_servers.get(self.char_server)).map_or("", |server| &server.name);
+                        self.attendance = lua::server_attendance(&|path| grf.read(path), server);
+                    }
                     if let Some(window) = &mut game.attendance {
                         // Again while it's open: the same window, its days refreshed.
                         window.refresh(data, &self.attendance);

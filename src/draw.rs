@@ -3531,9 +3531,10 @@ impl App {
             window.draw_taken(shop_layer.esc(W::Attendance), images, &self.attendance);
             // A slot's reward by name, over the pointer.
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attendance))
-                && let Some(name) = window.reward_at(pointer.0, &self.attendance).and_then(|(item, _)| items.get(&item)).map(|info| info.name(true))
+                && let Some((item, amount)) = window.reward_at(pointer.0, &self.attendance)
+                && let Some(name) = if item == 0 { Some(format!("{amount} Quest Points")) } else { items.get(&item).map(|info| info.name(true).to_owned()) }
             {
-                window::tooltip(&mut tooltip, &assets.chrome, font, name, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+                window::tooltip(&mut tooltip, &assets.chrome, font, &name, offset(pointer.0, [0.0, -20.0]), [255; 3]);
             }
         }
         if let Some(pick) = &game.package_pick {

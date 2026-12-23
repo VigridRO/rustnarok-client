@@ -951,7 +951,7 @@ pub fn auto_feeding(source: Vec<u8>) -> io::Result<HashSet<u32>> {
 }
 
 /// The attendance check's event, from the System folder's CheckAttendance.lub: the days it runs (YYYYMMDD, both
-/// included) and each day's reward (an item and how many), day 1 first.
+/// included) and each day's reward (an item and how many; item 0 is Vigrid's Quest Points), day 1 first.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Attendance {
     pub start: u32,
@@ -984,12 +984,61 @@ pub fn attendance_table(source: Vec<u8>) -> io::Result<Attendance> {
     attendance_over(Attendance::default(), source)
 }
 
+/// The days from 1970-01-01 to a date.
+fn days_to([year, month, day]: [i64; 3]) -> i64 {
+    // Months counted from March, so February's end is the year's.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    365 * year + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + (153 * month + 2) / 5 + day - 719_469
+}
+
+/// The date that many days after 1970-01-01.
+fn date_after(days: i64) -> [i64; 3] {
+    let mut year = 1970 + days.div_euclid(366);
+    while days_to([year + 1, 1, 1]) <= days {
+        year += 1;
+    }
+    let month = (1..=12).rev().find(|&month| days_to([year, month, 1]) <= days).unwrap_or(1);
+    [year, month, days - days_to([year, month, 1]) + 1]
+}
+
+/// The two clock functions an attendance file may work its month out with, at Unix time `now`, always in UTC as the
+/// server counts days: `os.date("!*t"[, time])` and `os.time(table)`. Nothing else of `os`.
+fn add_clock(lua: &Lua, now: i64) -> mlua::Result<()> {
+    let os = lua.create_table()?;
+    let date = lua.create_function(move |lua, (_, time): (mlua::Value, Option<f64>)| {
+        let time = time.map_or(now, |time| time as i64);
+        let ([year, month, day], second) = (date_after(time.div_euclid(86_400)), time.rem_euclid(86_400));
+        let table = lua.create_table()?;
+        for (key, value) in [("year", year), ("month", month), ("day", day), ("hour", second / 3600), ("min", second / 60 % 60), ("sec", second % 60)] {
+            table.set(key, value)?;
+        }
+        Ok(table)
+    })?;
+    let time = lua.create_function(move |_, table: Option<mlua::Table>| {
+        let Some(table) = table else { return Ok(now) };
+        let part = |key: &str, missing: i64| Ok::<i64, mlua::Error>(table.get::<Option<i64>>(key)?.unwrap_or(missing));
+        // A month past December is the next year's, as in C.
+        let month = part("month", 1)? - 1;
+        let days = days_to([part("year", 1970)? + month.div_euclid(12), month.rem_euclid(12) + 1, 1]) + part("day", 1)? - 1;
+        Ok(days * 86_400 + part("hour", 12)? * 3600 + part("min", 0)? * 60 + part("sec", 0)?)
+    })?;
+    os.set("date", date)?;
+    os.set("time", time)?;
+    lua.globals().set("os", os)
+}
+
 /// A file run over an event already read: its rewards replace the event's, and its dates (if it gives them) are the
 /// event's.
 fn attendance_over(base: Attendance, source: Vec<u8>) -> io::Result<Attendance> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    attendance_at(base, source, now as i64)
+}
+
+fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Attendance> {
     let lua = new_lua()?;
+    add_clock(&lua, now).map_err(lua_error)?;
     let event = std::rc::Rc::new(std::cell::RefCell::new((Attendance { rewards: Vec::new(), ..base }, BTreeMap::new())));
-    let (dated, rewarded) = (event.clone(), event.clone());
+    let (dated, rewarded, pointed) = (event.clone(), event.clone(), event.clone());
     let config = lua
         .create_function(move |_, (_, start, end): (mlua::Value, f64, f64)| {
             let event = &mut dated.borrow_mut().0;
@@ -1005,6 +1054,14 @@ fn attendance_over(base: Attendance, source: Vec<u8>) -> io::Result<Attendance> 
         .map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceConfig", config).map_err(lua_error)?;
     lua.globals().set("InsertCheckAttendanceReward", reward).map_err(lua_error)?;
+    // Vigrid's own: a day that gives Quest Points and no item. The official client has no such call.
+    let points = lua
+        .create_function(move |_, (day, amount): (i64, f64)| {
+            pointed.borrow_mut().1.insert(day, (0, amount as u32));
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    lua.globals().set("InsertCheckAttendanceQuestPoints", points).map_err(lua_error)?;
     exec_bytes(&lua, ATTENDANCE, source)?;
     let main: mlua::Function = lua.globals().get("main").map_err(lua_error)?;
     let (done, message): (bool, Option<String>) = main.call(()).map_err(lua_error)?;
@@ -2763,6 +2820,30 @@ mod tests {
         assert_eq!(sets[0].items[1], item);
         assert_eq!((sets[0].items[0].refine, sets[0].items[0].grade), (12, 4));
         assert!(super::package_table(b"function LoadTable() return false end".to_vec()).is_err());
+    }
+
+    #[test]
+    fn attendance_files_work_their_month_out() {
+        // The server tool's own way: this month by the clock, its last day a day before the next month's first.
+        let source = "function main()
+            local t = os.date('!*t')
+            local y, m = t.year, t.month + 1
+            if m == 13 then y, m = y + 1, 1 end
+            local last = os.date('!*t', os.time({year = y, month = m, day = 1, hour = 12}) - 86400).day
+            InsertCheckAttendanceConfig(nil, t.year * 10000 + t.month * 100 + 1, t.year * 10000 + t.month * 100 + last)
+            for day = 1, last - 1 do InsertCheckAttendanceReward(day, 500 + day, 1) end
+            InsertCheckAttendanceQuestPoints(last, 500)
+            return true, 'good'
+        end";
+        for (days, start, end) in [(20_810, 20261201, 20261231), (20_863, 20270201, 20270228), (21_243, 20280201, 20280229)] {
+            let event = super::attendance_at(Default::default(), source.as_bytes().to_vec(), days * 86_400 + 86_399).unwrap();
+            assert_eq!((event.start, event.end, event.rewards.len()), (start, end, (end % 100) as usize));
+            assert_eq!((event.rewards[0], *event.rewards.last().unwrap()), ((501, 1), (0, 500)));
+        }
+        for date in [[1970, 1, 1], [2000, 2, 29], [2026, 12, 31], [2027, 1, 1], [2028, 2, 29], [2100, 3, 1]] {
+            assert_eq!(super::date_after(super::days_to(date)), date);
+        }
+        assert_eq!(super::days_to([2026, 12, 23]), 20_810);
     }
 
     #[test]

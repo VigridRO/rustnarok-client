@@ -2759,7 +2759,7 @@ impl App {
                 _ => None,
             });
             // A trade's, a letter's, a vending window's or a catalog result's item; an attendance slot's reward.
-            let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance));
+            let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance)).filter(|&(item, _)| item != 0);
             let listed = game.listed_item_at(self.cursor).or(reward.map(|(id, amount)| net::InventoryItem {
                 id,
                 amount: amount as u16,

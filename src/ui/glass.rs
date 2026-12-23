@@ -3507,6 +3507,8 @@ pub struct AttendanceArt {
     pub tail: Texture,
     /// Over a day that's done.
     pub shade: Texture,
+    /// Quest Points: a gold coin with a star.
+    pub points: Texture,
 }
 
 impl AttendanceArt {
@@ -3557,6 +3559,21 @@ impl AttendanceArt {
                 [col[0], col[1], col[2], (f32::from(col[3]) * inside.clamp(0.0, 1.0)) as u8]
             })),
             shade: gpu.solid([0x07, 0x0E, 0x1C, 0x6E]),
+            points: tex(ssaa_image(26, 26, |px, py| {
+                let (dx, dy) = (px - 13.0, py - 13.0);
+                let out = dx.hypot(dy);
+                let star: [[f32; 2]; 10] = std::array::from_fn(|point| {
+                    let (turn, far) = (point as f32 * std::f32::consts::PI / 5.0, if point % 2 == 0 { 7.4 } else { 3.2 });
+                    [13.0 + turn.sin() * far, 13.0 - turn.cos() * far]
+                });
+                let mut col = lerp_rgba([0xFF, 0xE6, 0x9A, 0xFF], [0xB8, 0x78, 0x24, 0xFF], py / 26.0);
+                if out < 9.8 {
+                    col = lerp_rgba([0x1E, 0x46, 0x74, 0xFF], [0x0E, 0x22, 0x40, 0xFF], py / 26.0);
+                }
+                let on = (0.5 - poly_sdf(px, py, &star)).clamp(0.0, 1.0);
+                col = over(col, [0xFF, 0xDC, 0x82, (255.0 * on) as u8]);
+                [col[0], col[1], col[2], (255.0 * (12.6 - out).clamp(0.0, 1.0)) as u8]
+            })),
         }
     }
 }

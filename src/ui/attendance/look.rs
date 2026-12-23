@@ -202,7 +202,10 @@ impl Window {
             let over = hit == Some(Hit::Slot(index)) && self.claims(Hit::Slot(index));
             (if bonus || over { &tech.tab_gold } else { &tech.tab_dark }).draw(layer, at([x, y]), TILE);
             let reward = event.rewards.get(index);
-            if let Some(icon) = reward.and_then(|&(item, _)| icon_of(item)) {
+            if let Some((0, _)) = reward {
+                let place = [x + ((TILE[0] - art.points.size[0]) * 0.5).floor(), y + 7.0];
+                layer.sprites.push((&art.points, at(place), art.points.size));
+            } else if let Some(icon) = reward.and_then(|&(item, _)| icon_of(item)) {
                 layer.sprites.push((icon, at([x + ((TILE[0] - icon.size[0]) * 0.5).floor(), y + ((42.0 - icon.size[1]) * 0.5).floor() + 3.0]), icon.size));
             }
             if taken {
