@@ -68,9 +68,9 @@ pub struct Assets {
 /// Whether the data lacks the roulette (iRO's has none), set as its pictures load: then it has no icon to open it.
 static LACKING: AtomicBool = AtomicBool::new(false);
 
-/// Whether the data has the roulette.
+/// Whether the data has the roulette. Off under Glass: nothing on its server gives a player the coins to spin.
 pub fn offered() -> bool {
-    !LACKING.load(Ordering::Relaxed)
+    !window::glass() && !LACKING.load(Ordering::Relaxed)
 }
 
 impl Assets {
