@@ -1482,7 +1482,8 @@ impl App {
                 std::rc::Rc::new(tips.inspect_err(|error| eprintln!("no tip box: {error}")).unwrap_or_default())
             });
             if let Some(window) = &mut game.tip_box {
-                window.refresh(tips, &self.font);
+                window.refresh(tips, &self.font, &self.navi_tables);
+                window.write_title(gpu, &self.font);
             }
             if let Some(window) = &mut game.guide {
                 let guide = self.guide_lists.get_or_insert_with(|| {
@@ -2286,6 +2287,9 @@ impl App {
         trade_icons.extend(game.vigrid_auto.icon_paths(font, items, vigrid_state));
         for path in skill_icons.chain(status_paths).chain(shop_icons).chain(pick_icons).chain(game.storage.icons(items)).chain(trade_icons) {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
+        }
+        if game.tip_box.is_some() {
+            icons.entry(tipbox::ART_KEY.to_owned()).or_insert_with(|| tipbox::load_art(gpu, grf));
         }
         if let Some((key, path, area)) = game.guide.as_ref().and_then(guide::Window::picture) {
             icons.entry(key).or_insert_with(|| guide::load_picture(gpu, grf, &path, area));

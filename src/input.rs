@@ -155,7 +155,19 @@ impl App {
                     links::Target::Navi { map, cell, rest } => match navigation::linked(rest) {
                         Some(navigation::Linked::Go { kind, services, window, monster }) => {
                             let target = navigation::target_of(&self.navi_tables, &map, kind, cell, monster);
-                            if game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services) && window {
+                            // The Tip Box and the quest details go there by the server's warp, as the guide does.
+                            if matches!(top, Some(Esc(W::TipBox | W::Quests)))
+                                && let Ok(target) = &target
+                                && navigation::warps_to(&self.navi_tables, target)
+                            {
+                                // The Tip Box folds to its title, so the place can be seen.
+                                if top == Some(Esc(W::TipBox))
+                                    && let Some(window) = &mut game.tip_box
+                                {
+                                    window.leave();
+                                }
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target.clone(), services, true);
+                            } else if game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services) && window {
                                 game.open_navigation();
                             }
                         }
@@ -743,7 +755,7 @@ impl App {
                 _ => game.macro_window.as_mut().unwrap().editing = None,
             },
             Scene::Game(game) if on(Esc(W::TipBox)) => match game.tip_box.as_ref().unwrap().hit(cursor) {
-                Some(tipbox::Hit::Title(TitleHit::Close)) => game.toggle_tip_box(),
+                Some(tipbox::Hit::Title(TitleHit::Close) | tipbox::Hit::Close) => game.toggle_tip_box(),
                 Some(hit) => game.tip_box.as_mut().unwrap().click(hit),
                 None => {}
             },

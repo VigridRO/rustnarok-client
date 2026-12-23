@@ -265,7 +265,8 @@ pub fn mark_only(text: &str, name_of: &dyn Fn(&ItemLink) -> String, tags: &[&str
                     // name<INFO>map,x,y</INFO>, or with type, options, window and id after them (one left out is 0)
                     "NAVI" => info().and_then(|(words, info)| {
                         let mut fields = info.split(',');
-                        let map = fields.next()?.trim().to_owned();
+                        // The data often misspells Morroc's map, `morocc`; the server knows no other name.
+                        let map = fields.next()?.trim().replacen("morroc", "morocc", 1);
                         let cell = [fields.next()?.trim().parse().ok()?, fields.next()?.trim().parse().ok()?];
                         let more: Vec<i32> = fields.take(4).map(|field| field.trim().parse().unwrap_or(0)).collect();
                         let rest = (!more.is_empty()).then(|| std::array::from_fn(|index| more.get(index).copied().unwrap_or(0)));
@@ -381,6 +382,8 @@ mod tests {
         assert_eq!(shown, "go to [Tool Shop].");
         assert_eq!(runs, vec![(6..17, Target::Navi { map: "prontera".into(), cell: [134, 221], rest: Some([0, 0, 0, 0]) })]);
         assert_eq!(runs[0].1.color(), NAVI_COLOR);
+        let (_, runs) = split(&mark("<NAVI>[Inn]<INFO>morroc_in,1,2</INFO></NAVI>", &named));
+        assert_eq!(runs[0].1, Target::Navi { map: "morocc_in".into(), cell: [1, 2], rest: None });
         // One that ends at y has no more; one that stops short reads the rest as 0; negative numbers stay.
         let rest = |info: &str| match &split(&mark(&format!("<NAVI>x<INFO>{info}</INFO></NAVI>"), &named)).1[..] {
             [(_, Target::Navi { rest, .. })] => *rest,
