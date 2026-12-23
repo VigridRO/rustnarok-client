@@ -10,6 +10,7 @@ use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::net::Quest;
 use rustnarok_client::text::Font;
 
+use crate::links::{self, Target};
 use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Frame};
 use crate::{Layer, UI, contains, offset};
@@ -250,6 +251,21 @@ pub struct QuestText {
     pub reward_items: Vec<(u32, u32)>,
 }
 
+/// A quest's words with their links marked. The data leaves some tags open or half written: what still stands of those
+/// after the marking goes, so only its words show.
+fn marked(text: &str) -> String {
+    let text = text.replace("<NAVI[", "<NAVI>[").replace("</ NAVI>", "</NAVI>");
+    let mut text = links::mark(&text, &|item| item.id.to_string());
+    while let Some(open) = text.find("<INFO>") {
+        let end = text[open..].find("</INFO>").map_or(open + "<INFO>".len(), |end| open + end + "</INFO>".len());
+        text.replace_range(open..end, "");
+    }
+    for tag in ["NAVI", "ITEM", "TIPBOX", "INFO"] {
+        text = text.replace(&format!("<{tag}>"), "").replace(&format!("</{tag}>"), "");
+    }
+    text
+}
+
 /// The quests' words: the translation's quest info Lua where there is one, else questid2display.txt.
 pub fn texts(grf: &Grf) -> HashMap<u32, QuestText> {
     let mut texts: HashMap<u32, QuestText> =
@@ -259,7 +275,8 @@ pub fn texts(grf: &Grf) -> HashMap<u32, QuestText> {
         let text = QuestText {
             title: info.title,
             description: info.description,
-            summary: info.summary,
+            // Lists and the tracker show it on one line, a link by its words.
+            summary: links::pieces(&marked(&info.summary)).into_iter().map(|(words, _)| words).collect(),
             npc: info.npc,
             cooldown: info.cooldown,
             icon,
@@ -455,7 +472,9 @@ pub struct QuestWindow {
     pub detail: Frame,
     detail_scroll: f32,
     reward_scroll: usize,
-    description: Vec<String>,
+    description: links::LinkedLines,
+    /// The description's links on screen, by their boxes.
+    pub links: Vec<([f32; 4], Target)>,
     /// The filters, the one on, the search typed and the one applied (to every tab), and whether typing goes to the box.
     pub filters: Filters,
     filter: usize,
@@ -480,6 +499,7 @@ impl Default for QuestWindow {
             detail_scroll: 0.0,
             reward_scroll: 0,
             description: Vec::new(),
+            links: Vec::new(),
             filters: Filters::default(),
             filter: 0,
             search: String::new(),
@@ -515,10 +535,28 @@ impl QuestWindow {
         self.reward_scroll = 0;
     }
 
-    /// Wraps the picked quest's description to the text box, for the panels' heights.
-    pub fn lay_out(&mut self, font: &Font, texts: &HashMap<u32, QuestText>) {
+    /// Wraps the picked quest's description to the text box, for the panels' heights, and finds where its links stand.
+    pub fn lay_out(&mut self, font: &Font, quests: &[Quest], texts: &HashMap<u32, QuestText>) {
         let lines = self.picked.and_then(|id| texts.get(&id)).map_or(&[][..], |text| &text.description[..]);
-        self.description = lines.iter().flat_map(|line| window::wrap(font, line, TEXT_BOX_WIDTH, 99)).collect();
+        let lines = lines.iter().flat_map(|line| line.split('\n'));
+        self.description = lines.flat_map(|line| crate::wrap_linked(font, &marked(line), TEXT_BOX_WIDTH)).collect();
+        let [top, ..] = self.panel_tops(self.hunt_count(quests));
+        self.links.clear();
+        for (row, pieces) in self.description.iter().enumerate() {
+            let [mut x, y] = [TEXT_BOX[0], top + TEXT_BOX[1] + row as f32 * DETAIL_LINE];
+            // Only on a line that's drawn.
+            if y < SCROLL_AREA[1] || y + DETAIL_LINE > SCROLL_AREA[1] + SCROLL_AREA[3] {
+                continue;
+            }
+            for (_, words, target) in pieces {
+                let width = font.width(words);
+                if let Some(target) = target.clone().filter(|target| *target != Target::Tip(None)) {
+                    let [left, top] = self.detail.at([x, y]);
+                    self.links.push(([left, top, width, DETAIL_LINE], target));
+                }
+                x += width;
+            }
+        }
     }
 
     /// The hunts' lines of the picked quest.
@@ -1132,13 +1170,39 @@ impl QuestWindow {
                 layer.sprites.push((&glass.divider, at([16.0, top]), [DETAIL_WIDTH - 40.0, 1.0]));
             }
         }
-        for (panel, lines) in [&self.description, &hunts].into_iter().enumerate() {
-            for (row, line) in lines.iter().enumerate() {
-                let top = tops[panel] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
-                if inside(top, DETAIL_LINE) {
-                    // Without the colour codes a line may hold.
-                    shadowed(layer, crate::memorial::plain(line), at([TEXT_BOX[0], top]), TEXT, false);
+        for (row, pieces) in self.description.iter().enumerate() {
+            let [mut x, top] = [TEXT_BOX[0], tops[0] + TEXT_BOX[1] + row as f32 * DETAIL_LINE];
+            if !inside(top, DETAIL_LINE) {
+                continue;
+            }
+            for (_, words, target) in pieces {
+                let width = font.width(words);
+                let link = target.as_ref().is_some_and(|target| *target != Target::Tip(None));
+                let over = link && contains(at([x, top]), [width, DETAIL_LINE], pointer);
+                shadowed(
+                    layer,
+                    words.clone(),
+                    at([x, top]),
+                    if over {
+                        GOLD_TEXT
+                    } else if link {
+                        crate::tipbox::LINK
+                    } else {
+                        TEXT
+                    },
+                    false,
+                );
+                if link {
+                    layer.sprites.push((&glass.tech.line_cyan, at([x, top + font.line_height() - 1.0]), [width, 1.0]));
                 }
+                x += width;
+            }
+        }
+        for (row, line) in hunts.iter().enumerate() {
+            let top = tops[1] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
+            if inside(top, DETAIL_LINE) {
+                // Without the colour codes a line may hold.
+                shadowed(layer, crate::memorial::plain(line), at([TEXT_BOX[0], top]), TEXT, false);
             }
         }
         let top = tops[2];
@@ -1345,16 +1409,24 @@ impl QuestWindow {
                 layer.texts.push((message(header).to_owned(), at([HEADER[0], top + HEADER[1]]), [0, 0, 0]));
             }
         };
-        for (panel, (header, lines)) in [(DESCRIPTION, &self.description), (MONSTERS, &hunts)].into_iter().enumerate() {
+        for (panel, header) in [DESCRIPTION, MONSTERS].into_iter().enumerate() {
             heading(layer, tops[panel], header);
-            for (row, line) in lines.iter().enumerate() {
-                let top = tops[panel] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
-                if inside(top, DETAIL_LINE) {
-                    layer.texts.push((line.clone(), at([TEXT_BOX[0], top]), DETAIL_TEXT_COLOR));
-                }
-            }
             if inside(tops[panel + 1], 1.0) {
                 layer.sprites.push((&assets.line, at([1.0, tops[panel + 1]]), [PANEL_WIDTH - 1.0, 1.0]));
+            }
+        }
+        for (row, pieces) in self.description.iter().enumerate() {
+            let [mut x, top] = [TEXT_BOX[0], tops[0] + TEXT_BOX[1] + row as f32 * DETAIL_LINE];
+            for (color, words, target) in pieces.iter().filter(|_| inside(top, DETAIL_LINE)) {
+                let color = if target.is_none() && *color == [0; 3] { DETAIL_TEXT_COLOR } else { *color };
+                layer.texts.push((words.clone(), at([x, top]), color));
+                x += font.width(words);
+            }
+        }
+        for (row, line) in hunts.iter().enumerate() {
+            let top = tops[1] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
+            if inside(top, DETAIL_LINE) {
+                layer.texts.push((line.clone(), at([TEXT_BOX[0], top]), DETAIL_TEXT_COLOR));
             }
         }
         // Reward: base and job exp in blue, the items one at a time with their bar.
@@ -1601,6 +1673,32 @@ mod tests {
         let hidden: HashSet<u32> = [7001, 12].into_iter().collect();
         assert_eq!(hidden_text(&hidden), "12\n7001");
         assert_eq!(hidden_from("12\n7001\nnot a number\n"), hidden);
+    }
+
+    #[test]
+    fn the_descriptions_links_take_the_pointer() {
+        let shown = |text: &str| links::pieces(&marked(text)).into_iter().map(|(words, _)| words).collect::<String>();
+        // Whole links, and the data's broken ones; other words in angle brackets stay.
+        assert_eq!(shown("Go to <NAVI>[Guard]<INFO>town,1,2,0,101,0</INFO></NAVI> in <Town>."), "Go to [Guard] in <Town>.");
+        assert_eq!(shown("See [Guard]<INFO>town,1,2</INFO></NAVI>, <NAVI[Cook]<INFO>town,3,4</INFO></ NAVI>"), "See [Guard], [Cook]");
+        assert_eq!(shown("1x <ITEM>[Apple]<INFO>512</INFO>"), "1x [Apple]");
+        let description = vec!["Go to <NAVI>[Guard]<INFO>town,1,2,0,101,0</INFO></NAVI>.\nThen rest.".into()];
+        let texts = HashMap::from([(7, QuestText { description, ..QuestText::default() })]);
+        let mut window = QuestWindow::default();
+        let font = Font::load();
+        window.pick(7, [1024.0, 768.0]);
+        window.lay_out(&font, &[], &texts);
+        assert_eq!((window.description.len(), window.links.len()), (2, 1));
+        let [x, y, w, h] = window.links[0].0;
+        assert!(matches!(links::at(&window.links, [x + w * 0.5, y + h * 0.5]), Some(Target::Navi { map, cell: [1, 2], .. }) if map == "town"));
+        assert!(links::at(&window.links, [x - 3.0, y + 1.0]).is_none());
+        // Scrolled out, or put away: no link.
+        window.detail_scroll = 100.0;
+        window.lay_out(&font, &[], &texts);
+        assert!(window.links.is_empty());
+        window.picked = None;
+        window.lay_out(&font, &[], &texts);
+        assert!(window.links.is_empty() && window.description.is_empty());
     }
 
     #[test]

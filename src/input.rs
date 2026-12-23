@@ -408,13 +408,18 @@ impl App {
                     let _ = game.session.claim_achievement(id);
                 }
             }
-            // The quest details' NPC picture: navigation to it, as a <NAVI> link.
+            // The quest details' NPC picture: the way to it, as a <NAVI> link of theirs.
             Scene::Game(game) if on(Esc(W::Quests)) && game.quest_window.hit(cursor, &game.quests, &self.quest_texts) == Some(quest::Hit::DetailNpc) => {
                 if let Some((map, cell)) = game.quest_window.npc_place(&self.quest_texts) {
                     let map = navigation::map_key(&map);
                     let name = self.navi_tables.maps.get(&map).cloned().unwrap_or_else(|| map.clone());
                     let cell = (cell != [0, 0]).then(|| cell.map(|value| value.clamp(0, i32::from(u16::MAX)) as u16));
-                    game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(navigation::Target { cell, monster: None, name, map }), NAVI_SERVICES);
+                    let target = navigation::Target { cell, monster: None, name, map };
+                    if navigation::warps_to(&self.navi_tables, &target) {
+                        game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
+                    } else {
+                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                    }
                 }
             }
             Scene::Game(game) if on(Esc(W::Quests)) => {
@@ -4037,7 +4042,7 @@ impl App {
             if hit == quest::Hit::Window && game.quest_window.local(cursor).is_some() {
                 game.quest_window.frame.start_drag(cursor);
             }
-            if hit == quest::Hit::Detail {
+            if hit == quest::Hit::Detail && links::at(&game.quest_window.links, cursor).is_none() {
                 game.quest_window.detail.start_drag(cursor);
             }
             game.quest_window.press_bar(cursor, &game.quests, &self.quest_texts);

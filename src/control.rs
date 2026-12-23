@@ -1595,18 +1595,25 @@ fn game_state(app: &App, game: &Game) -> Value {
             };
             json!({"kind": "button", "name": name, "box": [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]})
         }))
-        .chain(game.dialog_links.iter().chain(&game.item_links).chain(&game.tip_links).chain(&game.guide_links).chain(&game.chat_links).map(
-            |(area, target)| match target {
-                crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
-                crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
-                crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
-                crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
-                crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
-                crate::links::Target::Tip(id) => json!({"kind": "tip_link", "id": id, "box": area}),
-                crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
-                crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
-            },
-        ))
+        .chain(
+            game.dialog_links
+                .iter()
+                .chain(&game.item_links)
+                .chain(&game.tip_links)
+                .chain(&game.guide_links)
+                .chain(&game.quest_window.links)
+                .chain(&game.chat_links)
+                .map(|(area, target)| match target {
+                    crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
+                    crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
+                    crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
+                    crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
+                    crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
+                    crate::links::Target::Tip(id) => json!({"kind": "tip_link", "id": id, "box": area}),
+                    crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
+                    crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
+                }),
+        )
         .chain(
             // The navigation window's controls; a row comes with its words and the place it stands for.
             game.navi_window.iter().flat_map(|window| window.button_boxes(&app.navi_tables, &app.messages)).map(|(name, area, words, place)| match place {

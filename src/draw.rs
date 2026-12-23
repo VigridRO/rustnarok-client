@@ -1551,8 +1551,8 @@ impl App {
             ),
             None => Vec::new(),
         };
-        // The quest details: the description wrapped for its panel; the NPC picture's sprite, loaded once per name.
-        game.quest_window.lay_out(font, quest_texts);
+        // The quest details: the description wrapped for its panel, its links' boxes; the NPC picture's sprite, loaded once per name.
+        game.quest_window.lay_out(font, &game.quests, quest_texts);
         let quest_npc = game.quest_window.npc_sprite(quest_texts, &game.quests);
         if let Some((name, _)) = &quest_npc
             && game.quest_npc.as_ref().is_none_or(|(loaded, _)| loaded != name)

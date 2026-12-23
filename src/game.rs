@@ -2026,6 +2026,7 @@ impl Game {
         match top {
             Some(Top::Esc(escape::WindowId::ItemInfo | escape::WindowId::CardInfo)) => links::at(&self.item_links, cursor),
             Some(Top::Esc(escape::WindowId::TipBox)) => links::at(&self.tip_links, cursor),
+            Some(Top::Esc(escape::WindowId::Quests)) => links::at(&self.quest_window.links, cursor),
             Some(Top::Esc(escape::WindowId::AdventureGuide)) => links::at(&self.guide_links, cursor),
             top if crate::takes_link(top) => self.link_at(cursor),
             _ => None,
