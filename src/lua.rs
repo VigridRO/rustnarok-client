@@ -117,6 +117,8 @@ const NAVI_MAP: &str = "data\\luafiles514\\lua files\\navigation\\navi_map_krpri
 const NAVI_LINK: &str = "data\\luafiles514\\lua files\\navigation\\navi_link_krpri.lub";
 const NAVI_NPC: &str = "data\\luafiles514\\lua files\\navigation\\navi_npc_krpri.lub";
 const NAVI_MOB: &str = "data\\luafiles514\\lua files\\navigation\\navi_mob_krpri.lub";
+/// A translation's names for them, by the name in the tables (`Navi_Data_Map`, `_NPC`, `_Mob`, `_Link`).
+const NAVI_NAMES: &str = "system\\navi_data.lub";
 const NAVI_DISTANCE: &str = "data\\luafiles514\\lua files\\navigation\\navi_linkdistance_krpri.lub";
 
 /// The navigation tables: maps with their shown names, the ways between maps, NPCs and monsters by map.
@@ -175,6 +177,8 @@ pub fn navigation(grf: &Grf) -> io::Result<NaviTables> {
     let lua = run(grf, &[NAVI_MAP, NAVI_LINK, NAVI_NPC, NAVI_MOB])?;
     // Older data has no distance table: routes then take every way of a map as one that can be walked to.
     let _ = exec(&lua, grf, &[NAVI_DISTANCE]);
+    // Without a translation the tables' own names stay.
+    let _ = exec(&lua, grf, &[NAVI_NAMES]);
     navi_tables(&lua)
 }
 
@@ -191,9 +195,14 @@ fn navi_tables(lua: &Lua) -> io::Result<NaviTables> {
     let text = |row: &mlua::Table, index: i64| row.get::<mlua::LuaString>(index).map(|text| decode(&text)).unwrap_or_default();
     let number = |row: &mlua::Table, index: i64| row.get::<i64>(index).unwrap_or(0);
     let cell = |row: &mlua::Table, x: i64| [number(row, x) as u16, number(row, x + 1) as u16];
+    // A row's name as the translation has it, else its own.
+    let named = |row: &mlua::Table, index: i64, names: &str| {
+        let translated = || lua.globals().get::<mlua::Table>(names).ok()?.get::<Option<mlua::LuaString>>(row.get::<mlua::LuaString>(index).ok()?).ok()?;
+        translated().map(|name| decode(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| text(row, index))
+    };
     let mut tables = NaviTables::default();
     for row in rows("Navi_Map")? {
-        tables.maps.insert(text(&row, 1), text(&row, 2));
+        tables.maps.insert(text(&row, 1), named(&row, 2, "Navi_Data_Map"));
         tables.sizes.insert(text(&row, 1), cell(&row, 4));
     }
     for row in rows("Navi_Link")? {
@@ -201,20 +210,20 @@ fn navi_tables(lua: &Lua) -> io::Result<NaviTables> {
             id: number(&row, 2) as u32,
             map: text(&row, 1),
             kind: number(&row, 3) as u32,
-            name: text(&row, 5),
+            name: named(&row, 5, "Navi_Data_Link"),
             cell: cell(&row, 7),
             to: text(&row, 9),
             to_cell: cell(&row, 10),
         });
     }
     for row in rows("Navi_Npc")? {
-        tables.npcs.push(NaviNpc { map: text(&row, 1), name: text(&row, 5), cell: cell(&row, 7), job: number(&row, 4) as u16 });
+        tables.npcs.push(NaviNpc { map: text(&row, 1), name: named(&row, 5, "Navi_Data_NPC"), cell: cell(&row, 7), job: number(&row, 4) as u16 });
     }
     for row in rows("Navi_Mob")? {
         tables.monsters.push(NaviMonster {
             map: text(&row, 1),
             id: (number(&row, 4) & 0xFFFF) as u16,
-            name: text(&row, 5),
+            name: named(&row, 5, "Navi_Data_Mob"),
             spawns: (number(&row, 4) >> 16) as u32,
             sprite: text(&row, 6),
             level: number(&row, 7) as u16,
@@ -2964,6 +2973,12 @@ mod tests {
             boss: true,
         };
         assert_eq!(tables.monsters, [poring]);
+        // A translation names what it knows; the rest keep the tables' names.
+        let names = br#"Navi_Data_Mob = { ["Poring"] = "Pink Blob" } Navi_Data_Map = { ["Prontera"] = "Capital" } Navi_Data_NPC = {}"#;
+        super::exec_bytes(&lua, "names", names.to_vec()).unwrap();
+        let tables = super::navi_tables(&lua).unwrap();
+        assert_eq!((tables.monsters[0].name.as_str(), tables.npcs[0].name.as_str()), ("Pink Blob", "Tool Dealer"));
+        assert_eq!((tables.maps["prontera"].as_str(), tables.maps["prt_fild08"].as_str()), ("Capital", "Prontera Field"));
     }
 
     #[test]
