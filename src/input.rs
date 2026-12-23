@@ -1056,7 +1056,15 @@ impl App {
                     navi_window::Hit::Find => {
                         window.click(navi_window::Hit::Find);
                         let (target, services) = (window.target(&self.navi_tables), window.services());
-                        game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services);
+                        // Glass: its server lets every player warp to a map, so Find goes there.
+                        match target {
+                            Ok(target) if crate::window::glass() && !navigation::on_target_map(&self.navi_tables, &game.map, &target) => {
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, services);
+                            }
+                            target => {
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services);
+                            }
+                        }
                     }
                     // An arrow set picked: it's the one on the ground from now on, and kept.
                     navi_window::Hit::Side(navi_window::Side::Sets, navi_window::SideHit::Set(set)) => {

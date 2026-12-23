@@ -1835,6 +1835,21 @@ impl Game {
         found.outcome != navigation::Outcome::NoWay
     }
 
+    /// Goes to the target's map by the server's `@warp`. The navigation is under way already: on arrival it leads on to
+    /// the target's cell, and where the server refuses the warp it leads there by the route, if there's one.
+    pub(crate) fn navigate_by_warp(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf, target: navigation::Target, services: u8) {
+        let _ = self.session.chat(&self.me.name, &format!("@warp {}", target.map));
+        let found = self.navigation_report(tables, messages, grf, &target, services, true);
+        let mut active = navigation::Active::new(target, services);
+        if found.outcome == navigation::Outcome::Guiding {
+            active.head_for(&self.map, found.next, found.steps);
+        }
+        self.navigation = Some(active);
+        if let Some(window) = &mut self.navi_window {
+            (window.route_view, window.sharing) = (true, None);
+        }
+    }
+
     /// `navigation::report` for the player where they stand: this map's walks counted from the player's cell, the
     /// target map's from the target cell (its ground read from the data when a way that arrives there is weighed).
     fn navigation_report(

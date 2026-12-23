@@ -1364,6 +1364,8 @@ pub struct TechWindow {
     pub chat_bar: NineSlice,
     pub chat_pill: [NineSlice; 2],
     pub icon_expand: Texture,
+    /// A dial with an arrow, by sixteenths of a turn from north, clockwise.
+    pub compass: [Texture; 16],
     pub icon_chevrons_down: Texture,
     /// Pointed `84×26` buttons, `[normal, hover]`, by `HexLook`, and the `84×20` key label of a Shortcut List row.
     hex_btn: [[Texture; 2]; 3],
@@ -2591,6 +2593,32 @@ fn bake_icon_expand() -> RgbaImage {
     })
 }
 
+/// Bakes a dial (`46×46`) whose arrow points `way` sixteenths of a turn from north, clockwise.
+fn bake_compass(way: usize) -> RgbaImage {
+    let (sin, cos) = (way as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+    ssaa_image(46, 46, |px, py| {
+        let (dx, dy) = (px - 23.0, py - 23.0);
+        let r = dx.hypot(dy);
+        if r > 22.0 {
+            return [0, 0, 0, 0];
+        }
+        if r > 20.4 {
+            return [0x5C, 0x9C, 0xC8, 0xF0];
+        }
+        // The arrow, turned back to north.
+        let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
+        if poly_sdf(x, y, &[[0.0, -13.0], [8.0, 10.0], [0.0, 5.5]]).min(poly_sdf(x, y, &[[0.0, -13.0], [0.0, 5.5], [-8.0, 10.0]])) < 0.0 {
+            return if x < 0.0 { [0x9C, 0xEC, 0xFF, 0xFF] } else { [0x44, 0xB4, 0xE4, 0xFF] };
+        }
+        // Eight ticks round the rim.
+        let turn = dy.atan2(dx) / std::f32::consts::TAU * 8.0;
+        if r > 16.8 && (turn - turn.round()).abs() * r * std::f32::consts::TAU / 8.0 < 0.7 {
+            return [0x7E, 0xC0, 0xE6, 0xC0];
+        }
+        [0x0A, 0x18, 0x2C, 0xF0]
+    })
+}
+
 /// Bakes a 2× HD vector SDF double-down chevron (`︾`, `12×12` logical).
 fn bake_icon_chevrons_down() -> RgbaImage {
     ssaa_image(12, 12, |px, py| {
@@ -3391,6 +3419,7 @@ impl TechWindow {
                 NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(true), 7) },
             ],
             icon_expand: tex(bake_icon_expand()),
+            compass: std::array::from_fn(|way| tex(bake_compass(way))),
             icon_chevrons_down: tex(bake_icon_chevrons_down()),
         }
     }
