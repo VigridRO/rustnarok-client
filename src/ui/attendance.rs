@@ -6,6 +6,8 @@
 //! rathena `clif_parse_open_ui` (IN_UI_ATTENDANCE), `clif_ui_open` (OUT_UI_ATTENDANCE), `pc_attendance_counter`,
 //! `pc_attendance_claim_reward`.
 
+mod look;
+
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -15,6 +17,7 @@ use rustnarok_client::messages;
 use rustnarok_client::text::Font;
 
 use crate::render::{Gpu, Texture};
+use crate::window::{Frame, TitleHit};
 use crate::{Layer, UI, contains, inventory, offset, screen, window};
 
 /// ZC_UI_OPEN's kind.
@@ -32,6 +35,8 @@ const DAYS: usize = 3471;
 pub const FAILED: usize = 3472;
 const CLOSE: usize = 3045;
 
+/// The Glass window's height.
+pub const GLASS_HEIGHT: f32 = look::SIZE[1];
 /// The window is its picture, 488 × 413 in the middle of the screen; it can't be moved.
 pub const SIZE: [f32; 2] = [488.0, 413.0];
 /// Twenty slots of 58 × 60, five a row, 62 and 64 apart from (26, 95). In a slot: the reward's icon at (17, 14), its
@@ -71,17 +76,25 @@ pub struct Assets {
     /// Over a slot whose reward was taken: plain, and the one taken today.
     taken: [Texture; 2],
     close: [Texture; 2],
+    /// The Glass look's: its own art, and the keeper and a chest out of the picture.
+    art: crate::glass::AttendanceArt,
+    keeper: Option<Texture>,
+    chest: Option<Texture>,
 }
 
 impl Assets {
     /// The window's pictures; none when the data has no attendance check.
     pub fn load(gpu: &Gpu, grf: &Grf) -> Option<Self> {
         let image = |name: &str| gpu.try_load_texture(grf, &format!("{UI}check_attendance\\{name}"), false).ok();
+        let picture = crate::render::load_image(grf, &format!("{UI}check_attendance\\attendance_bg.bmp")).ok();
         Some(Self {
             background: image("attendance_bg.bmp")?,
             today: [image("bt_slot_a.bmp")?, image("bt_slot_b.bmp")?, image("bt_slot_press.bmp")?],
             taken: [image("bt_slot_off.tga")?, image("bt_slot_complete.tga")?],
             close: [image("bt_ok_normal.bmp")?, image("bt_ok_press.bmp")?],
+            art: crate::glass::AttendanceArt::load(gpu, look::TILE),
+            keeper: picture.as_ref().and_then(look::keeper).map(|image| gpu.texture(&image, false)),
+            chest: picture.as_ref().and_then(look::chest).map(|image| gpu.texture(&image, false)),
         })
     }
 }
@@ -91,13 +104,23 @@ pub enum Hit {
     /// A slot, by its day − 1.
     Slot(usize),
     Close,
+    /// The Glass window's title bar and its buttons.
+    Title(TitleHit),
     Window,
 }
 
 pub struct Window {
+    /// Where the Glass window stands; the classic one is always in the middle.
+    pub frame: Frame,
     /// The days attended, and whether today's reward still waits.
     pub claimed: usize,
     pub claimable: bool,
+    /// Today's reward was taken.
+    taken_today: bool,
+    /// The event's days (Glass), kept up to date as it's drawn.
+    period: look::Period,
+    /// The Glass window's days left, with the words it was made of.
+    glass_left: Option<(String, Texture)>,
     /// Today's slot was pressed: it keeps that look.
     pressed: bool,
     /// The days left as the game counts them (`days_left`), when the window opened.
@@ -158,7 +181,21 @@ impl Window {
     /// The server's `data`: ten times the days attended, plus one when today's reward was taken. `unix` is the Unix
     /// time now, for the days left.
     pub fn open(data: u32, event: &Attendance, unix: i64, now: Instant) -> Self {
-        let mut window = Self { claimed: 0, claimable: false, pressed: false, days_left: days_left(event.end, unix), opened: now, left_text: None };
+        let mut frame = Frame::new([0, 1].map(|side| ((screen()[side] - look::SIZE[side]) / 2.0).floor().max(0.0)), look::SIZE[0]);
+        frame.open = true;
+        let period = look::Period::at(event, unix);
+        let mut window = Self {
+            frame,
+            claimed: 0,
+            claimable: false,
+            taken_today: false,
+            period,
+            glass_left: None,
+            pressed: false,
+            days_left: if window::glass() { period.left } else { days_left(event.end, unix) },
+            opened: now,
+            left_text: None,
+        };
         window.refresh(data, event);
         window
     }
@@ -167,7 +204,8 @@ impl Window {
     /// pressed look and the days left stay.
     pub fn refresh(&mut self, data: u32, event: &Attendance) {
         self.claimed = (data / 10) as usize;
-        self.claimable = data.is_multiple_of(10) && self.claimed < event.rewards.len();
+        self.taken_today = !data.is_multiple_of(10);
+        self.claimable = !self.taken_today && self.claimed < event.rewards.len();
     }
 
     /// The days left it shows (0 shows no number).
@@ -178,10 +216,13 @@ impl Window {
     /// Today's reward was given: `days` attended now.
     pub fn rewarded(&mut self, days: u32) {
         self.claimed = days as usize;
-        self.claimable = false;
+        (self.claimable, self.taken_today) = (false, true);
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
+        if window::glass() {
+            return self.glass_hit(cursor);
+        }
         let local = offset(cursor, corner().map(|value| -value));
         if !contains([0.0; 2], SIZE, local) {
             return None;
@@ -216,6 +257,9 @@ impl Window {
 
     /// Close and the slots with a reward, on screen (for the test driver).
     pub fn button_boxes(&self, event: &Attendance) -> Vec<(String, [f32; 4])> {
+        if window::glass() {
+            return self.glass_boxes();
+        }
         let place = |at: [f32; 2], size: [f32; 2]| {
             let [x, y] = offset(corner(), at);
             [x, y, size[0], size[1]]
@@ -225,7 +269,18 @@ impl Window {
     }
 
     /// Rasterizes the days left (they're larger than the UI's text).
-    pub fn prepare(&mut self, gpu: &Gpu, font: &Font) {
+    pub fn prepare(&mut self, gpu: &Gpu, font: &Font, event: &Attendance, unix: i64) {
+        if window::glass() {
+            // The day and the month may turn while it's open.
+            self.period = look::Period::at(event, unix);
+            self.days_left = self.period.left;
+            let words = self.left_words();
+            if self.glass_left.as_ref().is_none_or(|(made, _)| *made != words) {
+                let text = gpu.text_sized(font, &words, [0x7E, 0xDC, 0xFF], LEFT_SIZE);
+                self.glass_left = Some((words, text));
+            }
+            return;
+        }
         self.left_text = (self.days_left > 0).then(|| gpu.text_sized(font, &self.days_left.to_string(), [255; 3], LEFT_SIZE));
     }
 
@@ -235,6 +290,7 @@ impl Window {
         &'a self,
         layer: &mut Layer<'a>,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         icons: &'a HashMap<String, Option<Texture>>,
         items: &HashMap<u32, ItemInfo>,
         font: &Font,
@@ -244,6 +300,9 @@ impl Window {
         (pointer, down): ([f32; 2], bool),
         now: Instant,
     ) {
+        if window::glass() {
+            return self.draw_glass(layer, assets, glass, icons, items, font, event, pointer);
+        }
         let at = |local: [f32; 2]| offset(corner(), local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         let centred = |layer: &mut Layer<'a>, text: &str, [x, width]: [f32; 2], y: f32, color: [u8; 3]| {
@@ -292,6 +351,10 @@ impl Window {
     /// What was taken is covered, icon and words: a window piece of its own, over `draw`'s. The one taken today has
     /// its own cover.
     pub fn draw_taken<'a>(&self, layer: &mut Layer<'a>, assets: &'a Assets, event: &Attendance) {
+        // Glass marks them itself.
+        if window::glass() {
+            return;
+        }
         for index in 0..self.claimed.min(event.rewards.len()).min(MOST) {
             let cover = &assets.taken[usize::from(index + 1 == self.claimed && !self.claimable)];
             layer.sprites.push((cover, offset(corner(), slot(index)), SLOT));
@@ -309,11 +372,11 @@ mod tests {
     use super::*;
 
     /// The Unix time at hour:minute UTC on a YYYYMMDD date.
-    fn utc(date: u32, hour: i64, minute: i64) -> i64 {
+    pub(super) fn utc(date: u32, hour: i64, minute: i64) -> i64 {
         day_number(date) * 86_400 + hour * 3600 + minute * 60
     }
 
-    fn event() -> Attendance {
+    pub(super) fn event() -> Attendance {
         Attendance { start: 20261101, end: 20261130, rewards: (0..20).map(|day| (501 + day, 1)).collect() }
     }
 

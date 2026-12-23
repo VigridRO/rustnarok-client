@@ -2678,7 +2678,7 @@ impl App {
         game.announcements.expire(now);
         game.announcements.prepare(gpu, font, &|item: &links::ItemLink| inventory::item_name(items, item.id, true, item.refine));
         if let Some(window) = &mut game.attendance {
-            window.prepare(gpu, font);
+            window.prepare(gpu, font, &self.attendance, memorial::unix_now() as i64);
         }
         let mut announce_layer = Layer::default();
         game.announcements.draw(&mut announce_layer);
@@ -3527,7 +3527,7 @@ impl App {
         }
         if let (Some(window), Some(images)) = (&game.attendance, &assets.attendance) {
             let server = self.account.as_ref().and_then(|account| account.char_servers.get(self.char_server)).map_or("", |server| server.name.as_str());
-            window.draw(shop_layer.esc(W::Attendance), images, icons, items, font, messages, &self.attendance, server, pointer, now);
+            window.draw(shop_layer.esc(W::Attendance), images, &assets.glass, icons, items, font, messages, &self.attendance, server, pointer, now);
             window.draw_taken(shop_layer.esc(W::Attendance), images, &self.attendance);
             // A slot's reward by name, over the pointer.
             if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Attendance))

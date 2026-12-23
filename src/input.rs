@@ -866,7 +866,12 @@ impl App {
                     Some(hit) if window.claims(hit) => {
                         let _ = game.session.attendance_reward();
                     }
-                    Some(attendance::Hit::Close) => {
+                    Some(attendance::Hit::Title(title)) if title != TitleHit::Close => {
+                        if let Some(window) = &mut game.attendance {
+                            window.frame.click_title(title);
+                        }
+                    }
+                    Some(attendance::Hit::Close | attendance::Hit::Title(_)) => {
                         game.attendance = None;
                         game.sync_esc();
                     }
@@ -3630,7 +3635,7 @@ impl App {
             }
             return;
         }
-        // The attendance check can't be moved; a press on today's slot leaves it pressed.
+        // The classic attendance check can't be moved, the Glass one goes by its title (`Game::frames`); a press on today's slot leaves it pressed.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::Attendance))
         {
@@ -3639,7 +3644,9 @@ impl App {
             {
                 window.press(hit);
             }
-            return;
+            if !crate::window::glass() {
+                return;
+            }
         }
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::Stylist))

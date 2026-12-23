@@ -3492,6 +3492,110 @@ impl TechWindow {
     }
 }
 
+/// The attendance check's own pictures.
+pub struct AttendanceArt {
+    /// Round a day's tile, 6 past each side: today's, the last day's.
+    pub glow: [Texture; 2],
+    pub check: Texture,
+    pub calendar: Texture,
+    pub info: Texture,
+    /// The legend's: claimed, today, bonus.
+    pub dots: [Texture; 3],
+    /// The light the keeper stands in.
+    pub stage: Texture,
+    /// The bubble's tail.
+    pub tail: Texture,
+    /// Over a day that's done.
+    pub shade: Texture,
+}
+
+impl AttendanceArt {
+    pub fn load(gpu: &Gpu, tile: [f32; 2]) -> Self {
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        let disc = |size: f32, colour: [u8; 3]| {
+            tex(ssaa_image(size as u32, size as u32, |px, py| {
+                let inside = size * 0.5 - 0.3 - (px - size * 0.5).hypot(py - size * 0.5);
+                [colour[0], colour[1], colour[2], (255.0 * inside.clamp(0.0, 1.0)) as u8]
+            }))
+        };
+        let round = |colour: [u8; 3], lines: &'static [[[f32; 2]; 2]], width: f32| {
+            tex(ssaa_image(14, 14, move |px, py| {
+                let inside = (6.6 - (px - 7.0).hypot(py - 7.0)).clamp(0.0, 1.0);
+                let line = lines.iter().map(|&[a, b]| seg_dist(px, py, a, b)).fold(f32::INFINITY, f32::min);
+                let col = over([colour[0], colour[1], colour[2], 255], [255, 255, 255, (255.0 * (width - line).clamp(0.0, 1.0)) as u8]);
+                [col[0], col[1], col[2], (255.0 * inside) as u8]
+            }))
+        };
+        Self {
+            glow: [[0x5C, 0xD6, 0xFF], [0xFF, 0xC8, 0x5A]].map(|colour| tex(bake_tile_glow(tile.map(|side| side as u32), colour))),
+            check: round([0x2E, 0xB0, 0x6C], &[[[4.0, 7.2], [6.2, 9.4]], [[6.2, 9.4], [10.2, 4.8]]], 1.2),
+            info: round([0x2C, 0x84, 0xBC], &[[[7.0, 6.6], [7.0, 10.2]], [[7.0, 3.9], [7.0, 4.1]]], 1.2),
+            calendar: tex(bake_pixel_icon(
+                [
+                    "..#......#..",
+                    ".##########.",
+                    ".##########.",
+                    ".+........+.",
+                    ".+.#.#.#..+.",
+                    ".+........+.",
+                    ".+.#.#.#..+.",
+                    ".+........+.",
+                    ".+.#.#....+.",
+                    ".+........+.",
+                    ".++++++++++.",
+                    "............",
+                ],
+                [0x86, 0xC8, 0xF6, 0xFF],
+                [0xDC, 0xF4, 0xFF, 0xFF],
+            )),
+            dots: [[0x4E, 0xD0, 0x8A], [0x5C, 0xD6, 0xFF], [0xF2, 0xCE, 0x7A]].map(|colour| disc(7.0, colour)),
+            stage: tex(bake_stage()),
+            tail: tex(ssaa_image(14, 10, |px, py| {
+                let inside = -poly_sdf(px, py, &[[1.0, 0.0], [13.0, 0.0], [3.0, 9.0]]);
+                let rim = py > 1.0 && inside < 1.1;
+                let col = if rim { [0x7E, 0xDC, 0xFF, 0xF0] } else { [0x12, 0x26, 0x40, 0xF4] };
+                [col[0], col[1], col[2], (f32::from(col[3]) * inside.clamp(0.0, 1.0)) as u8]
+            })),
+            shade: gpu.solid([0x07, 0x0E, 0x1C, 0x6E]),
+        }
+    }
+}
+
+/// A bright line round a tile, and its light fading out over 6 pixels and a little inwards.
+fn bake_tile_glow([w, h]: [u32; 2], [r, g, b]: [u8; 3]) -> RgbaImage {
+    ssaa_image(w + 12, h + 12, |px, py| {
+        let d = rounded_box_sdf(px - 6.0, py - 6.0, w as f32, h as f32, [4.0; 4]);
+        let line = (1.3 - (d + 0.8).abs()).clamp(0.0, 1.0);
+        let light = if d > 0.0 { 0.55 * (1.0 - d / 6.0).clamp(0.0, 1.0).powi(2) } else { 0.4 * (1.0 + d / 9.0).clamp(0.0, 1.0).powi(2) };
+        [r, g, b, (255.0 * line.max(light)) as u8]
+    })
+}
+
+/// The stage (`184×140`): a round plate with a gold and a cyan ring, and the light standing up from it.
+fn bake_stage() -> RgbaImage {
+    ssaa_image(184, 140, |px, py| {
+        let (dx, dy) = (px - 92.0, py - 112.0);
+        // How far out on the plate: 1 at its edge.
+        let out = (dx / 84.0).hypot(dy / 22.0);
+        let mut col = [0, 0, 0, 0];
+        if dy < 0.0 {
+            // The light widens as it rises, and fades to the top and to its sides.
+            let half = 66.0 - dy * 0.16;
+            let side = (1.0 - (dx / half).abs()).clamp(0.0, 1.0).sqrt();
+            col = [0x3C, 0xA8, 0xE8, (78.0 * side * (1.0 + dy / 112.0).clamp(0.0, 1.0)) as u8];
+        }
+        if out < 1.0 {
+            let fill = lerp_rgba([0x4C, 0xC4, 0xF4, 0xB4], [0x10, 0x2C, 0x4E, 0xE0], out);
+            col = over(col, fill);
+        }
+        for (at, wide, ring) in [(0.98, 0.022, [0xF2, 0xCE, 0x7A]), (0.84, 0.018, [0x7E, 0xDC, 0xFF])] {
+            let on = (1.0 - (out - at).abs() / wide).clamp(0.0, 1.0);
+            col = over(col, [ring[0], ring[1], ring[2], (235.0 * on) as u8]);
+        }
+        col
+    })
+}
+
 /// The Game Settings window's own pictures.
 pub struct SettingsArt {
     /// By `CardIcon`.

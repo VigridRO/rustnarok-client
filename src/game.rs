@@ -51,7 +51,13 @@ impl Framed<'_> {
             match key {
                 // `App::press` drags it by its own `hit`.
                 Top::Esc(escape::WindowId::CashShop) => return false,
-                Top::Esc(escape::WindowId::OtherEquipment | escape::WindowId::Macros | escape::WindowId::Bank | escape::WindowId::Reputation)
+                Top::Esc(
+                    escape::WindowId::OtherEquipment
+                    | escape::WindowId::Macros
+                    | escape::WindowId::Bank
+                    | escape::WindowId::Reputation
+                    | escape::WindowId::Attendance,
+                )
                 | Top::PartyBooking => {
                     let [x, y, width, _] = self.frame.rect(self.height);
                     return self.frame.open && crate::glass::on_tech_title(width, [cursor[0] - x, cursor[1] - y]);
@@ -4374,6 +4380,10 @@ impl Game {
         if let Some(board) = &mut self.ranking {
             frames.push(title(&mut board.frame, ranking::HEIGHT, Top::Esc(Ranking)));
         }
+        // The classic one stays in the middle of the screen.
+        if let Some(window) = self.attendance.as_mut().filter(|_| window::glass()) {
+            frames.push(title(&mut window.frame, attendance::GLASS_HEIGHT, Top::Esc(Attendance)));
+        }
         if let Some(window) = &mut self.reputation_window {
             let height = window.height;
             frames.push(title(&mut window.frame, height, Top::Esc(Reputation)));
@@ -5852,6 +5862,7 @@ mod tests {
     /// a frame docked to another window, behind a `drag_to` of its module that does more than move it, or fixed.
     const FRAMES: &[(&str, usize, usize)] = &[
         ("achievement", 1, 0),
+        ("attendance", 1, 0),
         ("attributes", 1, 0),
         ("bank", 1, 0),
         ("basic_info", 1, 0),
