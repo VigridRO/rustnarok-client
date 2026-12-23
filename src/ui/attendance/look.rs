@@ -129,11 +129,6 @@ pub fn chests(picture: &image::RgbaImage) -> Option<image::RgbaImage> {
     Some(chests)
 }
 
-/// The golden chest at the keeper's left.
-pub fn chest(picture: &image::RgbaImage) -> Option<image::RgbaImage> {
-    cut(picture, [349, 244, 24, 25])
-}
-
 /// A part of the window's own picture, without the blue room behind it; none for a picture of another size.
 fn cut(picture: &image::RgbaImage, [left, top, wide, high]: [u32; 4]) -> Option<image::RgbaImage> {
     if picture.dimensions() != (super::SIZE[0] as u32, super::SIZE[1] as u32) {
@@ -310,10 +305,7 @@ impl Window {
             let ready = self.claims(Hit::Complete);
             let slot = [x + w - 8.0 - CHEST, y + ((h - CHEST) * 0.5).floor()];
             tech.tab_gold.draw(layer, at(slot), [CHEST; 2]);
-            if let Some(chest) = &assets.chest {
-                let size = chest.size.map(|side| side * 2.0);
-                layer.sprites.push((chest, at([0, 1].map(|side| slot[side] + ((CHEST - size[side]) * 0.5).floor())), size));
-            }
+            layer.sprites.push((&art.chest, at([0, 1].map(|side| slot[side] + ((CHEST - art.chest.size[side]) * 0.5).floor())), art.chest.size));
             if ready {
                 for _ in 0..lights(hit == Some(Hit::Complete)) {
                     layer.sprites.push((&art.glow[2], at([slot[0] - 6.0, slot[1] - 6.0]), art.glow[2].size));

@@ -3512,6 +3512,8 @@ pub struct AttendanceArt {
     pub stars: [[Texture; 5]; 2],
     /// The legend's: claimed, today, bonus.
     pub dots: [Texture; 3],
+    /// The costume box.
+    pub chest: Texture,
     /// The light the keeper stands in.
     pub stage: Texture,
     /// The bubble's tail.
@@ -3597,6 +3599,7 @@ impl AttendanceArt {
                 [0xDC, 0xF4, 0xFF, 0xFF],
             )),
             dots: [[0x4E, 0xD0, 0x8A], [0x5C, 0xD6, 0xFF], [0xF2, 0xCE, 0x7A]].map(|colour| disc(7.0, colour)),
+            chest: tex(bake_chest()),
             stage: tex(bake_stage(side)),
             tail: tex(ssaa_image(14, 10, |px, py| {
                 let inside = -poly_sdf(px, py, &[[1.0, 0.0], [13.0, 0.0], [3.0, 9.0]]);
@@ -3657,6 +3660,77 @@ fn bake_bracket(size: u32, cut: f32, thick: f32, corner: usize) -> RgbaImage {
         let on = (inside + 0.5).min(thick - inside + 0.5).min(end + 0.5).clamp(0.0, 1.0);
         let col = lerp_rgba([0xFF, 0xE8, 0xAE, 0xFF], [0xB4, 0x80, 0x38, 0xFF], (inside / thick).clamp(0.0, 1.0));
         [col[0], col[1], col[2], (255.0 * on) as u8]
+    })
+}
+
+/// The costume box (`48×46`): a wooden chest with gold bands and a blue gem for a lock.
+fn bake_chest() -> RgbaImage {
+    const DARK: [u8; 4] = [0x2E, 0x14, 0x10, 0xFF];
+    let gold = |light: f32| {
+        if light < 0.5 {
+            lerp_rgba([0x8E, 0x52, 0x1A, 0xFF], [0xE8, 0xB0, 0x4C, 0xFF], light * 2.0)
+        } else {
+            lerp_rgba([0xE8, 0xB0, 0x4C, 0xFF], [0xFF, 0xF2, 0xC0, 0xFF], light * 2.0 - 1.0)
+        }
+    };
+    ssaa_image(48, 46, |px, py| {
+        let lid = rounded_box_sdf(px - 2.0, py - 3.0, 44.0, 40.0, [14.0, 14.0, 0.0, 0.0]).max(py - 23.0);
+        let body = rounded_box_sdf(px - 4.0, py - 21.0, 40.0, 23.0, [0.0, 0.0, 4.0, 4.0]);
+        let on_lid = lid < 0.5;
+        let d = if on_lid { lid } else { body };
+        // How far down the lid or the body, and how lit it is: from the upper left.
+        let down = if on_lid { (py - 3.0) / 20.0 } else { (py - 23.0) / 21.0 };
+        let light = (1.0 - down) * 0.75 + (1.0 - px / 48.0) * 0.25;
+        let mut col = if on_lid {
+            lerp_rgba([0x9A, 0x46, 0x22, 0xFF], [0xFF, 0xB4, 0x68, 0xFF], light)
+        } else {
+            lerp_rgba([0x6E, 0x2E, 0x1A, 0xFF], [0xD2, 0x78, 0x3C, 0xFF], light)
+        };
+        // The planks' gaps, each with a light edge under it.
+        for gap in if on_lid { [9.5, 15.0] } else { [30.0, 37.0] } {
+            let near = |at: f32| (1.0 - (py - at).abs() * 1.6).clamp(0.0, 1.0);
+            col = over(col, [0x3C, 0x18, 0x10, (190.0 * near(gap)) as u8]);
+            col = over(col, [0xFF, 0xD8, 0xA0, (90.0 * near(gap + 1.1)) as u8]);
+        }
+        // The gold: a band down each side, and round the edges.
+        let band = ((px - 24.0).abs() - 12.5).abs() - 2.6;
+        let edge = -d - 3.4;
+        let metal = band.min(edge);
+        col = over(col, [DARK[0], DARK[1], DARK[2], (200.0 * (1.0 - (metal - 0.4).abs() * 1.2).clamp(0.0, 1.0)) as u8]);
+        if metal < 0.0 {
+            // Lit along its upper left, darker at its lower right.
+            let across = if band < edge { (px - 24.0).abs().rem_euclid(5.2) / 5.2 } else { (3.4 + edge) / 3.4 };
+            col = gold((light * 0.7 + 0.35 * (1.0 - (across - 0.4).abs() * 2.0)).clamp(0.0, 1.0));
+        }
+        for (x, y) in [11.5, 36.5].into_iter().flat_map(|x| [12.5, 27.5, 38.5].map(|y| (x, y))) {
+            let out = (px - x).hypot(py - y);
+            col = over(col, [0x6A, 0x3A, 0x12, (255.0 * (2.0 - out).clamp(0.0, 1.0)) as u8]);
+            col = over(col, [0xFF, 0xF4, 0xCC, (255.0 * (1.5 - (px - x + 0.3).hypot(py - y + 0.3)).clamp(0.0, 1.0)) as u8]);
+        }
+        // The lid's shadow on the body, and the shine along its top.
+        if !on_lid {
+            col = over(col, [0x1C, 0x0A, 0x0A, (150.0 * (1.0 - (py - 23.0) / 4.0).clamp(0.0, 1.0)) as u8]);
+        }
+        let shine = 1.0 - seg_dist(px, py, [12.0, 7.4], [30.0, 7.4]) / 2.2;
+        col = over(col, [0xFF, 0xFF, 0xF0, (120.0 * shine.clamp(0.0, 1.0)) as u8]);
+        // A dark line round the whole and under the lid.
+        col = over(col, [DARK[0], DARK[1], DARK[2], (255.0 * (d + 1.3).clamp(0.0, 1.0)) as u8]);
+        // The lock.
+        let plate = poly_sdf(px, py, &[[18.0, 17.0], [30.0, 17.0], [30.0, 27.0], [24.0, 32.0], [18.0, 27.0]]);
+        col = over(col, [DARK[0], DARK[1], DARK[2], (255.0 * (1.2 - plate).clamp(0.0, 1.0)) as u8]);
+        let face = gold((1.05 - (py - 17.0) / 18.0 - (px - 18.0) / 40.0).clamp(0.0, 1.0));
+        col = over(col, [face[0], face[1], face[2], (255.0 * (0.2 - plate).clamp(0.0, 1.0)) as u8]);
+        let gem = (px - 24.0).abs() + (py - 23.5).abs() * 0.85;
+        col = over(col, [0x0E, 0x2A, 0x4C, (255.0 * (4.6 - gem).clamp(0.0, 1.0)) as u8]);
+        let facet = match (px < 24.0, py < 23.5) {
+            (true, true) => [0xD8, 0xFA, 0xFF],
+            (false, true) => [0x7E, 0xDC, 0xFF],
+            (true, false) => [0x46, 0xAE, 0xEC],
+            (false, false) => [0x26, 0x74, 0xC0],
+        };
+        col = over(col, [facet[0], facet[1], facet[2], (255.0 * (3.6 - gem).clamp(0.0, 1.0)) as u8]);
+        let inside = (0.5 - lid.min(body)).max(0.7 - plate).clamp(0.0, 1.0);
+        [col[0], col[1], col[2], (255.0 * inside) as u8]
     })
 }
 

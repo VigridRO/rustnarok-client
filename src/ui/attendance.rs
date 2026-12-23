@@ -79,10 +79,9 @@ pub struct Assets {
     /// Over a slot whose reward was taken: plain, and the one taken today.
     taken: [Texture; 2],
     close: [Texture; 2],
-    /// The Glass look's: its own art, and the keeper's chests and one of them out of the picture.
+    /// The Glass look's: its own art, and the keeper's chests out of the picture.
     art: crate::glass::AttendanceArt,
     chests: Option<Texture>,
-    chest: Option<Texture>,
 }
 
 impl Assets {
@@ -97,7 +96,6 @@ impl Assets {
             close: [image("bt_ok_normal.bmp")?, image("bt_ok_press.bmp")?],
             art: crate::glass::AttendanceArt::load(gpu, look::TILE, look::BAND, look::CHEST, look::SIDE[1]),
             chests: picture.as_ref().and_then(look::chests).map(|image| gpu.texture(&image, false)),
-            chest: picture.as_ref().and_then(look::chest).map(|image| gpu.texture(&image, false)),
         })
     }
 }
