@@ -2210,7 +2210,8 @@ fn game_state(app: &App, game: &Game) -> Value {
         }),
         "adventure_guide": game.guide.as_ref().map(|window| {
             let (tab, list, count, names) = window.state();
-            json!({"tab": tab, "list": list, "rows": count, "shown": names})
+            let (title, done, total, typed) = window.progress();
+            json!({"tab": tab, "list": list, "rows": count, "shown": names, "title": title, "done": done, "total": total, "typed": typed, "typing": window.typing})
         }),
         "attendance": game.attendance.as_ref().map(|window| json!({"claimed": window.claimed, "claimable": window.claimable, "days_left": window.days_left()})),
         // The chat room the player is in: its title (and its window's), size limit, whether it's public, and who owns it.

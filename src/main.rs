@@ -1750,6 +1750,8 @@ struct Game {
     attributes: Option<attributes::Window>,
     tip_box: Option<tipbox::Window>,
     guide: Option<guide::Window>,
+    /// What this character has ticked in it; None until it's first needed.
+    guide_done: Option<guide::Done>,
     macro_lines: [String; macros::COUNT],
     /// Where the emotion list and the macro window were left (`save_places`).
     window_places: [[f32; 2]; 5],
@@ -3694,6 +3696,21 @@ fn read_small_windows(character: &str) -> String {
     small_windows_path(character).and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default()
 }
 
+/// The Adventure Guide's ticks, saved for a character (by name).
+fn guide_done_path(character: &str) -> Option<std::path::PathBuf> {
+    settings_path(&format!("guide_done_{character}"))
+}
+
+fn read_guide_done(character: &str) -> String {
+    guide_done_path(character).and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default()
+}
+
+fn write_guide_done(character: &str, saved: &str) {
+    if let Some(path) = guide_done_path(character) {
+        let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, saved));
+    }
+}
+
 fn write_small_windows(character: &str, saved: &str) {
     if let Some(path) = small_windows_path(character) {
         let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, saved));
@@ -5288,6 +5305,7 @@ impl App {
                 None if game.quest_window.typing => game.quest_window.type_text(text),
                 None if game.emotion_list.as_ref().is_some_and(|list| list.typing) => game.emotion_list.as_mut().unwrap().type_text(text, &self.messages),
                 None if game.tip_box.as_ref().is_some_and(|window| window.typing) => game.tip_box.as_mut().unwrap().type_text(text),
+                None if game.guide.as_ref().is_some_and(|window| window.typing) => game.guide.as_mut().unwrap().type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
                 None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
                     let naming = (&self.card_names, &game.char_names);

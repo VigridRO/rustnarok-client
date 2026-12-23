@@ -3578,6 +3578,17 @@ impl Game {
         escape::touch(&mut self.esc_order, escape::WindowId::TipBox);
     }
 
+    /// Changes what's ticked in the Adventure Guide, and saves it when that changed anything.
+    pub(crate) fn change_guide(&mut self, change: impl FnOnce(&mut guide::Done)) {
+        let done = self.guide_done.get_or_insert_with(|| guide::Done::parse(&read_guide_done(&self.me.name)));
+        let before = done.text();
+        change(done);
+        let saved = done.text();
+        if saved != before {
+            write_guide_done(&self.me.name, &saved);
+        }
+    }
+
     pub(crate) fn toggle_guide(&mut self) {
         if self.guide.take().is_some() {
             escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
@@ -3640,6 +3651,7 @@ impl Game {
             || self.navi_window.as_ref().is_some_and(|window| window.typing)
             || self.emotion_list.as_ref().is_some_and(|list| list.typing)
             || self.tip_box.as_ref().is_some_and(|window| window.typing)
+            || self.guide.as_ref().is_some_and(|window| window.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
@@ -4599,7 +4611,7 @@ impl Game {
         let menu = self.dialog.as_ref().and_then(|dialog| dialog.menu.as_ref());
         let party_dialog = self.party_dialog.as_ref().filter(|_| self.party_window.frame.open && !self.party_window.frame.dragging());
         let mut kept_rects = vec![
-            self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::SETTINGS_HEIGHT)),
+            self.chat.settings.as_ref().and_then(|settings| kept(&settings.frame, chat::settings_size()[1])),
             self.settings_window.as_ref().and_then(|window| kept(&window.frame, game_settings::size()[1])),
             self.shortcuts_window.as_ref().and_then(|window| kept(&window.frame, shortcut_window::size()[1])),
             kept(&self.guild_companion.frame, guild_companion::COMPANION_SIZE[1]),

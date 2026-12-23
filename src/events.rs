@@ -708,6 +708,7 @@ impl App {
                     item_links: Vec::new(),
                     tip_links: Vec::new(),
                     guide_links: Vec::new(),
+                    guide_done: None,
                     room: None,
                     room_make: None,
                     room_password: None,
@@ -2042,6 +2043,7 @@ impl App {
             MapEvent::Quests(quests) => game.quests = quests,
             // A new quest: its line and icon; one already known is refreshed in place.
             MapEvent::QuestAdded(quest) => {
+                game.change_guide(|done| done.quest(quest.id, false));
                 if quest_notice::add(&mut game.quests, quest) {
                     game.chat_line_kind(self.messages.get(quest_notice::RECEIVED).cloned().unwrap_or_default(), quest_notice::YELLOW, chat::Kind::Quest);
                     game.quest_icon = true;
@@ -2049,6 +2051,7 @@ impl App {
             }
             MapEvent::QuestRemoved(id) => {
                 if game.quests.iter().any(|quest| quest.id == id) {
+                    game.change_guide(|done| done.quest(id, true));
                     let title = self.quest_texts.get(&id).map_or_else(|| id.to_string(), |text| text.title.clone());
                     let line = messages::fill(self.messages.get(quest_notice::DELETED).map_or("", String::as_str), &[&title]);
                     game.chat_line_kind(line, quest_notice::YELLOW, chat::Kind::Quest);

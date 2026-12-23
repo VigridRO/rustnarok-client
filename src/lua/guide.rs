@@ -52,6 +52,8 @@ pub enum Subject {
 pub struct Entry {
     pub subject: Subject,
     pub list: i64,
+    /// The quest it ends with (the episodes'); 0 without one.
+    pub quest: u32,
     /// The levels it's for, the least and the most.
     pub levels: [u16; 2],
     /// Where to go for it, as a navigation link writes a place ("map,x,y,…"); empty without one.
@@ -203,6 +205,7 @@ fn entry(section: &str, row: &[Value]) -> Entry {
             return Entry {
                 subject: Subject::Monster(text(row, 0)),
                 list: 0,
+                quest: 0,
                 levels: [level(1), level(2)],
                 place: String::new(),
                 needs: String::new(),
@@ -217,6 +220,7 @@ fn entry(section: &str, row: &[Value]) -> Entry {
     Entry {
         subject,
         list: number(row, 1),
+        quest: if section == "Episode" { number(row, 4) as u32 } else { 0 },
         levels: [level(2), level(3)],
         place: text(row, place),
         needs: needs.map(|at| text(row, at)).unwrap_or_default(),

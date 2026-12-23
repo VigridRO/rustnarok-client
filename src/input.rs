@@ -31,6 +31,9 @@ impl App {
             if let Some(window) = &mut game.tip_box {
                 window.typing = false;
             }
+            if let Some(window) = &mut game.guide {
+                window.typing = false;
+            }
             game.vigrid_db.typing = false;
             // A number typed in the Auto window is sent when the keys go elsewhere.
             game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
@@ -742,7 +745,8 @@ impl App {
                 None => {}
             },
             Scene::Game(game) if on(Esc(W::AdventureGuide)) => match game.guide.as_ref().unwrap().hit(cursor) {
-                Some(guide::Hit::Title(TitleHit::Close)) => game.toggle_guide(),
+                Some(guide::Hit::Title(TitleHit::Close) | guide::Hit::Close) => game.toggle_guide(),
+                Some(guide::Hit::Tick(page, quest)) => game.change_guide(|done| done.toggle(page, quest)),
                 Some(hit) => game.guide.as_mut().unwrap().click(hit),
                 None => {}
             },
@@ -3007,7 +3011,7 @@ impl App {
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
                 _ if game.tip_box.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.tip_box.as_mut().unwrap().wheel(self.cursor, rows),
-                _ if game.guide.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.guide.as_mut().unwrap().wheel(rows),
+                _ if game.guide.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.guide.as_mut().unwrap().wheel(self.cursor, rows),
                 _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
                 _ if window::glass() && game.shortcuts_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => {
@@ -5075,6 +5079,15 @@ impl App {
             // The Tip Box's: the same.
             Scene::Game(game) if game.tip_box.as_ref().is_some_and(|window| window.typing) => {
                 let window = game.tip_box.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter | NamedKey::Escape) => window.typing = false,
+                    Key::Named(NamedKey::Backspace) => window.backspace(),
+                    _ => window.type_text(event.text.as_deref().unwrap_or_default()),
+                }
+            }
+            // The Adventure Guide's: the same.
+            Scene::Game(game) if game.guide.as_ref().is_some_and(|window| window.typing) => {
+                let window = game.guide.as_mut().unwrap();
                 match key {
                     Key::Named(NamedKey::Enter | NamedKey::Escape) => window.typing = false,
                     Key::Named(NamedKey::Backspace) => window.backspace(),

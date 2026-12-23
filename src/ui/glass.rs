@@ -247,6 +247,8 @@ pub struct Assets {
     /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
     pub tech: TechWindow,
     pub item_card: ItemCardArt,
+    pub guide: GuideArt,
+    pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
@@ -349,10 +351,12 @@ impl Assets {
             crest: skin_image("crest.png").and_then(|image| shrink(&image, 16, 15)).map(|image| gpu.texture_hd(&image, HD as f32)),
             char_art: CharArt::load(gpu),
             shop_art: ShopArt::load(gpu),
-            switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
+            switch: [false, true].map(|on| gpu.texture_hd(&bake_switch(on, [28, 14]), HD as f32)),
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
             item_card: ItemCardArt::load(gpu),
+            guide: GuideArt::load(gpu),
+            log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
                 gpu,
@@ -1398,6 +1402,194 @@ enum ItemIcon {
     Link,
     Eye,
     Reset,
+}
+
+/// The Adventure Guide's own pieces.
+pub struct GuideArt {
+    /// The banner, the open list's card, and the note under the rows.
+    pub banner: NineSlice,
+    pub open_card: NineSlice,
+    pub note: NineSlice,
+    /// A row's left edge: the main quest's gold, blue, and a done one's green.
+    pub accents: [Texture; 3],
+    /// An upright line that fades at both ends.
+    pub divider: Texture,
+    /// The progress bar's groove and what fills it.
+    pub track: Texture,
+    pub fill: Texture,
+    pub scroll: Texture,
+    pub quest: Texture,
+    pub check: Texture,
+    pub pin: Texture,
+    pub arrow: Texture,
+}
+
+impl GuideArt {
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        let skin = |cap: u32, top: [u8; 4], bottom: [u8; 4], rim: [u8; 4], radius: f32| {
+            let spec = SurfaceSpec {
+                top_fill: top,
+                bot_fill: bottom,
+                rim,
+                inner_top: [0xFF, 0xFF, 0xFF, 0x20],
+                sheen_alpha: 0,
+                radii: [radius; 4],
+                border_bottom: true,
+                border_top: true,
+            };
+            NineSlice::bake(gpu, cap, spec)
+        };
+        // A shape by its signed distance, in one colour.
+        let shape = |[w, h]: [u32; 2], [r, g, b]: [u8; 3], d: &dyn Fn(f32, f32) -> f32| {
+            tex(ssaa_image(w, h, |px, py| [r, g, b, (255.0 * (0.5 - d(px, py)).clamp(0.0, 1.0)).round() as u8]))
+        };
+        let (gold, blue) = ([0xF2, 0xCC, 0x7C], [0x7C, 0xD2, 0xFF]);
+        let bar = |[r, g, b]: [u8; 3]| tex(ssaa_image(3, 8, |px, _| [r, g, b, if px < 2.4 { 0xFF } else { 0x50 }]));
+        Self {
+            banner: skin(5, [0x16, 0x2A, 0x46, 0xF0], [0x0C, 0x18, 0x2C, 0xF6], [0xC8, 0x9C, 0x54, 0xF0], 4.0),
+            open_card: skin(5, [0x1E, 0x4C, 0x74, 0xF0], [0x12, 0x2C, 0x48, 0xF6], [0xE2, 0xBE, 0x78, 0xFF], 4.0),
+            note: skin(4, [0x2A, 0x28, 0x26, 0xE0], [0x1C, 0x1C, 0x20, 0xEC], [0x80, 0x68, 0x40, 0xB0], 3.0),
+            accents: [bar([0xDC, 0xA8, 0x5C]), bar([0x4C, 0xA8, 0xE8]), bar([0x54, 0xC8, 0x7C])],
+            divider: tex(ssaa_image(1, 64, |_, py| [0x7C, 0x9C, 0xC4, (150.0 * (py.min(64.0 - py) / 12.0).min(1.0)) as u8])),
+            track: tex(ssaa_image(8, 6, |_, py| if (1.0..5.0).contains(&py) { [0x06, 0x0E, 0x1C, 0xF0] } else { [0x4C, 0x6C, 0x94, 0x90] })),
+            fill: tex(ssaa_image(8, 6, |_, py| {
+                if (1.0..5.0).contains(&py) { lerp_rgba([0xA8, 0xE8, 0xFF, 0xFF], [0x2C, 0x90, 0xE0, 0xFF], (py - 1.0) / 4.0) } else { [0; 4] }
+            })),
+            // A sheet with rolled ends and three lines of writing cut out.
+            scroll: shape([18, 18], gold, &|px, py| {
+                let sheet = rounded_box_sdf(px - 4.0, py - 2.5, 10.0, 13.0, [0.8; 4]);
+                let rolls = rounded_box_sdf(px - 2.0, py - 1.0, 12.5, 3.6, [1.8; 4]).min(rounded_box_sdf(px - 4.0, py - 13.4, 12.5, 3.6, [1.8; 4]));
+                let writing = [6.8, 9.2, 11.6].map(|y| seg_dist(px, py, [6.2, y], [11.8, y]) - 0.5).into_iter().fold(f32::INFINITY, f32::min);
+                sheet.min(rolls).max(-writing)
+            }),
+            quest: shape([20, 20], blue, &|px, py| {
+                let diamond = ((px - 10.0).abs() + (py - 10.0).abs() - 9.0) * std::f32::consts::FRAC_1_SQRT_2;
+                let mark = (seg_dist(px, py, [10.0, 6.4], [10.0, 10.6]) - 0.95).min((px - 10.0).hypot(py - 13.4) - 1.1);
+                ((diamond + 0.7).abs() - 0.7).min(mark)
+            }),
+            check: shape([18, 18], [0x88, 0xE6, 0x9C], &|px, py| {
+                seg_dist(px, py, [3.6, 9.6], [7.4, 13.4]).min(seg_dist(px, py, [7.4, 13.4], [14.6, 4.8])) - 1.3
+            }),
+            // A drop with its point down and a hole.
+            pin: shape([9, 12], blue, &|px, py| {
+                let head = (px - 4.5).hypot(py - 4.4) - 3.9;
+                let point = poly_sdf(px, py, &[[1.2, 6.4], [7.8, 6.4], [4.5, 11.6]]);
+                head.min(point).max(1.5 - (px - 4.5).hypot(py - 4.4))
+            }),
+            // An arrow that bends to the right.
+            arrow: shape([14, 12], [0xF4, 0xFA, 0xFF], &|px, py| {
+                let head = poly_sdf(px, py, &[[8.0, 0.8], [13.4, 5.0], [8.0, 9.2]]);
+                let tail = poly_sdf(px, py, &[[8.6, 3.4], [8.6, 6.8], [5.6, 7.0], [3.2, 8.4], [1.2, 11.2], [1.4, 7.6], [3.2, 5.0], [5.8, 3.6]]);
+                head.min(tail)
+            }),
+        }
+    }
+}
+
+/// The message log settings' own pieces.
+pub struct LogArt {
+    icons: [Texture; 12],
+    /// A `46×18` pill switch, off and on, with room for its word.
+    pub switch: [Texture; 2],
+    /// A gold line that fades out to the right, after a card's heading.
+    pub rule: Texture,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LogIcon {
+    Bubble,
+    People,
+    Horn,
+    Swords,
+    Shield,
+    Armor,
+    Pulse,
+    Star,
+    Scroll,
+    Gauge,
+    Bag,
+    Flag,
+}
+
+impl LogArt {
+    fn load(gpu: &Gpu) -> Self {
+        use LogIcon::*;
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        Self {
+            icons: [Bubble, People, Horn, Swords, Shield, Armor, Pulse, Star, Scroll, Gauge, Bag, Flag].map(|icon| tex(bake_log_icon(icon))),
+            switch: [false, true].map(|on| tex(bake_switch(on, [46, 18]))),
+            rule: tex(ssaa_image(64, 1, |px, _| [0xDC, 0xB4, 0x68, (190.0 * (1.0 - px / 64.0)) as u8])),
+        }
+    }
+
+    pub fn icon(&self, icon: LogIcon) -> &Texture {
+        &self.icons[icon as usize]
+    }
+}
+
+/// Bakes a pale blue `16×16` icon for a kind of message.
+fn bake_log_icon(icon: LogIcon) -> RgbaImage {
+    ssaa_image(16, 16, |px, py| {
+        let line = |points: &[[f32; 2]], half: f32| points.windows(2).map(|ends| seg_dist(px, py, ends[0], ends[1]) - half).fold(f32::INFINITY, f32::min);
+        let disc = |x: f32, y: f32, radius: f32| (px - x).hypot(py - y) - radius;
+        let block = |x: f32, y: f32, w: f32, h: f32, round: f32| rounded_box_sdf(px - x, py - y, w, h, [round; 4]);
+        let d = match icon {
+            LogIcon::Bubble => {
+                let dots = disc(5.2, 6.6, 0.9).min(disc(8.0, 6.6, 0.9)).min(disc(10.8, 6.6, 0.9));
+                block(1.5, 2.0, 13.0, 9.4, 4.0).min(poly_sdf(px, py, &[[3.6, 9.6], [8.0, 10.6], [3.4, 14.4]])).max(-dots)
+            }
+            LogIcon::People => {
+                let person = |x: f32, y: f32, size: f32| disc(x, y, 2.3 * size).min(disc(x, y + 7.4 * size, 4.0 * size).max(py - (y + 7.0 * size)));
+                let front = person(8.0, 5.0, 1.1);
+                person(3.6, 5.2, 0.85).min(person(12.4, 5.2, 0.85)).max(0.9 - front).min(front)
+            }
+            LogIcon::Horn => {
+                let cone = poly_sdf(px, py, &[[3.6, 6.0], [10.0, 2.6], [10.0, 12.6], [3.6, 9.2]]);
+                let waves = line(&[[12.0, 7.6], [14.8, 7.6]], 0.6).min(line(&[[11.8, 4.6], [14.0, 3.0]], 0.6)).min(line(&[[11.8, 10.6], [14.0, 12.2]], 0.6));
+                cone.min(block(1.4, 6.0, 2.6, 3.2, 0.6)).min(line(&[[5.4, 9.8], [6.4, 13.4]], 1.0)).min(waves)
+            }
+            LogIcon::Swords => {
+                let blades = line(&[[2.4, 2.4], [11.4, 11.4]], 1.0).min(line(&[[13.6, 2.4], [4.6, 11.4]], 1.0));
+                let hilts = line(&[[8.8, 12.6], [12.6, 8.8]], 0.7).min(line(&[[7.2, 12.6], [3.4, 8.8]], 0.7));
+                blades.min(hilts).min(line(&[[11.4, 11.4], [13.8, 13.8]], 0.9)).min(line(&[[4.6, 11.4], [2.2, 13.8]], 0.9))
+            }
+            LogIcon::Shield => {
+                let shape = poly_sdf(px, py, &[[8.0, 1.2], [14.0, 3.4], [13.4, 9.0], [11.0, 12.4], [8.0, 14.8], [5.0, 12.4], [2.6, 9.0], [2.0, 3.4]]);
+                (shape + 0.7).abs().min((shape + 4.0).max(-20.0)) - 0.7
+            }
+            LogIcon::Armor => {
+                let body = poly_sdf(
+                    px,
+                    py,
+                    &[[4.4, 2.2], [6.2, 3.6], [9.8, 3.6], [11.6, 2.2], [12.2, 6.6], [11.2, 9.0], [11.8, 14.0], [4.2, 14.0], [4.8, 9.0], [3.8, 6.6]],
+                );
+                body.min(disc(2.8, 4.8, 1.9)).min(disc(13.2, 4.8, 1.9)).max(-line(&[[5.4, 9.6], [10.6, 9.6]], 0.45))
+            }
+            LogIcon::Pulse => line(&[[1.2, 8.4], [4.6, 8.4], [6.4, 3.4], [9.2, 12.8], [11.0, 8.4], [14.8, 8.4]], 0.8),
+            LogIcon::Star => {
+                let points: [[f32; 2]; 10] = std::array::from_fn(|n| {
+                    let (angle, radius) = (n as f32 * std::f32::consts::PI / 5.0, if n % 2 == 0 { 7.2 } else { 3.1 });
+                    [8.0 + radius * angle.sin(), 8.4 - radius * angle.cos()]
+                });
+                poly_sdf(px, py, &points)
+            }
+            LogIcon::Scroll => {
+                let writing = [5.8, 8.0, 10.2].map(|y| line(&[[5.8, y], [10.4, y]], 0.45)).into_iter().fold(f32::INFINITY, f32::min);
+                block(3.6, 2.0, 9.0, 12.0, 0.6).min(block(1.6, 1.2, 11.4, 2.8, 1.4)).min(block(3.2, 12.2, 11.4, 2.8, 1.4)).max(-writing)
+            }
+            LogIcon::Gauge => {
+                let ring = (disc(8.0, 9.6, 6.2).abs() - 0.8).max(py - 11.8);
+                ring.min(line(&[[8.0, 9.8], [11.4, 5.8]], 0.8)).min(disc(8.0, 9.8, 1.5))
+            }
+            LogIcon::Bag => {
+                let body = disc(8.0, 9.8, 5.2).min(poly_sdf(px, py, &[[6.0, 5.0], [10.0, 5.0], [12.2, 8.0], [3.8, 8.0]]));
+                body.max(-line(&[[5.8, 5.6], [10.2, 5.6]], 0.5)).min(poly_sdf(px, py, &[[5.0, 1.6], [11.0, 1.6], [9.8, 4.4], [6.2, 4.4]]))
+            }
+            LogIcon::Flag => line(&[[3.4, 1.8], [3.4, 14.4]], 0.8).min(poly_sdf(px, py, &[[4.6, 2.4], [13.6, 2.4], [11.2, 5.8], [13.6, 9.2], [4.6, 9.2]])),
+        };
+        [0xA4, 0xCC, 0xEE, (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]
+    })
 }
 
 const CORNER: u32 = 34;
@@ -4658,10 +4850,10 @@ fn bake_pedestal(w: u32, h: u32) -> RgbaImage {
 }
 
 /// Bakes a 2× HD compact 28×14 modern pill toggle switch (knob left when off, glowing ice-blue knob right when on).
-fn bake_switch(on: bool) -> RgbaImage {
-    let (w, h) = (28u32, 14u32);
+/// Bakes a pill switch `w` by `h`: a slate track with its knob at the left, or an icy blue one with it at the right.
+fn bake_switch(on: bool, [w, h]: [u32; 2]) -> RgbaImage {
     let (wf, hf) = (w as f32, h as f32);
-    let knob_x = if on { wf - 7.0 } else { 7.0 };
+    let knob_x = if on { wf - hf * 0.5 } else { hf * 0.5 };
     let knob_y = hf * 0.5;
     let fill = if on { [0x17, 0x3F, 0x6B, 0xDC] } else { [0x11, 0x1D, 0x32, 0xCC] };
     let rim = if on { [0x7E, 0xDC, 0xFF, 0xEB] } else { [0x6E, 0x90, 0xB8, 0x90] };
@@ -4677,7 +4869,7 @@ fn bake_switch(on: bool) -> RgbaImage {
         if rim_t > 0.0 {
             col = over(col, [rim[0], rim[1], rim[2], (f32::from(rim[3]) * rim_t).round() as u8]);
         }
-        let kd = (px - knob_x).hypot(py - knob_y) - 4.4;
+        let kd = (px - knob_x).hypot(py - knob_y) - (hf * 0.5 - 2.6);
         let kcov = (0.5 - kd).clamp(0.0, 1.0);
         if kcov > 0.0 {
             col = over(col, [knob_col[0], knob_col[1], knob_col[2], (f32::from(knob_col[3]) * kcov).round() as u8]);

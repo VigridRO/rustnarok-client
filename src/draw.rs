@@ -1489,7 +1489,10 @@ impl App {
                     let guide = rustnarok_client::lua::guide::adventure_guide(&|file| self.grf.read(file));
                     std::rc::Rc::new(guide.inspect_err(|error| eprintln!("no adventure guide: {error}")).unwrap_or_default())
                 });
-                window.refresh(guide, &guide::Names { tips, items: &self.items, navi: &self.navi_tables });
+                let level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
+                let done = game.guide_done.get_or_insert_with(|| guide::Done::parse(&read_guide_done(&game.me.name)));
+                window.refresh(guide, &guide::Names { tips, items: &self.items, navi: &self.navi_tables }, done, level);
+                window.write_title(gpu, &self.font);
             }
         }
         // The emotion list's pictures, posed while the sprite can still decode them.
@@ -2283,6 +2286,9 @@ impl App {
         trade_icons.extend(game.vigrid_auto.icon_paths(font, items, vigrid_state));
         for path in skill_icons.chain(status_paths).chain(shop_icons).chain(pick_icons).chain(game.storage.icons(items)).chain(trade_icons) {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
+        }
+        if let Some((key, path, area)) = game.guide.as_ref().and_then(guide::Window::picture) {
+            icons.entry(key).or_insert_with(|| guide::load_picture(gpu, grf, &path, area));
         }
         party::load_icons(icons, gpu, grf, game.party.as_ref());
         let my_job_icon = party::job_icon(game.me.job, false);
@@ -3098,7 +3104,12 @@ impl App {
         if let Some(settings) = &game.chat.settings
             && let Some(tab) = game.chat.settings_tab()
         {
-            settings.draw(shop_layer.window_of(Top::ChatSettings), &assets.chrome, &assets.chat, messages, tab, pointer.0);
+            let layer = shop_layer.window_of(Top::ChatSettings);
+            if is_glass {
+                settings.draw_glass(layer, &assets.glass, font, messages, tab, pointer.0);
+            } else {
+                settings.draw(layer, &assets.chrome, &assets.chat, messages, tab, pointer.0);
+            }
         }
         // A skill's description, over the windows.
         if let Some(window) = &game.skill_description {
@@ -3293,7 +3304,7 @@ impl App {
         let guide_links = game.guide.as_ref().map(|window| {
             let level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
             let layer = shop_layer.esc(W::AdventureGuide);
-            window.draw(layer, &mut tooltip, &assets.chrome, &assets.glass, icons, items, font, level, over(W::AdventureGuide))
+            window.draw(layer, &mut tooltip, &assets.chrome, &assets.glass, icons, items, font, level, over(W::AdventureGuide), caret)
         });
         let tip_links = game
             .tip_box
