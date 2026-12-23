@@ -50,6 +50,7 @@ impl App {
             let _ = game.session.ask_char_name(id);
         }
         game.poll_booking();
+        game.miss_guide_npc(&self.navi_tables, now);
         // The makers of forged and brewed items anywhere on screen: each one's name asked for once, as the game does.
         let shown = (game.inventory.items.iter().chain(&game.cart.items).chain(&game.storage.items))
             .chain(game.trade.iter().flat_map(|trade| trade.items.iter().flatten()))

@@ -1752,6 +1752,11 @@ struct Game {
     guide: Option<guide::Window>,
     /// What this character has ticked in it; None until it's first needed.
     guide_done: Option<guide::Done>,
+    /// The guide as GO closed it; where GO leads, and since when the player is there.
+    guide_kept: Option<guide::Window>,
+    /// The next "@warp failed." is about a warp a navigation went round.
+    hide_warp_failed: bool,
+    guide_goal: Option<(String, [u16; 2], Option<Instant>)>,
     macro_lines: [String; macros::COUNT],
     /// Where the emotion list and the macro window were left (`save_places`).
     window_places: [[f32; 2]; 5],

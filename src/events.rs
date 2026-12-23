@@ -709,6 +709,9 @@ impl App {
                     tip_links: Vec::new(),
                     guide_links: Vec::new(),
                     guide_done: None,
+                    guide_kept: None,
+                    hide_warp_failed: false,
+                    guide_goal: None,
                     room: None,
                     room_make: None,
                     room_password: None,
@@ -1656,6 +1659,13 @@ impl App {
             MapEvent::Chat { id, message, .. } if game.room.is_some() => {
                 game.room.as_mut().unwrap().lines.push((message, if id.is_none() { chatroom::OWN_LINE } else { chatroom::OTHER_LINE }));
             }
+            // A navigation's warp was refused: it goes by the way in, and the refusal isn't shown.
+            MapEvent::Chat { message, .. }
+                if message == navigation::BARRED && {
+                    game.hide_warp_failed = game.warp_refused(&self.navi_tables, &self.messages, &self.grf);
+                    game.hide_warp_failed
+                } => {}
+            MapEvent::Chat { message, .. } if message == navigation::WARP_FAILED && std::mem::take(&mut game.hide_warp_failed) => {}
             // Others' plain public chat stays out of the log under /notalkmsg or /notalkmsg2; the balloon shows anyway.
             MapEvent::Chat { id, message, color } => {
                 game.say(id, message.clone(), color.unwrap_or(CHAT_WHITE));

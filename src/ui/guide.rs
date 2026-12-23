@@ -51,6 +51,7 @@ const TITLE_SIZE: f32 = 18.0;
 const NO_MOST: u16 = 999;
 /// The parts by their place in the data.
 const EPISODE: usize = 0;
+const QUEST: usize = 2;
 
 /// The pictures behind the banners, all from the game's data: by the episode's number or the part's title, the file,
 /// and the box of it that shows (left, top, width; as tall as the banner's shape makes it, and empty where the box is past the file's edge).
@@ -278,6 +279,11 @@ impl Window {
                 }
             }
         }
+    }
+
+    /// On the episodes' or the quests' part, whose places are NPCs.
+    pub fn on_quests(&self) -> bool {
+        matches!(self.tab, EPISODE | QUEST)
     }
 
     /// Before it's drawn: the banner's title in large letters, when it changed.

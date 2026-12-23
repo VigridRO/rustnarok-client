@@ -173,6 +173,9 @@ impl App {
                         let kind = if cell.is_some() { 0 } else { 1 };
                         if crate::window::glass() {
                             let Ok(target) = navigation::target_of(&self.navi_tables, &map, kind, cell.unwrap_or_default(), 0) else { return };
+                            if top == Some(Esc(W::AdventureGuide)) {
+                                game.leave_guide(target.map.clone(), cell);
+                            }
                             if cell.is_none() && navigation::on_target_map(&self.navi_tables, &game.map, &target) {
                                 game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
                             } else {

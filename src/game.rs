@@ -1577,7 +1577,7 @@ impl Game {
                 let _ = self.session.pick_store(account, store, item);
             }
             BoxQuestion::ResetSettings => self.reset_settings = true,
-            BoxQuestion::StopNavigation => self.navigation = None,
+            BoxQuestion::StopNavigation => (self.navigation, self.guide_goal) = (None, None),
             BoxQuestion::BuyStyle(picks) => {
                 let _ = self.session.buy_style(picks);
             }
@@ -1883,20 +1883,74 @@ impl Game {
         tables: &lua::NaviTables,
         messages: &[String],
         grf: &Grf,
-        target: navigation::Target,
+        mut target: navigation::Target,
         services: u8,
         to_cell: bool,
     ) {
+        target.cell = target.cell.map(|cell| self.standing_cell(tables, grf, &target.map, cell));
         let _ = self.session.chat(&self.me.name, &navigation::warp_line(&target, to_cell));
         let found = self.navigation_report(tables, messages, grf, &target, services, true);
         let mut active = navigation::Active::new(target, services);
         if found.outcome == navigation::Outcome::Guiding {
             active.head_for(&self.map, found.next, found.steps);
         }
+        active.warping = Some(navigation::navi_map(tables, &active.target.map));
         self.navigation = Some(active);
         if let Some(window) = &mut self.navi_window {
             (window.route_view, window.sharing) = (true, None);
         }
+    }
+
+    /// Where to stand for `cell` on `map`: itself, or the nearest cell that can be walked on and isn't by a portal,
+    /// which would take the player off the map again. Itself too with none 10 cells off.
+    fn standing_cell(&self, tables: &lua::NaviTables, grf: &Grf, map: &str, cell: [u16; 2]) -> [u16; 2] {
+        let map = navigation::navi_map(tables, map);
+        let Some(gat) = grf.read(&format!("data\\{map}.gat")).ok().and_then(|bytes| rustnarok_client::map::Gat::parse(&bytes).ok()) else { return cell };
+        let goal = cell.map(i32::from);
+        // Counted on foot, so it's on the same side of a wall; the tables put some NPCs on cells nobody stands on.
+        let walked = gat.walkable(goal).then(|| world::walk_counts(&gat, goal));
+        let far = |[x, y]: [i32; 2]| match &walked {
+            Some(walked) => walked([x, y]),
+            None => Some(((x - goal[0]).pow(2) + (y - goal[1]).pow(2)) as u32),
+        };
+        let around = (-10..=10).flat_map(|dy| (-10..=10).map(move |dx| [goal[0] + dx, goal[1] + dy]));
+        let near = around.filter(|&at| gat.walkable(at) && !navigation::by_portal(tables, &map, at)).filter_map(|at| Some((far(at)?, at))).min();
+        near.and_then(|(_, [x, y])| Some([u16::try_from(x).ok()?, u16::try_from(y).ok()?])).unwrap_or(cell)
+    }
+
+    /// The server won't warp to the map a navigation asked for: it asks for the way into that map instead, one map
+    /// further back each time, until one is open. From there the trail leads on.
+    /// Whether it took care of the refusal; else the chat says it.
+    pub(crate) fn warp_refused(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) -> bool {
+        let Some(mut active) = self.navigation.take() else { return false };
+        let Some(map) = active.warping.take() else {
+            self.navigation = Some(active);
+            return false;
+        };
+        active.barred.insert(map);
+        // Inside a closed map with a way on, or on the target's own: on foot, as a warp would only lead out of it.
+        let found = self.navigation_report(tables, messages, grf, &active.target, active.services, true);
+        let inside = active.barred.contains(&navigation::navi_map(tables, &self.map));
+        if !(inside && found.outcome == navigation::Outcome::Guiding)
+            && let Some((map, [x, y])) = self.with_walks(tables, grf, &active.target, |walks| {
+                navigation::way_in(tables, &active.target.map, &active.barred, active.services, walks.to_target)
+            })
+        {
+            let _ = self.session.chat(&self.me.name, &format!("@warp {map} {x} {y}"));
+            active.warping = Some(map);
+            self.navigation = Some(active);
+            return true;
+        }
+        // On foot from here, if there's a way.
+        for line in found.lines {
+            self.chat_line(line, CHAT_NAVIGATION);
+        }
+        let guiding = found.outcome == navigation::Outcome::Guiding;
+        if guiding {
+            active.head_for(&self.map, found.next, found.steps);
+            self.navigation = Some(active);
+        }
+        guiding
     }
 
     /// `navigation::report` for the player where they stand: this map's walks counted from the player's cell, the
@@ -1910,6 +1964,10 @@ impl Game {
         services: u8,
         start: bool,
     ) -> navigation::Report {
+        self.with_walks(tables, grf, target, |walks| navigation::report(tables, messages, &self.map, self.player.cell, target, services, start, walks))
+    }
+
+    fn with_walks<R>(&self, tables: &lua::NaviTables, grf: &Grf, target: &navigation::Target, search: impl FnOnce(&navigation::Walks) -> R) -> R {
         let here = world::walk_counts(&self.world.gat, self.player.cell);
         let there = std::cell::OnceCell::new();
         let to_target = |cell: [u16; 2]| {
@@ -1924,13 +1982,14 @@ impl Game {
             });
             counts.as_ref().and_then(|counts| counts(cell.map(i32::from)))
         };
-        let walks = navigation::Walks { from_player: &|cell| here(cell.map(i32::from)), to_target: &to_target };
-        navigation::report(tables, messages, &self.map, self.player.cell, target, services, start, &walks)
+        search(&navigation::Walks { from_player: &|cell| here(cell.map(i32::from)), to_target: &to_target })
     }
 
     /// A map loaded under a navigation: the chat says where it stands, and on its target's map (for a map or a monster;
     /// for a cell, right on it) it's over.
     pub(crate) fn navigation_loaded(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) {
+        let Some(active) = &mut self.navigation else { return };
+        active.warping = None;
         let Some(active) = &self.navigation else { return };
         let found = self.navigation_report(tables, messages, grf, &active.target, active.services, false);
         for line in found.lines {
@@ -3597,8 +3656,42 @@ impl Game {
         if self.guide.take().is_some() {
             escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
         } else {
-            self.guide = Some(guide::Window::new(self.window_places[4]));
+            self.guide = Some(self.guide_kept.take().unwrap_or_else(|| guide::Window::new(self.window_places[4])));
             escape::touch(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        }
+    }
+
+    /// GO was pressed in the guide: it closes, so the way there can be seen, and opens again as it was. A
+    /// quest's NPC on `cell` is looked for on arrival (`miss_guide_npc`).
+    pub(crate) fn leave_guide(&mut self, map: String, cell: Option<[u16; 2]>) {
+        let quests = self.guide.as_ref().is_some_and(guide::Window::on_quests);
+        self.guide_goal = cell.filter(|_| quests).map(|cell| (map, cell, None));
+        let kept = self.guide.take();
+        escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
+        self.guide_kept = kept.map(|mut window| {
+            window.typing = false;
+            window
+        });
+    }
+
+    /// Says so when nobody is where the guide sent the player, three seconds after they got there: the guide's lists
+    /// are the game's, and the server may not have that quest, or not show its NPC yet.
+    pub(crate) fn miss_guide_npc(&mut self, tables: &lua::NaviTables, now: Instant) {
+        let Some((map, cell, since)) = &mut self.guide_goal else { return };
+        let goal = cell.map(i32::from);
+        let near = |at: [i32; 2]| (at[0] - goal[0]).abs() <= 12 && (at[1] - goal[1]).abs() <= 12;
+        if navigation::navi_map(tables, &self.map) != *map || !near(self.player.cell) {
+            *since = None;
+            return;
+        }
+        if now.saturating_duration_since(*since.get_or_insert(now)).as_secs() < 3 {
+            return;
+        }
+        self.guide_goal = None;
+        // A warp portal is nobody.
+        let npc = |job: u16| job != 45 && (actor::is_npc_job(job) || (10_000..20_000).contains(&job));
+        if !self.units.values().any(|unit| npc(unit.job) && near(unit.cell)) {
+            self.chat_line("Navigation >: Nobody is here now. An earlier quest may come first, or this server doesn't have this one.".into(), CHAT_NAVIGATION);
         }
     }
 
