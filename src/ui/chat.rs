@@ -507,7 +507,7 @@ impl Tab {
                 layer.texts.push((piece, [x, y], color));
                 if let Some(item) = item {
                     let under = y + font.line_height() - 1.0;
-                    let line = if item.item().is_some() { &assets.link } else { &assets.navi_link };
+                    let line = if item.item().is_some() { &assets.link } else { &assets.navi_link[usize::from(crate::window::glass())] };
                     layer.sprites.push((line, [x, under], [width, 1.0]));
                     link_boxes.push(([x, y, width, font.line_height()], item));
                 }
@@ -905,7 +905,8 @@ pub struct Assets {
     frame_line: Texture,
     /// Item and navigation links' underlines.
     link: Texture,
-    navi_link: Texture,
+    /// The classic look's, the Glass look's.
+    navi_link: [Texture; 2],
     /// The scrollbar: its arrows (up, down), black track and thumb; the whisper list's picked row.
     arrows: [Texture; 2],
     track: Texture,
@@ -948,7 +949,7 @@ impl Assets {
             tab_border: gpu.solid(TAB_BORDER),
             frame_line: gpu.solid(FRAME_LINE),
             link: gpu.solid([crate::links::COLOR[0], crate::links::COLOR[1], crate::links::COLOR[2], 0xFF]),
-            navi_link: gpu.solid([crate::links::NAVI_COLOR[0], crate::links::NAVI_COLOR[1], crate::links::NAVI_COLOR[2], 0xFF]),
+            navi_link: [crate::links::NAVI_COLOR, crate::links::GLASS_NAVI_COLOR].map(|[r, g, b]| gpu.solid([r, g, b, 0xFF])),
             arrows: [image("dialscr_up"), image("dialscr_down")],
             track: gpu.solid([0, 0, 0, 0xFF]),
             thumb: gpu.solid([165, 170, 175, 0xFF]),

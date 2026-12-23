@@ -6196,6 +6196,7 @@ fn main() {
     let skill_trees = lua::skill_trees(&grf).unwrap_or_default();
     let reputation_tables = reputation::Tables::load(&grf);
     let navi_tables = lua::navigation(&grf).unwrap_or_default();
+    let _ = links::PLACES.set(links::place_names(&navi_tables.maps));
     let status_icon_files = lua::status_icons(&grf).unwrap_or_default();
     let state_infos = lua::state_info(&grf).unwrap_or_else(|error| {
         eprintln!("no status icon descriptions: {error}");

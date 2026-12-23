@@ -4,6 +4,7 @@
 //! words between markers that carry its target, so a line keeps its links through wrapping and the windows can
 //! underline them and take clicks on them.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Opens a link; the target follows, then `WORDS`, then the words shown, then `END`.
@@ -15,6 +16,8 @@ pub type LinkedLines = Vec<Vec<([u8; 3], String, Option<Target>)>>;
 /// The colours item links and navigation links are drawn in, in the chat.
 pub const COLOR: [u8; 3] = [0x00, 0x70, 0xC0];
 pub const NAVI_COLOR: [u8; 3] = [0xC0, 0x00, 0x00];
+/// Places in the Glass look's chat, on its dark log.
+pub const GLASS_NAVI_COLOR: [u8; 3] = [0x7E, 0xDC, 0xFF];
 /// In NPC text: web links, and every other link.
 pub const URL_COLOR: [u8; 3] = [0x00, 0xA3, 0xE6];
 pub const NPC_COLOR: [u8; 3] = [0x4A, 0x93, 0xF4];
@@ -51,6 +54,7 @@ impl Target {
     pub fn color(&self) -> [u8; 3] {
         match self {
             Target::Item(_) => COLOR,
+            Target::Navi { .. } | Target::Place { .. } if crate::window::glass() => GLASS_NAVI_COLOR,
             Target::Navi { .. } | Target::Place { .. } => NAVI_COLOR,
             Target::Url(_) => URL_COLOR,
             Target::Quest(_) | Target::Tip | Target::Picture(_) | Target::Emotion(_) => NPC_COLOR,
@@ -208,6 +212,19 @@ pub fn page(address: &str) -> Option<&str> {
     (page.starts_with("http://") || page.starts_with("https://")).then_some(page)
 }
 
+/// What shared places are called in the Glass look, by map (`place_names`); set once the tables are read.
+pub static PLACES: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
+
+/// Each map's shown name; where several maps share one, the map's own name after it tells them apart.
+pub fn place_names(maps: &HashMap<String, String>) -> HashMap<String, String> {
+    let mut shared: HashMap<&str, usize> = HashMap::new();
+    for name in maps.values() {
+        *shared.entry(name).or_default() += 1;
+    }
+    let named = maps.iter().filter(|(_, name)| !name.is_empty());
+    named.map(|(map, name)| (map.clone(), if shared[name.as_str()] > 1 { format!("{name} ({map})") } else { name.clone() })).collect()
+}
+
 /// `words` as a link to `target`.
 pub fn marked(words: &str, target: &Target) -> String {
     format!("{START}{}{WORDS}{words}{END}", target.encode())
@@ -254,7 +271,13 @@ pub fn mark_only(text: &str, name_of: &dyn Fn(&ItemLink) -> String, tags: &[&str
                         let rest = (!more.is_empty()).then(|| std::array::from_fn(|index| more.get(index).copied().unwrap_or(0)));
                         Some((words.to_owned(), Target::Navi { map, cell, rest }))
                     }),
-                    // The map's name and four digits: shown as "<map x,y>", or "<map>" with no cell.
+                    // The map's name and four digits: shown as "<map x,y>", or "<map>" with no cell; in Glass by the
+                    // map's shown name.
+                    "NAVIL" if crate::window::glass() => crate::navigation::read_place(body).map(|(map, cell)| {
+                        let name = PLACES.get().and_then(|places| places.get(&map)).unwrap_or(&map);
+                        let words = cell.map_or(format!("[{name}]"), |[x, y]| format!("[{name} {x},{y}]"));
+                        (words, Target::Place { map, cell })
+                    }),
                     "NAVIL" => crate::navigation::read_place(body).map(|(map, cell)| {
                         let words = cell.map_or(format!("<{map}>"), |[x, y]| format!("<{map} {x},{y}>"));
                         (words, Target::Place { map, cell })
@@ -395,6 +418,20 @@ mod tests {
         assert_eq!([targets[0].npc_color(), targets[1].npc_color()], [URL_COLOR, NPC_COLOR]);
         let navi = Target::Navi { map: "prontera".into(), cell: [1, 2], rest: None };
         assert_eq!((navi.npc_color(), navi.color()), (NPC_COLOR, NAVI_COLOR));
+    }
+
+    #[test]
+    fn the_glass_look_names_a_shared_place() {
+        let maps = [("prontera", "Prontera"), ("gef_dun00", "Geffen Dungeon"), ("gef_dun01", "Geffen Dungeon"), ("x", "")];
+        let _ = PLACES.set(place_names(&maps.map(|(map, name)| (map.to_owned(), name.to_owned())).into()));
+        let shown = |text: &str| split(&mark(text, &|_| String::new()));
+        assert_eq!(shown("<NAVIL>prontera2q0Z</NAVIL>").0, "<prontera 150,61>");
+        crate::window::TEST_GLASS.set(true);
+        let (words, runs) = shown("at <NAVIL>prontera2q0Z</NAVIL>");
+        assert_eq!((words.as_str(), runs[0].1.color()), ("at [Prontera 150,61]", GLASS_NAVI_COLOR));
+        assert_eq!(shown("<NAVIL>gef_dun00g8g8</NAVIL>").0, "[Geffen Dungeon (gef_dun00)]");
+        assert_eq!(shown("<NAVIL>izludeg8g8</NAVIL>").0, "[izlude]");
+        crate::window::TEST_GLASS.set(false);
     }
 
     #[test]
