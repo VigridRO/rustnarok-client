@@ -167,9 +167,10 @@ static CLASSIC: Places = Places {
     sides: [HELP_SIZE, SETS_SIZE, LIST_SIZE],
 };
 
+// It has no small form, no route view and no bottom bar: Find goes to the map itself.
 static GLASS: Places = Places {
-    size: [560.0, 460.0],
-    mini: [300.0, 142.0],
+    size: [560.0, 424.0],
+    mini: [0.0; 2],
     filter: [50.0, 46.0, 86.0, 26.0],
     field: [142.0, 46.0, 368.0, 26.0],
     search: [516.0, 46.0, 30.0, 26.0],
@@ -177,15 +178,15 @@ static GLASS: Places = Places {
     groups: [14.0, 108.0, 196.0, 300.0],
     members: [222.0, 210.0, 168.0, 150.0],
     figure: [230.0, 114.0, 60.0, 60.0],
-    service: [14.0, 428.0, 200.0, 20.0],
+    service: [0.0; 4],
     share: [222.0, 380.0, 158.0, 28.0],
     find: [388.0, 380.0, 158.0, 28.0],
     back: [14.0, 46.0, 30.0, 26.0],
     auto: [0.0; 4],
     map: [147.0, 114.0, 266.0, 266.0],
-    help: [495.0, 14.0, 15.0, 15.0],
-    list: [476.0, 426.0, 32.0, 24.0],
-    sets: [514.0, 426.0, 32.0, 24.0],
+    help: [515.0, 14.0, 15.0, 15.0],
+    list: [0.0; 4],
+    sets: [0.0; 4],
     sets_off: [13.0, 25.0],
     sides: [[460.0, 330.0], [184.0, 140.0], [220.0, 460.0]],
 };
@@ -198,10 +199,6 @@ const GLASS_MAP: [f32; 4] = [396.0, 210.0, 150.0, 150.0];
 const GLASS_EMPTY: [f32; 4] = [222.0, 88.0, 324.0, 284.0];
 /// The search box's button that empties it, while something is typed.
 const GLASS_CLEAR: [f32; 4] = [488.0, 49.0, 20.0, 20.0];
-/// The small form's box for the target's sprite.
-const GLASS_MINI_BOX: [f32; 2] = [14.0, 42.0];
-/// The route list's box.
-const GLASS_LIST_BOX: [f32; 4] = [12.0, 46.0, 196.0, 400.0];
 
 fn places() -> &'static Places {
     if crate::window::glass() { &GLASS } else { &CLASSIC }
@@ -215,9 +212,6 @@ fn share_find() -> [[f32; 4]; 2] {
 
 /// The small form's maximize and close.
 fn mini_buttons() -> [[f32; 4]; 2] {
-    if crate::window::glass() {
-        return crate::glass::tech_title_buttons(GLASS.mini[0]);
-    }
     [MINI_MAXIMIZE, MINI_CLOSE].map(|from_right| [MINI[0] - from_right, 2.0, MINI_BUTTON[0], MINI_BUTTON[1]])
 }
 
@@ -493,23 +487,6 @@ pub fn dots(trail: &[[i32; 2]], size: [usize; 2]) -> Vec<[f32; 2]> {
     points.into_iter().map(|[x, y]| [x * 2.078_125 + places().map[0], y * 2.078_125 + places().map[1]]).collect()
 }
 
-/// The trail's cell nearest the player.
-fn on_trail(trail: &[[i32; 2]], [x, y]: [i32; 2]) -> usize {
-    (0..trail.len()).min_by_key(|&index| (trail[index][0] - x).pow(2) + (trail[index][1] - y).pow(2)).unwrap_or(0)
-}
-
-/// How many cells of the trail are still to walk.
-pub fn cells_left(trail: &[[i32; 2]], player: [i32; 2]) -> usize {
-    trail.len().saturating_sub(on_trail(trail, player) + 1)
-}
-
-/// Which way the trail goes on from the player, in sixteenths of a turn from north, clockwise.
-fn heading_on(trail: &[[i32; 2]], player: [i32; 2]) -> Option<usize> {
-    let ahead = trail.get((on_trail(trail, player) + 6).min(trail.len().checked_sub(1)?))?;
-    let [east, north] = [ahead[0] - player[0], ahead[1] - player[1]].map(|side| side as f32);
-    (east != 0.0 || north != 0.0).then(|| (east.atan2(north) / std::f32::consts::TAU * 16.0).round().rem_euclid(16.0) as usize % 16)
-}
-
 /// Where the player's mark goes on the route view's map (its corner, window-local): its bottom middle on the cell.
 pub fn location(cell: [i32; 2], size: [usize; 2]) -> [f32; 2] {
     let [x, y] = on_picture(cell, size, places().map[2], places().map[2]);
@@ -603,8 +580,6 @@ pub struct Window {
     pub steps: usize,
     /// The share view while it's up: when Share was pressed, and the picked map's size in cells.
     pub sharing: Option<(std::time::Instant, [u16; 2])>,
-    /// The cell headed for on this map, how many cells off it is, and the most it was: the small form's bar.
-    walk: (Option<[u16; 2]>, usize, usize),
     /// A search was made: an empty list then means nothing was found.
     searched: bool,
     /// The place the preview was made for, and its lines (`details`).
@@ -645,7 +620,6 @@ impl Window {
             help_first: 0,
             steps: 0,
             sharing: None,
-            walk: (None, 0, 0),
             searched: false,
             shown: None,
             lines: Vec::new(),
@@ -751,7 +725,6 @@ impl Window {
                 Some([((wide - w) * 0.5).floor().max(0.0), ((high - h) * 0.5).floor().max(0.0)])
             }
             Side::Help => Some(HELP_AT),
-            Side::Sets if crate::window::glass() => Some(self.frame.at([GLASS.size[0] - side.size()[0], GLASS.sets[1] - side.size()[1]])),
             Side::Sets => Some(self.frame.at(SETS_FROM)),
             Side::List => (self.steps > 0).then(|| self.frame.at([places().size[0], 0.0])),
         };
@@ -799,7 +772,7 @@ impl Window {
 
     /// How see-through it's drawn: the small form more than a little, a held one by half.
     pub fn fade(&self) -> f32 {
-        self.frame.faded().max(if self.mini && !crate::window::glass() { MINI_FADE } else { 0.0 })
+        self.frame.faded().max(if self.mini { MINI_FADE } else { 0.0 })
     }
 
     /// Small or full, where it stands.
@@ -818,7 +791,7 @@ impl Window {
 
     /// Whether the route view shows: a navigation runs and the view button hasn't turned to the search.
     pub fn routing(&self) -> bool {
-        self.guiding && self.route_view
+        self.guiding && self.route_view && !crate::window::glass()
     }
 
     /// Keeps what the drawing needs of the game: whether a navigation runs, and the picture of the map the player is on.
@@ -831,12 +804,6 @@ impl Window {
         if self.here.as_ref().map(|(shown, _)| shown.as_str()) != Some(map) {
             self.here = Some((map.to_owned(), picture(gpu, grf, map)));
         }
-    }
-
-    /// Keeps how far the cell headed for is; another one starts the bar over.
-    pub fn walk(&mut self, next: Option<[u16; 2]>, left: usize) {
-        let most = if self.walk.0 == next { self.walk.2.max(left) } else { left };
-        self.walk = (next, left, most);
     }
 
     /// Searches for what's typed (nothing typed: nothing happens) and shows the rows from the top, none picked, in the
@@ -873,9 +840,10 @@ impl Window {
         navigation::target_of(tables, &place.map, place.kind, place.cell, place.monster)
     }
 
-    /// The services a route from here may take: the Kafra and the airship with the box ticked, else none.
+    /// The services a route from here may take: the Kafra and the airship with the box ticked, else none. Glass has no
+    /// box: its routes, for where the server's warp doesn't go, may take both.
     pub fn services(&self) -> u8 {
-        if self.service { 101 } else { 0 }
+        if self.service || crate::window::glass() { 101 } else { 0 }
     }
 
     fn shown(list: [f32; 4]) -> usize {
@@ -922,8 +890,6 @@ impl Window {
                     side,
                     match title_hit(frame, side.size()[0], local) {
                         Some(TitleHit::Close) => SideHit::Close,
-                        // Glass draws every title with both buttons; there's no small form here, so both close.
-                        Some(TitleHit::Minimize) if crate::window::glass() => SideHit::Close,
                         None if on_help_close(side, local) => SideHit::Close,
                         Some(_) => SideHit::Title,
                         None => set().filter(|_| side == Side::Sets).map_or(SideHit::Body, SideHit::Set),
@@ -1093,9 +1059,9 @@ impl Window {
             plain("navi_list", places.list),
             plain("navi_sets", places.sets),
         ];
-        // Glass has no "Minimize" box, and a button that empties the search.
+        // Glass has no bottom bar and no small form, and a button that empties the search.
         if crate::window::glass() {
-            boxes.retain(|(name, ..)| name != "navi_auto");
+            boxes.retain(|(name, ..)| !matches!(name.as_str(), "navi_auto" | "navi_minimize" | "navi_list" | "navi_sets"));
             boxes.extend((!self.text.is_empty()).then(|| plain("navi_clear", GLASS_CLEAR)));
         }
         boxes.extend(sides);
@@ -1106,7 +1072,8 @@ impl Window {
         if self.routing() {
             return boxes;
         }
-        boxes.extend([plain("navi_service", places.service), plain("navi_share", share_find()[0]), plain("navi_find", share_find()[1])]);
+        boxes.extend((!crate::window::glass()).then(|| plain("navi_service", places.service)));
+        boxes.extend([plain("navi_share", share_find()[0]), plain("navi_find", share_find()[1])]);
         if self.filter_open {
             boxes.extend((0..FILTERS.len()).map(|line| {
                 plain(
@@ -1155,8 +1122,8 @@ impl Window {
             return;
         }
         if crate::window::glass() {
-            self.draw_glass(layer, glass, assets, font, tables, messages, pointer, caret, guide, set);
-            return self.draw_glass_sides(layer, glass, assets, font, pointer, guide, set);
+            self.draw_glass(layer, glass, assets, font, tables, messages, pointer, caret);
+            return self.draw_glass_sides(layer, glass, assets, font, pointer);
         }
         self.draw_main(layer, chrome, assets, font, tables, messages, pointer, caret, guide, set);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -1411,8 +1378,6 @@ impl Window {
         messages: &[String],
         pointer: [f32; 2],
         caret: bool,
-        guide: Option<&Guide>,
-        _set: u8,
     ) {
         use crate::glass::{GOLD_TEXT, MUTED, MenuIcon, TEXT, centred_text, draw_label_button, fit_bold, heading, shadowed};
         const CYAN: [u8; 3] = [0x7E, 0xDC, 0xFF];
@@ -1422,72 +1387,12 @@ impl Window {
         let extent = |[_, _, w, h]: [f32; 4]| [w, h];
         let hit = self.hit(pointer);
         let title = heading(messages, TITLE, "NAVIGATION");
-        tech.draw_frame(layer, glass, at([0.0; 2]), self.size(), &title, font.ui_bold_width(&title), false, pointer);
-        // The small form: where the navigation heads and its target.
-        if self.mini {
-            let [expand, _] = mini_buttons();
-            (if hit == Some(Hit::Maximize) { &glass.button_hover } else { &glass.button }).draw(layer, corner(expand), extent(expand));
-            layer.sprites.push((&tech.icon_expand, at([expand[0] + 1.5, expand[1] + 1.5]), tech.icon_expand.size));
-            let [x, y] = GLASS_MINI_BOX;
-            let side = spots.figure[2];
-            tech.tab_gold.draw(layer, at([x, y]), [side; 2]);
-            let Some(guide) = guide else {
-                layer.sprites.push((tech.menu.icon(MenuIcon::Flag), at([x + 20.0, y + 20.0]), [20.0, 20.0]));
-                return shadowed(layer, "No destination yet".to_owned(), at([x + side + 12.0, y + 22.0]), MUTED, false);
-            };
-            // The target: its sprite while it's the place picked, its name and map.
-            if self.picked().is_some_and(|place| place.map == guide.target.map)
-                && let Some((sprites, ..)) = &self.figure
-            {
-                let moved = |[left, top]: [f32; 2]| at([left - spots.figure[0] + x, top - spots.figure[1] + y]);
-                layer.sprites.extend(self.pieces.iter().filter_map(|(key, corner, size)| Some((sprites.texture_of(*key)?, moved(*corner), *size))));
-            } else {
-                layer.sprites.push((tech.menu.icon(MenuIcon::Flag), at([x + 20.0, y + 20.0]), [20.0, 20.0]));
-            }
-            let shown = |map: &str| tables.maps.get(map).filter(|name| !name.is_empty()).cloned().unwrap_or_else(|| map.to_owned());
-            let name = if guide.target.name.is_empty() { shown(&guide.target.map) } else { guide.target.name.clone() };
-            // An NPC's name has its map after it, which stands below.
-            let name = name.strip_suffix(&format!(" ({})", guide.target.map)).map_or(name.clone(), str::to_owned);
-            let (left, room) = (x + side + 12.0, spots.mini[0] - x - side - 12.0 - 66.0);
-            shadowed(layer, fit_bold(font, &name, room), at([left, y + 10.0]), TEXT, true);
-            let map = guide.target.cell.map_or(guide.target.map.clone(), |[x, y]| format!("{} ({x} {y})", guide.target.map));
-            shadowed(layer, crate::window::fit(font, &map, room), at([left, y + 30.0]), MUTED, false);
-            if let Some(way) = heading_on(guide.trail, guide.player) {
-                let dial = &tech.compass[way];
-                layer.sprites.push((dial, at([spots.mini[0] - 14.0 - dial.size[0], y + 7.0]), dial.size));
-            }
-            // What the player walks to on this map: the way to another one, else the target.
-            layer.sprites.push((&tech.rule_line, at([14.0, 106.0]), [spots.mini[0] - 28.0, 1.0]));
-            let (next, left, most) = self.walk;
-            let way = next.and_then(|cell| tables.links.iter().find(|link| link.map == guide.map && link.cell == cell));
-            let heads = way.map_or_else(|| name.clone(), |link| shown(&link.to));
-            let cells = format!("{left} cells");
-            let count = font.width(&cells).ceil();
-            shadowed(layer, crate::window::fit(font, &format!("Next: {heads}"), spots.mini[0] - 40.0 - count), at([14.0, 110.0]), MUTED, false);
-            shadowed(layer, cells, at([spots.mini[0] - 14.0 - count, 110.0]), CYAN, false);
-            let (bar, done) = (spots.mini[0] - 28.0, 1.0 - left as f32 / most.max(1) as f32);
-            layer.sprites.push((&assets.black, at([14.0, 127.0]), [bar, 6.0]));
-            layer.sprites.push((&tech.cyan_accent, at([14.0, 128.0]), [(bar * done).floor(), 4.0]));
-            for y in [126.0, 133.0] {
-                layer.sprites.push((&tech.rule_line, at([14.0, y]), [bar, 1.0]));
-            }
-            return;
-        }
+        tech.draw_closing_frame(layer, glass, at([0.0; 2]), self.size(), &title, font.ui_bold_width(&title), pointer);
         let help = corner(spots.help);
         (if hit == Some(Hit::HelpButton) { &glass.button_hover } else { &glass.button }).draw(layer, help, extent(spots.help));
         shadowed(layer, "?".to_owned(), centred_text(font, help, extent(spots.help), "?", true), GOLD_TEXT, true);
         // The search row.
-        draw_label_button(
-            layer,
-            glass,
-            font,
-            corner(spots.back),
-            extent(spots.back),
-            "<",
-            false,
-            self.guiding || self.sharing.is_some(),
-            hit == Some(Hit::Back),
-        );
+        draw_label_button(layer, glass, font, corner(spots.back), extent(spots.back), "<", false, self.sharing.is_some(), hit == Some(Hit::Back));
         let filter_name =
             |line: usize| messages.get(FILTERS[line]).filter(|name| !name.is_empty()).map_or(["All", "Map", "NPC", "Monster"][line], String::as_str);
         let words = |[_, y, _, h]: [f32; 4]| y + ((h - font.line_height()) * 0.5).floor();
@@ -1519,19 +1424,9 @@ impl Window {
         };
         icon_button(layer, spots.search, &tech.icon_search, true, hit == Some(Hit::Search));
         layer.sprites.push((&tech.rule_line, at([12.0, 80.0]), [spots.size[0] - 24.0, 1.0]));
-        // The bottom bar.
-        layer.sprites.push((&tech.rule_line, at([12.0, 418.0]), [spots.size[0] - 24.0, 1.0]));
-        let check = |layer: &mut Layer<'a>, area: [f32; 4], on: bool, label: &str| {
-            let tick = &tech.tick[usize::from(on)];
-            layer.sprites.push((tick, at([area[0], area[1] + ((area[3] - tick.size[1]) * 0.5).floor()]), tick.size));
-            shadowed(layer, label.to_owned(), at([area[0] + tick.size[0] + 6.0, words(area)]), TEXT, false);
-        };
-        check(layer, spots.service, self.service, "Route by Kafra / airship");
-        icon_button(layer, spots.list, &tech.icon_list, false, hit == Some(Hit::ListButton));
-        icon_button(layer, spots.sets, tech.menu.icon(MenuIcon::Rise), false, hit == Some(Hit::SetsButton));
-        // The share view and the route view: a map's picture.
+        // The share view: a map's picture.
         let [map_x, map_y, map_w, map_h] = spots.map;
-        if self.sharing.is_some() || (guide.is_some() && self.routing()) {
+        if self.sharing.is_some() {
             tech.tab_gold.draw(layer, at([map_x - 4.0, map_y - 4.0]), [map_w + 8.0, map_h + 8.0]);
             layer.sprites.push((&assets.black, corner(spots.map), extent(spots.map)));
         }
@@ -1556,21 +1451,6 @@ impl Window {
                     layer.outlined(line, at([map_x + 10.0, map_y + map_h - 8.0 - (lines.len() - row) as f32 * 14.0]));
                 }
             }
-            return;
-        }
-        if let Some(guide) = guide.filter(|_| self.routing()) {
-            if let Some((_, Some(picture))) = &self.here {
-                layer.sprites.push((picture, corner(spots.map), extent(spots.map)));
-            }
-            for (line, down) in route_lines(tables, messages, guide).into_iter().zip([4.0, 20.0, map_h - 18.0]) {
-                layer.outlined(&crate::window::fit(font, &line, map_w - 14.0), at([map_x + 7.0, map_y + down]));
-            }
-            let points = dots(guide.trail, guide.size);
-            layer.sprites.extend(points.iter().map(|&point| (&assets.dot, at(point), [2.0, 2.0])));
-            if let Some(&[x, y]) = points.last() {
-                layer.sprites.push((&assets.destination, at([x - 8.0, y - 21.0]), assets.destination.size));
-            }
-            layer.sprites.push((&assets.location, at(location(guide.player, guide.size)), assets.location.size));
             return;
         }
         // The rows found, and the places of the picked one.
@@ -1737,18 +1617,9 @@ impl Window {
         }
     }
 
-    /// The help, the arrow sets and the route list in the Glass look.
+    /// The help in the Glass look.
     #[allow(clippy::too_many_arguments)]
-    fn draw_glass_sides<'a>(
-        &'a self,
-        layer: &mut Layer<'a>,
-        glass: &'a crate::glass::Assets,
-        assets: &'a Assets,
-        font: &Font,
-        pointer: [f32; 2],
-        guide: Option<&Guide>,
-        set: u8,
-    ) {
+    fn draw_glass_sides<'a>(&'a self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, assets: &'a Assets, font: &Font, pointer: [f32; 2]) {
         use crate::glass::{GOLD_TEXT, MUTED, TEXT, centred_text, draw_label_button, shadowed};
         const CYAN: [u8; 3] = [0x7E, 0xDC, 0xFF];
         let tech = &glass.tech;
@@ -1758,7 +1629,7 @@ impl Window {
             let at = |local: [f32; 2]| frame.at(local);
             let size = side.size();
             layer.sprites.push((&assets.black, at([8.0, 16.0]), [size[0] - 16.0, size[1] - 24.0]));
-            tech.draw_frame(layer, glass, at([0.0; 2]), size, title, font.ui_bold_width(title), false, pointer);
+            tech.draw_closing_frame(layer, glass, at([0.0; 2]), size, title, font.ui_bold_width(title), pointer);
             match side {
                 // The two commands as this client reads them (`navigation::typed`).
                 Side::Help => {
@@ -1796,23 +1667,8 @@ impl Window {
                     let [x, y, w, h] = GLASS_HELP_CLOSE;
                     draw_label_button(layer, glass, font, at([x, y]), [w, h], "CLOSE", false, true, contains(at([x, y]), [w, h], pointer));
                 }
-                Side::Sets => {
-                    let [left, down] = GLASS.sets_off;
-                    layer.sprites.push((&assets.sets, at([left, TITLE_HEIGHT + down]), assets.sets.size));
-                    let index = usize::from(set.clamp(1, 8)) - 1;
-                    let mark = [36.0 * (index % 4 + 1) as f32 - 26.0 + left, if index < 4 { 24.0 } else { 60.0 } + down];
-                    layer.sprites.push((&assets.set_frame, at(mark), assets.set_frame.size));
-                }
-                Side::List => {
-                    let [x, y, w, h] = GLASS_LIST_BOX;
-                    glass.slot.draw(layer, at([x, y]), [w, h]);
-                    for (row, (mark, words)) in guide.map(route_rows).unwrap_or_default().into_iter().take((h / GLASS.row) as usize).enumerate() {
-                        let top = y + row as f32 * GLASS.row;
-                        let icon = &assets.steps[mark];
-                        layer.sprites.push((icon, at([x + 6.0, top + ((GLASS.row - icon.size[1]) * 0.5).floor()]), icon.size));
-                        shadowed(layer, crate::window::fit(font, &words, w - 30.0), at([x + 22.0, top + 3.0]), if mark == 2 { GOLD_TEXT } else { TEXT }, false);
-                    }
-                }
+                // Nothing in the Glass window opens the other two.
+                Side::Sets | Side::List => {}
             }
         }
     }
@@ -2130,11 +1986,7 @@ mod tests {
             ("navi_field", Hit::Field),
             ("navi_search", Hit::Search),
             ("navi_clear", Hit::Clear),
-            ("navi_minimize", Hit::Title(TitleHit::Minimize)),
             ("navi_help", Hit::HelpButton),
-            ("navi_list", Hit::ListButton),
-            ("navi_sets", Hit::SetsButton),
-            ("navi_service", Hit::Service),
             ("navi_share", Hit::Share),
             ("navi_find", Hit::Find),
             ("navi_group_0", Hit::Group(0)),
@@ -2146,33 +1998,19 @@ mod tests {
             assert_eq!(window.hit([x + w / 2.0, y + h / 2.0]), Some(hit), "{name}");
             assert!(x + w <= left + GLASS.size[0] - 8.0 && y + h <= top + GLASS.size[1] - 8.0, "{name}");
         }
-        // The help closes by its button too; the arrow sets are picked where their picture stands.
-        for (button, inner, hit) in [
-            (Hit::HelpButton, [GLASS_HELP_CLOSE[0] + 5.0, GLASS_HELP_CLOSE[1] + 5.0], Hit::Side(Side::Help, SideHit::Close)),
-            (Hit::SetsButton, [SET_COLUMNS[1] + GLASS.sets_off[0] + 5.0, SET_ROWS[1][0] + GLASS.sets_off[1] + 5.0], Hit::Side(Side::Sets, SideHit::Set(6))),
-        ] {
-            window.click(button);
-            let Hit::Side(side, _) = hit else { unreachable!() };
-            let at = window.side(side).unwrap().at(inner);
-            assert_eq!(window.hit(at), Some(hit));
-            window.click(button);
+        for gone in ["navi_minimize", "navi_list", "navi_sets", "navi_service", "navi_auto"] {
+            assert!(!boxes.iter().any(|found| found.0 == gone), "{gone}");
         }
+        // The help closes by its button too.
+        window.click(Hit::HelpButton);
+        let at = window.side(Side::Help).unwrap().at([GLASS_HELP_CLOSE[0] + 5.0, GLASS_HELP_CLOSE[1] + 5.0]);
+        assert_eq!(window.hit(at), Some(Hit::Side(Side::Help, SideHit::Close)));
+        // Under way, it keeps showing the search, and a route may take the Kafra and the airship.
+        window.guiding = true;
+        assert!(!window.routing());
+        assert_eq!(window.services(), 101);
         window.click(Hit::Clear);
         assert_eq!((window.text.as_str(), window.typing), ("", true));
-        // The small form's bar starts over with another cell to head for; its dial goes by the trail.
-        for (next, left, walk) in [([5, 5], 40, (40, 40)), ([5, 5], 10, (10, 40)), ([9, 9], 20, (20, 20))] {
-            window.walk(Some(next), left);
-            assert_eq!((window.walk.1, window.walk.2), walk);
-        }
-        let trail: Vec<[i32; 2]> = (0..20).map(|step| [100 + step, 100]).collect();
-        assert_eq!((cells_left(&trail, [105, 101]), heading_on(&trail, [105, 100])), (14, Some(4)));
-        assert_eq!((heading_on(&[[5, 5], [5, 9]], [5, 5]), heading_on(&[[5, 5], [4, 4]], [5, 5]), heading_on(&[], [5, 5])), (Some(0), Some(10), None));
-        // The small form: up to the full one and shut.
-        window.set_mini(true);
-        for (area, hit) in mini_buttons().into_iter().zip([Hit::Maximize, Hit::Close]) {
-            let at = window.frame.at([area[0] + 5.0, area[1] + 5.0]);
-            assert_eq!(window.hit(at), Some(hit));
-        }
         crate::window::TEST_GLASS.set(false);
     }
 }

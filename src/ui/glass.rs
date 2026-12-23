@@ -1364,8 +1364,6 @@ pub struct TechWindow {
     pub chat_bar: NineSlice,
     pub chat_pill: [NineSlice; 2],
     pub icon_expand: Texture,
-    /// A dial with an arrow, by sixteenths of a turn from north, clockwise.
-    pub compass: [Texture; 16],
     pub icon_chevrons_down: Texture,
     /// Pointed `84×26` buttons, `[normal, hover]`, by `HexLook`, and the `84×20` key label of a Shortcut List row.
     hex_btn: [[Texture; 2]; 3],
@@ -2593,32 +2591,6 @@ fn bake_icon_expand() -> RgbaImage {
     })
 }
 
-/// Bakes a dial (`46×46`) whose arrow points `way` sixteenths of a turn from north, clockwise.
-fn bake_compass(way: usize) -> RgbaImage {
-    let (sin, cos) = (way as f32 * std::f32::consts::TAU / 16.0).sin_cos();
-    ssaa_image(46, 46, |px, py| {
-        let (dx, dy) = (px - 23.0, py - 23.0);
-        let r = dx.hypot(dy);
-        if r > 22.0 {
-            return [0, 0, 0, 0];
-        }
-        if r > 20.4 {
-            return [0x5C, 0x9C, 0xC8, 0xF0];
-        }
-        // The arrow, turned back to north.
-        let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
-        if poly_sdf(x, y, &[[0.0, -13.0], [8.0, 10.0], [0.0, 5.5]]).min(poly_sdf(x, y, &[[0.0, -13.0], [0.0, 5.5], [-8.0, 10.0]])) < 0.0 {
-            return if x < 0.0 { [0x9C, 0xEC, 0xFF, 0xFF] } else { [0x44, 0xB4, 0xE4, 0xFF] };
-        }
-        // Eight ticks round the rim.
-        let turn = dy.atan2(dx) / std::f32::consts::TAU * 8.0;
-        if r > 16.8 && (turn - turn.round()).abs() * r * std::f32::consts::TAU / 8.0 < 0.7 {
-            return [0x7E, 0xC0, 0xE6, 0xC0];
-        }
-        [0x0A, 0x18, 0x2C, 0xF0]
-    })
-}
-
 /// Bakes a 2× HD vector SDF double-down chevron (`︾`, `12×12` logical).
 fn bake_icon_chevrons_down() -> RgbaImage {
     ssaa_image(12, 12, |px, py| {
@@ -3419,7 +3391,6 @@ impl TechWindow {
                 NineSlice { cap: 7.0, parts: slice_nine(gpu, &bake_chat_pill_image(true), 7) },
             ],
             icon_expand: tex(bake_icon_expand()),
-            compass: std::array::from_fn(|way| tex(bake_compass(way))),
             icon_chevrons_down: tex(bake_icon_chevrons_down()),
         }
     }
@@ -3458,6 +3429,36 @@ impl TechWindow {
         minimized: bool,
         cursor: [f32; 2],
     ) {
+        self.draw_panel(layer, corner, [width, height], title, title_width, minimized);
+        // `−` and `×` window buttons in the top-right header.
+        let [minimize, close] = tech_title_buttons(width);
+        for (rect, close) in [(minimize, false), (close, true)] {
+            let place = offset(corner, [rect[0], rect[1]]);
+            let hover = crate::contains(place, [rect[2], rect[3]], cursor);
+            draw_title_button(layer, glass, place, [rect[2], rect[3]], close, hover);
+        }
+    }
+
+    /// `draw_frame` for a window that has no small form: it has only its `×`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_closing_frame<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        glass: &'a Assets,
+        corner: [f32; 2],
+        size: [f32; 2],
+        title: &str,
+        title_width: f32,
+        cursor: [f32; 2],
+    ) {
+        self.draw_panel(layer, corner, size, title, title_width, false);
+        let [_, [x, y, w, h]] = tech_title_buttons(size[0]);
+        let place = offset(corner, [x, y]);
+        draw_title_button(layer, glass, place, [w, h], true, crate::contains(place, [w, h], cursor));
+    }
+
+    /// A window's body, header and title banner, without its buttons.
+    fn draw_panel<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2], title: &str, title_width: f32, minimized: bool) {
         let body_h = if minimized { TECH_HEADER_H - 6.0 } else { (height - 8.0).max(32.0) };
         self.panel.draw(layer, offset(corner, [0.0, 8.0]), [width, body_h]);
         layer.sprites.push((&self.header_tint, offset(corner, [8.0, 10.0]), [width - 16.0, 24.0]));
@@ -3478,14 +3479,6 @@ impl TechWindow {
             layer.sprites.push((&self.cyan_accent, offset(corner, [glow_x, 8.0]), [glow_w, 2.0]));
         }
         shadowed(layer, title.to_owned(), offset(corner, [45.0, 11.0]), GOLD_TEXT, true);
-
-        // `−` and `×` window buttons in the top-right header.
-        let [minimize, close] = tech_title_buttons(width);
-        for (rect, close) in [(minimize, false), (close, true)] {
-            let place = offset(corner, [rect[0], rect[1]]);
-            let hover = crate::contains(place, [rect[2], rect[3]], cursor);
-            draw_title_button(layer, glass, place, [rect[2], rect[3]], close, hover);
-        }
     }
 
     /// Draws a horizontal section divider with the glowing cyan-gold diamond emblem centered at `y`.
