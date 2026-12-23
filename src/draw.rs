@@ -895,6 +895,13 @@ impl App {
             Some(sprites) => sprites.flat_frame(gpu, actor::IDLE, fitting_direction, 0, Timing::Loop(preview_ms)),
             None => Vec::new(),
         };
+        let tried = game.equip_preview.as_ref().zip(game.player.look.as_ref()).map(|(window, look)| window.look(look, &own_views));
+        dress_preview(&mut game.equip_figure, tried, grf, &self.look_tables);
+        let equip_direction = game.equip_preview.as_ref().map_or(0, |window| window.direction);
+        let equip_placements = match game.equip_figure.as_mut().and_then(|(_, sprites)| sprites.as_mut()) {
+            Some(sprites) => sprites.flat_frame(gpu, actor::IDLE, equip_direction, 0, Timing::Loop(preview_ms)),
+            None => Vec::new(),
+        };
         if let Some(viewed) = &mut game.viewing {
             let look = viewed_feet.map(|_| viewed.window.preview_look(&viewed.look, &viewed.views));
             dress_preview(&mut viewed.figure, look, grf, &self.look_tables);
@@ -2237,6 +2244,13 @@ impl App {
                 window
             });
         let mut trade_icons = game.trade.as_ref().map(|trade| trade.icons(items)).unwrap_or_default();
+        if is_glass {
+            for path in game.item_window.iter().chain(&game.card_window).chain(&compared).filter_map(|window| window.picture(items)) {
+                icons
+                    .entry(iteminfo::shown_key(&path))
+                    .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true)));
+            }
+        }
         trade_icons.extend(game.item_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
         trade_icons.extend(game.card_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
         trade_icons.extend(compared.iter().flat_map(|window| window.images(items)));
@@ -3683,17 +3697,30 @@ impl App {
         let mut item_links = Vec::new();
         // The description and the worn piece beside it, their option rows level.
         let unix_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
+        let names = (card_names, &messages[..], &game.char_names);
         let mut compared = compared.map(|mut window| {
             let (lines, options) = window.layout(items, messages, unix_now, option_texts);
+            if is_glass {
+                window.arrange(&lines, items, &assets.item_window.moves, font);
+                window.write_name(gpu, font, items, names);
+            }
             (window, lines, options)
         });
+        let (mut item_lines, mut item_options, mut card_lines) = Default::default();
         if let Some(window) = &mut game.item_window {
             let (lines, options) = window.layout(items, messages, unix_now, option_texts);
             game.item_lines = lines.len();
+            if is_glass {
+                window.arrange(&lines, items, &assets.item_window.moves, font);
+                window.write_name(gpu, font, items, names);
+            }
             if let Some((beside, ..)) = &mut compared {
                 iteminfo::pair(window, beside);
             }
-            let names = (card_names, &messages[..], &game.char_names);
+            (item_lines, item_options) = (lines, options);
+        }
+        if let Some(window) = &game.item_window {
+            let previewed = game.equip_preview.as_ref().is_some_and(|preview| preview.has(window.shown.item));
             item_links.extend(window.draw(
                 shop_layer.esc(W::ItemInfo),
                 &mut tooltip,
@@ -3704,13 +3731,13 @@ impl App {
                 items,
                 names,
                 font,
-                &lines,
-                &options,
+                &item_lines,
+                &item_options,
+                previewed,
                 pointer.0,
             ));
         }
-        if let Some((window, lines, options)) = compared {
-            let names = (card_names, &messages[..], &game.char_names);
+        if let Some((window, lines, options)) = &compared {
             item_links.extend(window.draw(
                 shop_layer.esc(W::ItemInfo),
                 &mut tooltip,
@@ -3721,8 +3748,9 @@ impl App {
                 items,
                 names,
                 font,
-                &lines,
-                &options,
+                lines,
+                options,
+                false,
                 pointer.0,
             ));
         }
@@ -3730,7 +3758,14 @@ impl App {
             let lines = window.lines(items, messages, unix_now);
             window.fit(lines.len());
             game.card_lines = lines.len();
-            let names = (card_names, &messages[..], &game.char_names);
+            if is_glass {
+                window.arrange(&lines, items, &assets.item_window.moves, font);
+                window.write_name(gpu, font, items, names);
+            }
+            card_lines = lines;
+        }
+        if let Some(window) = &game.card_window {
+            let previewed = game.equip_preview.as_ref().is_some_and(|preview| preview.has(window.shown.item));
             item_links.extend(window.draw(
                 shop_layer.esc(W::CardInfo),
                 &mut tooltip,
@@ -3741,8 +3776,9 @@ impl App {
                 items,
                 names,
                 font,
-                &lines,
+                &card_lines,
                 &[],
+                previewed,
                 pointer.0,
             ));
         }
@@ -3862,6 +3898,14 @@ impl App {
                 &game.reputation,
                 pointer.0,
             );
+        }
+        if let Some(window) = &game.equip_preview {
+            let feet = window.feet();
+            let figure = match game.equip_figure.as_ref().and_then(|(_, sprites)| sprites.as_ref()) {
+                Some(sprites) => equip_placements.iter().map(|(key, position, size, _)| (sprites.texture(*key), offset(feet, *position), *size)).collect(),
+                None => Vec::new(),
+            };
+            window.draw(shop_layer.esc(W::EquipPreview), &assets.glass, font, figure, pointer.0);
         }
         if let Some(room) = &game.dressroom {
             let feet = room.feet();

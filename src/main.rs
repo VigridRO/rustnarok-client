@@ -1570,6 +1570,9 @@ struct Game {
     /// The dress room's lists, the room while it's open, and its figure.
     dress_lists: dressroom::Lists,
     dressroom: Option<dressroom::Room>,
+    /// The Equip Preview window, and the figure in it.
+    equip_preview: Option<equip_preview::Window>,
+    equip_figure: Option<(Look, Option<SpriteSet>)>,
     dress_figure: Option<SpriteSet>,
     /// The equipment window's figure and the look it was made from.
     preview_figure: Option<(Look, Option<SpriteSet>)>,

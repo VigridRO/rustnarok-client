@@ -14,7 +14,7 @@ use crate::window::{self, Chrome, Clicks, Frame, TITLE_HEIGHT, TitleHit};
 use crate::{Layer, UI, contains, offset};
 
 mod fitting;
-pub use fitting::cut_out_key;
+pub use fitting::{cut_out_key, dressed};
 
 const WIDTH: f32 = 280.0;
 const ROW: f32 = 32.0;

@@ -246,6 +246,7 @@ pub struct Assets {
     pub status_hud: StatusHud,
     /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
     pub tech: TechWindow,
+    pub item_card: ItemCardArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
     /// Compact rounded glass control button (hotbar +/-/switch, chat tools, minimap controls).
@@ -351,6 +352,7 @@ impl Assets {
             switch: [gpu.texture_hd(&bake_switch(false), HD as f32), gpu.texture_hd(&bake_switch(true), HD as f32)],
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
+            item_card: ItemCardArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
                 gpu,
@@ -1280,6 +1282,216 @@ impl StatusHud {
             layer.sprites.push((&fill[2], offset(corner, [fx + fill_w - end, pad_y]), [end, fill_h]));
         }
     }
+}
+
+/// The item window's own pieces: its pills, boxes and small icons.
+pub struct ItemCardArt {
+    /// By the words' colour: the pill, and the glow behind the picture.
+    pills: Vec<([u8; 3], NineSlice, Texture)>,
+    pub effect: NineSlice,
+    pub warning: NineSlice,
+    pub anvil: Texture,
+    pub alert: Texture,
+    pub weight: Texture,
+    pub copy: Texture,
+    pub link: Texture,
+    pub eye: Texture,
+    pub reset: Texture,
+    /// The Equip Preview's stage, its turn arrows (left and right, each plain and hovered), and its dots (dim, lit).
+    pub stage: Texture,
+    pub turn: [[Texture; 2]; 2],
+    pub dots: [Texture; 2],
+    /// Gold brackets for a window's corners: top right, bottom left, bottom right.
+    corners: [Texture; 3],
+}
+
+impl ItemCardArt {
+    /// The colours `iteminfo::glass_category` gives, and the red of a warning.
+    const PILLS: [[u8; 3]; 7] =
+        [[0x82, 0xD4, 0xFA], [0xD4, 0xA8, 0xFF], [0x78, 0xE6, 0xB8], [0x88, 0xE6, 0x9C], [0xF6, 0xCE, 0x72], [0xB8, 0xC8, 0xDC], crate::item_card::RED];
+
+    fn load(gpu: &Gpu) -> Self {
+        let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
+        let skin = |cap: u32, top: [u8; 4], bottom: [u8; 4], rim: [u8; 4], radius: f32| {
+            let spec = SurfaceSpec {
+                top_fill: top,
+                bot_fill: bottom,
+                rim,
+                inner_top: [0xFF, 0xFF, 0xFF, 0x18],
+                sheen_alpha: 0,
+                radii: [radius; 4],
+                border_bottom: true,
+                border_top: true,
+            };
+            NineSlice::bake(gpu, cap, spec)
+        };
+        // A pill is a dark shade of its own words' colour.
+        let pill = |color: [u8; 3]| {
+            let shade = |part: f32, alpha: u8| {
+                let [r, g, b] = color.map(|value| (f32::from(value) * part) as u8);
+                [r, g, b, alpha]
+            };
+            let [r, g, b] = color;
+            let glow = ssaa_image(48, 48, |px, py| {
+                let near = (1.0 - (px - 24.0).hypot(py - 24.0) / 24.0).max(0.0);
+                [r, g, b, (118.0 * near * near.sqrt()) as u8]
+            });
+            (color, skin(5, shade(0.36, 0xF0), shade(0.2, 0xF4), shade(0.8, 0xD0), 5.0), tex(glow))
+        };
+        Self {
+            pills: Self::PILLS.map(pill).into(),
+            effect: skin(4, [0x1C, 0x34, 0x54, 0xE4], [0x12, 0x24, 0x3E, 0xEC], [0x4C, 0x84, 0xB4, 0x90], 3.0),
+            warning: skin(4, [0x4A, 0x14, 0x1A, 0xE8], [0x30, 0x0C, 0x12, 0xF0], [0xE0, 0x4C, 0x4C, 0xD8], 3.0),
+            anvil: tex(bake_item_icon(ItemIcon::Anvil)),
+            alert: tex(bake_item_icon(ItemIcon::Alert)),
+            weight: tex(bake_icon_weight()),
+            copy: tex(bake_item_icon(ItemIcon::Copy)),
+            link: tex(bake_item_icon(ItemIcon::Link)),
+            eye: tex(bake_item_icon(ItemIcon::Eye)),
+            corners: [[true, false], [false, true], [true, true]].map(|flip| tex(bake_corner(flip))),
+            reset: tex(bake_item_icon(ItemIcon::Reset)),
+            stage: tex(bake_shop_stage(PREVIEW_STAGE, PREVIEW_FEET_Y, &SPARKS)),
+            turn: [false, true].map(|right| [false, true].map(|lit| tex(bake_round_arrow(right, lit)))),
+            dots: [false, true].map(|lit| {
+                tex(ssaa_image(8, 8, |px, py| {
+                    let far = (px - 4.0).hypot(py - 4.0);
+                    let part = |amount: f32| (255.0 * amount.clamp(0.0, 1.0)) as u8;
+                    if lit {
+                        over([0x4C, 0xC0, 0xFF, part(0.5 * (1.0 - far / 4.0))], [0xC8, 0xF2, 0xFF, part(2.8 - far)])
+                    } else {
+                        [0x5C, 0x7C, 0xA4, part(0.8 * (2.5 - far).clamp(0.0, 1.0))]
+                    }
+                }))
+            }),
+        }
+    }
+
+    /// The brackets on a window drawn by `draw_closing_frame`, over its corners but the crest's.
+    pub fn draw_corners<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [w, h]: [f32; 2]) {
+        let side = CORNER as f32;
+        // One pixel out, so the frame's own thin line is under them.
+        for (texture, at) in self.corners.iter().zip([[w - side + 1.0, 7.0], [-1.0, h - side + 1.0], [w - side + 1.0, h - side + 1.0]]) {
+            layer.sprites.push((texture, offset(corner, at), [side; 2]));
+        }
+    }
+
+    /// The pill for words of a colour (the first for one it doesn't know).
+    pub fn pill(&self, color: [u8; 3]) -> &NineSlice {
+        &self.look(color).1
+    }
+
+    /// The light behind a picture, in its first pill's colour.
+    pub fn glow(&self, color: [u8; 3]) -> &Texture {
+        &self.look(color).2
+    }
+
+    fn look(&self, color: [u8; 3]) -> &([u8; 3], NineSlice, Texture) {
+        self.pills.iter().find(|(own, ..)| *own == color).unwrap_or(&self.pills[0])
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ItemIcon {
+    Anvil,
+    Alert,
+    Copy,
+    Link,
+    Eye,
+    Reset,
+}
+
+const CORNER: u32 = 34;
+
+/// Bakes a gold bracket for a cut corner, drawn as the top left one and turned over by `flip` (across, down).
+fn bake_corner(flip: [bool; 2]) -> RgbaImage {
+    let side = CORNER as f32;
+    let (cut, thick) = (9.0, 4.0);
+    let outline =
+        [[cut, 0.5], [side - 1.0, 0.5], [side - 5.0, thick], [cut + 1.6, thick], [thick, cut + 1.6], [thick, side - 5.0], [0.5, side - 1.0], [0.5, cut]];
+    ssaa_image(CORNER, CORNER, |px, py| {
+        let turn = |at: f32, over: bool| if over { side - at } else { at };
+        let d = poly_sdf(turn(px, flip[0]), turn(py, flip[1]), &outline);
+        // Light on top, darker below, with a dark edge.
+        let gold = lerp_rgba([0xFC, 0xE2, 0xA4, 0xFF], [0xB4, 0x84, 0x3A, 0xFF], py / side);
+        let mut col = over(gold, [0x3A, 0x26, 0x0C, (150.0 * (d + 1.0).clamp(0.0, 1.0)) as u8]);
+        col[3] = (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8;
+        col
+    })
+}
+
+/// The motes of light over the Equip Preview's stage.
+const SPARKS: [[f32; 3]; 9] = [
+    [62.0, 58.0, 0.7],
+    [212.0, 44.0, 0.9],
+    [84.0, 112.0, 0.5],
+    [196.0, 96.0, 0.6],
+    [48.0, 150.0, 0.8],
+    [226.0, 138.0, 0.5],
+    [106.0, 30.0, 0.5],
+    [172.0, 22.0, 0.6],
+    [204.0, 168.0, 0.7],
+];
+
+/// How far a point is from an arc with an arrow head on its end: round `middle`, open at the bottom, the head on the left.
+fn arrow_arc([px, py]: [f32; 2], [x, y]: [f32; 2], radius: f32, thick: f32) -> f32 {
+    let (dx, dy) = (px - x, py - y);
+    let ring = ((dx.hypot(dy) - radius).abs() - thick * 0.5).max(dy.min(dx.abs() * 2.0 + dy) - radius * 0.35);
+    let (hx, hy, side) = (x - radius, y + radius * 0.25, radius * 0.62);
+    ring.min(poly_sdf(px, py, &[[hx - side, hy - side * 0.5], [hx + side, hy - side * 0.5], [hx, hy + side * 0.9]]))
+}
+
+/// Bakes a round button with an arrow that curves back: a blue rim round a dark face, brighter when `lit`.
+fn bake_round_arrow(right: bool, lit: bool) -> RgbaImage {
+    let (face, ink) = if lit { ([0x24, 0x54, 0x84], [0xFF, 0xF2, 0xCC]) } else { ([0x12, 0x24, 0x3E], [0x9C, 0xD8, 0xFA]) };
+    ssaa_image(28, 28, |px, py| {
+        let d = (px - 14.0).hypot(py - 14.0) - 13.0;
+        let part = |[r, g, b]: [u8; 3], amount: f32| [r, g, b, (255.0 * amount.clamp(0.0, 1.0)).round() as u8];
+        let x = if right { 28.0 - px } else { px };
+        let mut col = over(part(face, 0.98), part([0x6C, 0xA8, 0xD8], d + 1.7));
+        col = over(col, part(ink, 0.5 - arrow_arc([x, py], [14.6, 14.6], 5.4, 2.0)));
+        col[3] = (f32::from(col[3]) * (0.5 - d).clamp(0.0, 1.0)).round() as u8;
+        col
+    })
+}
+
+/// The item window's small icons, in one colour each.
+fn bake_item_icon(icon: ItemIcon) -> RgbaImage {
+    const SIDE: u32 = 12;
+    let size = if matches!(icon, ItemIcon::Alert) { 16 } else { SIDE };
+    let line = |px: f32, py: f32, from: [f32; 2], to: [f32; 2]| seg_dist(px, py, from, to) - 0.6;
+    ssaa_image(size, size, |px, py| {
+        let (d, [r, g, b]) = match icon {
+            ItemIcon::Anvil => {
+                let top = poly_sdf(px, py, &[[0.5, 2.5], [11.5, 2.5], [11.5, 4.5], [8.0, 6.5], [4.0, 6.5], [0.5, 3.5]]);
+                let foot = poly_sdf(px, py, &[[5.0, 6.0], [7.0, 6.0], [7.4, 8.4], [9.5, 10.5], [2.5, 10.5], [4.6, 8.4]]);
+                (top.min(foot), [0x82, 0xD4, 0xFA])
+            }
+            // A triangle with its "!" cut out.
+            ItemIcon::Alert => {
+                let body = poly_sdf(px, py, &[[8.0, 1.0], [15.4, 14.4], [0.6, 14.4]]);
+                let mark = (seg_dist(px, py, [8.0, 6.0], [8.0, 9.6]) - 0.9).min((px - 8.0).hypot(py - 12.1) - 1.0);
+                (body.max(-mark), [0xFF, 0x6E, 0x62])
+            }
+            ItemIcon::Eye => {
+                // Two lids: where two circles cross; the pupil in the middle.
+                let lens = ((px - 6.0).hypot(py - 9.6) - 6.7).max((px - 6.0).hypot(py - 2.4) - 6.7);
+                (((lens + 0.6).abs() - 0.6).min((px - 6.0).hypot(py - 6.0) - 1.7), [0x82, 0xD4, 0xFA])
+            }
+            ItemIcon::Reset => (arrow_arc([px, py], [6.4, 6.2], 4.0, 1.4), [0xC8, 0xDC, 0xF0]),
+            ItemIcon::Copy => {
+                let front = (rounded_box_sdf(px - 1.0, py - 3.5, 7.0, 7.5, [1.4; 4]) + 0.6).abs() - 0.6;
+                let back = line(px, py, [4.0, 1.4], [10.4, 1.4]).min(line(px, py, [10.4, 1.4], [10.4, 8.6]));
+                (front.min(back), [0x9C, 0xC4, 0xE8])
+            }
+            ItemIcon::Link => {
+                let sides = [([5.0, 2.6], [1.6, 2.6]), ([1.6, 2.6], [1.6, 10.4]), ([1.6, 10.4], [9.4, 10.4]), ([9.4, 10.4], [9.4, 7.0])];
+                let arrow = [([5.0, 7.0], [10.6, 1.4]), ([7.2, 1.4], [10.6, 1.4]), ([10.6, 1.4], [10.6, 4.8])];
+                let d = sides.into_iter().chain(arrow).map(|(from, to)| line(px, py, from, to)).fold(f32::INFINITY, f32::min);
+                (d, [0x82, 0xD4, 0xFA])
+            }
+        };
+        [r, g, b, (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]
+    })
 }
 
 /// Shared Vigrid 2026 tech-fantasy chamfered navy/gold window assets (`status.rs`, `skills.rs`, etc.).
@@ -4289,19 +4501,21 @@ pub struct ShopArt {
 }
 
 pub const SHOP_STAGE: [f32; 2] = [272.0, 176.0];
+/// The Equip Preview's, and how far down the figure stands on it.
+pub const PREVIEW_STAGE: [f32; 2] = [272.0, 274.0];
+pub const PREVIEW_FEET_Y: f32 = 184.0;
 
 impl ShopArt {
     fn load(gpu: &Gpu) -> Self {
         let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
-        Self { stage: tex(bake_shop_stage()), turn: [false, true].map(|right| [false, true].map(|lit| tex(bake_turn_arrow(right, lit)))) }
+        Self { stage: tex(bake_shop_stage(SHOP_STAGE, 140.0, &[])), turn: [false, true].map(|right| [false, true].map(|lit| tex(bake_turn_arrow(right, lit)))) }
     }
 }
 
 /// Bakes the fitting room's stage: a dark hall with faint columns, a light from above, and a round step with a glowing
-/// ring whose middle, (136, 140), is where the figure stands.
-fn bake_shop_stage() -> RgbaImage {
-    let [w, h] = SHOP_STAGE;
-    let feet = [w * 0.5, 140.0];
+/// ring whose middle, `feet_y` down, is where the figure stands. `sparks`: motes of light (where, and how bright).
+fn bake_shop_stage([w, h]: [f32; 2], feet_y: f32, sparks: &[[f32; 3]]) -> RgbaImage {
+    let feet = [w * 0.5, feet_y];
     let alpha = |[r, g, b]: [u8; 3], part: f32| [r, g, b, (255.0 * part.clamp(0.0, 1.0)).round() as u8];
     ssaa_image(w as u32, h as u32, |px, py| {
         let d = rounded_box_sdf(px, py, w, h, [6.0; 4]);
@@ -4321,6 +4535,10 @@ fn bake_shop_stage() -> RgbaImage {
         if py < feet[1] {
             let beam = ((edge - away) / 14.0).clamp(0.0, 1.0);
             col = over(col, alpha([0x58, 0xB4, 0xF0], beam * (0.30 - 0.14 * py / feet[1])));
+        }
+        for &[x, y, bright] in sparks {
+            let far = (px - x).hypot(py - y);
+            col = over(col, alpha([0xFF, 0xE6, 0xAE], bright * (0.22 * (1.0 - far / 4.0).clamp(0.0, 1.0) + (1.3 - far).clamp(0.0, 1.0))));
         }
         let round = |rx: f32, ry: f32, down: f32| ((px - feet[0]) / rx).hypot((py - feet[1] - down) / ry);
         // The light it throws on the floor, then the step: its side, its top, and the rims.

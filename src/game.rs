@@ -900,6 +900,7 @@ impl Game {
             esc(if notice { Notice } else { PartyAsked }, asked(self.question_box.is_some())),
             esc(ShortcutSettings, self.shortcuts_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(GameSettings, self.settings_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(EquipPreview, self.equip_preview.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(DressRoom, self.dressroom.as_ref().is_some_and(|room| room.hit(cursor).is_some())),
             esc(Reputation, self.reputation_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Navigation, self.navi_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1249,6 +1250,9 @@ impl Game {
         let mut window = iteminfo::ItemWindow::new(shown);
         window.position = self.item_place;
         self.item_window = Some(window);
+        // Over the inventory it was picked in, also when it was open under it.
+        escape::touch(&mut self.esc_order, escape::WindowId::ItemInfo);
+        self.front.raise(Top::Esc(escape::WindowId::ItemInfo));
     }
 
     /// Puts the windows where they were left last time.
@@ -3515,6 +3519,13 @@ impl Game {
         }
     }
 
+    /// The item window's PREVIEW: tries a piece on in the Equip Preview, opened beside that window, or takes it off.
+    pub(crate) fn toggle_preview(&mut self, piece: equip_preview::Piece, beside: [f32; 4]) {
+        self.equip_preview.get_or_insert_with(|| equip_preview::Window::new(beside)).toggle(piece);
+        escape::touch(&mut self.esc_order, escape::WindowId::EquipPreview);
+        self.front.raise(Top::Esc(escape::WindowId::EquipPreview));
+    }
+
     pub(crate) fn toggle_tip_box(&mut self) {
         if self.tip_box.take().is_some() {
             escape::remove(&mut self.esc_order, escape::WindowId::TipBox);
@@ -3691,6 +3702,7 @@ impl Game {
         self.ranking = None;
         self.dressroom = None;
         self.dress_figure = None;
+        self.equip_preview = None;
         self.party_dialog = None;
         self.talks = whisper::Talks::default();
         self.friend_setup = None;
@@ -4363,6 +4375,9 @@ impl Game {
         if let Some(window) = &mut self.tip_box {
             frames.push(title(&mut window.frame, tipbox::SIZE[1], Top::Esc(TipBox)));
         }
+        if let Some(window) = &mut self.equip_preview {
+            frames.push(title(&mut window.frame, equip_preview::SIZE[1], Top::Esc(EquipPreview)));
+        }
         if let Some(window) = &mut self.guide {
             frames.push(title(&mut window.frame, guide::SIZE[1], Top::Esc(AdventureGuide)));
         }
@@ -4644,6 +4659,7 @@ impl Game {
             FriendSetup => self.friend_setup.is_some(),
             AwayMessage => self.away_prompt.is_some(),
             DressRoom => self.dressroom.is_some(),
+            EquipPreview => self.equip_preview.is_some(),
             Ranking => self.ranking.is_some(),
             Reputation => self.reputation_window.is_some(),
             Navigation => self.navi_window.is_some(),
@@ -4950,6 +4966,7 @@ impl Game {
             VigridGachaRewards => self.vigrid_gacha.close_rewards(),
             Materials => self.materials = None,
             PartySetup | PartyCreate | PartyInviteName => self.party_dialog = None,
+            EquipPreview => self.equip_preview = None,
             DressRoom => {
                 self.dressroom = None;
                 self.dress_figure = None;
@@ -5941,6 +5958,7 @@ mod tests {
         ("dressroom", 1, 0),
         ("emotion_list", 1, 0),
         ("enchant", 1, 0),
+        ("equip_preview", 1, 0),
         ("equipment", 1, 0),
         ("escape", 1, 0),
         ("forge", 1, 0),

@@ -508,6 +508,19 @@ impl App {
                     let card = game.card_window.as_ref().unwrap().shown.item;
                     game.toggle_card_view(card, &self.card_pictures, &self.items);
                 }
+                Some(iteminfo::Hit::Id) => set_clipboard(&game.card_window.as_mut().unwrap().copy_id()),
+                Some(iteminfo::Hit::Moves) => game.card_window.as_mut().unwrap().toggle_moves(),
+                Some(iteminfo::Hit::Preview) => {
+                    let window = game.card_window.as_ref().unwrap();
+                    if let Some(piece) = window.piece {
+                        let beside = window.area();
+                        game.toggle_preview(piece, beside);
+                    }
+                }
+                Some(iteminfo::Hit::Page) => {
+                    let page = iteminfo::page_address(game.card_window.as_ref().unwrap().shown.item);
+                    open_page(game, &page);
+                }
                 _ => {}
             },
             // The item description window: its close button or a card's picture (a click on a card in the strip does nothing).
@@ -519,6 +532,19 @@ impl App {
                 Some(iteminfo::Hit::View) => {
                     let item = game.item_window.as_ref().unwrap().shown.item;
                     game.toggle_card_view(item, &self.card_pictures, &self.items);
+                }
+                Some(iteminfo::Hit::Id) => set_clipboard(&game.item_window.as_mut().unwrap().copy_id()),
+                Some(iteminfo::Hit::Moves) => game.item_window.as_mut().unwrap().toggle_moves(),
+                Some(iteminfo::Hit::Preview) => {
+                    let window = game.item_window.as_ref().unwrap();
+                    if let Some(piece) = window.piece {
+                        let beside = window.area();
+                        game.toggle_preview(piece, beside);
+                    }
+                }
+                Some(iteminfo::Hit::Page) => {
+                    let page = iteminfo::page_address(game.item_window.as_ref().unwrap().shown.item);
+                    open_page(game, &page);
                 }
                 _ => {}
             },
@@ -1123,6 +1149,12 @@ impl App {
                 Some(reputation::Hit::Title(title)) => game.reputation_window.as_mut().unwrap().frame.click_title(title),
                 _ => {}
             },
+            Scene::Game(game) if on(Esc(W::EquipPreview)) => {
+                let window = game.equip_preview.as_mut().unwrap();
+                if window.hit(cursor).is_some_and(|hit| window.click(hit)) {
+                    game.equip_preview = None;
+                }
+            }
             // The dress room: pickers, turning, closing.
             Scene::Game(game) if on(Esc(W::DressRoom)) => {
                 let room = game.dressroom.as_mut().unwrap();

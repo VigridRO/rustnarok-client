@@ -167,6 +167,21 @@ fn layered(pieces: impl Iterator<Item = (u32, u16)>) -> (Vec<(u32, u16)>, u32) {
     })
 }
 
+/// `base` in the pieces tried on (where, view; the first wins a slot), over what it wears itself. A slot with no costume
+/// shows the ordinary piece.
+pub fn dressed(base: &Look, tried: impl Iterator<Item = (u32, u16)>, own: &[(u32, u16)]) -> Look {
+    let (worn, taken) = layered(tried.chain(own.iter().copied()));
+    let [ordinary, costume] = [false, true].map(|costume| crate::equipment::preview_look(base, costume, &worn));
+    let pick = |slot: u32, ordinary: u16, costume: u16| if taken & slot != 0 { costume } else { ordinary };
+    Look {
+        head_top: pick(0x0400, ordinary.head_top, costume.head_top),
+        head_mid: pick(0x0800, ordinary.head_mid, costume.head_mid),
+        head_bottom: pick(0x1000, ordinary.head_bottom, costume.head_bottom),
+        robe: pick(0x2000, ordinary.robe, costume.robe),
+        ..costume
+    }
+}
+
 impl Shop {
     /// A plain shop that opens with mostly costumes to buy gets the fitting room; its discount is worked out here once.
     pub fn look_over(&mut self, items: &HashMap<u32, ItemInfo>) {
@@ -241,16 +256,7 @@ impl Shop {
     /// `base` in the clothes tried on, over what it wears itself (`own`: where, view). A slot with no costume shows the
     /// ordinary piece.
     pub fn fitted(&self, base: &Look, own: &[(u32, u16)]) -> Look {
-        let (worn, taken) = layered(self.tried_on().map(|offer| (offer.location, offer.view)).chain(own.iter().copied()));
-        let [ordinary, costume] = [false, true].map(|costume| crate::equipment::preview_look(base, costume, &worn));
-        let pick = |slot: u32, ordinary: u16, costume: u16| if taken & slot != 0 { costume } else { ordinary };
-        Look {
-            head_top: pick(0x0400, ordinary.head_top, costume.head_top),
-            head_mid: pick(0x0800, ordinary.head_mid, costume.head_mid),
-            head_bottom: pick(0x1000, ordinary.head_bottom, costume.head_bottom),
-            robe: pick(0x2000, ordinary.robe, costume.robe),
-            ..costume
-        }
+        dressed(base, self.tried_on().map(|offer| (offer.location, offer.view)), own)
     }
 
     /// The offer described: the picked one, else the one under the pointer.
@@ -271,7 +277,7 @@ impl Shop {
 
     /// The picked offer's page on the web.
     pub(super) fn page(&self) -> Option<String> {
-        self.offers.get(self.selected[0]?).map(|offer| format!("https://www.divine-pride.net/database/item/{}", offer.item))
+        self.offers.get(self.selected[0]?).map(|offer| iteminfo::page_address(offer.item))
     }
 
     /// How many rows the goods list has, and the offer on one of them: `rows(0)` without listing a big shop's every offer.

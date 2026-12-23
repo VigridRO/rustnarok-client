@@ -1486,6 +1486,7 @@ fn game_state(app: &App, game: &Game) -> Value {
                 .iter()
                 .flat_map(crate::attributes::Window::button_boxes)
                 .chain(game.tip_box.iter().flat_map(crate::tipbox::Window::button_boxes))
+                .chain(game.equip_preview.iter().flat_map(crate::equip_preview::Window::button_boxes))
                 .chain(game.guide.iter().flat_map(crate::guide::Window::button_boxes))
                 .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
@@ -2202,6 +2203,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         // The basic info window: where it is, whether it's minimised, and the job name it shows.
         "basic_info": json!({"position": game.basic_info.frame.position, "width": game.basic_info.width, "minimized": game.basic_info.frame.minimized, "job_name": app.pc_job_names.get(&game.me.job)}),
         // The attendance check, when open: the days attended, whether today's reward waits, and the days left.
+        "equip_preview": game.equip_preview.as_ref().map(|window| json!({"items": window.items(), "direction": window.direction, "position": window.frame.position})),
         "tip_box": game.tip_box.as_ref().map(|window| {
             let (page, title, found, typed) = window.state();
             json!({"page": page, "title": title, "found": found, "typed": typed, "typing": window.typing})
@@ -2709,6 +2711,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("chat_whisper", Fair),
         ("cooldowns", Assist),
         ("costumes_shown", Fair),
+        ("equip_preview", Fair),
         ("equipment_shown", Fair),
         ("cursor", Fair),
         ("cutin", Fair),
