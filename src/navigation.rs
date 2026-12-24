@@ -119,6 +119,12 @@ pub fn warp_line(target: &Target, to_cell: bool) -> String {
     format!("@warp {}{cell}", target.map)
 }
 
+/// Whether a link or a picture takes the player straight to the target by `warp_line`: Glass, whose server lets every
+/// player warp, and a cell on a map the tables know. A monster has no cell, so the arrows lead to it.
+pub fn warps_to(tables: &NaviTables, target: &Target) -> bool {
+    crate::window::glass() && target.cell.is_some() && tables.maps.contains_key(&navi_map(tables, &target.map))
+}
+
 /// What the server says to an `@warp` to a map that's closed to it, and after any that failed (rathena's messages 247
 /// and 154).
 pub const BARRED: &str = "You are not authorized to warp to this map.";

@@ -849,9 +849,9 @@ fn plain_name(title: &str) -> String {
     }
 }
 
-/// The banner's picture from a file's: the box of it, tinted the window's blue and fading out to the left.
-pub fn banner_picture(image: &image::RgbaImage, [left, top, across]: [f32; 3]) -> image::RgbaImage {
-    let [w, h] = ART.map(|side| side as u32 * 2);
+/// A banner's picture `size` large from a file's: the box of it, tinted the window's blue and fading out to the left.
+pub fn banner_picture(image: &image::RgbaImage, [left, top, across]: [f32; 3], size: [f32; 2]) -> image::RgbaImage {
+    let [w, h] = size.map(|side| side as u32 * 2);
     let zoom = across / w as f32;
     image::RgbaImage::from_fn(w, h, |x, y| {
         // The mean of the pixels it covers, or the one under it when the picture is enlarged.
@@ -881,7 +881,7 @@ pub fn banner_picture(image: &image::RgbaImage, [left, top, across]: [f32; 3]) -
 /// Loads a banner's picture.
 pub fn load_picture(gpu: &Gpu, grf: &rustnarok_client::grf::Grf, path: &str, area: [f32; 3]) -> Option<Texture> {
     let image = crate::render::load_image(grf, path).ok()?;
-    Some(gpu.texture_hd(&banner_picture(&image, area), 2.0))
+    Some(gpu.texture_hd(&banner_picture(&image, area, ART), 2.0))
 }
 
 fn tab_corner(tab: usize) -> [f32; 2] {

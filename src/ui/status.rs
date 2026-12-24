@@ -231,7 +231,7 @@ fn glass_label_at(local: [f32; 2], traits_open: bool) -> Option<([f32; 2], usize
 }
 
 /// Comma-grouped integer formatting for clean combat stat display (`3,083`, `1,845`, `-12`).
-fn grouped(value: i64) -> String {
+pub(crate) fn grouped(value: i64) -> String {
     let digits = value.unsigned_abs().to_string();
     let mut out = String::new();
     for (i, ch) in digits.chars().enumerate() {

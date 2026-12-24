@@ -2,6 +2,7 @@
 
 pub(crate) mod achievement;
 pub(crate) mod announce;
+pub(crate) mod ask_card;
 pub(crate) mod attendance;
 pub(crate) mod attributes;
 pub(crate) mod bank;

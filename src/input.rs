@@ -22,6 +22,7 @@ impl App {
         if let Scene::Game(game) = &mut self.scene {
             game.storage.typing = false;
             game.inventory.typing = false;
+            game.cart.typing = false;
             game.pet_window.typing = false;
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
@@ -155,7 +156,19 @@ impl App {
                     links::Target::Navi { map, cell, rest } => match navigation::linked(rest) {
                         Some(navigation::Linked::Go { kind, services, window, monster }) => {
                             let target = navigation::target_of(&self.navi_tables, &map, kind, cell, monster);
-                            if game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services) && window {
+                            // The Tip Box and the quest details go there by the server's warp, as the guide does.
+                            if matches!(top, Some(Esc(W::TipBox | W::Quests)))
+                                && let Ok(target) = &target
+                                && navigation::warps_to(&self.navi_tables, target)
+                            {
+                                // The Tip Box folds to its title, so the place can be seen.
+                                if top == Some(Esc(W::TipBox))
+                                    && let Some(window) = &mut game.tip_box
+                                {
+                                    window.leave();
+                                }
+                                game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target.clone(), services, true);
+                            } else if game.navigate(&self.navi_tables, &self.messages, &self.grf, target, services) && window {
                                 game.open_navigation();
                             }
                         }
@@ -396,13 +409,32 @@ impl App {
                     let _ = game.session.claim_achievement(id);
                 }
             }
-            // The quest details' NPC picture: navigation to it, as a <NAVI> link.
-            Scene::Game(game) if on(Esc(W::Quests)) && game.quest_window.hit(cursor, &game.quests, &self.quest_texts) == Some(quest::Hit::DetailNpc) => {
-                if let Some((map, cell)) = game.quest_window.npc_place(&self.quest_texts) {
+            // The quest details' NPC picture and GO: the way to it, as a <NAVI> link of theirs. NAVIGATE leads there on foot.
+            Scene::Game(game)
+                if on(Esc(W::Quests))
+                    && matches!(
+                        game.quest_window.hit(cursor, &game.quests, &self.quest_texts),
+                        Some(quest::Hit::DetailNpc | quest::Hit::DetailNavigate | quest::Hit::DetailGo(_))
+                    ) =>
+            {
+                let hit = game.quest_window.hit(cursor, &game.quests, &self.quest_texts);
+                let on_foot = hit == Some(quest::Hit::DetailNavigate);
+                let place = match hit {
+                    Some(quest::Hit::DetailGo(row)) => game.quest_window.go_place(row),
+                    _ => game.quest_window.npc_place(&self.quest_texts),
+                };
+                if let Some((map, cell)) = place {
                     let map = navigation::map_key(&map);
                     let name = self.navi_tables.maps.get(&map).cloned().unwrap_or_else(|| map.clone());
                     let cell = (cell != [0, 0]).then(|| cell.map(|value| value.clamp(0, i32::from(u16::MAX)) as u16));
-                    game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(navigation::Target { cell, monster: None, name, map }), NAVI_SERVICES);
+                    let target = navigation::Target { cell, monster: None, name, map };
+                    if on_foot {
+                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                    } else if navigation::warps_to(&self.navi_tables, &target) {
+                        game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
+                    } else {
+                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                    }
                 }
             }
             Scene::Game(game) if on(Esc(W::Quests)) => {
@@ -545,6 +577,19 @@ impl App {
                 }
                 _ => {}
             },
+            // A player's card stays up for its switch: Block Chat turns under the pointer.
+            Scene::Game(game) if game.menu.as_ref().is_some_and(|menu| menu.switch_at(cursor).is_some()) => {
+                if let Some(Choice::Block(id)) = game.menu.as_ref().and_then(|menu| menu.switch_at(cursor))
+                    && let Some(name) = game.units.get(&id).map(|actor| actor.name.clone())
+                {
+                    let blocked = game.blocked.contains(&name);
+                    game.set_whisper(&name, blocked);
+                    let blocked = game.blocked.contains(&name);
+                    if let Some(menu) = &mut game.menu {
+                        menu.set_switch(blocked);
+                    }
+                }
+            }
             // The right-click menu takes the next click, wherever it lands.
             Scene::Game(game) if game.menu.is_some() => match game.menu.take().unwrap().hit(cursor).flatten() {
                 // Nothing with the storage open; not while talking to an NPC or in a shop.
@@ -605,7 +650,12 @@ impl App {
                 // As Ctrl+T.
                 Some(Choice::MercenaryStandBy) => game.steering.following = !game.steering.following,
                 // The code alone, as the trade box shows it.
-                Some(Choice::CopyCode(character)) => set_clipboard(&trade::c_code(character)),
+                Some(Choice::CopyCode(character)) => {
+                    set_clipboard(&trade::c_code(character));
+                    if window::glass() {
+                        game.chat_line(whisper::CODE_COPIED.to_owned(), whisper::CODE_COPIED_COLOR);
+                    }
+                }
                 Some(Choice::Invite(id)) => {
                     if let Some(actor) = game.units.get(&id) {
                         game.invite_to_party(&actor.name.clone(), &self.messages);
@@ -743,7 +793,7 @@ impl App {
                 _ => game.macro_window.as_mut().unwrap().editing = None,
             },
             Scene::Game(game) if on(Esc(W::TipBox)) => match game.tip_box.as_ref().unwrap().hit(cursor) {
-                Some(tipbox::Hit::Title(TitleHit::Close)) => game.toggle_tip_box(),
+                Some(tipbox::Hit::Title(TitleHit::Close) | tipbox::Hit::Close) => game.toggle_tip_box(),
                 Some(hit) => game.tip_box.as_mut().unwrap().click(hit),
                 None => {}
             },
@@ -1256,6 +1306,30 @@ impl App {
                         } else {
                             let _ = game.session.answer_adoption(parent, partner, yes);
                         }
+                    }
+                }
+            }
+            // The same two questions in the Glass look: the card's own buttons, and a deal's C-Code copies.
+            Scene::Game(game) if window::glass() && (on(Esc(W::PartyInvite)) || on(Top::TradeAsked)) => {
+                let deal = on(Top::TradeAsked);
+                let accept = match ask_card::hit(cursor, screen(), deal) {
+                    Some(ask_card::Hit::Accept) => true,
+                    Some(ask_card::Hit::Decline) => false,
+                    Some(ask_card::Hit::Code) => {
+                        if let Some((_, character, _)) = game.trade_asked {
+                            set_clipboard(&trade::c_code(character));
+                            game.chat_line(whisper::CODE_COPIED.to_owned(), whisper::CODE_COPIED_COLOR);
+                        }
+                        return;
+                    }
+                    _ => return,
+                };
+                if deal {
+                    game.answer_trade(accept);
+                } else if let Some((party, _)) = game.party_invite.take() {
+                    let _ = game.session.answer_party(party, accept);
+                    if accept {
+                        game.open_party_tab();
                     }
                 }
             }
@@ -1823,6 +1897,9 @@ impl App {
                     }
                     Panel::Cart => {
                         let hit = game.cart.hit(cursor).unwrap();
+                        if hit == inventory::Hit::Sort {
+                            game.cart.sort_cart(&self.items);
+                        }
                         game.cart.click(hit);
                     }
                     Panel::Guild => match game.guild.as_ref().and_then(|guild| game.guild_window.hit(cursor, guild)) {
@@ -2246,6 +2323,7 @@ impl App {
             game.chat.drag_to(self.cursor);
             game.inventory.resize_to(self.cursor);
             game.cart.resize_to(self.cursor);
+            game.cart.drag_thumb(self.cursor[1]);
             game.storage.resize_to(self.cursor);
             game.storage.drag_thumbs(self.cursor[1]);
             game.vigrid_gacha.bar_to(self.cursor);
@@ -2770,6 +2848,7 @@ impl App {
                 };
                 let fill = |id: usize| rustnarok_client::messages::fill(self.messages.get(id).map_or("", String::as_str), &[&name]);
                 let entries = |choices: &[(usize, Choice)]| choices.iter().map(|&(label, choice)| Some((fill(label), choice))).collect();
+                let card = matches!(target, MenuFor::Player(_)) && window::glass();
                 let choices: Vec<menu::Entry<Choice>> = match target {
                     // Our pet: its five commands.
                     MenuFor::Pet(_) => entries(&PET_CHOICES.map(|(label, command)| (label, Choice::Pet(command)))),
@@ -2795,7 +2874,11 @@ impl App {
                         player_choices(id, ties, fill)
                     }
                 };
-                game.menu = Some(menu::Menu::new(self.cursor, choices, &self.font));
+                game.menu = Some(if card {
+                    menu::Menu::card(self.cursor, &name, player_card(choices, game.blocked.contains(&name)), &self.font)
+                } else {
+                    menu::Menu::new(self.cursor, choices, &self.font)
+                });
             }
             // A right press on a card in a description's strip: the card's own window (the description stays).
             let card =
@@ -3346,6 +3429,7 @@ impl App {
                     | game.storage.categories.iter_mut().fold(false, |any, category| category.stop_resize() | any)
                     | game.inventory.stop_resize()
                     | game.cart.stop_resize()
+                    | game.cart.drop_thumb()
                     | game.storage.stop_resize()
                     | game.storage.drop_thumbs()
                     | game.party_window.stop_resize()
@@ -4025,7 +4109,7 @@ impl App {
             if hit == quest::Hit::Window && game.quest_window.local(cursor).is_some() {
                 game.quest_window.frame.start_drag(cursor);
             }
-            if hit == quest::Hit::Detail {
+            if hit == quest::Hit::Detail && links::at(&game.quest_window.links, cursor).is_none() {
                 game.quest_window.detail.start_drag(cursor);
             }
             game.quest_window.press_bar(cursor, &game.quests, &self.quest_texts);
@@ -4191,6 +4275,7 @@ impl App {
                 Panel::Clan if game.clan.is_some() && game.clan_window.hit(cursor) == Some(clan::Hit::Title(TitleHit::Title)) => {
                     game.clan_window.frame.start_drag(cursor)
                 }
+                Panel::Cart if game.cart.press_bar(cursor) => {}
                 Panel::Cart if game.cart.hit(cursor) == Some(inventory::Hit::Title(TitleHit::Title)) => game.cart.frame.start_drag(cursor),
                 // The corner grip resizes.
                 Panel::Inventory if game.inventory.hit(cursor) == Some(inventory::Hit::Resize) => game.inventory.start_resize(cursor),
@@ -5156,6 +5241,9 @@ impl App {
                     game.raise(Panel::StorageSearch);
                     game.sync_esc();
                 }
+            }
+            Scene::Game(game) if game.cart.typing => {
+                game.cart.key(key, event.text.as_deref().unwrap_or_default(), &self.items);
             }
             Scene::Game(game) if game.inventory.typing => {
                 game.inventory.key(key, event.text.as_deref().unwrap_or_default(), &self.items);

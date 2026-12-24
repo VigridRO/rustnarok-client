@@ -7,6 +7,15 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod cart_art;
+mod deal_art;
+mod quest_art;
+mod tip_art;
+pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
+pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
+pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
+pub use tip_art::{SCHOLAR, TipArt, TipIcon};
+
 /// Text colours on translucent dark glass, paired with `SHADOW` so every glyph reads clearly over bright maps.
 pub const TEXT: [u8; 3] = [0xF6, 0xF9, 0xFF];
 pub const MUTED: [u8; 3] = [0xC4, 0xD2, 0xE8];
@@ -248,6 +257,10 @@ pub struct Assets {
     pub tech: TechWindow,
     pub item_card: ItemCardArt,
     pub guide: GuideArt,
+    pub tip: TipArt,
+    pub quest: QuestArt,
+    pub deal: DealArt,
+    pub cart: CartArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -356,6 +369,10 @@ impl Assets {
             tech: TechWindow::load(gpu),
             item_card: ItemCardArt::load(gpu),
             guide: GuideArt::load(gpu),
+            tip: TipArt::load(gpu),
+            quest: QuestArt::load(gpu),
+            deal: DealArt::load(gpu),
+            cart: CartArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
@@ -1530,66 +1547,68 @@ impl LogArt {
 
 /// Bakes a pale blue `16×16` icon for a kind of message.
 fn bake_log_icon(icon: LogIcon) -> RgbaImage {
-    ssaa_image(16, 16, |px, py| {
-        let line = |points: &[[f32; 2]], half: f32| points.windows(2).map(|ends| seg_dist(px, py, ends[0], ends[1]) - half).fold(f32::INFINITY, f32::min);
-        let disc = |x: f32, y: f32, radius: f32| (px - x).hypot(py - y) - radius;
-        let block = |x: f32, y: f32, w: f32, h: f32, round: f32| rounded_box_sdf(px - x, py - y, w, h, [round; 4]);
-        let d = match icon {
-            LogIcon::Bubble => {
-                let dots = disc(5.2, 6.6, 0.9).min(disc(8.0, 6.6, 0.9)).min(disc(10.8, 6.6, 0.9));
-                block(1.5, 2.0, 13.0, 9.4, 4.0).min(poly_sdf(px, py, &[[3.6, 9.6], [8.0, 10.6], [3.4, 14.4]])).max(-dots)
-            }
-            LogIcon::People => {
-                let person = |x: f32, y: f32, size: f32| disc(x, y, 2.3 * size).min(disc(x, y + 7.4 * size, 4.0 * size).max(py - (y + 7.0 * size)));
-                let front = person(8.0, 5.0, 1.1);
-                person(3.6, 5.2, 0.85).min(person(12.4, 5.2, 0.85)).max(0.9 - front).min(front)
-            }
-            LogIcon::Horn => {
-                let cone = poly_sdf(px, py, &[[3.6, 6.0], [10.0, 2.6], [10.0, 12.6], [3.6, 9.2]]);
-                let waves = line(&[[12.0, 7.6], [14.8, 7.6]], 0.6).min(line(&[[11.8, 4.6], [14.0, 3.0]], 0.6)).min(line(&[[11.8, 10.6], [14.0, 12.2]], 0.6));
-                cone.min(block(1.4, 6.0, 2.6, 3.2, 0.6)).min(line(&[[5.4, 9.8], [6.4, 13.4]], 1.0)).min(waves)
-            }
-            LogIcon::Swords => {
-                let blades = line(&[[2.4, 2.4], [11.4, 11.4]], 1.0).min(line(&[[13.6, 2.4], [4.6, 11.4]], 1.0));
-                let hilts = line(&[[8.8, 12.6], [12.6, 8.8]], 0.7).min(line(&[[7.2, 12.6], [3.4, 8.8]], 0.7));
-                blades.min(hilts).min(line(&[[11.4, 11.4], [13.8, 13.8]], 0.9)).min(line(&[[4.6, 11.4], [2.2, 13.8]], 0.9))
-            }
-            LogIcon::Shield => {
-                let shape = poly_sdf(px, py, &[[8.0, 1.2], [14.0, 3.4], [13.4, 9.0], [11.0, 12.4], [8.0, 14.8], [5.0, 12.4], [2.6, 9.0], [2.0, 3.4]]);
-                (shape + 0.7).abs().min((shape + 4.0).max(-20.0)) - 0.7
-            }
-            LogIcon::Armor => {
-                let body = poly_sdf(
-                    px,
-                    py,
-                    &[[4.4, 2.2], [6.2, 3.6], [9.8, 3.6], [11.6, 2.2], [12.2, 6.6], [11.2, 9.0], [11.8, 14.0], [4.2, 14.0], [4.8, 9.0], [3.8, 6.6]],
-                );
-                body.min(disc(2.8, 4.8, 1.9)).min(disc(13.2, 4.8, 1.9)).max(-line(&[[5.4, 9.6], [10.6, 9.6]], 0.45))
-            }
-            LogIcon::Pulse => line(&[[1.2, 8.4], [4.6, 8.4], [6.4, 3.4], [9.2, 12.8], [11.0, 8.4], [14.8, 8.4]], 0.8),
-            LogIcon::Star => {
-                let points: [[f32; 2]; 10] = std::array::from_fn(|n| {
-                    let (angle, radius) = (n as f32 * std::f32::consts::PI / 5.0, if n % 2 == 0 { 7.2 } else { 3.1 });
-                    [8.0 + radius * angle.sin(), 8.4 - radius * angle.cos()]
-                });
-                poly_sdf(px, py, &points)
-            }
-            LogIcon::Scroll => {
-                let writing = [5.8, 8.0, 10.2].map(|y| line(&[[5.8, y], [10.4, y]], 0.45)).into_iter().fold(f32::INFINITY, f32::min);
-                block(3.6, 2.0, 9.0, 12.0, 0.6).min(block(1.6, 1.2, 11.4, 2.8, 1.4)).min(block(3.2, 12.2, 11.4, 2.8, 1.4)).max(-writing)
-            }
-            LogIcon::Gauge => {
-                let ring = (disc(8.0, 9.6, 6.2).abs() - 0.8).max(py - 11.8);
-                ring.min(line(&[[8.0, 9.8], [11.4, 5.8]], 0.8)).min(disc(8.0, 9.8, 1.5))
-            }
-            LogIcon::Bag => {
-                let body = disc(8.0, 9.8, 5.2).min(poly_sdf(px, py, &[[6.0, 5.0], [10.0, 5.0], [12.2, 8.0], [3.8, 8.0]]));
-                body.max(-line(&[[5.8, 5.6], [10.2, 5.6]], 0.5)).min(poly_sdf(px, py, &[[5.0, 1.6], [11.0, 1.6], [9.8, 4.4], [6.2, 4.4]]))
-            }
-            LogIcon::Flag => line(&[[3.4, 1.8], [3.4, 14.4]], 0.8).min(poly_sdf(px, py, &[[4.6, 2.4], [13.6, 2.4], [11.2, 5.8], [13.6, 9.2], [4.6, 9.2]])),
-        };
-        [0xA4, 0xCC, 0xEE, (255.0 * (0.5 - d).clamp(0.0, 1.0)).round() as u8]
-    })
+    ssaa_image(16, 16, |px, py| [0xA4, 0xCC, 0xEE, (255.0 * (0.5 - log_icon_distance(icon, px, py)).clamp(0.0, 1.0)).round() as u8])
+}
+
+/// How far a point is from the icon's shape, in its `16×16` box.
+fn log_icon_distance(icon: LogIcon, px: f32, py: f32) -> f32 {
+    let line = |points: &[[f32; 2]], half: f32| points.windows(2).map(|ends| seg_dist(px, py, ends[0], ends[1]) - half).fold(f32::INFINITY, f32::min);
+    let disc = |x: f32, y: f32, radius: f32| (px - x).hypot(py - y) - radius;
+    let block = |x: f32, y: f32, w: f32, h: f32, round: f32| rounded_box_sdf(px - x, py - y, w, h, [round; 4]);
+    match icon {
+        LogIcon::Bubble => {
+            let dots = disc(5.2, 6.6, 0.9).min(disc(8.0, 6.6, 0.9)).min(disc(10.8, 6.6, 0.9));
+            block(1.5, 2.0, 13.0, 9.4, 4.0).min(poly_sdf(px, py, &[[3.6, 9.6], [8.0, 10.6], [3.4, 14.4]])).max(-dots)
+        }
+        LogIcon::People => {
+            let person = |x: f32, y: f32, size: f32| disc(x, y, 2.3 * size).min(disc(x, y + 7.4 * size, 4.0 * size).max(py - (y + 7.0 * size)));
+            let front = person(8.0, 5.0, 1.1);
+            person(3.6, 5.2, 0.85).min(person(12.4, 5.2, 0.85)).max(0.9 - front).min(front)
+        }
+        LogIcon::Horn => {
+            let cone = poly_sdf(px, py, &[[3.6, 6.0], [10.0, 2.6], [10.0, 12.6], [3.6, 9.2]]);
+            let waves = line(&[[12.0, 7.6], [14.8, 7.6]], 0.6).min(line(&[[11.8, 4.6], [14.0, 3.0]], 0.6)).min(line(&[[11.8, 10.6], [14.0, 12.2]], 0.6));
+            cone.min(block(1.4, 6.0, 2.6, 3.2, 0.6)).min(line(&[[5.4, 9.8], [6.4, 13.4]], 1.0)).min(waves)
+        }
+        LogIcon::Swords => {
+            let blades = line(&[[2.4, 2.4], [11.4, 11.4]], 1.0).min(line(&[[13.6, 2.4], [4.6, 11.4]], 1.0));
+            let hilts = line(&[[8.8, 12.6], [12.6, 8.8]], 0.7).min(line(&[[7.2, 12.6], [3.4, 8.8]], 0.7));
+            blades.min(hilts).min(line(&[[11.4, 11.4], [13.8, 13.8]], 0.9)).min(line(&[[4.6, 11.4], [2.2, 13.8]], 0.9))
+        }
+        LogIcon::Shield => {
+            let shape = poly_sdf(px, py, &[[8.0, 1.2], [14.0, 3.4], [13.4, 9.0], [11.0, 12.4], [8.0, 14.8], [5.0, 12.4], [2.6, 9.0], [2.0, 3.4]]);
+            (shape + 0.7).abs().min((shape + 4.0).max(-20.0)) - 0.7
+        }
+        LogIcon::Armor => {
+            let body = poly_sdf(
+                px,
+                py,
+                &[[4.4, 2.2], [6.2, 3.6], [9.8, 3.6], [11.6, 2.2], [12.2, 6.6], [11.2, 9.0], [11.8, 14.0], [4.2, 14.0], [4.8, 9.0], [3.8, 6.6]],
+            );
+            body.min(disc(2.8, 4.8, 1.9)).min(disc(13.2, 4.8, 1.9)).max(-line(&[[5.4, 9.6], [10.6, 9.6]], 0.45))
+        }
+        LogIcon::Pulse => line(&[[1.2, 8.4], [4.6, 8.4], [6.4, 3.4], [9.2, 12.8], [11.0, 8.4], [14.8, 8.4]], 0.8),
+        LogIcon::Star => {
+            let points: [[f32; 2]; 10] = std::array::from_fn(|n| {
+                let (angle, radius) = (n as f32 * std::f32::consts::PI / 5.0, if n % 2 == 0 { 7.2 } else { 3.1 });
+                [8.0 + radius * angle.sin(), 8.4 - radius * angle.cos()]
+            });
+            poly_sdf(px, py, &points)
+        }
+        LogIcon::Scroll => {
+            let writing = [5.8, 8.0, 10.2].map(|y| line(&[[5.8, y], [10.4, y]], 0.45)).into_iter().fold(f32::INFINITY, f32::min);
+            block(3.6, 2.0, 9.0, 12.0, 0.6).min(block(1.6, 1.2, 11.4, 2.8, 1.4)).min(block(3.2, 12.2, 11.4, 2.8, 1.4)).max(-writing)
+        }
+        LogIcon::Gauge => {
+            let ring = (disc(8.0, 9.6, 6.2).abs() - 0.8).max(py - 11.8);
+            ring.min(line(&[[8.0, 9.8], [11.4, 5.8]], 0.8)).min(disc(8.0, 9.8, 1.5))
+        }
+        LogIcon::Bag => {
+            let body = disc(8.0, 9.8, 5.2).min(poly_sdf(px, py, &[[6.0, 5.0], [10.0, 5.0], [12.2, 8.0], [3.8, 8.0]]));
+            body.max(-line(&[[5.8, 5.6], [10.2, 5.6]], 0.5)).min(poly_sdf(px, py, &[[5.0, 1.6], [11.0, 1.6], [9.8, 4.4], [6.2, 4.4]]))
+        }
+        LogIcon::Flag => line(&[[3.4, 1.8], [3.4, 14.4]], 0.8).min(poly_sdf(px, py, &[[4.6, 2.4], [13.6, 2.4], [11.2, 5.8], [13.6, 9.2], [4.6, 9.2]])),
+    }
 }
 
 const CORNER: u32 = 34;
@@ -3893,6 +3912,18 @@ impl TechWindow {
         layer.sprites.push((&self.rule_line, offset(corner, [0.0, cy]), [(mid_x - 4.0).max(0.0), 1.0]));
         layer.sprites.push((&self.rule_line, offset(corner, [mid_x + em_w + 4.0, cy]), [(width - mid_x - em_w - 4.0).max(0.0), 1.0]));
         layer.sprites.push((&self.diamond_emblem, offset(corner, [mid_x, 0.0]), self.diamond_emblem.size));
+    }
+}
+
+impl Assets {
+    /// A solid ground inside a panel's rim, drawn before the panel: it lets the brightest things behind it show a little.
+    pub fn draw_solid<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2]) {
+        layer.sprites.push((&self.loading.fade, offset(corner, [5.0, 5.0]), [width - 10.0, height - 10.0]));
+    }
+
+    /// The light round a button that waits for a press, drawn before it.
+    pub fn draw_glow<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2]) {
+        self.deal.glow.draw(layer, offset(corner, [-GLOW, -GLOW]), [width + GLOW * 2.0, height + GLOW * 2.0]);
     }
 }
 

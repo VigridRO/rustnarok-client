@@ -1482,7 +1482,8 @@ impl App {
                 std::rc::Rc::new(tips.inspect_err(|error| eprintln!("no tip box: {error}")).unwrap_or_default())
             });
             if let Some(window) = &mut game.tip_box {
-                window.refresh(tips, &self.font);
+                window.refresh(tips, &self.font, &self.navi_tables);
+                window.write_title(gpu, &self.font);
             }
             if let Some(window) = &mut game.guide {
                 let guide = self.guide_lists.get_or_insert_with(|| {
@@ -1550,17 +1551,41 @@ impl App {
             ),
             None => Vec::new(),
         };
-        // The quest details: the description wrapped for its panel; the NPC picture's sprite, loaded once per name.
-        game.quest_window.lay_out(font, quest_texts);
-        let quest_npc = game.quest_window.npc_sprite(quest_texts, &game.quests);
-        if let Some((name, _)) = &quest_npc
-            && game.quest_npc.as_ref().is_none_or(|(loaded, _)| loaded != name)
+        // The quest details: the description wrapped for its panel, its links' boxes; the NPC picture's sprite, loaded once per name.
+        if window::glass() {
+            if game.quest_window.picked.is_some() {
+                game.quest_window.have.clear();
+                for item in &game.inventory.items {
+                    *game.quest_window.have.entry(item.id).or_default() += u32::from(item.amount);
+                }
+            }
+            game.quest_window.read(quest_texts, &self.navi_tables, font);
+            game.quest_window.write_title(gpu, quest_texts, font);
+        }
+        game.quest_window.lay_out(font, &game.quests, quest_texts);
+        let classic_npc = if window::glass() { None } else { game.quest_window.npc_sprite(quest_texts, &game.quests) };
+        let quest_npc = match &classic_npc {
+            Some((name, _)) => Some(quest::details::Figure::Named(name.clone())),
+            None if window::glass() => game.quest_window.figure(),
+            None => None,
+        };
+        if let Some(figure) = &quest_npc
+            && game.quest_npc.as_ref().is_none_or(|(loaded, _)| loaded != figure)
         {
-            game.quest_npc = Some((name.clone(), SpriteSet::at(grf, &format!("data\\sprite\\npc\\{name}"))));
+            let sprites = match figure {
+                quest::details::Figure::Named(name) => SpriteSet::at(grf, &format!("data\\sprite\\npc\\{name}")),
+                quest::details::Figure::Job(job) => job_sprites(grf, &self.job_names, NPC, *job),
+            };
+            game.quest_npc = Some((figure.clone(), sprites));
         }
         let quest_npc_frame = match (quest_npc, game.quest_npc.as_mut()) {
-            (Some((_, feet)), Some((_, Some(sprite)))) => sprite.frame(gpu, 0, 0, 0, Timing::Span(0.0)).into_iter().map(|placed| (placed, feet)).collect(),
+            (Some(_), Some((_, Some(sprite)))) => sprite.flat_frame(gpu, 0, 0, 0, Timing::Span(0.0)),
             _ => Vec::new(),
+        };
+        // Glass draws it in the window; the game's look over everything, as before.
+        let (quest_figure, quest_npc_frame) = match classic_npc {
+            Some((_, feet)) => (Vec::new(), quest_npc_frame.into_iter().map(|placed| (placed, feet)).collect()),
+            None => (game.quest_window.on_stage(quest_npc_frame), Vec::new()),
         };
         // The cart choice's carts: each sprite loaded once, its first frame.
         let cart_frames = match &game.cart_choice {
@@ -2287,6 +2312,9 @@ impl App {
         for path in skill_icons.chain(status_paths).chain(shop_icons).chain(pick_icons).chain(game.storage.icons(items)).chain(trade_icons) {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
         }
+        if game.tip_box.is_some() || (window::glass() && game.quest_window.picked.is_some()) {
+            icons.entry(tipbox::ART_KEY.to_owned()).or_insert_with(|| tipbox::load_art(gpu, grf));
+        }
         if let Some((key, path, area)) = game.guide.as_ref().and_then(guide::Window::picture) {
             icons.entry(key).or_insert_with(|| guide::load_picture(gpu, grf, &path, area));
         }
@@ -2515,6 +2543,7 @@ impl App {
             game.new_items = false;
         }
         game.inventory.note_open();
+        game.cart.note_open();
         // What the equipment window's dismount and Cart Items buttons go by.
         game.equipment.option = game.player.hide_option;
         game.equipment.job = game.me.job;
@@ -2701,6 +2730,10 @@ impl App {
         game.skill_window.sync_skin();
         game.hotkeys.sync_skin();
         game.inventory.sync_skin();
+        game.cart.sync_skin();
+        if game.cart.frame.open {
+            game.cart.refresh_filter(items);
+        }
         game.party_window.sync_skin();
         game.guild_window.sync_skin();
         if !game.inventory.search.is_empty() {
@@ -3237,6 +3270,10 @@ impl App {
         if let Some(store) = &game.my_buying_store {
             store.draw(shop_layer.esc(W::MyBuyingStore), &assets.chrome, &assets.vend, icons, items, (card_names, &game.char_names), font, messages, pointer);
         }
+        let quest_figure = match &game.quest_npc {
+            Some((_, Some(sprite))) => quest_figure.into_iter().map(|(key, at, size, _)| (sprite.texture(key), at, size)).collect(),
+            _ => Vec::new(),
+        };
         game.quest_window.draw(
             shop_layer.esc(W::Quests),
             &mut tooltip,
@@ -3249,6 +3286,7 @@ impl App {
             messages,
             &game.quests,
             quest_texts,
+            quest_figure,
             pointer,
             caret,
         );
@@ -3473,7 +3511,10 @@ impl App {
             }
         }
         // Someone asks for a deal: who, their C-Code and level, OK or cancel.
-        if let Some((name, id, level)) = &game.trade_asked {
+        if let Some((name, character, level)) = game.trade_asked.as_ref().filter(|_| is_glass) {
+            let ask = ask_card::Ask::Deal { name, character: *character, level: *level };
+            ask_card::draw(shop_layer.window(), &assets.glass, font, screen(), &ask, pointer.0);
+        } else if let Some((name, id, level)) = &game.trade_asked {
             let dialog = party::invitation_at(screen());
             let win = shop_layer.window();
             question_box(win, assets, font, dialog, "TRADE", pointer);
@@ -3680,26 +3721,16 @@ impl App {
             reason.draw(shop_layer.window(), &assets.chrome, &assets.guild, (&assets.ok, &assets.cancel), font, messages, screen(), pointer, caret);
         }
         // A party invites us: its name and the question, OK or cancel.
-        if let Some((_, name)) = &game.party_invite {
+        if let Some((_, name)) = game.party_invite.as_ref().filter(|_| is_glass) {
+            ask_card::draw(shop_layer.window(), &assets.glass, font, screen(), &ask_card::Ask::Party(name), pointer.0);
+        } else if let Some((_, name)) = &game.party_invite {
             let dialog = party::invitation_at(screen());
             let question = party::invitation_text(name, message(PARTY_INVITED));
-            if is_glass {
-                let win = shop_layer.window();
-                let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];
-                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
-                assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PARTY INVITE", font.width("PARTY INVITE"));
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
-                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                    glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
-                }
-            } else {
-                shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
-                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                    shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
-                }
+            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
+            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
             }
         }
         if let Some(amount) = &game.amount {

@@ -916,9 +916,11 @@ impl Equipment {
         (self.frame.open && !self.frame.minimized && self.tab != TITLES_TAB).then(|| self.frame.at(feet))
     }
 
-    /// The preview's look on this tab (`preview_look`).
+    /// The preview's look on this tab (`preview_look`). In Glass, General and Costume show the mount too.
     pub fn preview_look(&self, base: &Look, worn: &[(u32, u16)]) -> Look {
-        preview_look(base, self.tab == 1, worn)
+        let mounted = crate::window::glass() && self.tab != DAMAGE_TAB;
+        let option = if mounted { base.option & (crate::actor::MOUNTS | crate::actor::ALL_RIDING_LOOK) } else { 0 };
+        Look { option, ..preview_look(base, self.tab == 1, worn) }
     }
 
     /// Draws the window into `layer` (with the character's `preview` sprites) and the hovered slot into `tooltip`.
@@ -1851,6 +1853,15 @@ mod tests {
         assert_eq!((general.job, general.sex, general.hair), (1, 1, 5));
         let costume = preview_look(&base, true, &worn);
         assert_eq!((costume.head_top, costume.head_mid, costume.head_bottom, costume.robe), (77, 0, 0, 0), "empty costume slots stay empty");
+        // The window's figure rides in Glass, but not on the Damage tab nor in the classic skin; outfits stay off.
+        let rider = Look { option: OPTION_DRAGON | 0x1_0000, ..base.clone() };
+        let mut window = Equipment::default();
+        assert_eq!(window.preview_look(&rider, &worn).option, 0);
+        crate::window::TEST_GLASS.set(true);
+        assert_eq!(window.preview_look(&rider, &worn).option, OPTION_DRAGON);
+        window.tab = DAMAGE_TAB;
+        assert_eq!(window.preview_look(&rider, &worn).option, 0);
+        crate::window::TEST_GLASS.set(false);
         // A top-mid-lower helm shows once, on top.
         assert_eq!(preview_look(&base, false, &[(0x301, 30)]).head_mid, 0);
         // The feet, on General and Costume but not Title.

@@ -121,7 +121,11 @@ pub fn blocks(quests: &[Quest], texts: &HashMap<u32, QuestText>, hidden: &HashSe
                 id: quest.id,
                 // A quest the data doesn't know.
                 title: text.map_or_else(|| format!("Unknown Quest, ID = {}", quest.id), |text| text.title.clone()),
-                summary: text.map(|text| summary(&text.summary)).unwrap_or_default(),
+                // Glass says who to see where the quest's words don't sum it up.
+                summary: match text.map(|text| summary(&text.summary)).unwrap_or_default() {
+                    none if none.is_empty() && crate::window::glass() => crate::quest::steps::short(quest.id).map(|step| summary(&step)).unwrap_or_default(),
+                    own => own,
+                },
                 hunts,
                 top,
             }

@@ -1,5 +1,7 @@
 //! What the player carries, and its window (Alt+E), laid out like the classic client's inventory.
 
+mod cart;
+
 use std::collections::{HashMap, HashSet};
 
 use rustnarok_client::grf::Grf;
@@ -96,7 +98,6 @@ const GLASS_TAB_Y: f32 = 46.0;
 const GLASS_TAB_SIZE: [f32; 2] = [70.0, 26.0];
 const GLASS_TAB_GAP: f32 = 5.0;
 const GLASS_SEARCH_RECT: [f32; 4] = [332.0, 46.0, 171.0, 26.0];
-const GLASS_CLEAR_RECT: [f32; 4] = [483.0, 50.0, 16.0, 18.0];
 const GLASS_GRID_AT: [f32; 2] = [17.0, 82.0];
 const GLASS_SLOT_SIZE: [f32; 2] = [66.0, 38.0];
 const GLASS_SLOT_STEP: [f32; 2] = [70.0, 42.0];
@@ -355,8 +356,13 @@ pub struct Inventory {
     resizing: Option<([f32; 2], [usize; 2], [f32; 2])>,
     /// How many rows the grip takes it to.
     row_limits: std::ops::RangeInclusive<usize>,
-    /// The cart window, which keeps the older look; else the player's inventory.
+    /// The cart window; else the player's inventory.
     is_cart: bool,
+    /// The Glass cart's columns and rows, its order with each item's place in it (by index), and its held scroll thumb.
+    glass_cells: [usize; 2],
+    order: cart::Order,
+    ranks: HashMap<u16, usize>,
+    thumb: window::Thumb,
     /// The inventory's height, as snapped, and its tabs' height.
     inventory_height: f32,
     tab_height: f32,
@@ -387,6 +393,10 @@ impl Default for Inventory {
             resizing: None,
             row_limits: ROWS,
             is_cart: false,
+            glass_cells: cart::CELLS,
+            order: cart::Order::default(),
+            ranks: HashMap::new(),
+            thumb: window::Thumb::default(),
             inventory_height: INVENTORY_SIZE[1],
             tab_height: DEFAULT_TAB_HEIGHT,
             search: String::new(),
@@ -720,22 +730,38 @@ impl Inventory {
 
     /// Keeps `frame.width` synchronized with the active skin (Glass TechWindow vs classic inventory).
     pub fn sync_skin(&mut self) {
+        if self.is_glass_cart() && self.tab >= cart::TABS {
+            self.tab = 0;
+        }
         self.frame.set_width(self.width());
         self.scroll_by(0);
     }
 
     fn grid_cols(&self) -> usize {
-        if self.is_glass_inventory() { GLASS_COLS } else { self.columns }
+        if self.is_glass_cart() {
+            self.glass_cells[0]
+        } else if self.is_glass_inventory() {
+            GLASS_COLS
+        } else {
+            self.columns
+        }
     }
 
     fn grid_rows(&self) -> usize {
-        if self.is_glass_inventory() { GLASS_ROWS } else { self.rows }
+        if self.is_glass_cart() {
+            self.glass_cells[1]
+        } else if self.is_glass_inventory() {
+            GLASS_ROWS
+        } else {
+            self.rows
+        }
     }
 
-    /// Recomputes matching item IDs for the live search query and keeps scroll in range.
+    /// Recomputes matching item IDs for the live search query (and the cart's order) and keeps scroll in range.
     pub fn refresh_filter(&mut self, items: &HashMap<u32, ItemInfo>) {
         let query = self.search.trim().to_lowercase();
         self.search_ids.clear();
+        self.rank(items);
         if !query.is_empty() {
             for item in &self.items {
                 if item_name(items, item.id, item.identified, item.refine).to_lowercase().contains(&query) {
@@ -842,13 +868,23 @@ impl Inventory {
 
     /// The current tab's items; worn equipment shows in the equipment window instead.
     fn listed(&self) -> impl Iterator<Item = &InventoryItem> {
-        let filtering = !self.search.trim().is_empty();
-        self.items.iter().filter(move |item| item.worn == 0 && listed_tab(item) == self.tab && (!filtering || self.search_ids.contains(&item.id)))
+        let glass_cart = self.is_glass_cart();
+        let filtering = !self.search.trim().is_empty() && (glass_cart || !self.is_cart);
+        let tab = |item: &InventoryItem| if glass_cart { tab_of(item.kind) } else { listed_tab(item) };
+        let mut listed: Vec<_> =
+            self.items.iter().filter(|item| item.worn == 0 && tab(item) == self.tab && (!filtering || self.search_ids.contains(&item.id))).collect();
+        if glass_cart {
+            listed.sort_by_key(|item| self.ranks.get(&item.index).copied().unwrap_or(usize::MAX));
+        }
+        listed.into_iter()
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
         if self.is_glass_inventory() {
             return self.glass_hit(cursor);
+        }
+        if self.is_glass_cart() {
+            return self.cart_hit(cursor);
         }
         let local = self.frame.local(cursor, self.height())?;
         let tabs = [TAB_WIDTH, self.body_height()];
@@ -896,7 +932,10 @@ impl Inventory {
                 return Some(Hit::Tab(tab));
             }
         }
-        if !self.search.is_empty() && contains([GLASS_CLEAR_RECT[0], GLASS_CLEAR_RECT[1]], [GLASS_CLEAR_RECT[2], GLASS_CLEAR_RECT[3]], local) {
+        if !self.search.is_empty() && {
+            let [x, y, w, h] = clear_box(GLASS_SEARCH_RECT);
+            contains([x, y], [w, h], local)
+        } {
             return Some(Hit::ClearSearch);
         }
         if contains([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]], [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]], local) {
@@ -984,7 +1023,9 @@ impl Inventory {
     }
 
     pub fn height(&self) -> f32 {
-        if self.is_glass_inventory() {
+        if self.is_glass_cart() {
+            self.cart_size()[1]
+        } else if self.is_glass_inventory() {
             if self.frame.minimized { crate::glass::TECH_HEADER_H } else { GLASS_HEIGHT }
         } else if self.is_cart {
             TITLE_HEIGHT + self.body_height() + FOOTER_HEIGHT
@@ -994,7 +1035,9 @@ impl Inventory {
     }
 
     fn width(&self) -> f32 {
-        if self.is_glass_inventory() {
+        if self.is_glass_cart() {
+            self.cart_size()[0]
+        } else if self.is_glass_inventory() {
             GLASS_WIDTH
         } else if self.is_cart {
             width(self.columns)
@@ -1036,7 +1079,8 @@ impl Inventory {
 
     /// Held by the corner grip at `cursor`.
     pub fn start_resize(&mut self, cursor: [f32; 2]) {
-        self.resizing = Some((cursor, self.size(), [self.width(), self.height()]));
+        let cells = if self.is_glass_cart() { self.glass_cells } else { self.size() };
+        self.resizing = Some((cursor, cells, [self.width(), self.height()]));
     }
 
     /// While held by its grip, the corner follows the pointer from the press in whole cells (the window stays
@@ -1046,6 +1090,10 @@ impl Inventory {
         // The inventory: the size asked for by the pointer, snapped (see `snap_width` and `snap_height`).
         if !self.is_cart {
             self.resize_inventory([width + cursor[0] - from[0], height + cursor[1] - from[1]]);
+            return true;
+        }
+        if self.is_glass_cart() {
+            self.cart_resize_to([columns, rows], [cursor[0] - from[0], cursor[1] - from[1]]);
             return true;
         }
         let step = |start: usize, moved: f32| (start as f32 + moved / CELL).round().max(0.0) as usize;
@@ -1071,6 +1119,9 @@ impl Inventory {
     pub fn tab_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
+        }
+        if self.is_glass_cart() {
+            return self.cart_tabs();
         }
         if self.is_glass_inventory() {
             return ["tab:item", "tab:equip", "tab:etc", "tab:favorite"]
@@ -1106,8 +1157,11 @@ impl Inventory {
 
     /// The lock and compare boxes on screen (plus Glass search and sort controls).
     pub fn check_boxes(&self) -> Vec<(&'static str, [f32; 4])> {
-        if !self.frame.open || self.frame.minimized || self.is_cart {
+        if !self.frame.open || self.frame.minimized || (self.is_cart && !self.is_glass_cart()) {
             return Vec::new();
+        }
+        if self.is_cart {
+            return self.cart_controls();
         }
         if self.is_glass_inventory() {
             return [
@@ -1143,6 +1197,9 @@ impl Inventory {
         if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
+        if self.is_glass_cart() {
+            return self.cart_items();
+        }
         let cols = self.grid_cols();
         let rows = self.grid_rows();
         if self.is_glass_inventory() {
@@ -1174,7 +1231,7 @@ impl Inventory {
     pub fn scroll_by(&mut self, rows: i32) {
         let cols = self.grid_cols();
         let vis_rows = self.grid_rows();
-        let total_rows = self.listed().count().div_ceil(cols);
+        let total_rows = if self.is_glass_cart() { self.cart_slots() } else { self.listed().count() }.div_ceil(cols);
         self.scroll = (self.scroll as i32 + rows).clamp(0, total_rows.saturating_sub(vis_rows) as i32) as usize;
     }
 
@@ -1207,7 +1264,9 @@ impl Inventory {
         if self.is_glass_inventory() {
             return self.draw_glass(layer, tooltip, chrome, assets, glass, icons, items, messages, font, cursor, names);
         }
-        let (cards, makers, option_texts) = names;
+        if self.is_glass_cart() {
+            return self.draw_cart(layer, tooltip, chrome, assets, glass, icons, items, messages, font, cursor, names);
+        }
         let at = |local: [f32; 2]| self.frame.at(local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
         self.frame.draw_title(layer, chrome, message(self.title), cursor);
@@ -1272,26 +1331,7 @@ impl Inventory {
                 }
             }
             if contains(place, [CELL, CELL], cursor) {
-                let name = full_name(items, cards, messages, makers, item, true);
-                // The cart counts as "name n ea" (588) where the inventory says "name: n ea." (183); both "[N Option]" (2551).
-                let text = if self.is_cart && (!item.identified || item.options.is_empty()) {
-                    format!("{name} {} {}", item.amount, messages.get(CART_EA).map_or("", String::as_str))
-                } else {
-                    hover_text(messages, &name, item)
-                };
-                let corner = offset(place, [0.0, -NAME_BOX_ABOVE]);
-                // The Extras' item options (`option_texts` given): a row each under the name, the box growing upward.
-                let options: Vec<String> = option_texts
-                    .filter(|_| item.identified)
-                    .map_or_else(Vec::new, |texts| item.options.iter().filter_map(|option| crate::iteminfo::option_text(texts, option)).collect());
-                if options.is_empty() {
-                    window::tooltip(tooltip, chrome, font, &text, corner, name_color(item, items));
-                } else {
-                    let mut lines = vec![vec![(name_color(item, items), text)]];
-                    lines.extend(options.into_iter().map(|option| vec![([255; 3], option)]));
-                    let corner = offset(corner, [0.0, -((lines.len() - 1) as f32 * font.line_height())]);
-                    window::tooltip_lines(tooltip, chrome, font, &lines, corner);
-                }
+                self.draw_name(tooltip, chrome, items, messages, font, names, item, place);
             }
         }
 
@@ -1313,6 +1353,63 @@ impl Inventory {
             layer.texts.push((text.clone(), at([self.width() - 20.0 - font.width(&text), footer_top + 8.0]), [0, 0, 0]));
         }
         layer.sprites.push((&assets.resize, at([self.width() - GRIP, self.height() - GRIP]), assets.resize.size));
+    }
+
+    /// The pointed-at item's name in a box above its cell, with its options under the name when the Extras show them.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_name<'a>(
+        &self,
+        tooltip: &mut Layer<'a>,
+        chrome: &'a Chrome,
+        items: &HashMap<u32, ItemInfo>,
+        messages: &[String],
+        font: &Font,
+        (cards, makers, option_texts): Names,
+        item: &InventoryItem,
+        place: [f32; 2],
+    ) {
+        let name = full_name(items, cards, messages, makers, item, true);
+        // The cart counts as "name n ea" (588) where the inventory says "name: n ea." (183); both "[N Option]" (2551).
+        let text = if self.is_cart && (!item.identified || item.options.is_empty()) {
+            format!("{name} {} {}", item.amount, messages.get(CART_EA).map_or("", String::as_str))
+        } else {
+            hover_text(messages, &name, item)
+        };
+        let corner = offset(place, [0.0, -NAME_BOX_ABOVE]);
+        // The Extras' item options (`option_texts` given): a row each under the name, the box growing upward.
+        let options: Vec<String> = option_texts
+            .filter(|_| item.identified)
+            .map_or_else(Vec::new, |texts| item.options.iter().filter_map(|option| crate::iteminfo::option_text(texts, option)).collect());
+        if options.is_empty() {
+            window::tooltip(tooltip, chrome, font, &text, corner, name_color(item, items));
+        } else {
+            let mut lines = vec![vec![(name_color(item, items), text)]];
+            lines.extend(options.into_iter().map(|option| vec![([255; 3], option)]));
+            let corner = offset(corner, [0.0, -((lines.len() - 1) as f32 * font.line_height())]);
+            window::tooltip_lines(tooltip, chrome, font, &lines, corner);
+        }
+    }
+
+    /// The Glass search box: the magnifying glass, what's typed or `hint`, and an `x` to clear it.
+    fn draw_search<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, area: [f32; 4], hint: &str, cursor: [f32; 2]) {
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let tech = &glass.tech;
+        let [x, y, w, h] = area;
+        (if self.typing || contains(at([x, y]), [w, h], cursor) { &tech.tab_gold } else { &tech.row_bar }).draw(layer, at([x, y]), [w, h]);
+        layer.sprites.push((&tech.icon_search, at([x + 7.0, y + 6.0]), tech.icon_search.size));
+        let text = at([x + 25.0, y + ((h - font.line_height()) * 0.5).floor()]);
+        if self.search.is_empty() && !self.typing {
+            layer.texts.push((window::fit(font, hint, w - 30.0), text, crate::glass::MUTED));
+        } else {
+            let shown = if self.typing { format!("{}|", self.search) } else { self.search.clone() };
+            crate::glass::shadowed(layer, window::fit(font, &shown, w - 46.0), text, crate::glass::TEXT, false);
+        }
+        if !self.search.is_empty() {
+            let [x, y, w, h] = clear_box(area);
+            let color = if contains(at([x, y]), [w, h], cursor) { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
+            let corner = [x + ((w - font.width("x")) * 0.5).floor(), y + ((h - font.line_height()) * 0.5).floor()];
+            layer.texts.push(("x".to_owned(), at(corner), color));
+        }
     }
 
     /// The inventory under its title bar: the side pieces every 8 px, the tab strip, the line beside it, white beside
@@ -1403,7 +1500,7 @@ impl Inventory {
         messages: &[String],
         font: &Font,
         cursor: [f32; 2],
-        (cards, makers, option_texts): Names,
+        names: Names,
     ) {
         let at = |local: [f32; 2]| self.frame.at(local);
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
@@ -1446,30 +1543,7 @@ impl Inventory {
             crate::glass::shadowed(layer, label, at([lx, ly]), col, open);
         }
 
-        // Live search box (`🔍 Search items...`).
-        let [sx, sy, sw, sh] = GLASS_SEARCH_RECT;
-        let search_hovered = contains(at([sx, sy]), [sw, sh], cursor);
-        if self.typing || search_hovered {
-            tech.tab_gold.draw(layer, at([sx, sy]), [sw, sh]);
-        } else {
-            tech.row_bar.draw(layer, at([sx, sy]), [sw, sh]);
-        }
-        layer.sprites.push((&tech.icon_search, at([sx + 7.0, sy + 6.0]), tech.icon_search.size));
-        let text_y = sy + ((sh - font.line_height()) * 0.5).floor();
-        if self.search.is_empty() && !self.typing {
-            layer.texts.push(("Search items...".to_owned(), at([sx + 25.0, text_y]), crate::glass::MUTED));
-        } else {
-            let shown_query = if self.typing { format!("{}|", self.search) } else { self.search.clone() };
-            let fit_query = window::fit(font, &shown_query, sw - 46.0);
-            crate::glass::shadowed(layer, fit_query, at([sx + 25.0, text_y]), crate::glass::TEXT, false);
-        }
-        if !self.search.is_empty() {
-            let [cx, cy, cw, ch] = GLASS_CLEAR_RECT;
-            let clear_col = if contains(at([cx, cy]), [cw, ch], cursor) { crate::glass::GOLD_TEXT } else { crate::glass::MUTED };
-            let lx = cx + ((cw - font.width("x")) * 0.5).floor();
-            let ly = cy + ((ch - font.line_height()) * 0.5).floor();
-            layer.texts.push(("x".to_owned(), at([lx, ly]), clear_col));
-        }
+        self.draw_search(layer, glass, font, GLASS_SEARCH_RECT, "Search items...", cursor);
 
         // 7×5 Grid of wide 66×38 chamfered item cards.
         let total_listed = self.listed().count();
@@ -1505,20 +1579,7 @@ impl Inventory {
             crate::glass::shadowed(layer, amount, [ax, ay], crate::glass::TEXT, true);
 
             if hovered {
-                let name = full_name(items, cards, messages, makers, item, true);
-                let text = hover_text(messages, &name, item);
-                let corner = offset(place, [0.0, -NAME_BOX_ABOVE]);
-                let options: Vec<String> = option_texts
-                    .filter(|_| item.identified)
-                    .map_or_else(Vec::new, |texts| item.options.iter().filter_map(|option| crate::iteminfo::option_text(texts, option)).collect());
-                if options.is_empty() {
-                    window::tooltip(tooltip, chrome, font, &text, corner, name_color(item, items));
-                } else {
-                    let mut lines = vec![vec![(name_color(item, items), text)]];
-                    lines.extend(options.into_iter().map(|option| vec![([255; 3], option)]));
-                    let corner = offset(corner, [0.0, -((lines.len() - 1) as f32 * font.line_height())]);
-                    window::tooltip_lines(tooltip, chrome, font, &lines, corner);
-                }
+                self.draw_name(tooltip, chrome, items, messages, font, names, item, place);
             }
         }
 
@@ -1608,6 +1669,11 @@ impl Inventory {
             window::tooltip(tooltip, chrome, font, tip, at([ox, oy - 20.0]), [255; 3]);
         }
     }
+}
+
+/// The `x` inside a search box's right end.
+fn clear_box([x, y, w, _]: [f32; 4]) -> [f32; 4] {
+    [x + w - 20.0, y + 4.0, 16.0, 18.0]
 }
 
 /// Window-local rectangle of Glass inventory tab `tab` (`0..4`).

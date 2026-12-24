@@ -1,0 +1,4 @@
+# Steps the scripts don't show plainly, by hand: a quest's ID and its parts, tabs between them.
+# do: comes before the NPC to see; then: takes the place of what follows; hide:fight drops the monsters steps.txt has.
+10077	do:Get ready for his test, then pick "Ready!!"
+10078	hide:fight	do:Defeat about 40 of the 80 Allied Soldiers	do:Be back within 15 minutes of the start	then:Talk to Munkenro again to reach Midgard Camp

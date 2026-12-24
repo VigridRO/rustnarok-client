@@ -881,6 +881,8 @@ impl Game {
         let esc = |id: escape::WindowId, here: bool| here.then_some(Top::Esc(id));
         let asked = |shown: bool| shown && contains(dialog_position_of(screen()), message, cursor);
         let invited = |shown: bool| shown && contains(party::invitation_at(screen()), message, cursor);
+        // A deal request and a party's invitation are cards in the Glass look.
+        let carded = |shown: bool| if window::glass() { shown && ask_card::hit(cursor, screen(), false).is_some() } else { invited(shown) };
         let notice = matches!(self.question_box, Some(BoxQuestion::Notice(_) | BoxQuestion::Said(_)));
         let mail = self.mail.hit(cursor).map(|hit| match hit {
             mail::Hit::Compose(_) => MailWrite,
@@ -922,7 +924,7 @@ impl Game {
             esc(CardInfo, self.card_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(ItemInfo, self.item_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Amount, self.amount.as_ref().is_some_and(|amount| amount.hit(cursor, message, [0.0; 2]).is_some())),
-            esc(PartyInvite, invited(self.party_invite.is_some())),
+            esc(PartyInvite, carded(self.party_invite.is_some())),
             self.reason_box.as_ref().is_some_and(|reason| reason.hit(cursor, screen()).is_some()).then_some(Top::GuildReason),
             esc(GuildCompanion, self.guild_companion.hit(cursor).is_some()),
             esc(AdoptAsked, asked(self.adopt_asked.is_some())),
@@ -945,7 +947,7 @@ impl Game {
             esc(GuildInvite, invited(self.guild_invite.is_some())),
             esc(GuildAsked, asked(self.guild_asked.is_some())),
             esc(CashShopBuy, asked(self.cashshop_buy_asked && self.cashshop.is_some())),
-            invited(self.trade_asked.is_some()).then_some(Top::TradeAsked),
+            carded(self.trade_asked.is_some()).then_some(Top::TradeAsked),
             asked(self.booking_asked.is_some()).then_some(Top::BookingAsked),
             esc(Trade, self.trade.as_ref().is_some_and(|trade| trade.hit(cursor).is_some())),
             esc(LaphineUpgrade, self.upgrade.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -1187,6 +1189,8 @@ impl Game {
             self.shop_sizes = sizes;
         }
         places += &size_lines(self.inventory.size(), self.cart.size(), self.storage.rows(), self.shop_sizes);
+        let [columns, rows] = self.cart.glass_cells();
+        places += &format!("{GLASS_CART_SIZE} {columns} {rows} 0\n");
         places += &format!("{STORAGE_CATEGORIES} 0 {} 0\n", self.storage.mask);
         places += &format!("{ROOM_SIZE} {} {} 0\n", self.room_size[0], self.room_size[1]);
         places += &format!("{ROOM_PLACE} {} {} 0\n", self.room_place[0], self.room_place[1]);
@@ -1281,6 +1285,9 @@ impl Game {
         }
         if let Some(&([columns, rows], _)) = saved.get(CART_SIZE) {
             self.cart.set_size([columns as usize, rows as usize]);
+        }
+        if let Some(&([columns, rows], _)) = saved.get(GLASS_CART_SIZE) {
+            self.cart.set_glass_cells([columns as usize, rows as usize]);
         }
         if let Some(&checks) = saved.get(minimap_window::CHECKS_LINE) {
             self.minimap_window.checks = minimap_window::checks_from(checks);
@@ -2026,6 +2033,7 @@ impl Game {
         match top {
             Some(Top::Esc(escape::WindowId::ItemInfo | escape::WindowId::CardInfo)) => links::at(&self.item_links, cursor),
             Some(Top::Esc(escape::WindowId::TipBox)) => links::at(&self.tip_links, cursor),
+            Some(Top::Esc(escape::WindowId::Quests)) => links::at(&self.quest_window.links, cursor),
             Some(Top::Esc(escape::WindowId::AdventureGuide)) => links::at(&self.guide_links, cursor),
             top if crate::takes_link(top) => self.link_at(cursor),
             _ => None,
@@ -3742,6 +3750,7 @@ impl Game {
             || self.guild_window.typing.is_some()
             || self.storage.typing
             || self.inventory.typing
+            || self.cart.typing
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing

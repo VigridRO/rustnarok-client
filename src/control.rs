@@ -1295,17 +1295,22 @@ fn game_state(app: &App, game: &Game) -> Value {
             json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
         })
     });
-    // The party invitation's, at its own place, and a deal request's there too.
-    let invitation_buttons =
-        app.assets.as_ref().filter(|_| game.party_invite.is_some() || game.guild_invite.is_some() || game.trade_asked.is_some()).into_iter().flat_map(
-            |assets| {
-                let dialog = crate::party::invitation_at(crate::screen());
-                [("ok", crate::LEFT_BUTTON, &assets.ok), ("cancel", crate::RIGHT_BUTTON, &assets.cancel)].map(|(name, place, button)| {
-                    let [x, y] = crate::offset(dialog, place);
-                    json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
-                })
-            },
-        );
+    // The party invitation's, at its own place, and a deal request's there too; those two are cards in the Glass look.
+    let carded = crate::window::glass() && (game.party_invite.is_some() || game.trade_asked.is_some());
+    let card_buttons = carded
+        .then(|| crate::ask_card::button_boxes(crate::screen()))
+        .into_iter()
+        .flatten()
+        .map(|(name, area)| json!({"kind": "button", "name": name, "box": area}));
+    let boxed = game.guild_invite.is_some() || !carded && (game.party_invite.is_some() || game.trade_asked.is_some());
+    let invitation_buttons = app.assets.as_ref().filter(|_| boxed).into_iter().flat_map(|assets| {
+        let dialog = crate::party::invitation_at(crate::screen());
+        [("ok", crate::LEFT_BUTTON, &assets.ok), ("cancel", crate::RIGHT_BUTTON, &assets.cancel)].map(|(name, place, button)| {
+            let [x, y] = crate::offset(dialog, place);
+            json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
+        })
+    });
+    let invitation_buttons = card_buttons.chain(invitation_buttons);
     // The player's HP and max, as the party window's own row shows them.
     let our_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|id| game.status.get(&id).copied().unwrap_or(0) as i32);
     // Hidden players are left out, unless Clairvoyance draws them as silhouettes.
@@ -1595,18 +1600,25 @@ fn game_state(app: &App, game: &Game) -> Value {
             };
             json!({"kind": "button", "name": name, "box": [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]})
         }))
-        .chain(game.dialog_links.iter().chain(&game.item_links).chain(&game.tip_links).chain(&game.guide_links).chain(&game.chat_links).map(
-            |(area, target)| match target {
-                crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
-                crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
-                crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
-                crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
-                crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
-                crate::links::Target::Tip(id) => json!({"kind": "tip_link", "id": id, "box": area}),
-                crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
-                crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
-            },
-        ))
+        .chain(
+            game.dialog_links
+                .iter()
+                .chain(&game.item_links)
+                .chain(&game.tip_links)
+                .chain(&game.guide_links)
+                .chain(&game.quest_window.links)
+                .chain(&game.chat_links)
+                .map(|(area, target)| match target {
+                    crate::links::Target::Item(item) => json!({"kind": "item_link", "id": item.id, "box": area}),
+                    crate::links::Target::Navi { map, .. } => json!({"kind": "navi_link", "map": map, "box": area}),
+                    crate::links::Target::Place { map, cell } => json!({"kind": "place_link", "map": map, "cell": cell, "box": area}),
+                    crate::links::Target::Url(address) => json!({"kind": "url_link", "address": address, "box": area}),
+                    crate::links::Target::Quest(id) => json!({"kind": "quest_link", "id": id, "box": area}),
+                    crate::links::Target::Tip(id) => json!({"kind": "tip_link", "id": id, "box": area}),
+                    crate::links::Target::Picture(id) => json!({"kind": "item_picture", "id": id, "box": area}),
+                    crate::links::Target::Emotion(id) => json!({"kind": "emotion_picture", "id": id, "box": area}),
+                }),
+        )
         .chain(
             // The navigation window's controls; a row comes with its words and the place it stands for.
             game.navi_window.iter().flat_map(|window| window.button_boxes(&app.navi_tables, &app.messages)).map(|(name, area, words, place)| match place {
@@ -1673,6 +1685,7 @@ fn game_state(app: &App, game: &Game) -> Value {
                 .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
         .chain(game.inventory.tab_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
+        .chain(game.cart.check_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": format!("cart_{name}"), "box": area})))
         .chain(game.cart.tab_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": format!("cart_{name}"), "box": area})))
         .chain(game.catalog.iter().flat_map(|catalog| catalog.button_boxes()).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.catalog.iter().flat_map(|catalog| catalog.row_boxes()).map(|(id, area)| json!({"kind": "pick_item", "id": id, "box": area})))

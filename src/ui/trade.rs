@@ -56,6 +56,36 @@ pub const NO_USE: usize = 1699;
 const OVERLAP: usize = 51;
 const FULL: usize = 297;
 
+/// The Glass look's places: the same width, the sides next to each other with ten slots each, and the buttons under them.
+const GLASS_HEIGHT: f32 = 312.0;
+const GLASS_WHO: [f32; 4] = [14.0, 44.0, 532.0, 28.0];
+const GLASS_SIDES: [[f32; 4]; 2] = [[14.0, 80.0, 252.0, 174.0], [294.0, 80.0, 252.0, 174.0]];
+const GLASS_SLOTS: [f32; 2] = [8.0, 32.0];
+const GLASS_SLOT: f32 = 44.0;
+const GLASS_STEP: f32 = 48.0;
+const GLASS_COLUMNS: usize = 5;
+/// The zeny's bar in a side, and the field in the bar.
+const GLASS_BAR: [f32; 4] = [8.0, 136.0, 236.0, 28.0];
+const GLASS_FIELD: [f32; 4] = [94.0, 140.0, 146.0, 20.0];
+const GLASS_SHOT: [f32; 4] = [14.0, 274.0, 190.0, 26.0];
+const GLASS_OK: [f32; 4] = [294.0, 274.0, 70.0, 26.0];
+const GLASS_EXCHANGE: [f32; 4] = [382.0, 274.0, 82.0, 26.0];
+const GLASS_CANCEL: [f32; 4] = [472.0, 274.0, 74.0, 26.0];
+const BLUE: [u8; 3] = [0x82, 0xD4, 0xFA];
+const GREEN: [u8; 3] = [0x88, 0xE6, 0x9C];
+const GREY: [u8; 3] = [0xB8, 0xC8, 0xDC];
+
+/// A part of a side in the window.
+fn in_side(side: usize, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [GLASS_SIDES[side][0] + x, GLASS_SIDES[side][1] + y, w, h]
+}
+
+/// A side's slot in the window.
+fn glass_slot(side: usize, n: usize) -> [f32; 4] {
+    let [x, y] = GLASS_SLOTS;
+    in_side(side, [x + (n % GLASS_COLUMNS) as f32 * GLASS_STEP, y + (n / GLASS_COLUMNS) as f32 * GLASS_STEP, GLASS_SLOT, GLASS_SLOT])
+}
+
 pub struct Assets {
     background: Texture,
     slot: Texture,
@@ -176,6 +206,8 @@ pub struct Trade {
     /// "Trade : ", and the partner: name, level and C-Code.
     pub caption: String,
     pub title: String,
+    /// Their name, level and C-Code, apart.
+    pub partner: (String, u16, String),
     /// Yours and theirs.
     pub items: [Vec<InventoryItem>; 2],
     /// Their zeny; yours is typed in.
@@ -204,6 +236,7 @@ impl Trade {
             frame,
             caption,
             title,
+            partner: Default::default(),
             items: [Vec::new(), Vec::new()],
             their_zeny: 0,
             typed: "0".to_owned(),
@@ -219,11 +252,14 @@ impl Trade {
     }
 
     pub fn height(&self) -> f32 {
-        HEIGHT
+        if window::glass() { GLASS_HEIGHT } else { HEIGHT }
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
+        let local = self.frame.local(cursor, self.height())?;
+        if window::glass() {
+            return Some(self.glass_hit(local));
+        }
         for (place, hit) in [(OK, Hit::Ok), (EXCHANGE, Hit::Exchange), (CANCEL, Hit::Cancel)] {
             if contains(place, BUTTON, local) {
                 return Some(hit);
@@ -245,6 +281,28 @@ impl Trade {
             }
         }
         Some(Hit::Window)
+    }
+
+    fn glass_hit(&self, local: [f32; 2]) -> Hit {
+        let on = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
+        let [_, close] = crate::glass::tech_title_buttons(WIDTH);
+        let buttons = [
+            (GLASS_OK, Hit::Ok),
+            (GLASS_EXCHANGE, Hit::Exchange),
+            (GLASS_CANCEL, Hit::Cancel),
+            (close, Hit::Cancel),
+            (GLASS_SHOT, Hit::Screenshot),
+            (in_side(0, GLASS_FIELD), Hit::Zeny),
+        ];
+        if let Some((_, hit)) = buttons.into_iter().find(|(area, _)| on(*area)) {
+            return hit;
+        }
+        let item = (0..2).flat_map(|side| (0..self.items[side].len()).map(move |n| (side, n))).find(|&(side, n)| on(glass_slot(side, n)));
+        match item {
+            Some((side, n)) => Hit::Item(side, n),
+            None if on(GLASS_SIDES[0]) => Hit::Yours,
+            None => Hit::Window,
+        }
     }
 
     /// Whether items can still go in on your side.
@@ -295,6 +353,22 @@ impl Trade {
 
     /// OK, Trade, Cancel and our zeny field on screen, by name.
     pub fn button_boxes(&self) -> Vec<(String, [f32; 4])> {
+        if window::glass() {
+            let field = in_side(0, GLASS_FIELD);
+            let places = [
+                ("trade_ok", GLASS_OK),
+                ("trade_exchange", GLASS_EXCHANGE),
+                ("trade_cancel", GLASS_CANCEL),
+                ("trade_zeny", field),
+                ("trade_screenshot", GLASS_SHOT),
+            ];
+            return places
+                .map(|(name, [x, y, w, h])| {
+                    let [x, y] = self.frame.at([x, y]);
+                    (name.to_owned(), [x, y, w, h])
+                })
+                .to_vec();
+        }
         [
             ("trade_ok", OK, BUTTON),
             ("trade_exchange", EXCHANGE, BUTTON),
@@ -423,7 +497,7 @@ impl Trade {
         layer.texts.push((messages.get(SHOT_LABEL_MESSAGE).cloned().unwrap_or_default(), at(SHOT_LABEL), [255, 0, 0]));
     }
 
-    /// The window in the Glass look, everything where the game has it. A side locked in turns blue and says so.
+    /// The window in the Glass look: who it's with, ten slots and the zeny a side, and OK before Trade.
     #[allow(clippy::too_many_arguments)]
     fn draw_glass<'a>(
         &self,
@@ -439,69 +513,132 @@ impl Trade {
         pointer: [f32; 2],
         caret: bool,
     ) {
-        use crate::glass::{GOLD_TEXT, MUTED, SHADOW, TEXT, adapt_text_color, draw_label_button, shadowed};
-        let at = |local: [f32; 2]| self.frame.at(local);
-        glass.tech.panel.draw(layer, at([0.0; 2]), [WIDTH, HEIGHT]);
-        self.frame.draw_bar(layer, chrome);
-        for (text, place) in [(&self.caption, CAPTION), (&self.title, PARTNER)] {
-            shadowed(layer, text.clone(), at(place), chrome.look.title, false);
-        }
+        use crate::glass::{BADGE, DISABLED, DealIcon, GOLD_TEXT, MUTED, SHADOW, TEXT, adapt_text_color, draw_label_button, fit_bold, shadowed};
+        let at = |x: f32, y: f32| self.frame.at([x, y]);
+        let title = "TRADE";
+        glass.draw_solid(layer, at(0.0, 8.0), [WIDTH, GLASS_HEIGHT - 8.0]);
+        glass.tech.draw_closing_frame(layer, glass, at(0.0, 0.0), [WIDTH, GLASS_HEIGHT], title, font.ui_bold_width(title), pointer);
         let hit = self.hit(pointer);
-        for (side, corner) in BOXES.iter().enumerate() {
+        // Who it's with.
+        let [x, y, w, h] = GLASS_WHO;
+        glass.tech.row_bar.draw(layer, at(x, y), [w, h]);
+        let swap = glass.deal.icon(DealIcon::Deal);
+        layer.sprites.push((swap, at(x + 10.0, y + 6.0), swap.size));
+        let (name, level, code) = &self.partner;
+        let mut left = x + 34.0;
+        shadowed(layer, "Trading with".to_owned(), at(left, y + 7.0), MUTED, false);
+        left += font.width("Trading with ") + 3.0;
+        let name = fit_bold(font, name, 200.0);
+        let after = left + font.ui_bold_width(&name) + 8.0;
+        shadowed(layer, name, at(left, y + 7.0), TEXT, true);
+        let level = format!("Lv.{level}");
+        glass.item_card.pill(GREEN).draw(layer, at(after, y + 5.0), [font.ui_bold_width(&level) + 14.0, 18.0]);
+        shadowed(layer, level, at(after + 7.0, y + 7.0), GREEN, true);
+        let code_wide = font.width("C-Code: ") + font.ui_bold_width(code) + 18.0;
+        let code_left = x + w - code_wide - 6.0;
+        glass.input.draw(layer, at(code_left, y + 5.0), [code_wide, 18.0]);
+        shadowed(layer, "C-Code:".to_owned(), at(code_left + 8.0, y + 7.0), MUTED, false);
+        shadowed(layer, code.clone(), at(code_left + 10.0 + font.width("C-Code: "), y + 7.0), TEXT, true);
+        // Each amount in its size's colour, as in the game: a nought too few shows.
+        let theirs = u64::from(self.their_zeny_shown());
+        let ours = self.typed.parse().unwrap_or(0);
+        for (side, zeny) in [ours, theirs].into_iter().enumerate() {
+            let [x, y, w, h] = GLASS_SIDES[side];
             let locked = self.locked[side];
-            if locked { &glass.slot_cyan } else { &glass.slot }.draw(layer, at(offset(*corner, [2.0, 0.0])), [BOX_SIZE[0] - 4.0, BOX_SIZE[1]]);
-            for row in 0..ROWS {
-                glass.slot.draw(layer, at(offset(*corner, [5.0, row as f32 * ROW + 2.0])), [28.0, 28.0]);
-            }
-            for (row, item) in self.items[side].iter().enumerate() {
-                let top = offset(*corner, [3.0, row as f32 * ROW]);
+            (if locked { &glass.slot_cyan } else { &glass.tech.row_bar }).draw(layer, at(x, y), [w, h]);
+            glass.tech.section_bar.draw(layer, at(x, y), [w, 25.0]);
+            layer.sprites.push((&glass.deal.edges[side], at(x + 2.0, y - 1.0), [w - 4.0, 3.0]));
+            let (label, color) = [("YOU GIVE", BLUE), ("YOU GET", GOLD_TEXT)][side];
+            shadowed(layer, label.to_owned(), at(x + 10.0, y + 6.0), color, true);
+            let (state, color) = match (side, locked) {
+                (_, true) => ("LOCKED", BLUE),
+                (0, false) => ("OFFERING", GREEN),
+                (_, false) => ("WAITING", GREY),
+            };
+            let pill = font.width(state) + 14.0;
+            glass.item_card.pill(color).draw(layer, at(x + w - pill - 6.0, y + 4.0), [pill, 18.0]);
+            shadowed(layer, state.to_owned(), at(x + w - pill + 1.0, y + 6.0), color, false);
+            let count = format!("{} / {MOST_ITEMS} Items", self.items[side].len());
+            shadowed(layer, count.clone(), at(x + w - pill - 14.0 - font.width(&count), y + 6.0), MUTED, false);
+            for n in 0..MOST_ITEMS {
+                let [sx, sy, sw, sh] = glass_slot(side, n);
+                let item = self.items[side].get(n);
+                let over = item.is_some() && hit == Some(Hit::Item(side, n));
+                (if over { &glass.slot_hover } else { &glass.slot }).draw(layer, at(sx, sy), [sw, sh]);
+                let Some(item) = item else { continue };
                 if let Some(Some(icon)) = items.get(&item.id).and_then(|info| icons.get(&inventory::icon_path(info, item.identified))) {
-                    layer.sprites.push((icon, at(offset(top, [4.0, 4.0])), icon.size));
+                    let [iw, ih] = icon.size;
+                    layer.sprites.push((icon, at(sx + ((sw - iw) * 0.5).floor(), sy + ((sh - ih) * 0.5).floor()), icon.size));
                 }
+                // How many at the lower right; a piece of equipment's refine at the upper left.
+                let mut edged = |text: String, place: [f32; 2], color: [u8; 3]| {
+                    for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
+                        layer.texts.push((text.clone(), offset(place, step), SHADOW));
+                    }
+                    layer.texts.push((text, place, color));
+                };
                 if inventory::tab_of(item.kind) != 1 {
                     let amount = item.amount.to_string();
-                    let place = at(offset(top, [28.0 - font.width(&amount), 15.0]));
-                    for step in [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]] {
-                        layer.texts.push((amount.clone(), offset(place, step), SHADOW));
-                    }
-                    layer.texts.push((amount, place, TEXT));
+                    let wide = font.width(&amount);
+                    edged(amount, at(sx + sw - wide - 4.0, sy + sh - 15.0), TEXT);
+                } else if item.refine > 0 {
+                    edged(format!("+{}", item.refine), at(sx + 4.0, sy + 2.0), GOLD_TEXT);
                 }
-                let name = inventory::full_name(items, cards, messages, makers, item, true);
-                shadowed(layer, window::fit(font, &name, 190.0), at(offset(top, [38.0, 9.0])), TEXT, false);
-                if hit == Some(Hit::Item(side, row)) {
+                if over {
+                    let name = inventory::full_name(items, cards, messages, makers, item, true);
                     let text = inventory::option_text(messages, &name, item);
                     window::tooltip(tooltip, chrome, font, &text, offset(pointer, [0.0, -20.0]), inventory::name_color(item, items));
                 }
             }
-            let label = if side == 0 { "You give" } else { "You get" };
-            let place = [corner[0] + 8.0, ZENY[side][1] + 2.0];
-            shadowed(layer, label.to_owned(), at(place), GOLD_TEXT, true);
-            if locked {
-                shadowed(layer, "Locked".to_owned(), at([place[0] + font.ui_bold_width(label) + 10.0, place[1]]), [0x9E, 0xDC, 0xFF], false);
+            let [bx, by, bw, bh] = in_side(side, GLASS_BAR);
+            glass.tech.section_bar.draw(layer, at(bx, by), [bw, bh]);
+            let coin = &glass.status_hud.icon_zeny;
+            layer.sprites.push((coin, at(bx + 8.0, by + ((bh - coin.size[1]) * 0.5).floor()), coin.size));
+            shadowed(layer, "ZENY".to_owned(), at(bx + 14.0 + coin.size[0], by + 7.0), GOLD_TEXT, true);
+            let [fx, fy, fw, fh] = in_side(side, GLASS_FIELD);
+            let typing = side == 0 && self.typing;
+            (if typing { &glass.slot_cyan } else { &glass.input }).draw(layer, at(fx, fy), [fw, fh]);
+            let color = match (side, zeny) {
+                (0, 0) => BLUE,
+                (_, 0) => MUTED,
+                _ => adapt_text_color(zeny_colors(zeny).0),
+            };
+            let text = group(zeny);
+            let left = fx + fw - 9.0 - font.width(&text);
+            shadowed(layer, text, at(left, fy + 3.0), color, false);
+            if typing && caret {
+                layer.sprites.push((&glass.caret, at(fx + fw - 7.0, fy + 4.0), [1.0, 12.0]));
             }
-            glass.input.draw(layer, at(ZENY[side]), ZENY_SIZE);
-            shadowed(layer, "Zeny".to_owned(), at(offset(ZENY[side], [ZENY_SIZE[0] + 6.0, 2.0])), MUTED, false);
         }
-        // Each amount in its size's colour, as in the game: a nought too few shows.
-        let typed = if self.typing && caret { format!("{}|", self.typed) } else { self.typed.clone() };
-        let theirs = self.their_zeny_shown();
-        for (text, zeny, place) in [(typed, self.typed.parse().unwrap_or(0), ZENY[0]), (group(u64::from(theirs)), u64::from(theirs), ZENY[1])] {
-            shadowed(layer, text, at(offset(place, [5.0, 2.0])), adapt_text_color(zeny_colors(zeny).0), false);
-        }
-        let ok = !self.locked[0] && !self.ok_pressed;
-        for (label, place, target, primary, enabled) in [
-            ("OK", OK, Hit::Ok, true, ok),
-            ("Trade", EXCHANGE, Hit::Exchange, true, self.exchange_enabled()),
-            ("Cancel", CANCEL, Hit::Cancel, false, !self.cancelled),
+        layer.sprites.push((&glass.tech.line_slate, at(WIDTH * 0.5, 84.0), [1.0, 166.0]));
+        layer.sprites.push((&glass.deal.badge, at((WIDTH - BADGE[0]) * 0.5, 154.0), BADGE));
+        // The screenshot's box, then OK, and Trade once both sides are locked in.
+        layer.sprites.push((&glass.tech.rule_line, at(14.0, 264.0), [WIDTH - 28.0, 1.0]));
+        let [x, y, _, h] = GLASS_SHOT;
+        let lit = self.screenshot || hit == Some(Hit::Screenshot);
+        let tick = &glass.tech.tick[usize::from(self.screenshot)];
+        layer.sprites.push((tick, at(x + 2.0, y + ((h - tick.size[1]) * 0.5).floor()), tick.size));
+        let camera = glass.deal.icon(DealIcon::Camera);
+        layer.sprites.push((camera, at(x + tick.size[0] + 9.0, y + 5.0), camera.size));
+        let label = messages.get(SHOT_LABEL_MESSAGE).cloned().unwrap_or_default();
+        shadowed(layer, label, at(x + tick.size[0] + 31.0, y + 6.0), if lit { GOLD_TEXT } else { MUTED }, false);
+        let (ok, exchange) = (!self.locked[0] && !self.ok_pressed, self.exchange_enabled());
+        let arrow = [GLASS_OK[0] + GLASS_OK[2] + 7.0, GLASS_OK[1] + 6.0];
+        shadowed(layer, ">".to_owned(), at(arrow[0], arrow[1]), if ok { DISABLED } else { GOLD_TEXT }, true);
+        for (label, [x, y, w, h], target, primary, enabled) in [
+            ("OK", GLASS_OK, Hit::Ok, true, ok),
+            ("TRADE", GLASS_EXCHANGE, Hit::Exchange, true, exchange),
+            ("CANCEL", GLASS_CANCEL, Hit::Cancel, false, !self.cancelled),
         ] {
-            draw_label_button(layer, glass, font, at(place), BUTTON, label, primary, enabled, hit == Some(target));
+            if primary && enabled {
+                glass.draw_glow(layer, at(x, y), [w, h]);
+            }
+            draw_label_button(layer, glass, font, at(x, y), [w, h], label, primary, enabled, hit == Some(target));
+            if target == Hit::Exchange && !enabled {
+                let lock = &glass.tech.icon_lock[1];
+                layer.sprites.push((lock, at(x + 7.0, y + ((h - lock.size[1]) * 0.5).floor()), lock.size));
+            }
         }
-        glass.slot.draw(layer, at(offset(SHOT_BOX, [-1.0, -1.0])), offset(SHOT_BOX_SIZE, [2.0, 2.0]));
-        if self.screenshot {
-            layer.sprites.push((&glass.tech.bullet_diamond, at(offset(SHOT_BOX, [2.0, 2.0])), [6.0, 6.0]));
-        }
-        let color = if self.screenshot { GOLD_TEXT } else { MUTED };
-        shadowed(layer, messages.get(SHOT_LABEL_MESSAGE).cloned().unwrap_or_default(), at(SHOT_LABEL), color, false);
     }
 }
 
@@ -548,6 +685,29 @@ mod tests {
         assert!(trade.shot_wait);
         assert_eq!(trade.click(Hit::Screenshot), None);
         assert!(!trade.screenshot, "ticked off again");
+    }
+
+    #[test]
+    fn the_glass_window_takes_presses_where_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let mut trade = Trade::new(String::new(), String::new(), [1024.0, 768.0]);
+        trade.items = [3, 10].map(|count| (0..count).map(|index| InventoryItem { index, ..Default::default() }).collect());
+        let middle = |[x, y, w, h]: [f32; 4]| [x + w * 0.5, y + h * 0.5];
+        let hits: Vec<_> = trade.button_boxes().into_iter().map(|(_, area)| trade.hit(middle(area)).unwrap()).collect();
+        assert_eq!(hits, [Hit::Ok, Hit::Exchange, Hit::Cancel, Hit::Zeny, Hit::Screenshot]);
+        let slot = |side, n| trade.hit(trade.frame.at(middle(glass_slot(side, n))));
+        assert_eq!([slot(0, 0), slot(0, 2), slot(1, 9)], [Some(Hit::Item(0, 0)), Some(Hit::Item(0, 2)), Some(Hit::Item(1, 9))]);
+        assert_eq!(slot(0, 3), Some(Hit::Yours), "an empty slot takes what's let go on it");
+        let [_, close] = crate::glass::tech_title_buttons(WIDTH);
+        assert_eq!(trade.hit(trade.frame.at(middle(close))), Some(Hit::Cancel), "closing asks the server to cancel");
+        assert_eq!(trade.hit(trade.frame.at([200.0, 20.0])), Some(Hit::Window));
+        // Everything keeps inside its side and the window.
+        for (side, [x, y, w, h]) in GLASS_SIDES.into_iter().enumerate() {
+            for [ix, iy, iw, ih] in (0..MOST_ITEMS).map(|n| glass_slot(side, n)).chain([in_side(side, GLASS_BAR), in_side(side, GLASS_FIELD)]) {
+                assert!(ix >= x && iy >= y && ix + iw <= x + w && iy + ih <= y + h);
+            }
+            assert!(y + h < GLASS_OK[1] && GLASS_OK[1] + GLASS_OK[3] < trade.height());
+        }
     }
 
     #[test]
