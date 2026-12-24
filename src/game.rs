@@ -881,6 +881,8 @@ impl Game {
         let esc = |id: escape::WindowId, here: bool| here.then_some(Top::Esc(id));
         let asked = |shown: bool| shown && contains(dialog_position_of(screen()), message, cursor);
         let invited = |shown: bool| shown && contains(party::invitation_at(screen()), message, cursor);
+        // A deal request and a party's invitation are cards in the Glass look.
+        let carded = |shown: bool| if window::glass() { shown && ask_card::hit(cursor, screen(), false).is_some() } else { invited(shown) };
         let notice = matches!(self.question_box, Some(BoxQuestion::Notice(_) | BoxQuestion::Said(_)));
         let mail = self.mail.hit(cursor).map(|hit| match hit {
             mail::Hit::Compose(_) => MailWrite,
@@ -922,7 +924,7 @@ impl Game {
             esc(CardInfo, self.card_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(ItemInfo, self.item_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(Amount, self.amount.as_ref().is_some_and(|amount| amount.hit(cursor, message, [0.0; 2]).is_some())),
-            esc(PartyInvite, invited(self.party_invite.is_some())),
+            esc(PartyInvite, carded(self.party_invite.is_some())),
             self.reason_box.as_ref().is_some_and(|reason| reason.hit(cursor, screen()).is_some()).then_some(Top::GuildReason),
             esc(GuildCompanion, self.guild_companion.hit(cursor).is_some()),
             esc(AdoptAsked, asked(self.adopt_asked.is_some())),
@@ -945,7 +947,7 @@ impl Game {
             esc(GuildInvite, invited(self.guild_invite.is_some())),
             esc(GuildAsked, asked(self.guild_asked.is_some())),
             esc(CashShopBuy, asked(self.cashshop_buy_asked && self.cashshop.is_some())),
-            invited(self.trade_asked.is_some()).then_some(Top::TradeAsked),
+            carded(self.trade_asked.is_some()).then_some(Top::TradeAsked),
             asked(self.booking_asked.is_some()).then_some(Top::BookingAsked),
             esc(Trade, self.trade.as_ref().is_some_and(|trade| trade.hit(cursor).is_some())),
             esc(LaphineUpgrade, self.upgrade.as_ref().is_some_and(|window| window.hit(cursor).is_some())),

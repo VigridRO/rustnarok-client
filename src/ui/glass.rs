@@ -7,8 +7,10 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod deal_art;
 mod quest_art;
 mod tip_art;
+pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
 pub use tip_art::{SCHOLAR, TipArt, TipIcon};
 
@@ -255,6 +257,7 @@ pub struct Assets {
     pub guide: GuideArt,
     pub tip: TipArt,
     pub quest: QuestArt,
+    pub deal: DealArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -365,6 +368,7 @@ impl Assets {
             guide: GuideArt::load(gpu),
             tip: TipArt::load(gpu),
             quest: QuestArt::load(gpu),
+            deal: DealArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
@@ -3904,6 +3908,18 @@ impl TechWindow {
         layer.sprites.push((&self.rule_line, offset(corner, [0.0, cy]), [(mid_x - 4.0).max(0.0), 1.0]));
         layer.sprites.push((&self.rule_line, offset(corner, [mid_x + em_w + 4.0, cy]), [(width - mid_x - em_w - 4.0).max(0.0), 1.0]));
         layer.sprites.push((&self.diamond_emblem, offset(corner, [mid_x, 0.0]), self.diamond_emblem.size));
+    }
+}
+
+impl Assets {
+    /// A solid ground inside a panel's rim, drawn before the panel: it lets the brightest things behind it show a little.
+    pub fn draw_solid<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2]) {
+        layer.sprites.push((&self.loading.fade, offset(corner, [5.0, 5.0]), [width - 10.0, height - 10.0]));
+    }
+
+    /// The light round a button that waits for a press, drawn before it.
+    pub fn draw_glow<'a>(&'a self, layer: &mut Layer<'a>, corner: [f32; 2], [width, height]: [f32; 2]) {
+        self.deal.glow.draw(layer, offset(corner, [-GLOW, -GLOW]), [width + GLOW * 2.0, height + GLOW * 2.0]);
     }
 }
 

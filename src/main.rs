@@ -2616,6 +2616,46 @@ fn player_choices(id: u32, ties: PlayerTies, label: impl Fn(usize) -> String) ->
     choices
 }
 
+/// `player_choices` as the Glass card's rows: under headings, each with its picture and without the name, which the
+/// card's top has. A switch for Block Chat and the C-Code come last.
+fn player_card(choices: Vec<menu::Entry<Choice>>, blocked: bool) -> Vec<menu::CardRow<Choice>> {
+    use glass::DealIcon;
+    let mut rows = Vec::new();
+    let mut section = "";
+    for (label, choice) in choices.into_iter().flatten() {
+        let (under, icon, text) = match choice {
+            Choice::ViewEquipment(_) => ("PLAYER", DealIcon::Equipment, "Equipment Info"),
+            Choice::Trade(_) => ("PLAYER", DealIcon::Deal, "Request Deal"),
+            Choice::Invite(_) => ("PLAYER", DealIcon::PartyInvite, "Party Invitation"),
+            Choice::Adopt(_) => ("PLAYER", DealIcon::Adopt, "Adoption Request"),
+            Choice::GuildInvite(_) => ("GUILD", DealIcon::GuildInvite, "Guild Invitation"),
+            Choice::Ally(_) => ("GUILD", DealIcon::Ally, "Guild Alliance Request"),
+            Choice::Antagonist(_) => ("GUILD", DealIcon::Antagonist, "Set Guild as Antagonist"),
+            Choice::Whisper(_) => ("SOCIAL", DealIcon::Talk, "Open 1:1 Chat"),
+            Choice::Befriend(_) => ("SOCIAL", DealIcon::Friend, "Register as a Friend"),
+            Choice::Mail(_) => ("SOCIAL", DealIcon::Mail, "Send a Mail"),
+            Choice::Block(_) => {
+                rows.extend([menu::CardRow::Line, menu::CardRow::Switch { icon: DealIcon::Block, text: "Block Chat", label, choice, on: blocked }]);
+                continue;
+            }
+            Choice::CopyCode(character) => {
+                rows.push(menu::CardRow::Code { code: trade::c_code(character), label, choice });
+                continue;
+            }
+            _ => continue,
+        };
+        if under != section {
+            if !section.is_empty() {
+                rows.push(menu::CardRow::Line);
+            }
+            rows.push(menu::CardRow::Heading(under));
+            section = under;
+        }
+        rows.push(menu::CardRow::Pick { icon, text, label, choice });
+    }
+    rows
+}
+
 /// A battleground queue question waiting for OK: applying (how, for which), leaving the queue, or entering the
 /// battle (until the time to answer runs out).
 enum QueueAsked {
@@ -8170,6 +8210,21 @@ mod tests {
         assert_eq!(labels(all), ["1360", "391", "392", "887", "382", "-", "399", "403", "-", "360", "2808", "-", "3819"]);
         // Hiding or cloaked: no equipment and no deal, so the menu starts with a line.
         assert_eq!(labels(PlayerTies { hidden: true, ..PlayerTies::default() }), ["-", "360", "358", "2808", "-", "3820"]);
+        // The Glass card's rows are the same choices, in the same order, under the headings that have any.
+        let card = |ties: PlayerTies| player_card(player_choices(7, ties, |message| message.to_string()), ties.blocked);
+        let shown = |ties| {
+            let words = |row| match row {
+                menu::CardRow::Heading(text) => format!("[{text}]"),
+                menu::CardRow::Pick { label, .. } | menu::CardRow::Code { label, .. } => label,
+                menu::CardRow::Switch { label, on, .. } => format!("{label} {on}"),
+                menu::CardRow::Line => "-".to_owned(),
+            };
+            card(ties).into_iter().map(words).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(stranger), ["[PLAYER]", "1360", "391", "-", "[SOCIAL]", "360", "358", "2808", "-", "3820 false", "[C-Code] : 813-330"]);
+        let whole = ["[PLAYER]", "1360", "391", "392", "887", "-", "[GUILD]", "382", "399", "403", "-", "[SOCIAL]", "360", "2808", "-", "3819 true"];
+        assert_eq!(shown(all), whole);
+        assert_eq!(shown(PlayerTies { hidden: true, ..PlayerTies::default() })[0], "[SOCIAL]");
         // The pet's status comes first, all five always; the homunculus has three entries.
         assert_eq!(PET_CHOICES.map(|(label, _)| label), [596, 592, 593, 595, 594]);
         assert_eq!(HOMUNCULUS_CHOICES.map(|(label, _)| label), [1112, 1113, 1114]);

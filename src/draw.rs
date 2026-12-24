@@ -3506,7 +3506,10 @@ impl App {
             }
         }
         // Someone asks for a deal: who, their C-Code and level, OK or cancel.
-        if let Some((name, id, level)) = &game.trade_asked {
+        if let Some((name, character, level)) = game.trade_asked.as_ref().filter(|_| is_glass) {
+            let ask = ask_card::Ask::Deal { name, character: *character, level: *level };
+            ask_card::draw(shop_layer.window(), &assets.glass, font, screen(), &ask, pointer.0);
+        } else if let Some((name, id, level)) = &game.trade_asked {
             let dialog = party::invitation_at(screen());
             let win = shop_layer.window();
             question_box(win, assets, font, dialog, "TRADE", pointer);
@@ -3713,26 +3716,16 @@ impl App {
             reason.draw(shop_layer.window(), &assets.chrome, &assets.guild, (&assets.ok, &assets.cancel), font, messages, screen(), pointer, caret);
         }
         // A party invites us: its name and the question, OK or cancel.
-        if let Some((_, name)) = &game.party_invite {
+        if let Some((_, name)) = game.party_invite.as_ref().filter(|_| is_glass) {
+            ask_card::draw(shop_layer.window(), &assets.glass, font, screen(), &ask_card::Ask::Party(name), pointer.0);
+        } else if let Some((_, name)) = &game.party_invite {
             let dialog = party::invitation_at(screen());
             let question = party::invitation_text(name, message(PARTY_INVITED));
-            if is_glass {
-                let win = shop_layer.window();
-                let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];
-                let frame_size = [assets.message.size[0] + 16.0, assets.message.size[1] + 32.0];
-                assets.glass.tech.draw_panel_frame(win, frame_at, frame_size, "PARTY INVITE", font.width("PARTY INVITE"));
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, LEFT_BUTTON), assets.ok[0].size, "OK", true, pointer);
-                draw_pregame_glass_btn(win, &assets.glass, font, offset(dialog, RIGHT_BUTTON), assets.cancel[0].size, "Cancel", false, pointer);
-                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                    glass::shadowed(win, line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), glass::TEXT, false);
-                }
-            } else {
-                shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
-                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
-                shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
-                for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
-                    shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
-                }
+            shop_layer.window().sprites.push((&assets.message, dialog, assets.message.size));
+            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, LEFT_BUTTON), &assets.ok));
+            shop_layer.sprites.push(button_sprite(pointer, offset(dialog, RIGHT_BUTTON), &assets.cancel));
+            for (row, line) in message_lines(font, &question, MESSAGE_WIDTH).into_iter().enumerate() {
+                shop_layer.texts.push((line, offset(dialog, [MESSAGE_TEXT[0], MESSAGE_TEXT[1] + row as f32 * font.line_height()]), TEXT_COLOR));
             }
         }
         if let Some(amount) = &game.amount {

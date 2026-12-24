@@ -576,6 +576,19 @@ impl App {
                 }
                 _ => {}
             },
+            // A player's card stays up for its switch: Block Chat turns under the pointer.
+            Scene::Game(game) if game.menu.as_ref().is_some_and(|menu| menu.switch_at(cursor).is_some()) => {
+                if let Some(Choice::Block(id)) = game.menu.as_ref().and_then(|menu| menu.switch_at(cursor))
+                    && let Some(name) = game.units.get(&id).map(|actor| actor.name.clone())
+                {
+                    let blocked = game.blocked.contains(&name);
+                    game.set_whisper(&name, blocked);
+                    let blocked = game.blocked.contains(&name);
+                    if let Some(menu) = &mut game.menu {
+                        menu.set_switch(blocked);
+                    }
+                }
+            }
             // The right-click menu takes the next click, wherever it lands.
             Scene::Game(game) if game.menu.is_some() => match game.menu.take().unwrap().hit(cursor).flatten() {
                 // Nothing with the storage open; not while talking to an NPC or in a shop.
@@ -636,7 +649,12 @@ impl App {
                 // As Ctrl+T.
                 Some(Choice::MercenaryStandBy) => game.steering.following = !game.steering.following,
                 // The code alone, as the trade box shows it.
-                Some(Choice::CopyCode(character)) => set_clipboard(&trade::c_code(character)),
+                Some(Choice::CopyCode(character)) => {
+                    set_clipboard(&trade::c_code(character));
+                    if window::glass() {
+                        game.chat_line(whisper::CODE_COPIED.to_owned(), whisper::CODE_COPIED_COLOR);
+                    }
+                }
                 Some(Choice::Invite(id)) => {
                     if let Some(actor) = game.units.get(&id) {
                         game.invite_to_party(&actor.name.clone(), &self.messages);
@@ -1287,6 +1305,30 @@ impl App {
                         } else {
                             let _ = game.session.answer_adoption(parent, partner, yes);
                         }
+                    }
+                }
+            }
+            // The same two questions in the Glass look: the card's own buttons, and a deal's C-Code copies.
+            Scene::Game(game) if window::glass() && (on(Esc(W::PartyInvite)) || on(Top::TradeAsked)) => {
+                let deal = on(Top::TradeAsked);
+                let accept = match ask_card::hit(cursor, screen(), deal) {
+                    Some(ask_card::Hit::Accept) => true,
+                    Some(ask_card::Hit::Decline) => false,
+                    Some(ask_card::Hit::Code) => {
+                        if let Some((_, character, _)) = game.trade_asked {
+                            set_clipboard(&trade::c_code(character));
+                            game.chat_line(whisper::CODE_COPIED.to_owned(), whisper::CODE_COPIED_COLOR);
+                        }
+                        return;
+                    }
+                    _ => return,
+                };
+                if deal {
+                    game.answer_trade(accept);
+                } else if let Some((party, _)) = game.party_invite.take() {
+                    let _ = game.session.answer_party(party, accept);
+                    if accept {
+                        game.open_party_tab();
                     }
                 }
             }
@@ -2801,6 +2843,7 @@ impl App {
                 };
                 let fill = |id: usize| rustnarok_client::messages::fill(self.messages.get(id).map_or("", String::as_str), &[&name]);
                 let entries = |choices: &[(usize, Choice)]| choices.iter().map(|&(label, choice)| Some((fill(label), choice))).collect();
+                let card = matches!(target, MenuFor::Player(_)) && window::glass();
                 let choices: Vec<menu::Entry<Choice>> = match target {
                     // Our pet: its five commands.
                     MenuFor::Pet(_) => entries(&PET_CHOICES.map(|(label, command)| (label, Choice::Pet(command)))),
@@ -2826,7 +2869,11 @@ impl App {
                         player_choices(id, ties, fill)
                     }
                 };
-                game.menu = Some(menu::Menu::new(self.cursor, choices, &self.font));
+                game.menu = Some(if card {
+                    menu::Menu::card(self.cursor, &name, player_card(choices, game.blocked.contains(&name)), &self.font)
+                } else {
+                    menu::Menu::new(self.cursor, choices, &self.font)
+                });
             }
             // A right press on a card in a description's strip: the card's own window (the description stays).
             let card =

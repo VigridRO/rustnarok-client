@@ -3224,7 +3224,9 @@ impl App {
                 game.trade_asked = None;
                 game.end_deals();
                 let caption = self.messages.get(TRADE_CAPTION).cloned().unwrap_or_default();
-                game.trade = Some(trade::Trade::new(caption, format!("{} Lv{level} ({})", game.trade_with, trade::c_code(id)), screen()));
+                let mut trade = trade::Trade::new(caption, format!("{} Lv{level} ({})", game.trade_with, trade::c_code(id)), screen());
+                trade.partner = (game.trade_with.clone(), level, trade::c_code(id));
+                game.trade = Some(trade);
                 game.auto_trade();
             }
             MapEvent::TradeAnswer { result, .. } => {

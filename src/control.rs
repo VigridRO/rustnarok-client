@@ -1295,17 +1295,22 @@ fn game_state(app: &App, game: &Game) -> Value {
             json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
         })
     });
-    // The party invitation's, at its own place, and a deal request's there too.
-    let invitation_buttons =
-        app.assets.as_ref().filter(|_| game.party_invite.is_some() || game.guild_invite.is_some() || game.trade_asked.is_some()).into_iter().flat_map(
-            |assets| {
-                let dialog = crate::party::invitation_at(crate::screen());
-                [("ok", crate::LEFT_BUTTON, &assets.ok), ("cancel", crate::RIGHT_BUTTON, &assets.cancel)].map(|(name, place, button)| {
-                    let [x, y] = crate::offset(dialog, place);
-                    json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
-                })
-            },
-        );
+    // The party invitation's, at its own place, and a deal request's there too; those two are cards in the Glass look.
+    let carded = crate::window::glass() && (game.party_invite.is_some() || game.trade_asked.is_some());
+    let card_buttons = carded
+        .then(|| crate::ask_card::button_boxes(crate::screen()))
+        .into_iter()
+        .flatten()
+        .map(|(name, area)| json!({"kind": "button", "name": name, "box": area}));
+    let boxed = game.guild_invite.is_some() || !carded && (game.party_invite.is_some() || game.trade_asked.is_some());
+    let invitation_buttons = app.assets.as_ref().filter(|_| boxed).into_iter().flat_map(|assets| {
+        let dialog = crate::party::invitation_at(crate::screen());
+        [("ok", crate::LEFT_BUTTON, &assets.ok), ("cancel", crate::RIGHT_BUTTON, &assets.cancel)].map(|(name, place, button)| {
+            let [x, y] = crate::offset(dialog, place);
+            json!({"kind": "button", "name": name, "box": [x, y, button[0].size[0], button[0].size[1]]})
+        })
+    });
+    let invitation_buttons = card_buttons.chain(invitation_buttons);
     // The player's HP and max, as the party window's own row shows them.
     let our_hp = [net::STATUS_HP, net::STATUS_MAX_HP].map(|id| game.status.get(&id).copied().unwrap_or(0) as i32);
     // Hidden players are left out, unless Clairvoyance draws them as silhouettes.
