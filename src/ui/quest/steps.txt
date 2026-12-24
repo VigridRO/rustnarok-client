@@ -14,7 +14,7 @@
 1112	by:mora,65,145	at:mora,117,66,521,Euridi	next:1113
 1113	by:mora,117,66	at:mora,65,145,519,Pitt	next:1114
 1114	by:mora,65,145	at:mora,115,68,520,Euridi's Friend	next:1115
-1115	by:mora,115,68	at:bif_fild01,132,338,461,Lope	next:1116
+1115	by:mora,115,68	at:bif_fild01,132,338,461,Lope	via:bif_fild01,132,338,461,Lope	next:1116
 1116	by:bif_fild01,132,338	at:mora,117,66,521,Euridi	item:6384,1	next:1117
 1117	by:mora,117,66	at:mora,115,68,520,Euridi's Friend	end
 1118	by:mora,114,163	at:mora,114,163,522,Knights Head	item:6383,30	end
@@ -65,12 +65,12 @@
 1226	by:ecl_tdun01,23,79	at:ecl_fild01,173,95,4_FROG,Diary Frog No. 30	next:1227
 1227	by:ecl_fild01,173,95	at:ecl_fild01,173,95,4_FROG,Diary Frog No. 30	item:6542,10	next:1228
 1228	by:ecl_fild01,173,95	at:ecl_tdun04,26,39,4_M_PROFESSORWORM,Professor Worm	end
-1229	next:1230
-1230	end
-1237	next:1238
-1238	next:1239
-1239	next:1240
-1240	end
+1229	by:iz_ac02,60,51	at:iz_ac02,60,51,4_M_SWORDMAN,Swordman Trainer	next:1230
+1230	by:iz_ac02,60,51	at:iz_ac02,60,51,4_M_SWORDMAN,Swordman Trainer	at:iz_ac02,53,48,4_M_KY_KNT,Swordman Assistant	end
+1237	by:izlude,115,181	at:izlude,115,181,4_F_KHELLISIA,Shop Helper	next:1238
+1238	by:izlude,115,181	at:izlude,115,181,4_F_KHELLISIA,Shop Helper	next:1239
+1239	by:izlude,115,181	at:izlude,115,181,4_F_KHELLISIA,Shop Helper	next:1240
+1240	by:izlude,115,181	at:izlude,115,181,4_F_KHELLISIA,Shop Helper	end
 1261	by:dali02,40,134	at:dali02,43,129,4_M_SAKRAYROYAL,Unpleasant Royal Guard	at:dali02,40,134,PORTAL,Interdimensional Device	end
 1263	end
 1264	by:moro_vol,131,103	at:moro_vol,131,103,4_M_KY_HEAD,Base Investigator	item:6691,15	next:1265
@@ -157,23 +157,23 @@
 2061	by:yuno_in03,244,31	at:yuno_in03,244,31,120,Physics Professor	item:1754,50	item:1755,50	item:1756,50	next:2062
 2062	by:yuno_in03,244,31	at:yuno_in03,244,31,120,Physics Professor	item:523,1	next:2051
 2063	by:moc_ruins,137,70	at:prt_in,179,92,57,Library Curator	next:2064
-2064	by:prt_in,179,92	at:yuno_in04,100,3,139,	next:2065
+2064	by:prt_in,179,92	at:yuno_in04,100,3,139,	via:yuno,333,210,57,Library Master	via:yuno_in04,100,5,111,Hot Bestseller Corner	via:que_ba,102,56,-1,	via:que_ba,53,232,139,	next:2065
 2065	by:yuno_in04,100,3	at:yuno_in04,117,102,844,Old News Scrapbook	next:2066
-2066	by:yuno_in04,117,102	at:cave,22,186,999,Monsterous Man	next:2067
+2066	by:yuno_in04,117,102	at:cave,22,186,999,Monsterous Man	via:cave,82,97,996,Cave Settler	next:2067
 2067	by:cave,22,186	at:moc_ruins,137,70,48,Book-Touching Man	next:2068
-2068	by:moc_ruins,137,70	at:yuno_in04,169,123,407,Suspicious Man	end
+2068	by:moc_ruins,137,70	at:yuno_in04,169,123,407,Suspicious Man	via:que_ba,264,186,139,	via:yuno_in04,167,120,111,Worn-out Book	item:7795,1	end
 2069	at:bat_room,124,178,418,Tierra Gorge Officer	end
 2070	at:bat_room,133,178,418,Flavius Officer	end
 2071	by:einbech,165,105	at:einbech,165,105,847,Buender Hikeman	next:2072
 2072	by:einbech,165,105	at:ein_in01,231,163,849,Sick Old Man	next:2073
 2073	by:ein_in01,231,163	at:ein_in01,231,163,849,Sick Old Man	next:2074
-2074	by:ein_in01,231,163	at:ein_in01,231,163,849,Sick Old Man	next:2075
+2074	by:ein_in01,231,163	at:ein_in01,231,163,849,Sick Old Man	via:ein_in01,32,133,850,Maid	next:2075
 2075	by:ein_in01,231,163	at:ein_in01,231,163,849,Sick Old Man	next:2076
-2076	by:ein_in01,231,163	at:airplane,31,77,853,Drunken Man	next:2077
+2076	by:ein_in01,231,163	at:airplane,31,77,853,Drunken Man	via:ein_in01,254,35,749,Scientist	next:2077
 2077	by:airplane,31,77	at:ein_in01,231,163,849,Sick Old Man	next:2078
 2078	by:ein_in01,231,163	at:einbech,165,105,847,Buender Hikeman	end
-2079	by:airplane,47,61	at:ein_in01,261,241,4_F_KID2,Elle Cherno	next:2080
-2080	by:ein_in01,261,241	at:ein_in01,125,99,4_F_EINWOMAN,Tarsha Cherno	next:2081
+2079	by:airplane,47,61	at:ein_in01,261,241,4_F_KID2,Elle Cherno	via:ein_in01,227,279,-1,	next:2080
+2080	by:ein_in01,261,241	at:ein_in01,125,99,4_F_EINWOMAN,Tarsha Cherno	via:ein_in01,123,94,4_M_REPAIR,Theo Cherno	via:ein_in01,121,99,HIDDEN_NPC,Mirror	next:2081
 2081	by:ein_in01,125,99	at:airplane,47,61,4_M_ZONDAOYAJI,Crewman	next:2082
 2082	by:airplane,47,61	at:einbech,45,113,HIDDEN_NPC,Tree	next:2083
 2083	at:ein_in01,125,99,4_F_EINWOMAN,Tarsha Cherno	next:2084
@@ -183,11 +183,11 @@
 2087	by:lighthalzen,346,263	at:lhz_in01,114,181,1_F_LIBRARYGIRL,Representative	next:2088
 2088	by:lhz_in01,114,181	at:lhz_in01,27,247,1_F_LIBRARYGIRL,Representative	next:2089
 2089	by:lhz_in01,27,247	at:lhz_in01,273,121,4_LGTSCIENCE,Mad Scientist	next:2090
-2090	by:lhz_in01,273,121	at:lhz_que01,99,74,1_M_02,	next:2091
+2090	by:lhz_in01,273,121	at:lhz_que01,99,74,1_M_02,	via:lhz_in01,273,121,4_LGTSCIENCE,Mad Scientist	item:746,1	next:2091
 2091	by:lhz_que01,99,74	at:lighthalzen,346,263,4_F_EINOLD,Elder	next:2092
 2092	by:lighthalzen,346,263	at:lighthalzen,346,263,4_F_EINOLD,Elder	item:523,5	item:744,1	next:2093
-2093	by:lighthalzen,346,263	at:lighthalzen,319,321,HIDDEN_NPC,	next:2094
-2094	by:lighthalzen,319,321	at:lhz_in01,286,226,4_F_ZONDAGIRL,Secretary Slierre	next:2095
+2093	by:lighthalzen,346,263	at:lighthalzen,319,321,HIDDEN_NPC,	via:lhz_in03,32,162,1_M_INNKEEPER,Crippled Girl	item:7341,1	next:2094
+2094	by:lighthalzen,319,321	at:lhz_in01,286,226,4_F_ZONDAGIRL,Secretary Slierre	via:lhz_in01,286,226,4_F_ZONDAGIRL,Secretary Slierre	via:lhz_in01,286,226,4_F_ZONDAGIRL,Secretary Slierre	via:lhz_in01,286,226,4_F_ZONDAGIRL,Secretary Slierre	next:2095
 2095	by:lhz_in01,286,226	at:lhz_que01,94,24,HIDDEN_NPC,	end
 2109	by:rachel,157,183	at:ice_dun02,120,105,924,Man Stuck in Ice	next:2110
 2110	by:ice_dun02,120,105	at:rachel,265,98,930,Hamion	next:2111
@@ -196,31 +196,31 @@
 2113	by:ice_dun02,120,105	at:rachel,157,183,916,Sincere Follower Urstia	item:7573,1	fight:Snowier	fight:Snowier	fight:Snowier	end
 2114	by:ra_temin,277,159	at:ra_temin,85,118,111,Drawer	next:2115
 2115	by:ra_temin,85,118	at:ra_temin,277,159,932,High Priest Zhed	item:7342,1	next:2116
-2116	by:ra_temin,277,159	at:ve_in,233,116,901,Drunken Man	next:2117
+2116	by:ra_temin,277,159	at:ve_in,233,116,901,Drunken Man	via:ve_in,280,223,-1,	next:2117
 2117	by:ve_in,233,116	at:thor_v01,37,234,111,Hot Land Surface	next:2118
 2118	by:thor_v01,37,234	at:thor_v02,165,37,111,Hot Land Surface	next:2119
 2119	by:thor_v02,165,37	at:thor_v02,170,100,111,Hot Land Surface	next:2120
 2120	by:thor_v02,170,100	at:que_thor,145,66,939,Guard	at:que_thor,136,66,939,Guard	at:que_thor,127,60,939,Guard	next:2121
 2121	by:que_thor,145,66	by:que_thor,136,66	by:que_thor,127,60	at:thor_camp,250,104,934,Sahedi	item:7342,1	next:2122
 2122	by:thor_camp,250,104	at:thor_camp,194,220,-1,	at:thor_camp,162,182,-1,	next:2123
-2123	by:thor_camp,194,220	by:thor_camp,162,182	at:thor_camp,159,74,946,Colonel Vito	next:2124
-2124	by:thor_camp,159,74	at:thor_camp,109,167,111,Control Panel	next:2125
+2123	by:thor_camp,194,220	by:thor_camp,162,182	at:thor_camp,159,74,946,Colonel Vito	via:thor_camp,159,74,946,Colonel Vito	next:2124
+2124	by:thor_camp,159,74	at:thor_camp,109,167,111,Control Panel	via:thor_camp,159,74,946,Colonel Vito	next:2125
 2125	by:thor_camp,109,167	at:thor_camp,159,74,946,Colonel Vito	next:2126
-2126	by:thor_camp,159,74	at:thor_camp,159,74,946,Colonel Vito	next:2127
-2127	by:thor_camp,159,74	at:thor_camp,148,310,-1,	next:2128
+2126	by:thor_camp,159,74	at:thor_camp,159,74,946,Colonel Vito	via:thor_camp,150,65,111,Dummy	next:2127
+2127	by:thor_camp,159,74	at:thor_camp,148,310,-1,	via:thor_camp,172,132,-1,	next:2128
 2128	by:thor_camp,148,310	at:thor_camp,250,104,934,Sahedi	next:60211
 2129	by:moc_ruins,77,167	at:moc_ruins,101,133,929,Foreign Merchant	next:2130
 2130	by:moc_ruins,101,133	at:moc_ruins,77,167,880,Foreign Merchant	next:2131
 2131	by:moc_ruins,77,167	at:ra_temin,277,159,932,High Priest Zhed	next:2132
-2132	by:ra_temin,277,159	at:ra_temple,165,57,915,Niren	next:2133
-2133	by:ra_temple,165,57	at:ra_temin,277,159,932,High Priest Zhed	next:2134
-2134	by:ra_temin,277,159	at:ra_temple,165,57,915,Niren	next:2135
+2132	by:ra_temin,277,159	at:ra_temple,165,57,915,Niren	via:ra_temin,103,151,917,Female Follower	next:2133
+2133	by:ra_temple,165,57	at:ra_temin,277,159,932,High Priest Zhed	via:ra_temin,277,159,932,High Priest Zhed	next:2134
+2134	by:ra_temin,277,159	at:ra_temple,165,57,915,Niren	via:ra_temple,165,57,915,Niren	next:2135
 2135	by:ra_temple,165,57	at:ra_temsky,99,99,936,Pope	next:2136
 2136	by:ra_temsky,99,99	at:ra_temple,165,57,915,Niren	next:2137
 2137	by:ra_temple,165,57	at:ra_fild03,139,355,914,Ishmael	item:7343,1	next:2138
 2138	by:ra_fild03,139,355	at:ra_fild03,139,355,914,Ishmael	item:725,1	next:2139
 2139	by:ra_fild03,139,355	at:ra_temple,165,57,915,Niren	item:7343,1	next:2140
-2140	by:ra_temple,165,57	at:que_temsky,100,93,-1,	next:2141
+2140	by:ra_temple,165,57	at:que_temsky,100,93,-1,	via:ra_temin,277,159,932,High Priest Zhed	next:2141
 2141	by:que_temsky,100,93	at:ra_temple,165,57,915,Niren	next:2142
 2142	by:ra_temple,165,57	at:ra_temin,277,159,932,High Priest Zhed	end
 2143	by:arug_que01,100,81	by:schg_que01,100,81	at:arug_que01,100,81,715,Pierrot Pier	at:schg_que01,100,81,715,Pierrot Pier	end
@@ -230,7 +230,7 @@
 2149	by:mid_camp,188,254	at:mid_camp,240,270,750,Botanist	next:2150
 2150	by:mid_camp,240,270	at:mid_camp,240,270,750,Botanist	next:2151
 2151	by:mid_camp,240,270	at:mid_camp,240,270,750,Botanist	next:2152
-2152	by:mid_camp,240,270	at:mid_camp,45,148,750,Botanist	next:2153
+2152	by:mid_camp,240,270	at:mid_camp,45,148,750,Botanist	via:mid_camp,49,154,-1,	via:mid_camp,52,148,844,Dirt	item:6035,1	next:2153
 2153	by:mid_camp,45,148	at:mid_camp,188,254,883,Monster Scholar	next:2154
 2154	by:mid_camp,188,254	at:man_fild01,92,230,111,Frozen Tree	next:2155
 2155	by:man_fild01,92,230	at:man_fild01,92,230,111,Frozen Tree	item:6032,5	next:2156
@@ -239,14 +239,14 @@
 2158	by:spl_fild02,34,223	by:mid_camp,7,3	at:mid_camp,212,237,852,Camp Guard Captain	end
 2159	by:man_fild03,236,105	by:mid_camp,7,3	at:mid_camp,212,237,852,Camp Guard Captain	end
 2179	back:man_in01,372,221,449,Scientist
-2183	by:spl_in01,30,324	at:spl_in01,30,324,446,High Laphine	item:6079,1	next:2184
+2183	by:spl_in01,30,324	at:spl_in01,30,324,446,High Laphine	via:spl_in02,139,65,438,Middle-Ranked Laphine	via:splendide,160,265,844,Purifier	item:6079,1	item:7193,1	next:2184
 2184	by:spl_in01,30,324	at:spl_in01,30,324,446,High Laphine	next:2185
 2185	by:spl_in01,30,324	at:spl_in01,30,324,446,High Laphine	next:2186
 2186	by:spl_in01,30,324	at:spl_in01,30,324,446,High Laphine	next:2183
 2187	by:prt_church,103,88	at:umbala,139,227,60,Priest	next:2188
-2188	by:umbala,139,227	at:umbala,139,227,60,Priest	next:2189
+2188	by:umbala,139,227	at:umbala,139,227,60,Priest	via:yggdrasil01,220,47,139,	next:2189
 2189	by:umbala,139,227	at:hu_in01,205,204,79,Praying Nun	next:2190
-2190	by:hu_in01,205,204	at:job3_arch01,29,34,403,Valkyrie	next:2191
+2190	by:hu_in01,205,204	at:job3_arch01,29,34,403,Valkyrie	via:job3_arch01,29,34,403,Valkyrie	next:2191
 2191	by:job3_arch01,29,34	at:job3_arch02,279,234,139,	end
 2192	by:brasilis,187,162	at:bra_in01,95,179,4_M_BRZ_MAN2,Cherto	next:2193
 2193	by:bra_in01,95,179	at:brasilis,203,64,4_M_KID1,Strange Kid	next:2194
@@ -257,28 +257,28 @@
 2198	by:bra_fild01,34,184	at:bra_fild01,245,52,HIDDEN_NPC,Monkey	next:2199
 2199	by:bra_fild01,245,52	at:brasilis,203,64,4_M_KID1,Strange Kid	next:2200
 2200	by:brasilis,203,64	at:brasilis,187,162,4_M_BRZ_MAN1,Candy Maker	item:6237,1	end
-2201	by:brasilis,203,286	at:brasilis,270,145,4_F_BRZ_INDIAN,Brasilis Girl	next:2202
+2201	by:brasilis,203,286	at:brasilis,270,145,4_F_BRZ_INDIAN,Brasilis Girl	via:bra_in01,142,27,4_F_BRZ_INDOLD,Marta	next:2202
 2202	by:brasilis,270,145	at:bra_dun02,67,205,4_M_BRZ_JACI,Recluse	next:2203
 2203	by:bra_dun02,67,205	at:bra_dun02,71,200,HIDDEN_NPC,Water lily	item:513,10	next:2204
 2204	by:bra_dun02,71,200	at:brasilis,270,145,4_F_BRZ_INDIAN,Brasilis Girl	next:2205
 2205	by:brasilis,270,145	at:bra_dun02,67,205,4_M_BRZ_JACI,Recluse	item:11515,5	next:2206
-2206	by:bra_dun02,67,205	at:brasilis,270,145,4_F_BRZ_INDIAN,Brasilis Girl	item:7553,1	next:2207
+2206	by:bra_dun02,67,205	at:brasilis,270,145,4_F_BRZ_INDIAN,Brasilis Girl	via:bra_dun02,71,200,HIDDEN_NPC,Water lily	item:7553,1	next:2207
 2207	by:brasilis,270,145	at:brasilis,203,286,4_F_HUWOMAN,Botanist Karmen	end
 2208	by:brasilis,185,246	by:bra_in01,151,180	at:bra_in01,149,184,CLEAR_NPC,Door	next:60351
 2215	by:alde_alche,35,186	at:job3_gen01,25,58,865,Devries	item:6273,1	next:2216
 2216	by:job3_gen01,25,58	at:job3_gen01,91,48,982,Demi Calberine	next:2217
 2217	by:job3_gen01,91,48	at:job3_gen01,91,48,982,Demi Calberine	next:2223
-2218	by:xmas,132,143	at:comodo,140,86,479,Cheerless Maestro	next:2219
-2219	by:comodo,140,86	at:hu_in01,305,251,879,Vacant Looking Lady	next:2220
+2218	by:xmas,132,143	at:comodo,140,86,479,Cheerless Maestro	via:comodo,140,86,479,Cheerless Maestro	next:2219
+2219	by:comodo,140,86	at:hu_in01,305,251,879,Vacant Looking Lady	via:hu_in01,305,251,879,Vacant Looking Lady	next:2220
 2220	by:hu_in01,305,251	by:hu_fild05,342,130	at:hu_fild05,342,130,879,Dancer Kim	next:2221
 2221	by:hu_fild05,342,130	at:hu_fild05,342,130,879,Dancer Kim
-2222	by:hu_fild05,342,130	at:xmas,147,135,485,Dancer Kim	end
+2222	by:hu_fild05,342,130	at:xmas,147,135,485,Dancer Kim	via:comodo,140,86,479,Cheerless Maestro	end
 2223	by:job3_gen01,91,48	at:job3_gen01,25,58,865,Devries	end
-2271	by:malaya,305,281	at:malaya,276,288,582,Port Malaya Villager	at:malaya,278,288,582,Port Malaya Villager	at:malaya,276,286,582,Port Malaya Villager	next:2272
-2272	by:malaya,276,288	by:malaya,278,288	by:malaya,276,286	at:ma_in01,47,101,577,Totoy	next:2273
+2271	by:malaya,305,281	at:malaya,276,288,582,Port Malaya Villager	at:malaya,278,288,583,Port Malaya Villager	at:malaya,276,286,582,Port Malaya Villager	next:2272
+2272	by:malaya,276,288	by:malaya,278,288	by:malaya,276,286	at:ma_in01,47,101,577,Totoy	via:ma_in01,47,101,577,Totoy	via:ma_in01,47,101,577,Totoy	item:506,1	next:2273
 2273	by:ma_in01,47,101	at:malaya,290,152,578,Master of Hunting	next:2274
 2274	by:malaya,290,152	at:malaya,290,152,578,Master of Hunting	item:6519,10	next:2275
-2275	by:malaya,290,152	at:malaya,291,152,557,	next:2276
+2275	by:malaya,290,152	at:malaya,291,152,557,	via:malaya,290,152,578,Master of Hunting	next:2276
 2276	by:malaya,291,152	at:malaya,290,340,571,Guard Leader	next:2277
 2277	by:malaya,290,340	at:ma_fild02,312,259,81,Dog	next:2278
 2278	by:ma_fild02,312,259	at:ma_in01,47,101,577,Totoy	next:2279
@@ -289,28 +289,28 @@
 2290	by:moc_prydn1,94,98	at:moc_prydn1,94,98,547,Suspicious Cat	end
 2291	by:moc_prydn1,94,98	at:moc_prydn1,94,98,547,Suspicious Cat	end
 2292	by:moc_prydn1,94,98	at:moc_prydn1,94,98,547,Suspicious Cat	next:2291
-2293	at:new_1-3,92,169,4_M_JOB_BLACKSMITH,Adept Adventurer	next:2294
+2293	by:iz_ac01,45,80	at:new_1-3,92,169,4_M_JOB_BLACKSMITH,Adept Adventurer	next:2294
 2294	by:new_1-3,92,169	at:new_1-3,99,169,4_PORING,Friendly Poring	next:2295
 2295	by:new_1-3,99,169	at:new_1-3,99,169,4_PORING,Friendly Poring	next:2296
 2296	by:new_1-3,99,169	at:new_1-3,99,169,4_PORING,Friendly Poring	next:2297
 2297	by:new_1-3,99,169	at:new_1-3,92,169,4_M_JOB_BLACKSMITH,Adept Adventurer	next:2298
 2298	by:new_1-3,92,169	at:new_1-3,99,169,4_PORING,Friendly Poring	end
-2299	end
+2299	by:iz_ac01,53,74	at:iz_ac01,53,74,1_M_WIZARD,Attribute Expert	end
 3000	by:comodo,226,123	at:comodo,226,123,741,Wandering Bard	next:3001
 3001	by:comodo,226,123	at:comodo,226,123,741,Wandering Bard	next:3002
 3002	by:comodo,226,123	at:comodo,226,123,741,Wandering Bard	next:3003
 3003	by:comodo,226,123	at:comodo,226,123,741,Wandering Bard	next:3004
 3004	by:comodo,226,123	at:comodo,226,123,741,Wandering Bard	end
-3006	by:prt_cas,251,75	at:prt_cas,251,75,-1,Senior Crusader_	next:3009
-3007	by:prt_cas,251,75	at:prt_cas,251,75,-1,Senior Crusader_	next:3009
-3008	by:prt_cas,251,75	at:prt_cas,251,75,-1,Senior Crusader_	next:3009
-3009	by:prt_cas,251,75	at:prt_cas,238,94,-1,Man in Anguish_	next:3010
+3006	by:prt_cas,251,75	at:prt_cas,251,75,4_M_CRU_OLD,Senior Crusader	next:3009
+3007	by:prt_cas,251,75	at:prt_cas,251,75,4_M_CRU_OLD,Senior Crusader	next:3009
+3008	by:prt_cas,251,75	at:prt_cas,251,75,4_M_CRU_OLD,Senior Crusader	next:3009
+3009	by:prt_cas,251,75	at:prt_cas,238,94,4_M_JOB_KNIGHT1,Man in Anguish	next:3010
 3010	by:prt_cas,238,94	at:job_cru,98,105,WARPNPC,Summoner	next:3011
 3011	by:job_cru,98,105	at:prt_church,95,127,745,Crusader
 3012	back:prt_church,95,127,745,Crusader
-3013	by:prt_church,95,127	at:prt_cas,261,101,-1,Patron Knight_	next:3014
+3013	by:prt_church,95,127	at:prt_cas,261,101,4_M_CRU,Patron Knight	next:3014
 3014	by:prt_cas,261,101	at:job_cru,2,1,-1,Monster Summon	next:3015
-3015	by:job_cru,2,1	at:prt_cas,251,75,-1,Senior Crusader_	end
+3015	by:job_cru,2,1	at:prt_cas,251,75,4_M_CRU_OLD,Senior Crusader	end
 3016	by:prt_monk,59,247	at:monk_in,99,58,60,Sensei Moohae
 3017	by:monk_in,99,58	at:monk_in,99,58,60,Sensei Moohae	item:511,20	item:938,5	item:1055,10	next:3024
 3018	by:monk_in,99,58	at:monk_in,99,58,60,Sensei Moohae	item:510,3	item:942,20	item:1002,5	next:3024
@@ -369,19 +369,20 @@
 3090	by:mid_campin,94,118
 3091	next:3092
 3092	by:mid_campin,94,118	at:mid_campin,90,121,459,Hibba Agip	item:11012,1	next:3093
-3093	by:mid_campin,90,121	at:ra_temple,122,174,918,Nuria	at:lhz_in01,110,174,903,Gerhart	item:11012,1	next:3094
-3094	by:ra_temple,122,174	by:lhz_in01,110,174	at:mid_campin,90,121,459,Hibba Agip	end
+3093	by:mid_campin,90,121	at:prt_cas,108,265,1_M_LIBRARYMASTER,Laur	at:ra_temple,122,174,918,Nuria	at:lhz_in01,110,174,903,Gerhart	item:11012,1	next:3094
+3094	by:prt_cas,108,265	by:ra_temple,122,174	by:lhz_in01,110,174	at:mid_campin,90,121,459,Hibba Agip	via:ra_temple,122,174,918,Nuria	item:11012,1	end
 3100	by:comodo,224,187	at:cmd_fild01,55,160,844,Heap of Earth	next:3101
 3101	by:cmd_fild01,55,160	at:cmd_fild01,55,160,844,Heap of Earth	next:3102
 3102	by:cmd_fild01,55,160	at:comodo,224,187,86,Muff	next:3103
-3103	by:comodo,224,187	next:3104
-3104	item:716,5	item:723,2	item:999,5	item:1002,10	item:7317,20	next:3105
-3106	next:3105
-3107	next:3108
-3108	next:3109
-3109	at:comodo,224,187,86,Muff	item:7722,1	end
+3103	by:comodo,224,187	at:izlude_in,57,92,878,Dorian	next:3104
+3104	by:izlude_in,57,92	at:izlude_in,57,92,878,Dorian	item:716,5	item:723,2	item:999,5	item:1002,10	item:7317,20	next:3105
+3105	by:izlude_in,57,92	at:izlude_in,58,90,111	// unconfirmed,Strange Machine
+3106	by:izlude_in,58,90	at:izlude_in,57,92,878,Dorian	next:3105
+3107	by:izlude_in,58,90	at:izlude_in,57,92,878,Dorian	next:3108
+3108	by:izlude_in,57,92	at:izlude_in,58,90,111	// unconfirmed,Strange Machine	next:3109
+3109	by:izlude_in,58,90	at:comodo,224,187,86,Muff	item:7722,1	end
 3110	by:moc_ruins,152,147	at:geffen,128,153,883,Leblo	next:3111
-3111	by:geffen,128,153	at:payon_in03,167,149,75,Wola	next:3112
+3111	by:geffen,128,153	at:payon_in03,167,149,75,Wola	via:payon_in03,167,149,75,Wola	next:3112
 3112	by:payon_in03,167,149	at:payon_in03,167,149,75,Wola	item:713,5	item:7043,20	item:7054,10	item:7194,10	next:3113
 3113	by:payon_in03,167,149	at:payon_in03,167,149,75,Wola	next:3114
 3114	by:payon_in03,167,149	at:geffen,128,153,883,Leblo	next:3115
@@ -395,7 +396,7 @@
 3122	by:prt_in,168,18	at:in_rogue,359,116,747,Marybell	next:3123
 3123	by:in_rogue,359,116	at:payon,244,62,897,Moonho Ahn	next:3124
 3124	by:payon,244,62	at:payon,244,62,897,Moonho Ahn	zeny:500	next:3125
-3125	by:payon,244,62	at:in_rogue,359,116,747,Marybell	next:3126
+3125	by:payon,244,62	at:in_rogue,359,116,747,Marybell	via:in_rogue,359,116,747,Marybell	next:3126
 3126	by:in_rogue,359,116	at:moc_ruins,90,67,4W_M_03,Suspicious Man	at:moc_ruins,75,171,4W_M_03,Suspicious Man	next:3127
 3127	by:moc_ruins,90,67	by:moc_ruins,75,171	at:moc_ruins,90,67,4W_M_03,Suspicious Man	at:moc_ruins,75,171,4W_M_03,Suspicious Man	next:3128
 3128	by:moc_ruins,90,67	by:moc_ruins,75,171	at:in_rogue,359,116,747,Marybell	next:3129
@@ -534,7 +535,8 @@
 4263	by:ecl_in03,175,69	at:ecl_in03,175,69,4_M_FAIRYKID3,Bourbon	item:1016,2	next:4264
 4264	by:ecl_in03,175,69	at:ecl_in01,80,77,4_M_FAIRYKID4,Dominic	item:6562,1	end
 4265	by:ecl_in01,26,88	at:ecl_in01,26,88,4_F_FAIRYKID5,Cecilia	end
-4269	end
+4268	back:iz_ac02,140,139,4_M_NINJA_BLUE,Ninja Guide
+4269	by:iz_ac01,100,39	at:iz_ac01,100,39,4_F_01,Academy Receptionist	end
 4295	by:verus03,129,21	at:verus03,129,21,1_M_BARD,Wandering Bard	end
 4296	by:verus03,129,21	at:verus03,129,21,1_M_BARD,Wandering Bard	end
 5000	by:gef_fild07,108,161	at:gef_fild07,108,161,1012,Roda Frog	item:908,100	next:5001
@@ -600,8 +602,8 @@
 5094	back:beach_dun2,119,92,567,Fishing Novice
 5099	by:beach_dun2,119,92	at:airplane,33,47,729,Nudor	next:5100
 5100	by:airplane,33,47	at:beach_dun2,119,92,567,Fishing Novice	end
-5109	by:lighthalzen,303,303	at:que_lhz,206,74,4_LGTSCIENCE,Researcher	next:5110
-5110	by:que_lhz,206,74	at:que_lhz,147,224,4_LGTSCIENCE,Researcher	next:5111
+5109	by:lighthalzen,303,303	at:que_lhz,206,74,4_LGTSCIENCE,Researcher	via:que_lhz,242,50,-1,	next:5110
+5110	by:que_lhz,206,74	at:que_lhz,147,224,4_LGTSCIENCE,Researcher	via:que_lhz,94,119,4_LGTSCIENCE,Researcher	via:que_lhz,147,224,4_LGTSCIENCE,Researcher	next:5111
 5111	by:que_lhz,147,224	at:lhz_dun04,151,276,4_LGTSCIENCE,Researcher	end
 5112	by:lhz_dun04,147,279	at:lhz_dun04,151,276,4_LGTSCIENCE,Researcher	end
 5131	by:que_ng,28,156	at:job_ko,25,115,588,Old Man	next:5132
@@ -614,23 +616,23 @@
 5138	by:job_ko,25,115	by:job_ko,4,1	at:job_ko,127,125,730,Red Leopard Joe	at:job_ko,4,1,588,Guide
 5139	by:job_ko,81,124	at:job_ko,81,124,730,Kuuga Gai	end
 5140	by:job_ko,57,16	at:job_ko,46,41,858,Sight	end
-5141	at:job_ko,17,16,-1,Sight	end
+5141	at:job_ko,17,16,858,Sight	end
 5142	by:job_ko,127,125	at:job_ko,131,124,844,Crafting Tools	at:job_ko,129,129,844,Crafting Tools	at:job_ko,116,124,844,Crafting Tools	end
 5143	by:job_ko,131,124	by:job_ko,129,129	by:job_ko,116,124	at:job_ko,127,125,730,Red Leopard Joe	next:5142
 5144	by:job_ko,131,124	by:job_ko,129,129	by:job_ko,116,124	at:job_ko,127,125,730,Red Leopard Joe	next:5142
 5145	by:job_ko,127,125	at:job_ko,127,125,730,Red Leopard Joe	next:5142
 5146	by:job_ko,25,115	by:job_ko,4,1
-5149	end
-5150	end
-5151	end
-5152	end
-5153	end
-5154	end
-5155	end
-5156	end
-5157	end
-5158	item:2301,1	end
-5159	end
+5149	by:iz_ac02,131,82	at:iz_ac02,142,85,4_F_GUNSLINGER,Lusa	end
+5150	by:iz_ac02,131,82	at:iz_ac02,142,85,4_F_GUNSLINGER,Lusa	end
+5151	by:iz_ac02,131,82	at:iz_ac02,142,85,4_F_GUNSLINGER,Lusa	end
+5152	by:iz_ac02,131,82	at:iz_ac02,142,85,4_F_GUNSLINGER,Lusa	end
+5153	by:izlude,153,126	at:izlude,153,121,2_MONEMUS,Refining Machine Wagjak	end
+5154	by:izlude,153,126	at:izlude,145,122,4_M_04,Tadde	end
+5155	by:izlude,153,126	at:izlude,155,132,4_M_02,Locas	end
+5156	by:izlude,153,126	at:izlude,153,126,4_M_02,Refinery Owner Han	end
+5157	by:izlude,96,125	at:izlude,96,125,4_CAT_SAILOR2,Enchanter Mounds	end
+5158	by:izlude,96,125	at:izlude,96,125,4_CAT_SAILOR2,Enchanter Mounds	item:2301,1	end
+5159	by:izlude,96,125	at:izlude,108,139,4_CAT_SAILOR3,Enchanter Almond J	end
 5225	back:moc_para01,41,169,64,Reno
 5304	by:verus04,133,212	by:verus04,3,3	at:verus04,133,212,2_M_SWORDMASTER,Police Chief Kesler	at:verus04,3,3,CLEAR_NPC,Perishing blessing society	end
 5305	by:verus03,36,113	at:verus03,36,113,2_M_THIEFMASTER,Police Officer Salgran	next:5310
@@ -715,7 +717,7 @@
 5455	by:prt_q,178,185	at:prt_q,77,98,4_M_03,Village Lad	next:5456
 5456	by:prt_q,77,98	at:prt_q,156,324,4_EP16_SPIEGEL,Chief Guard	next:5452
 5457	by:prt_q,276,242	at:prt_q,229,317,4_F_RUSCHILD,Girl	next:5458
-5458	by:prt_q,229,317	at:prt_q,55,347,4W_F_01,Rosa Erinin	at:prt_q,57,346,4W_F_01,Rosa Erinin	next:5459
+5458	by:prt_q,229,317	at:prt_q,55,347,4W_F_01,Rosa Erinin	at:prt_q,57,346,4_F_RUSCHILD,Girl	next:5459
 5459	by:prt_q,55,347	by:prt_q,57,346	at:prt_q,156,324,4_EP16_SPIEGEL,Chief Guard	next:5452
 5460	by:prt_q,140,304	at:prt_q,68,336,4_M_GEF_SOLDIER,Soldier	next:5461
 5461	by:prt_q,68,336	at:prt_q,79,102,4_M_GEF_SOLDIER,Soldier	next:5462
@@ -774,13 +776,13 @@
 5936	by:rachel,72,133	at:rachel,70,135,4_M_DST_CHILD,Mejai	item:1000407,1	next:5937
 5937	by:rachel,70,135	at:rachel,70,135,4_M_DST_CHILD,Mejai	next:5942
 5942	by:rachel,70,135	at:rachel,70,135,4_M_DST_CHILD,Mejai	end
-6000	next:6001
-6001	next:6002
-6002	end
+6000	by:payon_in01,62,10	at:payon_in01,62,10,753,Phoenix	next:6001
+6001	by:payon_in01,62,10	at:payon_in01,62,10,753,Phoenix	next:6002
+6002	by:payon_in01,62,10	at:payon_in01,62,10,753,Phoenix	end
 6005	by:morocc_in,174,30	at:morocc_in,174,30,716,Kid	item:732,1	item:748,1	item:929,1	next:6006
-6006	by:morocc_in,174,30	at:job_soul,30,31,-1,Maia	at:job_soul,35,30,-1,Maia	next:6007
+6006	by:morocc_in,174,30	at:job_soul,30,31,-1,Maia	at:job_soul,35,30,716,Maia	next:6007
 6007	by:job_soul,30,31	by:job_soul,35,30	at:job_soul,30,35,827,Monk Spirit	at:job_soul,30,25,754,Sage Spirit	at:job_soul,25,30,744,Alchemist Spirit	next:6008
-6008	by:job_soul,30,35	by:job_soul,30,25	by:job_soul,25,30	at:job_soul,30,31,-1,Maia	at:job_soul,35,30,-1,Maia	end
+6008	by:job_soul,30,35	by:job_soul,30,25	by:job_soul,25,30	at:job_soul,30,31,-1,Maia	at:job_soul,35,30,716,Maia	end
 6010	by:aldeba_in,223,167	at:aldeba_in,223,167,709,Tzerero	item:907,30	item:938,30	end
 6015	by:que_ng,30,65	at:einbroch,184,194,881,Suspicious Man	next:6016
 6016	by:einbroch,184,194	at:einbroch,184,194,881,Suspicious Man	item:1010,1	item:7053,5	next:6017
@@ -801,13 +803,13 @@
 7006	by:job_duncer,69,110	at:job_duncer,95,93,101,Bijou	end
 7007	by:payon,215,102	at:comodo,172,230,730,Wandering Master	next:7008
 7008	by:comodo,172,230	at:comodo,172,230,730,Wandering Master	item:994,1	item:995,1	item:996,1	item:997,1	next:7009
-7009	by:comodo,172,230	at:job_star,161,33,77,Cheehee	next:7010
-7010	by:job_star,161,33	at:job_star,161,33,77,Cheehee	next:7011
+7009	by:comodo,172,230	at:job_star,161,33,77,Cheehee	via:job_star,29,33,59,Daru	via:job_star,95,33,106,Beeryu	via:job_star,161,33,77,Cheehee	next:7010
+7010	by:job_star,161,33	at:job_star,161,33,77,Cheehee	via:job_star,161,33,77,Cheehee	item:1000,1	item:1001,1	next:7011
 7011	by:job_star,161,33	at:comodo,172,230,730,Wandering Master	end
 7012	by:mid_campin,68,185	at:mid_camp,199,311,884,Mr. Kidd
 7013	by:mid_camp,199,311	at:mid_campin,68,185,803,Pursuit Party Leader	next:7014
 7014	by:mid_campin,68,185	at:mid_camp,199,311,884,Mr. Kidd	next:7015
-7015	by:mid_camp,199,311	at:que_job01,84,17,885,Rin	next:7016
+7015	by:mid_camp,199,311	at:que_job01,84,17,885,Rin	via:que_job01,82,95,46,Bar Master	via:que_job01,84,17,885,Rin	next:7016
 7016	by:que_job01,84,17	at:hu_fild04,235,103,844,Heap of Earth	next:7017
 7017	by:hu_fild04,235,103	at:que_job01,84,17,885,Rin	next:7018
 7018	by:que_job01,84,17	at:mid_camp,199,311,884,Mr. Kidd	item:6027,1	item:6029,1	next:7019
@@ -822,12 +824,12 @@
 7027	by:que_dan02,21,37	at:mid_camp,199,311,884,Mr. Kidd	next:7028
 7028	by:mid_camp,199,311	at:que_dan02,115,53,456,Man	next:7029
 7029	by:que_dan02,115,53	at:mid_camp,199,311,884,Mr. Kidd	next:7030
-7030	by:mid_camp,199,311	by:que_job01,144,54	at:que_job01,144,54,885,Rin	next:7030
+7030	by:mid_camp,199,311	by:que_job01,144,54	at:que_job01,144,54,885,Rin	via:que_job01,144,54,885,Rin	item:6027,1	item:6029,1	next:7030
 7035	by:mid_campin,68,185	at:mid_camp,191,206,852,Manager	next:7036
 7036	by:mid_camp,191,206	at:mid_campin,68,185,803,Pursuit Party Leader	end
 7037	by:mid_campin,68,185	at:mid_camp,256,272,897,Defaria	next:7038
-7038	by:mid_camp,256,272	at:mid_camp,256,272,897,Defaria	next:7039
-7039	by:mid_camp,256,272	at:mid_camp,256,272,897,Defaria	next:7040
+7038	by:mid_camp,256,272	at:mid_camp,256,272,897,Defaria	via:mid_camp,256,272,897,Defaria	item:516,20	item:7201,30	next:7039
+7039	by:mid_camp,256,272	at:mid_camp,256,272,897,Defaria	via:mid_camp,199,311,884,Mr. Kidd	item:549,2	next:7040
 7040	by:mid_camp,256,272	at:mid_campin,68,185,803,Pursuit Party Leader	item:549,2	next:7041
 7041	by:mid_campin,68,185	at:mid_camp,256,272,897,Defaria	end
 7042	by:mid_camp,143,306	at:mid_camp,143,306,946,Breeder Taab	item:579,50	next:7047
@@ -845,21 +847,21 @@
 7054	by:gef_fild05,80,149	at:gef_fild05,80,149,877,Myu	end
 7055	by:gef_fild05,80,149	at:gef_fild05,80,149,877,Myu	end
 7056	by:spl_in01,32,306	at:spl_fild02,45,214,844,????	next:7057
-7057	by:spl_fild02,45,214	at:nyd_dun01,58,223,844,Petrified Sapha	next:7058
-7058	by:nyd_dun01,58,223	at:spl_in01,32,306,447,Splendide Guard	next:7059
+7057	by:spl_fild02,45,214	at:nyd_dun01,58,223,844,Petrified Sapha	via:spl_fild02,328,323,844,????	via:spl_fild01,341,109,844,????	via:spl_fild01,375,109,-1,to_dun01	next:7058
+7058	by:nyd_dun01,58,223	at:spl_in01,32,306,447,Splendide Guard	via:spl_in01,32,306,447,Splendide Guard	next:7059
 7059	by:spl_in01,32,306	at:nyd_dun01,58,223,844,Petrified Sapha	next:7060
 7060	by:nyd_dun01,58,223	at:manuk,278,177,454,Villager	at:manuk,281,177,449,Villager	next:7061
-7061	by:manuk,278,177	by:manuk,281,177	at:man_in01,175,59,454,Snorren	next:7062
+7061	by:manuk,278,177	by:manuk,281,177	at:man_in01,175,59,454,Snorren	via:man_in01,175,59,454,Snorren	next:7062
 7062	by:man_in01,175,59	at:spl_in01,32,306,447,Splendide Guard	next:7063
-7063	by:spl_in01,32,306	at:spl_fild01,329,29,844,???	next:7064
-7064	by:spl_fild01,329,29	at:man_in01,17,128,454,Snorren	next:7065
-7065	by:man_in01,17,128	at:man_in01,19,126,450,Luik	next:7066
+7063	by:spl_in01,32,306	at:spl_fild01,329,29,844,???	via:spl_fild01,357,44,844,???	via:spl_fild01,312,79,844,???	next:7064
+7064	by:spl_fild01,329,29	at:man_in01,17,128,454,Snorren	via:man_in01,175,59,454,Snorren	next:7065
+7065	by:man_in01,17,128	at:man_in01,19,126,450,Luik	via:man_in01,22,126,441,Captured Laphine	next:7066
 7066	by:man_in01,19,126	at:nyd_dun01,58,223,844,Petrified Sapha	next:7067
 7067	by:nyd_dun01,58,223	at:man_in01,17,128,454,Snorren	at:man_in01,19,126,450,Luik	item:6084,1	item:6085,1	next:7068
 7068	by:man_in01,17,128	by:man_in01,19,126	at:nyd_dun01,58,223,844,Petrified Sapha	next:7069
 7069	by:nyd_dun01,58,223	at:man_in01,175,59,454,Snorren	next:7070
 7070	by:man_in01,175,59	at:spl_in01,32,306,447,Splendide Guard	next:7071
-7071	by:spl_in01,32,306	at:spl_in02,236,92,447,Arc	at:spl_in02,239,93,447,Arc	end
+7071	by:spl_in01,32,306	at:spl_in02,236,92,447,Arc	at:spl_in02,239,93,441,Terra	end
 7074	by:manuk,252,116	at:manuk,252,116,450,Manuk Galtun	end
 7075	by:manuk,252,116	at:manuk,252,116,450,Manuk Galtun	end
 7076	by:mid_camp,192,239	at:mid_camp,146,306,982,Pet Breeder	end
@@ -879,9 +881,9 @@
 7103	by:job3_guil01,16,20	at:veins,223,180,941,Girl	next:7104
 7104	by:veins,223,180	at:veins,337,284,139,
 7105	by:veins,337,284	at:veins,337,284,139,	next:7106
-7106	by:veins,337,284	at:job3_guil01,79,15,919,Estillda	next:7107
+7106	by:veins,337,284	at:job3_guil01,79,15,919,Estillda	via:job3_guil01,82,95,940,Daora	next:7107
 7107	by:job3_guil01,79,15	at:job3_guil02,49,43,457,Dandelion	next:7108
-7108	by:job3_guil02,49,43	at:job3_guil01,16,20,894,Mayshell	item:6150,1	next:7109
+7108	by:job3_guil02,49,43	at:job3_guil01,16,20,894,Mayshell	via:ra_in01,175,196,866,Oresa Rava	item:6150,1	next:7109
 7109	by:job3_guil01,16,20	by:ve_fild02,330,384
 7110	by:ve_fild02,330,384	at:ve_fild02,330,384,466,Girl	at:job3_guil03,146,70,466,Renzak
 7111	back:job3_guil03,146,70,466,Renzak
@@ -941,15 +943,15 @@
 7182	by:mid_campin,93,114	next:7183
 7183	at:man_in01,315,52,450,Guard Captain Avalanche	next:7184
 7184	by:man_in01,315,52	at:dic_in01,42,264,453,Adventurer Clerk	end
-7185	at:mid_campin,168,170,59,Inspector Doha	next:7186
+7185	at:mid_campin,168,170,59,Inspector Doha	via:mid_campin,168,170,59,Inspector Doha	next:7186
 7186	by:mid_campin,168,170	at:dic_in01,245,119,884,Shay	next:7187
 7187	by:dic_in01,245,119	at:dic_in01,245,119,884,Shay	next:7191
 7188	by:dicastes01,207,210	at:dic_in01,245,119,884,Shay	end
 7189	by:dicastes01,112,248	at:dic_in01,245,119,884,Shay	end
 7190	by:dicastes01,249,140	at:dic_in01,245,119,884,Shay	end
-7191	by:dic_in01,245,119	at:dic_fild01,231,174,496,BK	item:6304,1	next:7192
+7191	by:dic_in01,245,119	at:dic_fild01,231,174,496,BK	via:dic_fild01,231,174,496,BK	via:dic_fild01,231,174,496,BK	item:6304,1	next:7192
 7192	by:dic_fild01,231,174	at:dic_in01,245,119,884,Shay	next:7193
-7193	by:dic_in01,245,119	at:dic_fild02,269,55,-1,ep133_crack	next:7194
+7193	by:dic_in01,245,119	next:7194
 7197	by:dic_in01,245,119	at:dic_in01,42,264,453,Adventurer Clerk	item:6304,3	next:7198
 7198	by:dic_in01,42,264	at:dic_in01,299,268,139,	at:dic_in01,300,280,493,Minister Ahat	end
 7199	by:dic_in01,294,276	at:dic_in01,294,276,498,Secret Adjutant	item:6305,10	item:6306,10	item:6307,10	next:7200
@@ -964,7 +966,7 @@
 7210	by:dic_dun01,274,114	at:bif_fild01,335,168,497,Cheshire	item:6392,1	next:7208
 7211	by:bif_fild01,161,355	at:bif_fild01,158,340,447,Laphine Soldier	end
 7212	next:7213
-7213	at:mora,48,152,512,Sharp Eyed Man	end
+7213	at:mora,48,152,512,Sharp Eyed Man	via:mora,46,152,510,Flower Smelling Lady	end
 7214	by:moc_para01,23,35	at:comodo,173,354,1_M_JOBTESTER,Dispatched Instructor	next:7215
 7215	by:comodo,173,354	at:comodo,173,354,1_M_JOBTESTER,Dispatched Instructor	next:7216
 7216	by:comodo,173,354	at:um_fild01,34,280,1_M_JOBTESTER,Instructor Romeo	next:7217
@@ -984,15 +986,15 @@
 7231	by:ice_dun01,154,13	at:ice_dun01,154,13,4_F_JOB_BLACKSMITH,Dispatched Instructor	item:519,1	item:7066,30	item:7453,1	next:7232
 7232	by:ice_dun01,154,13	at:moc_para01,23,35,4_M_KNIGHT_BLACK,Instructor Ur	end
 7233	by:moc_para01,23,35	at:mid_camp,212,229,4_F_HUWOMAN,Dispatched Instructor	next:7234
-7234	by:mid_camp,212,229	at:mid_camp,212,229,4_F_HUWOMAN,Dispatched Instructor	next:7237
+7234	by:mid_camp,212,229	at:mid_camp,212,229,4_F_HUWOMAN,Dispatched Instructor	via:man_fild01,43,234,4_DST_SOLDIER,Dispatched Instructor	via:man_fild01,43,234,4_DST_SOLDIER,Dispatched Instructor	via:spl_fild02,377,149,4_M_DST_MASTER,Dispatched Instructor	via:spl_fild02,377,149,4_M_DST_MASTER,Dispatched Instructor	next:7237
 7235	by:man_fild01,43,234	at:man_fild01,43,234,4_DST_SOLDIER,Dispatched Instructor	end
 7236	by:spl_fild02,377,149	at:spl_fild02,377,149,4_M_DST_MASTER,Dispatched Instructor	end
 7237	by:mid_camp,212,229	at:moc_para01,23,35,4_M_KNIGHT_BLACK,Instructor Ur	end
 7238	by:moc_para01,111,83	at:moc_para01,111,83,2_M_OLDBLSMITH,Blacksmith Thorn	next:7240
 7240	by:moc_para01,111,83	at:moc_para01,111,83,2_M_OLDBLSMITH,Blacksmith Thorn	next:7241
 7241	by:moc_para01,111,83	at:moc_para01,111,83,2_M_OLDBLSMITH,Blacksmith Thorn	end
-7242	by:malangdo,165,223	at:malangdo,211,203,560,[Meow Team] Charo	next:7243
-7243	by:malangdo,211,203	at:malangdo,211,203,560,[Meow Team] Charo	item:6428,1	next:7246
+7242	by:malangdo,165,223	at:malangdo,211,203,560,[Meow Team] Charo	via:malangdo,211,203,560,[Meow Team] Charo	item:746,1	next:7243
+7243	by:malangdo,211,203	at:malangdo,211,203,560,[Meow Team] Charo	via:malangdo,175,163,844,Meowbell	item:6428,1	next:7246
 7244	by:malangdo,212,204	at:malangdo,215,201,553,[Meow Team] Roku	item:6428,1	end
 7245	by:malangdo,212,204	at:malangdo,215,201,553,[Meow Team] Roku	item:6428,1	end
 7246	by:malangdo,211,203	at:malangdo,172,178,560,Cat Detective	next:7247
@@ -1042,7 +1044,7 @@
 7371	by:malaya,169,350	at:malaya,295,171,582,Collection Dealer Woeon	item:6503,1	next:7385
 7372	by:malaya,169,350	at:malaya,223,267,941,Talah	item:6503,1	next:7386
 7373	by:malaya,169,350	at:malaya,224,267,573,Romel	item:6503,1	next:7387
-7374	by:malaya,169,350	at:malaya,169,350,475,Imelda	next:7375
+7374	by:malaya,169,350	at:malaya,169,350,475,Imelda	via:malaya,181,353,574,Old Man Nardo	item:6503,1	next:7375
 7375	by:malaya,169,350	at:malaya,169,350,475,Imelda	end
 7376	by:malaya,181,353	at:ma_fild01,261,208,580,Kiko in Mumbaki	item:6504,5	next:7377
 7377	by:ma_fild01,261,208	at:malaya,181,353,574,Old Man Nardo	item:6503,5	next:7378
@@ -1083,7 +1085,7 @@
 7413	by:ecl_in01,35,51
 7414	at:ecl_in01,82,70,4_M_FAIRYSOLDIER,Eclage Guard	next:7415
 7415	by:ecl_in01,82,70	at:ecl_in03,245,93,4_F_FAIRY,Chief of Staff	next:7416
-7416	by:ecl_in03,245,93	at:ecl_in03,41,90,4_M_FARIYKING,Mayor Jun Kardui	next:7417
+7416	by:ecl_in03,245,93	at:ecl_in03,41,90,4_M_FARIYKING,Mayor Jun Kardui	via:ecl_in01,82,70,4_M_FAIRYSOLDIER,Eclage Guard	next:7417
 7417	by:ecl_in03,41,90	at:ecl_in01,82,70,4_M_FAIRYSOLDIER,Eclage Guard	at:eclage,112,40,4_M_FAIRYSOLDIER2,Eclage Guard Leo	at:ecl_fild01,205,86,4_M_FAIRYSOLDIER2,Eclage Messenger Roy	next:7421
 7418	by:ecl_in01,82,70	at:ecl_in01,82,70,4_M_FAIRYSOLDIER,Eclage Guard	item:944,5	item:6023,5	item:6032,5	end
 7419	by:ecl_fild01,205,86	at:ecl_fild01,205,86,4_M_FAIRYSOLDIER2,Eclage Messenger Roy	item:6552,1	end
@@ -1122,23 +1124,23 @@
 7452	by:ecl_in03,41,90	at:bif_fild02,311,91,4_FAIRYDEADLEAF,Dead Laphine	next:7453
 7453	by:bif_fild02,311,91	at:ecl_in03,41,90,4_M_FARIYKING,Mayor Jun Kardui	end
 7471	end
-7472	next:7473
-7473	end
-7474	end
-7475	end
-7476	end
-7477	end
-7478	end
-7479	end
-7480	next:7483
-7481	next:7483
-7482	next:7483
-7483	end
-7484	end
-7485	end
-7486	end
-7487	end
-7516	end
+7472	by:izlude,198,213	at:izlude,122,207,4_M_KHKYEL,Criatura Academy Staff	next:7473
+7473	by:izlude,122,207	at:izlude,122,207,4_M_KHKYEL,Criatura Academy Staff	end
+7474	by:izlude,120,207	at:izlude,120,207,8W_SOLDIER,Information Staff	end
+7475	by:izlude,179,75	at:izlude,120,207,8W_SOLDIER,Information Staff	end
+7476	by:izlude,207,167	at:izlude,120,207,8W_SOLDIER,Information Staff	end
+7477	by:izlude,45,94	at:izlude,120,207,8W_SOLDIER,Information Staff	end
+7478	by:iz_ac01,59,43	at:iz_ac01,59,43,4_M_6THPRIN1,Therapist	end
+7479	by:izlude,140,249	at:izlude,140,249,4_M_NOV_RUMIN,Academy Student	end
+7480	by:iz_ac02,52,136	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	next:7483
+7481	by:iz_ac02,49,134	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	next:7483
+7482	by:iz_ac02,55,134	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	next:7483
+7483	by:iz_ac02,52,136	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	end
+7484	by:iz_ac02,49,134	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	at:iz_ac02,49,134,4_M_HUMAN_02,Vicente	end
+7485	by:iz_ac02,55,134	at:iz_ac02,52,136,4_F_MAYSEL,Guest Lecturer Mayssel	at:iz_ac02,55,134,4_M_GUILLOTINE,Verkhasel	end
+7486	by:iz_ac02,49,134	at:iz_ac02,49,134,4_M_HUMAN_02,Vicente	end
+7487	by:iz_ac02,62,139	at:iz_ac02,62,139,4_M_NOV_RUMIN,Lumin	end
+7516	by:te_alde_gld,218,182	by:te_prt_gld,125,149	at:te_alde_gld,218,182,4_M_HUMAN_02,Kafragarten Instructor	at:te_prt_gld,125,149,4_M_HUMAN_02,Gloria Instructor	end
 7568	by:dali02,134,119	by:amatsu,229,236	at:dali02,134,119,4_F_NOVICE,Historian Shep	next:7577
 7569	at:dali02,134,119,4_F_NOVICE,Historian Shep
 7570	at:dali02,134,119,4_F_NOVICE,Historian Shep
@@ -1188,17 +1190,17 @@
 7624	by:verus04,144,193	at:verus03,107,177,4_M_EDEN_GUARDER,Luke Lapez	next:7625
 7625	by:verus03,107,177	at:verus03,107,177,4_M_EDEN_GUARDER,Luke Lapez	item:513,1	item:517,2	item:11520,1	next:7626
 7626	by:verus03,107,177	at:verus04,144,193,4_M_IAN,Ian Atnad	item:11519,1	next:7627
-7627	by:verus04,144,193	at:verus04,144,193,4_M_IAN,Ian Atnad
+7627	by:verus04,144,193	at:verus04,144,193,4_M_IAN,Ian Atnad	via:verus04,144,193,4_M_IAN,Ian Atnad
 7628	by:verus03,103,177	at:verus03,103,177,4_M_BOSSCAT,Machinist Lloyd	item:6756,10	next:7629
 7629	by:verus03,103,177	at:verus03,103,177,4_M_BOSSCAT,Machinist Lloyd	end
-7641	by:verus04,144,193	at:verus03,167,257,4_M_LGTGUARD,Access Controller Damhw	at:verus03,172,257,4_M_LGTGUARD,Access Controller Damhw	at:verus03,52,250,4_M_LGTGUARD,Access Controller Damhw	end
+7641	by:verus04,144,193	at:verus03,167,257,4_M_LGTGUARD,Access Controller Damhw	at:verus03,172,257,4_M_LGTGUARD,Access Controller Gyuhw	at:verus03,52,250,4_M_LGTGUARD,Access Controller Geuma	end
 7642	by:verus04,144,193	at:verus02,60,30,4_ENERGY_BLUE,Strewn paper	next:7643
 7643	at:verus04,144,193,4_M_IAN,Ian Atnad	next:7644
-7644	by:verus04,144,193	at:moc_para01,133,170,4_F_EDEN_MASTER,Commander Arquien	next:7645
+7644	by:verus04,144,193	at:moc_para01,133,170,4_F_EDEN_MASTER,Commander Arquien	via:moc_para01,133,170,4_F_EDEN_MASTER,Commander Arquien	next:7645
 7645	by:moc_para01,133,170	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	item:6757,5	next:7646
-7646	by:verus04,172,149	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	next:7647
+7646	by:verus04,172,149	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	via:verus04,170,150,CLEAR_NPC,Record player	next:7647
 7647	by:verus04,172,149	at:verus04,144,193,4_M_IAN,Ian Atnad	next:7648
-7648	by:verus04,144,193	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	next:7649
+7648	by:verus04,144,193	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	via:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	via:verus04,170,150,CLEAR_NPC,Record player	item:6824,5	next:7649
 7649	by:verus04,172,149	at:verus04,144,193,4_M_IAN,Ian Atnad	end
 7650	by:verus04,172,149	at:verus04,170,150,CLEAR_NPC,Record player	next:7651
 7651	by:verus04,170,150	at:verus04,172,149,4_F_EDEN_MASTER,Commander Arquien	end
@@ -1215,16 +1217,16 @@
 7687	by:prt_cas_q,26,30	at:prt_cas,177,164,HIDDEN_WARP_NPC,	next:7688
 7688	by:prt_cas,177,164	next:7689
 7689	at:prt_cas,183,164,HIDDEN_WARP_NPC,	next:7690
-7690	by:prt_cas,183,164	at:prt_cas,25,35,4_EP16_SKIA,Skia Nerius	at:prt_cas,27,34,4_EP16_SKIA,Skia Nerius	next:7691
+7690	by:prt_cas,183,164	at:prt_cas,25,35,4_EP16_SKIA,Skia Nerius	at:prt_cas,27,34,4_EP16_NIHIL,Unstable Nyhill	next:7691
 7691	by:prt_cas,25,35	by:prt_cas,27,34	at:prt_cas_q,26,30,4_M_RUSMAN1,Chamberlain Bell	next:7692
 7692	by:prt_cas_q,26,30	at:2@mir,101,93,4_EP16_GRANZ,Kronecker G. Heine	next:7693
-7693	by:2@mir,101,93	at:prt_lib,85,82,1_M_JOBTESTER,Ian Walther	at:prt_lib,88,83,1_M_JOBTESTER,Ian Walther	at:prt_lib,91,78,1_M_JOBTESTER,Ian Walther	end
-7694	by:prt_lib,91,85	at:prt_lib,91,85,4_M_JOB_WIZARD,Mage Nillem	next:7695
+7693	by:2@mir,101,93	at:prt_lib,85,82,1_M_JOBTESTER,Ian Walther	at:prt_lib,88,83,4_EP16_LOUVIERE,Levuiere Wigner	at:prt_lib,91,78,4_EP16_MAX,Maximilian Roegenburg	end
+7694	by:prt_lib,91,85	at:prt_lib,91,85,4_M_JOB_WIZARD,Mage Nillem	via:prt_lib,76,80,1_M_01,Lindt the Librarian	next:7695
 7695	by:prt_lib,91,85	at:prt_pri00,58,128,4_M_JOB_HUNTER,Overwatcher Terketh	next:7696
 7696	by:prt_pri00,58,128	at:prt_cas_q,26,30,4_M_RUSMAN1,Chamberlain Bell	next:7697
 7697	by:prt_cas_q,26,30	at:prt_cas_q,18,136,4_EP16_SPICA,Spica Nerius	next:7698
 7698	by:prt_cas_q,18,136	at:prt_cas_q,19,85,4_EP16_GRANZ,Kronecker G. Heine	next:7699
-7699	by:prt_cas_q,19,85	at:prt_lib,91,85,4_M_JOB_WIZARD,Mage Nillem	next:7700
+7699	by:prt_cas_q,19,85	at:prt_lib,91,85,4_M_JOB_WIZARD,Mage Nillem	via:prt_cas_q,28,28,4_M_JOB_WIZARD,Court Mage Nillem	next:7700
 7700	by:prt_lib,91,85	next:7701
 7701	at:prt_lib_q,91,85,4_M_JOB_WIZARD,Nillem	next:7702
 7702	by:prt_lib_q,91,85	at:prt_q,157,334,4_M_JOB_WIZARD,Nillem	next:7703
@@ -1250,7 +1252,7 @@
 7734	by:lighthalzen,309,263	at:prt_cas_q,21,39,4_EP16_NIHIL,Nihil M. Heine	fight:Suspicious mercenary	next:7735
 7735	by:prt_cas_q,21,39	at:y_airport,168,41,4_EP16_CRUX,Crux	next:7736
 7736	by:y_airport,168,41	at:lhz_in02,239,148,4_M_PHILOFONTES,Philopontess	next:7737
-7737	by:lhz_in02,239,148	at:rebel_in,65,46,4_M_GUNSLINGER2,Rebellion Squadder	next:7738
+7737	by:lhz_in02,239,148	at:rebel_in,65,46,4_M_GUNSLINGER2,Rebellion Squadder	via:einbroch,239,269,4_M_LAZY,Unusual person	via:einbech,46,208,4_M_LAZY,Lazy	via:einbech,76,131,4_M_LAZY,Lazy	via:einbech,217,82,4_M_LAZY,Lazy	via:rebel_in,21,45,4_M_LAZY,Lazy	via:rebel_in,86,61,4_M_LAZY,Lazy	via:rebel_in,86,61,4_M_LAZY,Lazy	next:7738
 7738	by:rebel_in,65,46	at:ein_in01,269,285,4_EP16_NIHIL,Nihil	next:7739
 7739	by:ein_in01,269,285	next:7740
 7740	item:25179,1	next:7741
@@ -1287,7 +1289,7 @@
 7793	by:har_in01,20,30	at:harboro1,80,218,4_M_COSTELL,Costello	next:7794
 7794	by:harboro1,80,218	at:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	next:7795
 7795	by:har_in01,20,30	at:rockrdg1,156,312,4_ENERGY_RED,Unmoving Freight Train	next:7796
-7796	by:rockrdg1,156,312	at:har_in01,14,24,4_M_EVOKASCUDI,Ivoka Skudi	next:7797
+7796	by:rockrdg1,156,312	at:har_in01,14,24,4_M_EVOKASCUDI,Ivoka Skudi	via:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	next:7797
 7797	by:har_in01,14,24	at:har_in01,89,26,4_M_JOHNNYJAMES,Johnny James	next:7798
 7798	by:har_in01,89,26	at:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	next:7799
 7799	by:har_in01,20,30	at:harboro1,288,193,4_M_SEANMCCURDY,Shawn McCurdy	next:7800
@@ -1297,7 +1299,7 @@
 7803	by:rockrdg2,295,309	at:har_in01,89,26,4_M_JOHNNYJAMES,Johnny James	item:25249,1	next:7804
 7804	by:har_in01,89,26	at:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	next:7805
 7805	by:har_in01,20,30	at:rockmi2,10,86,4_M_SEANMCCURDY,Shawn McCurdy	next:7806
-7806	by:rockmi2,10,86	at:rockmi2,10,86,4_M_SEANMCCURDY,Shawn McCurdy	next:7807
+7806	by:rockmi2,10,86	at:rockmi2,10,86,4_M_SEANMCCURDY,Shawn McCurdy	via:rockmi2,97,120,4_ENERGY_WHITE,Broken Elevator	via:rockmi2,97,120,4_ENERGY_WHITE,Broken Elevator	next:7807
 7807	by:rockmi2,10,86	at:rockrdg2,295,309,4_M_ALBERTFORD,Albert Ford	item:25278,5	item:25283,5	next:7808
 7808	by:rockrdg2,295,309	at:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	item:25248,1	next:9457
 7809	by:har_in01,20,30	at:har_in01,20,30,4_M_YATTWARP,Wyatt Warp	end
@@ -1364,15 +1366,15 @@
 8032	by:airplane_01,238,154	at:airplane,236,163,4_M_REINDEER,Airship Captain	next:8033
 8033	by:airplane,236,163	at:airplane,236,163,4_M_REINDEER,Airship Captain	item:576,2	item:7340,2	next:8034
 8034	by:airplane,236,163	at:airplane_01,238,154,4_M_REINDEER,Airship Captain	next:8035
-8035	by:airplane_01,238,154	at:airplane_01,238,154,4_M_REINDEER,Airship Captain	end
+8035	by:airplane_01,238,154	at:airplane_01,238,154,4_M_REINDEER,Airship Captain	via:airplane_01,238,154,4_M_REINDEER,Airship Captain	end
 8036	by:airplane,236,63	at:airplane,33,69,1_F_MERCHANT_01,Kaci	next:8037
 8037	by:airplane,33,69	at:airplane,33,69,1_F_MERCHANT_01,Kaci	next:8038
 8038	by:airplane,33,69	at:airplane,236,63,4_M_KID1,Hallen	next:8039
 8039	by:airplane,236,63	at:airplane,236,63,4_M_KID1,Hallen	next:8040
 8040	by:airplane,236,63	at:airplane,236,63,4_M_KID1,Hallen
 8041	by:airplane,236,63	at:airplane,33,69,1_F_MERCHANT_01,Kaci	next:8042
-8042	by:airplane,236,63	by:airplane,33,69	at:ein_in01,261,35,HIDDEN_WARP_NPC,lab03	next:8043
-8043	by:ein_in01,261,35	at:airplane,236,163,4_M_REINDEER,Airship Captain	end
+8042	by:airplane,236,63	by:airplane,33,69	at:ein_in01,261,35,HIDDEN_WARP_NPC,lab03	via:ein_in01,264,17,HIDDEN_WARP_NPC,	next:8043
+8043	by:ein_in01,261,35	at:airplane,236,163,4_M_REINDEER,Airship Captain	via:airplane,236,163,4_M_REINDEER,Airship Captain	end
 8044	by:yuno,111,156	at:airplane,33,69,1_F_MERCHANT_01,Kaci	next:8045
 8045	by:airplane,33,69	at:airplane,236,163,4_M_REINDEER,Airship Captain	next:8046
 8046	by:airplane,236,163	at:yuno,111,156,90,Euslan	next:8047
@@ -1384,7 +1386,7 @@
 8052	by:odin_tem01,130,134	at:yuno,111,156,90,Euslan	end
 8053	by:hu_in01,387,245	at:hu_fild06,34,123,97,Postell Schuwell	next:8054
 8054	by:hu_fild06,34,123	at:hu_in01,387,245,849,Allen Schuwell	item:504,1	next:8055
-8055	by:hu_in01,387,245	at:hu_in01,387,245,849,Allen Schuwell	next:8056
+8055	by:hu_in01,387,245	at:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,370,255,139,Upper Drawer	via:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,370,255,139,Upper Drawer	via:hu_in01,387,245,849,Allen Schuwell	via:hu_in01,387,245,849,Allen Schuwell	next:8056
 8056	by:hu_in01,387,245	at:hu_in01,370,255,139,Upper Drawer	end
 8057	by:hugel,198,169	at:hugel,191,172,892,Manainne	next:8058
 8058	by:hugel,191,172	at:hugel,196,164,50,El Schatt	next:8059
@@ -1392,7 +1394,7 @@
 8060	by:hugel,100,103	at:hugel,196,164,50,El Schatt	next:8061
 8061	by:hugel,196,164	at:hugel,191,172,892,Manainne	next:8062
 8062	by:hugel,191,172	at:niflheim,90,106,802,A Spirit	next:8063
-8063	by:niflheim,90,106	at:hugel,196,164,50,El Schatt	end
+8063	by:niflheim,90,106	at:hugel,196,164,50,El Schatt	via:hugel,191,172,892,Manainne	via:hugel,191,172,892,Manainne	via:hugel,191,172,892,Manainne	via:hugel,191,172,892,Manainne	end
 8064	back:hu_in01,15,372,74,Cellette Lavit
 8065	by:hu_in01,15,372	at:hugel,87,139,86,Maewan	next:8069
 8066	by:hu_in01,15,372	at:hugel,84,125,700,Layoma	next:8070
@@ -1413,7 +1415,7 @@
 8081	by:ein_in01,200,101	at:ein_in01,31,151,850,Satra	at:ein_in01,191,102,846,Kaijeta
 8082	by:ein_in01,191,102	at:ein_in01,31,151,850,Satra	next:8083
 8083	by:ein_in01,31,151	at:ein_in01,31,151,850,Satra	item:1003,10	next:8084
-8084	by:ein_in01,31,151	at:ein_in01,31,151,850,Satra	item:1003,10	next:8085
+8084	by:ein_in01,31,151	at:ein_in01,31,151,850,Satra	via:ein_in01,31,151,850,Satra	via:ein_in01,31,151,850,Satra	item:1003,10	next:8085
 8085	by:ein_in01,31,151	at:ein_in01,200,101,854,Klitzer	next:8086
 8086	by:ein_in01,200,101	at:ein_in01,191,102,846,Kaijeta	next:8087
 8087	by:ein_in01,191,102	at:ein_in01,200,101,854,Klitzer	item:7170,1	next:8088
@@ -1421,7 +1423,7 @@
 8089	by:ra_in01,384,246	at:rachel,114,232,869,Logan	next:8090
 8090	by:rachel,114,232	at:ra_in01,372,200,929,Manson	next:8091
 8091	by:ra_in01,372,200	at:rachel,48,237,894,Jenny	next:8092
-8092	by:rachel,48,237	at:rachel,120,47,85,Idle Merchant	next:8093
+8092	by:rachel,48,237	at:rachel,120,47,85,Idle Merchant	via:rachel,138,73,85,Idle Merchant	next:8093
 8093	by:rachel,120,47	at:ra_fild01,245,325,934,Suspicious Man	next:8094
 8094	by:ra_fild01,245,325	at:ra_in01,384,246,47,Vincent	next:8095
 8095	by:ra_in01,384,246	at:rachel,263,32,931,Kid	next:8096
@@ -1429,12 +1431,12 @@
 8097	by:ra_in01,384,246	at:rachel,48,237,894,Jenny	next:8098
 8098	by:rachel,48,237	at:ra_in01,384,246,47,Vincent	next:8099
 8099	by:ra_in01,384,246	at:ra_temin,277,159,932,High Priest Zhed	end
-8100	by:ra_temin,277,159	at:ra_temsky,99,99,936,Pope	next:8101
+8100	by:ra_temin,277,159	at:ra_temsky,99,99,936,Pope	via:ra_temin,134,128,926,Pope's Office Guard	item:7561,40	next:8101
 8101	by:ra_temsky,99,99	at:ra_temin,277,159,932,High Priest Zhed	at:ra_temin,288,151,-1,hidden1
 8102	by:ra_temin,277,159	at:ra_temin,288,151,-1,hidden1	next:8103
 8103	by:ra_temin,288,151	at:ra_temin,277,159,932,High Priest Zhed	next:8104
-8104	by:ra_temin,277,159	at:que_san04,119,203,-1,imir3	next:8105
-8105	by:que_san04,119,203	at:ra_temin,277,159,932,High Priest Zhed	end
+8104	by:ra_temin,277,159	at:que_san04,119,203,-1,imir3	via:ra_temin,272,143,-1,key1	next:8105
+8105	by:que_san04,119,203	at:ra_temin,277,159,932,High Priest Zhed	via:rachel,163,152,-1,imir3	end
 8106	by:ra_in01,250,19	at:rachel,73,244,919,Lachellen	next:8107
 8107	by:rachel,73,244	at:ra_in01,235,194,931,Katinshuell	next:8108
 8108	by:ra_in01,235,194	at:ra_in01,250,19,929,Mr. Shendar	next:8109
@@ -1449,13 +1451,13 @@
 8117	by:rachel,266,35	at:ra_in01,250,19,929,Mr. Shendar	next:8118
 8118	by:ra_in01,250,19	at:ra_in01,255,25,111,Book	next:8119
 8119	by:ra_in01,255,25	at:ra_in01,235,194,931,Katinshuell	item:7571,1	next:8120
-8120	by:ra_in01,235,194	at:ra_in01,235,194,931,Katinshuell	next:8121
-8121	by:ra_in01,235,194	at:ra_in01,235,194,931,Katinshuell	item:1201,1	next:8122
-8122	by:ra_in01,235,194	at:rachel,265,47,111,	end
+8120	by:ra_in01,235,194	at:ra_in01,235,194,931,Katinshuell	via:ra_in01,235,194,931,Katinshuell	via:ra_in01,235,194,931,Katinshuell	via:ra_in01,235,194,931,Katinshuell	next:8121
+8121	by:ra_in01,235,194	at:ra_in01,235,194,931,Katinshuell	via:ra_in01,235,194,931,Katinshuell	item:1201,1	next:8122
+8122	by:ra_in01,235,194	at:rachel,265,47,111,	via:rachel,265,47,111,	end
 8123	by:ayothaya,196,265	at:ayo_in01,145,163,839,Cook	next:8124
-8124	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	item:567,20	next:8125
-8125	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	item:568,10	next:8126
-8126	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	item:7286,30	end
+8124	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	via:ayothaya,153,86,843,Thongpool	item:567,20	next:8125
+8125	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	via:ayothaya,121,240,842,Mr. Jun	item:568,10	next:8126
+8126	by:ayo_in01,145,163	at:ayo_in01,145,163,839,Cook	via:ayothaya,213,94,841,Merchant	item:7286,30	end
 8127	by:ama_test,50,93	at:ama_test,50,100,762,Coach
 8128	by:ama_test,50,100	at:amatsu,223,236,763,Publisher	end
 8129	by:ama_test,50,100	at:amatsu,223,236,763,Publisher	at:ama_test,50,100,762,Coach	fight:Am Mut	fight:Am Mut	fight:Am Mut
@@ -1465,18 +1467,18 @@
 8133	by:amatsu,189,166	at:ama_in01,180,173,762,Kitsune Mask	next:8134
 8134	by:ama_in01,180,173	at:ama_in01,22,111,761,Grandma	next:8135
 8135	by:ama_in01,22,111	at:ama_in02,200,176,768,Lord of Palace	item:1022,1	fight:Nine Tails	end
-8196	by:mid_campin,376,120	at:mid_camp,165,245,748,Ryosen	next:8197
-8197	by:mid_camp,165,245	at:mid_camp,165,245,748,Ryosen	next:8198
+8196	by:mid_campin,376,120	at:mid_camp,165,245,748,Ryosen	via:mid_camp,165,245,748,Ryosen	via:mid_camp,165,245,748,Ryosen	next:8197
+8197	by:mid_camp,165,245	at:mid_camp,165,245,748,Ryosen	via:mid_camp,247,255,868,Hue	via:mid_camp,247,255,868,Hue	via:mid_camp,222,218,931,Hansenne	via:mid_camp,222,218,931,Hansenne	via:mid_camp,165,245,748,Ryosen	item:6036,1	next:8198
 8198	by:mid_camp,165,245	at:mid_campin,376,120,754,Research Official	item:6036,1	next:8199
 8199	by:mid_campin,376,120	at:mid_camp,165,245,748,Ryosen	next:8200
 8200	by:mid_camp,165,245	at:mid_camp,222,218,931,Hansenne	next:8201
-8201	by:mid_camp,222,218	at:mid_camp,222,218,931,Hansenne	next:8202
+8201	by:mid_camp,222,218	at:mid_camp,222,218,931,Hansenne	via:spl_fild02,314,165,844,School of Fish	next:8202
 8202	by:mid_camp,222,218	at:mid_camp,247,255,868,Hue	next:8203
-8203	by:mid_camp,247,255	at:mid_camp,247,255,868,Hue	next:8204
+8203	by:mid_camp,247,255	at:mid_camp,247,255,868,Hue	via:mid_camp,247,255,868,Hue	item:1024,1	item:6037,1	item:7031,1	item:7262,1	item:7521,1	next:8204
 8204	by:mid_camp,247,255	at:mid_camp,165,245,748,Ryosen	item:6038,1	next:8205
 8205	by:mid_camp,165,245	at:mid_campin,376,120,754,Research Official	next:8206
-8206	by:mid_campin,376,120	at:mid_campin,376,120,754,Research Official	fight:Thief Bug	fight:Thief Bug	fight:Thief Bug	next:8207
-8207	by:mid_campin,376,120	at:mid_camp,222,218,931,Hansenne	next:8208
+8206	by:mid_campin,376,120	at:mid_campin,376,120,754,Research Official	via:mid_campin,376,120,754,Research Official	fight:Thief Bug	fight:Thief Bug	fight:Thief Bug	next:8207
+8207	by:mid_campin,376,120	at:mid_camp,222,218,931,Hansenne	via:mid_camp,222,218,931,Hansenne	next:8208
 8208	by:mid_camp,222,218	at:mid_camp,247,255,868,Hue	next:8209
 8209	by:mid_camp,247,255	at:mid_camp,165,245,748,Ryosen	item:6038,1	next:8210
 8210	by:mid_camp,165,245	at:mid_campin,376,120,754,Research Official	end
@@ -1492,8 +1494,8 @@
 8220	by:izlude_in,82,163	at:izlude_in,82,163,733,Shurank	next:8221
 8221	by:izlude_in,82,163	at:izlude_in,82,163,733,Shurank	next:8222
 8222	by:izlude_in,82,163	at:geffen,154,143,734,Dequ'ee	next:8223
-8223	by:geffen,154,143	at:geffen,154,143,734,Dequ'ee	next:8224
-8224	by:geffen,154,143	at:geffen,154,143,734,Dequ'ee	next:8225
+8223	by:geffen,154,143	at:geffen,154,143,734,Dequ'ee	via:morocc_in,51,101,89,Geil	next:8224
+8224	by:geffen,154,143	at:geffen,154,143,734,Dequ'ee	via:geffen,154,143,734,Dequ'ee	next:8225
 8225	by:geffen,154,143	at:morocc_in,12,156,97,Bankley	next:8226
 8226	by:morocc_in,12,156	at:geffen,154,143,734,Dequ'ee	next:8227
 8227	by:geffen,154,143	at:izlude_in,82,163,733,Shurank	next:8228
@@ -1511,7 +1513,7 @@
 8239	by:alberta_in,70,51	at:alberta_in,70,51,4W_M_02,Guarnien	next:8240
 8240	by:alberta_in,70,51	at:alberta_in,70,51,4W_M_02,Guarnien	end
 8243	by:mid_camp,197,237	at:mid_campin,168,82,935,Arunafeltz Linguist	next:8244
-8244	by:mid_campin,168,82	at:mid_campin,168,82,935,Arunafeltz Linguist	next:8245
+8244	by:mid_campin,168,82	at:mid_campin,168,82,935,Arunafeltz Linguist	via:mid_campin,168,82,935,Arunafeltz Linguist	next:8245
 8245	by:mid_campin,168,82	at:mid_camp,147,256,735,Rune-Midgarts Magician	next:8246
 8246	by:mid_camp,147,256	at:mid_camp,147,256,735,Rune-Midgarts Magician	item:7575,1	item:7576,1	next:8247
 8247	by:mid_camp,147,256	at:mid_campin,168,82,935,Arunafeltz Linguist	next:8248
@@ -1637,7 +1639,7 @@
 9018	by:job_wiz,1,6	at:gef_tower,111,37,70,Wizard Guildsman	end
 9028	by:brasilis,192,133	at:brasilis,192,133,4_F_BRZ_WOMAN,Lucia	item:6221,1	next:9029
 9029	by:brasilis,192,133	at:brasilis,192,133,4_F_BRZ_WOMAN,Lucia	end
-9030	by:brasilis,297,307	at:bra_fild01,98,96,-1,Puppy	next:9031
+9030	by:brasilis,297,307	at:bra_fild01,98,96,4_DOG01,Puppy	next:9031
 9031	at:brasilis,297,307,1_M_04,Angelo	next:9032
 9032	by:brasilis,297,307	at:brasilis,297,307,1_M_04,Angelo	end
 9155	by:dew_in01,15,49	at:dew_in01,15,49,540,Tribal Chief Paiko	item:6405,15	next:9156
@@ -1684,11 +1686,11 @@
 9255	by:ecl_in04,83,111	at:ecl_in04,78,108,4_F_FAIRYKID2,Daughter Luen	end
 9256	by:ecl_in04,76,107	at:ecl_in04,78,108,4_F_FAIRYKID2,Daughter Luen	end
 9257	by:ecl_in04,80,105	at:ecl_in04,78,108,4_F_FAIRYKID2,Daughter Luen	next:9258
-9258	by:ecl_in04,78,108	at:ecl_in04,208,194,4_F_FAIRYKID2,Daughter Luen	end
+9258	by:ecl_in04,78,108	at:ecl_in04,208,194,4_F_FAIRYKID2,Daughter Luen	via:eclage,164,102,4_M_FAIRYKID,Cruyan	via:ecl_fild01,98,299,4_M_FAIRYSOLDIER2,Balumin	via:eclage,222,131,1_M_SIGNMCNT,Wandering Merchant	via:ecl_in04,78,108,4_F_FAIRYKID2,Daughter Luen	end
 9259	by:eclage,164,102	at:ecl_fild01,98,299,4_M_FAIRYSOLDIER2,Balumin	end
-9260	by:eclage,222,131	at:ecl_in04,208,194,4_F_FAIRYKID2,Daughter Luen	end
+9260	by:eclage,222,131	at:ecl_in04,208,194,4_F_FAIRYKID2,Daughter Luen	via:ecl_in04,78,108,4_F_FAIRYKID2,Daughter Luen	end
 9262	by:eclage,164,102	at:ecl_fild01,98,299,4_M_FAIRYSOLDIER2,Balumin	end
-9264	at:gef_fild07,90,208,HIDDEN_NPC,	next:9265
+9264	by:iz_ac02,148,110	at:gef_fild07,90,208,HIDDEN_NPC,	next:9265
 9265	by:gef_fild07,90,208	at:geffen,43,123,2_F_MAGICMASTER,Magician's Guild Guide	next:9266
 9266	back:geffen,43,123,2_F_MAGICMASTER,Magician's Guild Guide
 9292	next:9293
@@ -1716,19 +1718,19 @@
 10039	by:ama_in01,162,17	at:ama_in01,162,17,765,Sushi Master	item:1023,10	end
 10040	by:ama_in01,162,17	at:ama_in01,162,17,765,Sushi Master	item:736,1	end
 10041	by:ama_in01,162,17	at:ama_in01,162,17,765,Sushi Master	item:950,100	end
-10057	at:aldebaran,127,138,100,Promotional Staff	next:10058
+10057	by:prt_cas,207,165	at:aldebaran,127,138,100,Promotional Staff	next:10058
 10058	by:aldebaran,127,138	at:aldebaran,127,138,100,Promotional Staff	item:909,300	next:10059
 10059	by:aldebaran,127,138	at:geffen,90,67,100,Promotional Staff	next:10060
 10060	by:geffen,90,67	at:geffen,90,67,100,Promotional Staff	item:721,1	next:10061
 10061	by:geffen,90,67	at:geffen,90,67,100,Promotional Staff	item:723,1	next:10062
-10062	by:geffen,90,67
-10063	next:10064
-10064	next:10065
-10065	at:lhz_in01,132,259,868,Sikaiz	next:10066
+10062	by:geffen,90,67	at:izlude,102,171,100,Promotional Staff
+10063	by:izlude,102,171	at:izlude,102,171,100,Promotional Staff	next:10064
+10064	by:izlude,102,171	at:prt_cas,207,165,4_M_MANAGER,Recruiter for the Brave	next:10065
+10065	by:prt_cas,207,165	at:lhz_in01,132,259,868,Sikaiz	next:10066
 10066	by:lhz_in01,132,259	at:lhz_in01,132,259,868,Sikaiz	next:10067
 10067	by:lhz_in01,132,259	at:lhz_in01,132,259,868,Sikaiz	next:10068
-10068	by:lhz_in01,132,259	next:10069
-10069	at:lhz_in01,132,259,868,Sikaiz	next:10070
+10068	by:lhz_in01,132,259	at:prt_cas,19,98,4_M_CRU_OLD,Alliance Manager	next:10069
+10069	by:prt_cas,19,98	at:lhz_in01,132,259,868,Sikaiz	next:10070
 10070	by:lhz_in01,132,259	at:lhz_in01,132,259,868,Sikaiz	next:10071
 10071	by:lhz_in01,132,259	at:ra_temple,119,113,935,Alliance Manager	next:10072
 10072	by:ra_temple,119,113	at:lhz_in01,132,259,868,Sikaiz	next:10073
@@ -1739,7 +1741,7 @@
 10077	by:moc_fild22b,230,197	at:moc_fild22b,230,197,967,Munkenro	next:10078
 10078	by:moc_fild22b,230,197	at:moc_fild22b,230,197,967,Munkenro	fight:Allied Soldier	end
 10079	by:alberta_in,120,93	at:alberta_in,131,95,706,Iromo	next:10080
-10080	by:alberta_in,131,95	at:alberta,45,106,706,Little Boy	next:10081
+10080	by:alberta_in,131,95	at:alberta,45,106,706,Little Boy	via:alberta_in,120,93,53,Iromo's Mother	next:10081
 10081	by:alberta,45,106	at:alberta,45,106,706,Little Boy	item:513,1	next:10082
 10082	by:alberta,45,106	at:alberta,45,106,706,Little Boy	next:10083
 10083	by:alberta,45,106	at:alberta_in,131,95,706,Iromo	item:501,1	item:528,1	next:10084
@@ -1766,7 +1768,7 @@
 11003	by:hu_in01,14,11	at:hu_in01,14,11,70,Laura	next:11004
 11004	by:hu_in01,14,11	at:hu_in01,14,11,70,Laura	item:7511,5	next:11005
 11005	back:hu_in01,14,11,70,Laura
-11006	by:hu_in01,14,11	at:hu_in01,14,11,70,Laura	next:11007
+11006	by:hu_in01,14,11	at:hu_in01,14,11,70,Laura	via:hu_in01,15,108,45,alex	next:11007
 11007	by:hu_in01,14,11	at:hu_in01,162,85,95,Ashe	next:11008
 11008	by:hu_in01,162,85	at:moc_fild12,160,365,139,Ashe	end
 11009	by:ein_in01,16,36	at:hu_in01,326,307,90,Siria	next:11010
@@ -1781,8 +1783,8 @@
 11018	by:juperos_01,99,112	at:yuno_in04,190,125,700,Scholar	next:11019
 11019	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	next:11020
 11020	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	next:11021
-11021	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	next:11022
-11022	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	end
+11021	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	via:yuno_in04,190,125,700,Scholar	next:11022
+11022	by:yuno_in04,190,125	at:yuno_in04,190,125,700,Scholar	via:yuno_in04,190,125,700,Scholar	end
 11029	by:alberta_in,23,104	at:alberta,246,117,111,Voyage log
 11030	by:alberta,246,117	at:tur_dun01,160,81,111,Skull Stone	end
 11031	by:alberta,246,117	at:tur_dun02,132,251,111,Turtle Tree Roots	next:11033
@@ -1817,7 +1819,7 @@
 11072	by:lou_in02,253,45	at:lou_in02,253,45,822,Employee	item:506,30	item:937,10	item:939,4	item:1093,10	next:11073
 11073	by:lou_in02,253,45	at:lou_fild01,224,348,817,Lady	zeny:1000	next:11074
 11074	by:lou_fild01,224,348	at:lou_in02,253,45,822,Employee	next:11075
-11075	by:lou_in02,253,45	at:lou_in02,253,45,822,Employee	next:11076
+11075	by:lou_in02,253,45	at:lou_in02,253,45,822,Employee	via:lou_in02,253,45,822,Employee	next:11076
 11076	by:lou_in02,253,45	at:lou_in01,107,163,111,	item:678,1	next:11077
 11077	by:lou_in01,107,163	at:lou_in02,123,39,824,Poison King	item:678,1	next:11078
 11078	by:lou_in02,123,39	at:lou_in02,123,39,824,Poison King	next:11079
@@ -1828,10 +1830,10 @@
 11084	by:mid_camp,222,283	at:mid_camp,261,284,405,Instructor	next:11085
 11085	by:mid_camp,261,284	at:mid_campin,106,122,89,Receptionist Brink	next:11086
 11086	by:mid_campin,106,122	at:mid_camp,261,284,405,Instructor	end
-11087	item:6041,20	item:6042,20	next:11088
-11088	at:mid_camp,267,263,111,Post	next:11089
+11087	by:mid_camp,266,263	at:mid_camp,266,263,4_M_RACHMAN1,Diego	item:6041,20	item:6042,20	next:11088
+11088	by:mid_camp,266,263	at:mid_camp,267,263,111,Post	next:11089
 11089	by:mid_camp,267,263	at:mid_camp,267,258,111,Post	next:11090
-11090	by:mid_camp,267,258	end
+11090	by:mid_camp,267,258	at:mid_camp,266,263,4_M_RACHMAN1,Diego	end
 11091	by:mid_camp,261,284	at:mid_camp,222,283,727,Marian	next:11092
 11092	by:mid_camp,222,283	at:mid_camp,261,284,405,Instructor	next:11093
 11093	by:mid_camp,261,284	at:mid_camp,160,298,865,Jan	item:6045,1	next:11094
@@ -1843,7 +1845,7 @@
 11099	by:mid_camp,261,284	at:mid_camp,123,290,967,Otto	item:6043,1	next:11100
 11100	by:mid_camp,123,290	at:mid_camp,261,284,405,Instructor	item:6044,1	end
 11101	by:mid_camp,283,198	at:mid_camp,283,198,883,Bazett Teablack	next:11102
-11102	by:mid_camp,283,198	at:mid_camp,283,198,883,Bazett Teablack	next:11104
+11102	by:mid_camp,283,198	at:mid_camp,283,198,883,Bazett Teablack	via:manuk,193,135,454,Worker	item:6032,30	next:11104
 11104	back:mid_camp,283,198,883,Bazett Teablack
 11105	by:manuk,193,135	at:manuk,193,135,454,Worker	item:6032,30	end
 11106	by:spl_in02,80,108	at:spl_in02,77,107,446,Assistant	next:11107
@@ -1859,21 +1861,21 @@
 11138	by:prontera,146,218	at:alberta,196,133,486,Bard	next:11139
 11139	by:alberta,196,133	at:airplane,222,67,486,Karian	next:11140
 11140	by:airplane,222,67	at:hu_in01,267,5,486,Karian	next:11141
-11141	by:hu_in01,267,5	at:hu_in01,361,103,995,Tone-deaf person	next:11142
+11141	by:hu_in01,267,5	at:hu_in01,361,103,995,Tone-deaf person	via:hu_in01,361,103,995,Tone-deaf person	next:11142
 11142	by:hu_in01,361,103	at:hu_in01,267,5,486,Karian	next:11143
 11143	by:hu_in01,267,5	at:tha_scene01,140,200,139,	next:11144
 11144	by:tha_scene01,140,200	at:yuno,143,170,748,Mr. Click	next:11145
 11145	by:yuno,143,170	at:lighthalzen,155,119,891,Little girl	next:11146
 11146	by:lighthalzen,155,119	at:ice_dun01,22,85,139,	next:11147
-11147	by:ice_dun01,22,85	at:ra_in01,358,130,979,Old Woman	next:11148
+11147	by:ice_dun01,22,85	at:ra_in01,358,130,979,Old Woman	via:ra_in01,361,129,139,	next:11148
 11148	by:ra_in01,358,130	at:ve_fild07,131,132,837,=Notice=	next:11149
 11149	by:ve_fild07,131,132	at:comodo,184,108,139,	next:11150
 11150	by:comodo,184,108	at:comodo,192,119,98,Kayak Master	next:11151
 11151	by:comodo,192,119	at:comodo,159,316,701,Woman Roasting Meat	next:11152
 11152	by:comodo,159,316	at:moc_fild16,206,232,139,	next:11153
 11153	by:moc_fild16,206,232	at:aldebaran,140,130,139,	next:11154
-11154	by:aldebaran,140,130	at:prt_in,94,172,480,Karian	end
-11155	by:ve_in,237,125	by:ve_in,241,128	at:ve_in,98,159,484,Fighter	next:11156
+11154	by:aldebaran,140,130	at:prt_in,94,172,480,Karian	via:prontera,155,40,139,	via:prontera,155,42,139,	via:prontera,155,44,139,	via:prontera,155,46,139,	via:prontera,155,48,139,	end
+11155	by:ve_in,237,125	by:ve_in,241,128	at:ve_in,98,159,484,Fighter	via:ve_in,97,149,139,	next:11156
 11156	by:ve_in,98,159	at:ve_in,98,159,484,Fighter	next:11157
 11157	by:ve_in,98,159	at:yuno_fild07,254,176,753,Buddy	next:11158
 11158	by:yuno_fild07,254,176	at:sword_1-1,223,167,483,Master	end
@@ -1896,8 +1898,8 @@
 11175	by:dic_in01,349,129	at:dic_in01,349,129,449,Bouy	next:11176
 11176	by:dic_in01,349,129	at:dic_in01,165,104,454,Frede	end
 11182	by:mid_camp,148,222	at:mid_camp,148,222,982,Theore	next:11183
-11183	by:mid_camp,148,222	at:spl_fild02,79,104,-1,	next:11184
-11184	at:spl_fild02,79,104,-1,	next:11185
+11183	by:mid_camp,148,222	at:spl_fild02,79,104,111,Bush	next:11184
+11184	at:spl_fild02,79,104,139,	next:11185
 11185	at:mid_camp,148,222,982,Theore	next:11186
 11186	by:mid_camp,148,222	at:splendide,183,117,438,Tired-looking Fairy	next:11187
 11187	by:splendide,183,117	at:splendide,119,138,440,Kusmi	at:splendide,304,295,445,Theodore	at:splendide,168,301,439,Pauchon	item:6390,1
@@ -1935,7 +1937,7 @@
 11219	by:mal_in01,116,168	at:mal_in01,114,169,547,Rican	next:11220
 11220	by:mal_in01,114,169	at:mal_in02,181,55,545,Brie	end
 11221	by:mal_in02,179,57	at:mal_in02,140,94,553,Bob	next:11222
-11222	by:mal_in02,140,94	at:malangdo,114,157,-1,Crack	next:11223
+11222	by:mal_in02,140,94	at:malangdo,114,157,550,Crack	next:11223
 11223	at:mal_in02,140,94,553,Bob	item:6434,1	next:11224
 11224	by:mal_in02,140,94	at:mal_in02,179,57,559,Geologist Mali
 11225	by:mal_in02,179,57	at:mal_in02,174,64,549,Linguist Devore	next:11226
@@ -1947,19 +1949,19 @@
 11231	by:mal_dun01,136,122	at:mal_dun01,136,122,551,Biscuit	item:12624,30	next:11232
 11232	by:mal_dun01,136,122	at:mal_dun01,136,122,551,Biscuit	next:11233
 11233	by:mal_dun01,136,122	at:mal_dun01,136,122,551,Biscuit	next:11234
-11234	by:mal_dun01,136,122	at:mal_dun01,143,137,-1,	item:6432,1	next:11235
+11234	by:mal_dun01,136,122	item:6432,1	next:11235
 11235	at:mal_dun01,136,122,551,Biscuit	next:11236
 11236	by:mal_dun01,136,122	at:mal_in02,174,64,549,Linguist Devore	next:11237
 11237	by:mal_in02,174,64	at:mal_in02,22,62,556,Tomas	end
 11238	by:mal_in01,114,169	at:mal_in01,114,169,547,Rican	item:6435,30	next:11239
 11239	by:mal_in01,114,169	at:mal_in01,114,169,547,Rican	end
 11240	by:mal_in02,179,57	at:mal_in02,140,94,553,Bob	next:11241
-11241	by:mal_in02,140,94	at:malangdo,114,157,-1,Crack	next:11242
+11241	by:mal_in02,140,94	at:malangdo,114,157,550,Crack	next:11242
 11242	at:mal_in02,179,57,559,Geologist Mali	next:11243
 11243	by:mal_in02,179,57	at:mal_in02,179,57,559,Geologist Mali	end
 11244	by:mal_dun01,136,122	at:mal_dun01,136,122,551,Biscuit	item:12624,30	next:11245
 11245	by:mal_dun01,136,122	at:mal_dun01,136,122,551,Biscuit	end
-11284	by:malaya,55,72	at:malaya,55,72,569,Nurse	next:11285
+11284	by:malaya,55,72	at:malaya,55,72,569,Nurse	via:malaya,55,72,569,Nurse	item:930,2	next:11285
 11285	by:malaya,55,72	at:malaya,48,76,844,Hospital Door	next:11286
 11286	by:malaya,48,76	at:malaya,55,72,569,Nurse	next:11287
 11287	by:malaya,55,72	at:malaya,64,78,583,Village Woman	next:11288
@@ -1967,10 +1969,10 @@
 11289	by:malaya,55,72	at:malaya,62,37,582,Village Man	next:11290
 11290	by:malaya,62,37	at:malaya,55,72,569,Nurse	next:11291
 11291	by:malaya,55,72	at:malaya,210,200,865,Dr. Boon	next:11292
-11292	by:malaya,210,200	at:malaya,48,76,844,Hospital Door	next:11293
+11292	by:malaya,210,200	at:malaya,48,76,844,Hospital Door	via:malaya,55,72,569,Nurse	next:11293
 11293	by:malaya,48,76	at:malaya,55,72,569,Nurse	next:11294
 11294	by:malaya,55,72	at:malaya,53,68,844,Bushes	next:11295
-11295	by:malaya,53,68	at:malaya,40,52,-1,Suspicious Wooden Stick	next:11296
+11295	by:malaya,53,68	at:malaya,40,52,858,Suspicious Wooden Stick	next:11296
 11296	at:malaya,55,72,569,Nurse	next:11297
 11297	by:malaya,55,72	at:malaya,114,183,575,Bent Old Lady	next:11298
 11298	by:malaya,114,183	at:malaya,114,183,575,Bent Old Lady	next:11299
@@ -2012,9 +2014,9 @@
 11334	by:ecl_in01,44,53	at:ecl_in04,182,224,4_M_FAIRYKID5,Yube	next:11335
 11335	by:ecl_in04,182,224	at:ecl_in04,179,226,4_M_OLIVER,Oliver	item:6558,1	next:11336
 11336	by:ecl_in04,179,226	at:eclage,292,265,WARPNPC,	next:11337
-11337	by:eclage,292,265	at:ecl_in04,226,231,4_M_REDMAN,Du Lian	end
-11338	end
-11343	end
+11337	by:eclage,292,265	end
+11338	by:iz_ac01,59,83	at:iz_ac01,59,83,4_M_NOV_HUNT,Battle Instructor	end
+11343	by:iz_ac02,156,169	at:iz_ac02,156,169,4_F_ACOLYTE,Acolyte Leader Alice	end
 11349	by:morocc,138,238	at:morocc,138,238,4_M_DIEMAN,Piled Rags	item:528,1	next:11350
 11350	by:morocc,138,238	at:morocc,138,238,4_M_DIEMAN,Piled Rags	next:11351
 11351	by:morocc,138,238	at:moc_ruins,106,140,4_M_TAMARIN,Tamarin	next:11352
@@ -2219,33 +2221,33 @@
 11802	back:lou_in01,99,158,821,Lord
 12000	by:lighthalzen,337,232	at:lhz_in02,201,210,4_M_LGTMAN,Digotz	next:12001
 12001	by:lhz_in02,201,210	at:lighthalzen,337,232,4_M_LGTPOOR,Maku	next:12002
-12002	by:lighthalzen,337,232	at:lhz_in02,201,210,4_M_LGTMAN,Digotz	next:12003
-12003	by:lhz_in02,201,210	at:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	next:12004
-12004	by:yuno_in04,96,106	at:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	next:12005
-12005	by:yuno_in04,96,106	at:lhz_in02,201,210,4_M_LGTMAN,Digotz	next:12006
+12002	by:lighthalzen,337,232	at:lhz_in02,201,210,4_M_LGTMAN,Digotz	via:lhz_in02,201,210,4_M_LGTMAN,Digotz	via:lighthalzen,337,232,4_M_LGTPOOR,Maku	via:lighthalzen,337,232,4_M_LGTPOOR,Maku	next:12003
+12003	by:lhz_in02,201,210	at:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	via:yuno_in04,107,14,4_M_SAGE_A,Student	via:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	next:12004
+12004	by:yuno_in04,96,106	at:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	via:yuno_in04,168,117,HIDDEN_NPC,Book	next:12005
+12005	by:yuno_in04,96,106	at:lhz_in02,201,210,4_M_LGTMAN,Digotz	via:lhz_in02,201,210,4_M_LGTMAN,Digotz	via:lighthalzen,337,232,4_M_LGTPOOR,Maku	item:7351,1	next:12006
 12006	by:lhz_in02,201,210	at:yuno_in04,96,106,4_M_SAGE_A,Passionate Student	end
-12007	by:lighthalzen,141,162	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	next:12008
+12007	by:lighthalzen,141,162	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	via:lhz_in01,174,258,4_M_LGTGUARD,Young Man	next:12008
 12008	by:lhz_in01,174,258	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	at:einbroch,55,52,4_M_EIN_SOLDIER,Laboratory Guard
 12009	by:lhz_in01,174,258	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	end
-12010	by:einbroch,55,52	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	next:12011
+12010	by:einbroch,55,52	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	via:lhz_in01,174,258,4_M_LGTGUARD,Young Man	next:12011
 12011	by:lhz_in01,174,258	at:airplane_01,96,48,4_M_LGTMAN,Man	next:12012
-12012	by:airplane_01,96,48	next:12013
-12013	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	end
+12012	by:airplane_01,96,48	at:izlude,172,73,853,Scamp	next:12013
+12013	by:izlude,172,73	at:lhz_in01,174,258,4_M_LGTGUARD,Young Man	end
 12014	by:lighthalzen,341,224	at:lighthalzen,341,224,4_M_LGTGUARD,Fishbone	end
-12015	by:lighthalzen,173,167	at:lighthalzen,179,170,4W_M_02,Ordinary Man	next:12016
-12016	by:lighthalzen,179,170	at:lighthalzen,179,170,4W_M_02,Ordinary Man	item:7345,10	item:7346,1	item:7347,10	next:12017
-12017	by:lighthalzen,179,170	at:yuno_fild04,165,245,4_M_ORIENT02,Dismal Guy	next:12018
-12018	by:yuno_fild04,165,245	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	next:12019
-12019	by:yuno_pre,69,79	at:aldeba_in,155,240,4_F_AGENTKAFRA,Kafra Employee	next:12020
+12015	by:lighthalzen,173,167	at:lighthalzen,179,170,4W_M_02,Ordinary Man	via:lighthalzen,179,170,4W_M_02,Ordinary Man	via:lighthalzen,179,170,4W_M_02,Ordinary Man	via:lighthalzen,179,170,4W_M_02,Ordinary Man	next:12016
+12016	by:lighthalzen,179,170	at:lighthalzen,179,170,4W_M_02,Ordinary Man	via:lhz_dun02,282,278,HIDDEN_NPC,Broken Machine	item:7345,10	item:7346,1	item:7347,10	next:12017
+12017	by:lighthalzen,179,170	at:yuno_fild04,165,245,4_M_ORIENT02,Dismal Guy	via:yuno_fild04,165,245,4_M_ORIENT02,Dismal Guy	via:yuno_fild04,165,245,4_M_ORIENT02,Dismal Guy	next:12018
+12018	by:yuno_fild04,165,245	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	via:yuno_pre,95,71,4_M_EIN_SOLDIER,Guard	via:yuno_pre,95,71,4_M_EIN_SOLDIER,Guard	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	next:12019
+12019	by:yuno_pre,69,79	at:aldeba_in,155,240,4_F_AGENTKAFRA,Kafra Employee	via:yuno_pre,69,20,4_F_LGTGIRL,Secretary	item:7342,1	next:12020
 12020	by:aldeba_in,155,240	at:lhz_fild02,228,214,4_M_DIEMAN,Wounded Man	next:12021
-12021	by:lhz_fild02,228,214	at:aldeba_in,155,240,4_F_AGENTKAFRA,Kafra Employee	next:12022
-12022	by:aldeba_in,155,240	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	next:12023
-12023	by:yuno_pre,69,79	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	next:12024
+12021	by:lhz_fild02,228,214	at:aldeba_in,155,240,4_F_AGENTKAFRA,Kafra Employee	via:aldeba_in,155,240,4_F_AGENTKAFRA,Kafra Employee	item:7343,1	next:12022
+12022	by:aldeba_in,155,240	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	item:7343,1	next:12023
+12023	by:yuno_pre,69,79	at:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	next:12024
 12024	by:yuno_pre,69,79	at:lhz_fild01,66,219,4_F_AGENTKAFRA,Mysterious Woman	next:12025
 12025	by:lhz_fild01,66,219	at:lhz_in01,285,169,4_LGTSCIENCE,Researcher	next:12026
 12026	by:lhz_in01,285,169	at:lhz_in01,285,169,4_LGTSCIENCE,Researcher	item:7349,1	next:12027
-12027	by:lhz_in01,285,169	at:lhz_fild01,66,219,4_F_AGENTKAFRA,Mysterious Woman	next:12028
-12028	by:lhz_fild01,66,219	at:lighthalzen,179,170,4W_M_02,Ordinary Man	end
+12027	by:lhz_in01,285,169	at:lhz_fild01,66,219,4_F_AGENTKAFRA,Mysterious Woman	via:lhz_fild01,66,219,4_F_AGENTKAFRA,Mysterious Woman	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	via:lhz_fild01,66,219,4_F_AGENTKAFRA,Mysterious Woman	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	item:7343,1	item:7344,1	next:12028
+12028	by:lhz_fild01,66,219	at:lighthalzen,179,170,4W_M_02,Ordinary Man	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	via:yuno_pre,69,79,4_M_PRESIDENT,Mr. President	end
 12029	by:ayothaya,233,105	at:ayothaya,253,99,843,Fisherman	item:528,1	zeny:50	next:12030
 12030	by:ayothaya,253,99	at:ayothaya,233,105,838,Powerful-Looking Woman	item:7288,1	next:12031
 12031	by:ayothaya,233,105	at:ayothaya,193,171,842,Old Man	next:12032
@@ -2254,17 +2256,17 @@
 12034	by:ayo_dun02,91,263	at:ayo_dun02,91,264,841,Haggard Man	item:504,1	end
 12035	by:ayothaya,83,132	at:ayo_in01,181,193,840,Shaman	next:12036
 12036	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	item:523,1	item:7190,1	next:12037
-12037	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	next:12038
+12037	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	via:ayo_dun01,198,164,111,	via:ayo_dun01,87,16,111,	via:ayo_dun01,268,214,111,	via:ayo_dun01,147,274,111,	via:ayo_dun01,99,118,111,	via:ayo_dun01,16,188,111,	next:12038
 12038	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	item:523,2	item:610,1	next:12039
-12039	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	end
-12040	by:hugel,56,104	at:hu_fild06,217,270,896,Burupu	next:12041
+12039	by:ayo_in01,181,193	at:ayo_in01,181,193,840,Shaman	via:ayo_dun02,268,108,111,	end
+12040	by:hugel,56,104	at:hu_fild06,217,270,896,Burupu	via:hu_fild06,217,270,896,Burupu	via:hu_fild06,217,270,896,Burupu	next:12041
 12041	by:hu_fild06,217,270	at:hu_fild06,217,270,896,Burupu	item:1110,1	next:12042
 12042	by:hu_fild06,217,270	at:hugel,72,101,111,Burupu's Instructions	end
 12043	by:hugel,68,99	at:hugel,56,104,709,Kurupe	end
 12044	by:hugel,107,67	at:hu_fild06,190,367,701,Torpy's Mom	next:12045
 12045	by:hu_fild06,190,367	at:hugel,107,67,706,Torpy	next:12046
 12046	by:hugel,107,67	at:hugel,100,176,111,Suspicious Barrel	next:12047
-12047	by:hugel,100,176	at:hugel,100,174,898,Strange Man	next:12048
+12047	by:hugel,100,176	at:hugel,100,174,898,Strange Man	via:hugel,100,176,111,Suspicious Barrel	item:12051,1	next:12048
 12048	by:hugel,100,174	at:hu_fild06,190,367,701,Torpy's Mom	end
 12059	by:gef_fild10,242,202	at:gef_fild10,242,202,406,Dimensional Gorge Piece	end
 12060	by:mid_camp,69,144	at:mid_camp,69,144,421,Ferocious Gorurug	end
@@ -2377,33 +2379,34 @@
 12254	by:mal_in01,160,34	at:mal_in01,160,34,545,Missing, the Cleaner	end
 12278	by:ma_scene01,174,179	at:ma_scene01,174,179,541,Taho	end
 12279	by:ma_scene01,174,179	by:amatsu,229,236	end
-12280	by:ecl_in02,133,115	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12281
+12280	by:ecl_in02,133,115	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	via:ecl_in02,133,115,4_M_FAIRYSOLDIER2,Prison Guard	via:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12281
 12281	by:ecl_in02,146,114	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	item:12046,1	next:12282
 12282	by:ecl_in02,146,114	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12283
-12283	by:ecl_in02,146,114	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12284
-12284	by:ecl_in04,109,215	at:mid_camp,179,258,4_CAT_SAILOR1,Ford	next:12285
+12283	by:ecl_in02,146,114	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	via:ecl_in02,133,115,4_M_FAIRYSOLDIER2,Prison Guard	via:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12284
+12284	by:ecl_in04,109,215	at:mid_camp,179,258,4_CAT_SAILOR1,Ford	via:mid_camp,173,257,4_CAT_SAILOR2,Shelby	next:12285
 12285	by:mid_camp,179,258	at:mid_camp,173,257,4_CAT_SAILOR2,Shelby	item:12636,10	next:12286
 12286	by:mid_camp,173,257	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	item:715,2	item:716,2	item:717,2	item:7798,1	next:12287
-12287	by:ecl_in04,109,215	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12288
-12288	by:ecl_in04,109,215	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12289
+12287	by:ecl_in04,109,215	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	via:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12288
+12288	by:ecl_in04,109,215	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	via:ecl_in04,105,216,HIDDEN_NPC,Hiel's Workshop	next:12289
 12289	by:ecl_in04,109,215	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12290
 12290	by:ecl_in02,146,114	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12291
 12291	by:ecl_in02,146,114	at:ecl_in01,82,80,HIDDEN_NPC,Monthly Eclage	next:12292
-12292	by:ecl_in01,82,80	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12293
+12292	by:ecl_in01,82,80	at:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	via:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	via:ecl_in02,133,115,HIDDEN_WARP_NPC,	via:ecl_in02,146,114,4_M_FAIRYSCHOLAR_DIRTY,Clever	next:12293
 12293	by:ecl_in02,146,114	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12294
 12294	by:ecl_in04,109,215	at:eclage,291,301,HIDDEN_WARP_NPC,	next:12295
 12295	by:eclage,291,301	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12296
 12296	by:ecl_in04,109,215	at:ecl_tdun01,60,56,HIDDEN_WARP_NPC,	next:12297
-12297	by:ecl_tdun01,60,56	at:ecl_fild01,183,94,HIDDEN_WARP_NPC,	next:12298
+12297	by:ecl_tdun01,60,56	at:ecl_fild01,183,94,HIDDEN_WARP_NPC,	via:ecl_tdun01,60,56,HIDDEN_NPC,	next:12298
 12298	by:ecl_fild01,183,94	at:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12299
-12299	by:ecl_in04,109,215	at:ecl_in04,105,216,HIDDEN_NPC,Hiel's Workshop	next:12300
+12299	by:ecl_in04,109,215	at:ecl_in04,105,216,HIDDEN_NPC,Hiel's Workshop	via:ecl_in04,105,216,HIDDEN_NPC,Hiel's Workshop	via:ecl_in04,109,215,4_M_FAIRYSCHOLAR,Hiel	next:12300
 12300	by:ecl_in04,105,216	at:ecl_tdun01,60,56,HIDDEN_NPC,	item:6539,1	item:6540,1	next:12301
 12301	by:ecl_tdun01,60,56	at:ecl_in04,105,216,HIDDEN_NPC,Hiel's Workshop	end
-12302	end
-12303	end
-12304	end
-12305	end
-12306	end
+12302	by:iz_ac02,50,169	at:iz_ac02,50,169,1_M_MERCHANT,Salim Hamid	end
+12303	by:iz_ac02,50,169	at:iz_ac02,50,169,1_M_MERCHANT,Salim Hamid	end
+12304	by:iz_ac02,50,169	at:iz_ac02,53,171,4_M_MANAGER,Steward Aydin	end
+12305	by:iz_ac02,50,169	at:iz_ac02,50,169,1_M_MERCHANT,Salim Hamid	end
+12306	by:iz_ac02,50,169	at:iz_ac02,50,169,1_M_MERCHANT,Salim Hamid	end
+12307	back:iz_ac02,50,169,1_M_MERCHANT,Salim Hamid
 12316	by:glast_01,204,273	at:glast_01,204,273,4_M_SAGE_C,Hugin	end
 12317	by:glast_01,204,273	at:glast_01,204,273,4_M_SAGE_C,Hugin	next:12318
 12318	by:glast_01,204,273	by:amatsu,229,236	next:12319
@@ -2513,7 +2516,8 @@
 13064	by:ecl_tdun03,68,80	at:ecl_tdun03,68,80,4_M_NEWOZ,New Oz	next:13063
 13065	by:ecl_tdun03,68,80	at:ecl_tdun03,68,80,4_M_NEWOZ,New Oz	item:6560,20	next:13066
 13066	by:ecl_tdun03,68,80	at:ecl_tdun03,68,80,4_M_NEWOZ,New Oz	next:13065
-13102	end
+13101	back:iz_ac02,70,85,4_F_TAEKWON,Arang
+13102	by:iz_ac02,70,85	at:iz_ac01,54,49,HIDDEN_NPC,	end
 13181	by:moc_para01,26,95	by:amatsu,229,236	at:moc_para01,26,95,4_M_ROEL,Roel	next:13183
 13182	by:moc_para01,29,95	at:moc_para01,29,95,4_F_RUNAIN,Runane	end
 13183	by:moc_para01,26,95	at:moc_para01,26,95,4_M_ROEL,Roel	end
@@ -2533,7 +2537,7 @@
 13203	by:verus02,134,169	at:verus02,134,169,4_F_GON,Photo Journalist	next:13202
 13204	by:verus01,41,103	at:verus01,41,103,52,Exhausted Journalist	item:11597,30	next:13205
 13205	by:verus01,41,103	at:verus01,41,103,52,Exhausted Journalist	item:11597,30	end
-14118	by:eclage,282,255	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	item:6546,1	end
+14118	by:eclage,282,255	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	via:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	via:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	via:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	item:6546,1	end
 14119	by:ecl_in02,149,117	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	next:14120
 14120	by:ecl_in02,149,117	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	next:14121
 14121	by:ecl_in02,149,117	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	item:6546,1	next:14122
@@ -2548,16 +2552,17 @@
 14134	by:eclage,170,195	at:eclage,163,228,4_F_FAIRYKID3,Goatie	next:14135
 14135	by:eclage,163,228	at:eclage,126,151,4_M_FAIRYKID3,Pompe	next:14136
 14136	by:eclage,126,151	at:ecl_fild01,70,285,4_F_FAIRY2,Giranni	next:14137
-14137	by:ecl_fild01,70,285	at:ecl_fild01,70,285,4_F_FAIRY2,Giranni	item:6548,1	end
+14137	by:ecl_fild01,70,285	at:ecl_fild01,70,285,4_F_FAIRY2,Giranni	via:ecl_fild01,269,165,4_FAIRYDEADLEAF,A Laphine corpse	item:6548,1	end
 14138	by:ecl_fild01,269,165	at:ecl_fild01,70,285,4_F_FAIRY2,Giranni	item:6548,1	next:14139
 14139	by:ecl_fild01,70,285	at:ecl_in02,149,117,4_M_FAIRYFREAK,Wuhuru	next:14140
 14140	by:ecl_in02,149,117	at:eclage,282,255,4_M_FAIRYKID6,Wuhari	next:14141
 14141	by:eclage,282,255	at:eclage,282,255,4_M_FAIRYKID6,Wuhari	item:972,1	item:6090,1	item:6545,1	item:6548,1	item:7511,1	item:7563,1	end
-14154	item:507,1	item:511,1	item:705,1	end
-14155	item:512,1	item:515,2	end
-14156	item:909,1	item:914,1	item:949,1	end
-14157	item:512,1	item:705,1	end
-14158	end
+14142	back:iz_ac02,65,109,4_M_ARCHER,Archer Teacher
+14154	by:conch_in,186,57	by:iz_ac01,147,50	at:conch_in,186,57,4_CAT_CHEF,Sous Chef	at:iz_ac01,147,50,4_COOK,Dacquoise	item:507,1	item:511,1	item:705,1	end
+14155	by:conch_in,186,57	by:iz_ac01,147,50	at:conch_in,186,57,4_CAT_CHEF,Sous Chef	at:iz_ac01,147,50,4_COOK,Dacquoise	item:512,1	item:515,2	end
+14156	by:conch_in,186,57	by:iz_ac01,147,50	at:conch_in,186,57,4_CAT_CHEF,Sous Chef	at:iz_ac01,147,50,4_COOK,Dacquoise	item:909,1	item:914,1	item:949,1	end
+14157	by:conch_in,186,57	by:iz_ac01,147,50	at:conch_in,186,57,4_CAT_CHEF,Sous Chef	at:iz_ac01,147,50,4_COOK,Dacquoise	item:512,1	item:705,1	end
+14158	by:iz_ac02,65,109	at:iz_ac02,65,109,4_M_ARCHER,Archer Teacher	end
 14469	by:prt_cas_q,20,184	at:prt_cas_q,14,184,4_M_1STPRIN1,Isenhonor Walther	next:14470
 14470	by:prt_cas_q,14,184	at:alberta,187,147,4_M_KNIGHT_SILVER,Guardian Knight	next:14471
 14471	by:alberta,187,147	at:prt_pri00,57,119,1_M_JOBGUIDER,Bigfoot	next:14472
@@ -2690,24 +2695,24 @@
 14654	by:gef_dun01,132,223	at:gef_dun01,132,223,4_M_MINISTER,Grimm	next:14655
 14655	by:gef_dun01,132,223	at:gef_dun01,132,223,4_M_MINISTER,Grimm	next:14656
 14656	by:gef_dun01,132,223	at:gef_d01_i,113,230,1_F_PRIEST,Gem
-14657	by:gef_d01_i,113,230	at:gef_d01_i,81,135,4_F_BOMI,Wizard	next:14659
+14657	by:gef_d01_i,113,230	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	next:14659
 14658	by:gef_d01_i,113,230	at:gef_d01_i,250,164,4_M_MINISTER,Priest	end
-14659	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	next:14660
-14660	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	item:25268,10	item:25269,10	next:14661
+14659	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	next:14660
+14660	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	item:25268,10	item:25269,10	next:14661
 14661	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,189,98,4_DRACULA,Dracula	next:14662
 14662	by:gef_d01_i,189,98	at:gef_d01_i,185,97,4_NFBAT,King	next:14663
-14663	by:gef_d01_i,185,97	at:gef_d01_i,81,135,4_F_BOMI,Wizard	next:14664
-14664	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	next:14665
+14663	by:gef_d01_i,185,97	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	next:14664
+14664	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	next:14665
 14665	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,113,230,1_F_PRIEST,Gem	next:14666
 14666	by:gef_d01_i,113,230	at:gef_dun01,132,223,4_M_MINISTER,Grimm	end
 14667	by:gef_d01_i,113,230	at:gef_d01_i,113,230,1_F_PRIEST,Gem	next:14668
 14668	by:gef_d01_i,113,230	at:gef_d01_i,113,230,1_F_PRIEST,Gem	next:14667
 14669	by:gef_d01_i,116,228	at:gef_d01_i,116,228,4_GEFFEN_01,Antoine	item:25270,20	next:14670
 14670	by:gef_d01_i,116,228	at:gef_d01_i,116,228,4_GEFFEN_01,Antoine	next:14669
-14671	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	item:25268,10	item:25269,10	next:14674
+14671	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	item:25268,10	item:25269,10	next:14674
 14672	by:harboro2,164,80	at:harboro2,164,80,4_M_NFMAN,Demon	next:14673
 14673	by:harboro2,164,80	at:harboro2,164,80,4_M_NFMAN,Demon	next:14672
-14674	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	next:14671
+14674	by:gef_d01_i,81,135	by:gef_d01_i,81,135	at:gef_d01_i,81,135,4_F_BOMI,Wizard	at:gef_d01_i,81,135,4_NFCOFFIN,Wizard	next:14671
 14675	by:gef_d01_i,185,97	at:gef_d01_i,185,97,4_NFBAT,King	item:25263,20	next:14676
 14676	by:gef_d01_i,185,97	at:gef_d01_i,185,97,4_NFBAT,King	next:14675
 14677	by:gef_d01_i,191,96	at:gef_d01_i,191,96,4_M_JOB_WIZARD,Wizard	item:25264,10	item:25265,10	next:14678
@@ -2720,8 +2725,8 @@
 14693	at:payon_in01,193,23,1_F_ORIENT_01,Chanmo	next:14694
 14694	by:payon_in01,193,23	at:prt_fild10,318,191,4_F_ALCHE_A,Salty	item:23278,1	end
 14695	at:prt_fild10,318,191,4_F_ALCHE_A,Salty	item:23278,1	end
-15000	end
-15001	end
+15000	by:iz_ac01,134,47	at:iz_ac01,134,47,4_M_KY_KNT,Trainer Mainz	end
+15001	by:izlude,140,260	at:izlude,140,260,4_M_LIEMAN,Instructor Argos	end
 15002	by:dali,139,118	at:dali,139,118,10007,Dimensional Device	end
 15003	by:dali,130,107	at:dali,130,107,945,Adventurer Leon	end
 15005	by:moro_cav,50,64	at:moro_cav,50,64,CLEAR_NPC,Yellow Seed	end
@@ -2790,15 +2795,15 @@
 16078	by:rockrdg1,341,133	at:rockrdg1,341,133,4_M_CACTUSLADY,Mrs. Cacturon	item:25246,5	next:16079
 16079	by:rockrdg1,341,133	at:rockrdg1,341,133,4_M_CACTUSLADY,Mrs. Cacturon	end
 16080	by:rockrdg1,341,133	at:rockrdg1,341,133,4_M_CACTUSLADY,Mrs. Cacturon	next:16079
-16082	by:rockrdg1,182,124	by:rockrdg1,182,124	at:rockrdg1,182,124,4_ENERGY_RED,Suspicious Sand Mound	end
-16083	by:rockrdg1,146,164	by:rockrdg1,146,164	at:rockrdg1,146,164,4_ENERGY_RED,Wasteland Cactuten	end
+16082	by:rockrdg1,182,124	by:rockrdg1,182,124	at:rockrdg1,182,124,4_ENERGY_RED,Suspicious Sand Mound	at:rockrdg1,182,124,4_SOIL,Suspicious Sand Mound	end
+16083	by:rockrdg1,146,164	by:rockrdg1,146,164	at:rockrdg1,146,164,4_ENERGY_RED,Wasteland Cactuten	at:rockrdg1,146,164,4_M_CACTUSMAN2,Wasteland Cactuten	end
 16085	by:rockrdg1,195,183	at:rockrdg1,195,183,COYOTE,Curious Coyote	end
-16087	by:rockrdg1,305,200	by:rockrdg1,305,200	at:rockrdg1,305,200,4_ENERGY_RED,Cactus Girl	end
+16087	by:rockrdg1,305,200	by:rockrdg1,305,200	at:rockrdg1,305,200,4_ENERGY_RED,Cactus Girl	at:rockrdg1,305,200,4_F_CACTUSCHILD2,Cactus Girl	end
 16088	by:rockrdg1,266,219	at:rockrdg1,266,219,COYOTE,Absorbed Coyote	end
 16096	by:alberta,211,28	at:tur_d03_i,139,186,4_F_NARIN,Girl
 16097	by:tur_d03_i,139,186	at:tur_d03_i,80,180,4_M_URGENT_MAN,Impatient Man	end
 16098	by:tur_d03_i,139,186	at:tur_d03_i,235,187,4_M_KEEN_SOLDIER,Susceptible Soldier	end
-16099	by:tur_d03_i,139,186	at:tur_d04_i,96,112,4_F_SLOPPY_WOMAN,Fragile Woman	next:16100
+16099	by:tur_d03_i,139,186	at:tur_d04_i,96,112,4_F_SLOPPY_WOMAN,Fragile Woman	via:tur_d03_i,80,180,4_M_URGENT_MAN,Impatient Man	via:tur_d03_i,235,187,4_M_KEEN_SOLDIER,Susceptible Soldier	next:16100
 16100	by:tur_d04_i,96,112	at:tur_d04_i,26,167,2_M_ALCHE,Archeologist Leiphen
 16101	by:tur_d04_i,26,167	at:tur_d04_i,26,167,2_M_ALCHE,Archeologist Leiphen	item:7564,10	next:16103
 16102	by:tur_d04_i,26,167	at:tur_d04_i,26,167,2_M_ALCHE,Archeologist Leiphen	item:7564,10	next:16103
@@ -3035,9 +3040,9 @@
 18023	by:ba_in01,32,250	at:ba_in01,32,250,4_EP17_SWEETY,Sweety	end
 18024	by:ba_in01,28,255	at:ba_in01,28,255,4_EP17_BASIC_B,Manager Beta Almond	item:1000226,10	next:18025
 18025	by:ba_in01,28,255	at:ba_in01,28,255,4_EP17_BASIC_B,Manager Beta Almond	end
-18060	at:mosk_in,148,274,4_F_RUSCHILD,Anna	next:18061
+18060	at:mosk_in,148,274,4_F_RUSCHILD,Anna	via:mosk_in,205,268,HIDDEN_NPC,Fire pot	next:18061
 18061	by:mosk_in,148,274	at:mosk_in,135,191,4_F_RUSWOMAN3,Landlord	next:18062
-18062	by:mosk_in,135,191	at:mosk_in,147,202,4_M_RUSMAN2,Victor	next:18063
+18062	by:mosk_in,135,191	at:mosk_in,147,202,4_M_RUSMAN2,Victor	via:mosk_in,141,212,4_M_RUSBALD,Pub Owner	next:18063
 18063	by:mosk_in,147,202	at:mosk_dun03,153,90,CLEAR_NPC,Bubbling Swamp	next:18064
 18064	by:mosk_dun03,153,90	at:mosk_in,205,268,HIDDEN_NPC,Fire pot	next:18065
 18065	by:mosk_in,205,268	at:mosk_in,147,202,4_M_RUSMAN2,Victor	next:18066
@@ -3073,12 +3078,12 @@
 18109	by:mosk_ship,81,110	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	next:18110
 18110	by:mosk_fild01,86,104	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	next:18111
 18111	by:mosk_fild01,86,104	at:moscovia,135,49,4_M_RUSBALD,Mr. Ibanoff	next:18112
-18112	by:moscovia,135,49	at:mosk_in,131,92,4_M_RUSKING,Csar Alexsay III	next:18113
+18112	by:moscovia,135,49	at:mosk_in,131,92,4_M_RUSKING,Csar Alexsay III	via:mosk_in,127,89,4_M_RUSMAN1,Prime Minister Dmitree	next:18113
 18113	by:mosk_in,131,92	at:moscovia,135,49,4_M_RUSBALD,Mr. Ibanoff	next:18114
 18114	by:moscovia,135,49	at:mosk_ship,98,110,4_M_RUSBALD,Mr. Ibanoff	next:18115
 18115	by:mosk_ship,98,110	at:mosk_ship,98,110,4_M_RUSBALD,Mr. Ibanoff	next:18116
 18116	by:mosk_ship,98,110	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	next:18117
-18117	by:mosk_fild01,86,104	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	item:7065,10	item:7106,20	item:7197,20	item:7201,30	next:18118
+18117	by:mosk_fild01,86,104	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	via:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	via:moscovia,135,49,4_M_RUSBALD,Mr. Ibanoff	item:7065,10	item:7106,20	item:7197,20	item:7201,30	next:18118
 18118	by:mosk_fild01,86,104	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	at:mosk_in,131,92,4_M_RUSKING,Csar Alexsay III
 18119	by:mosk_fild01,86,104	by:mosk_in,131,92	at:mosk_fild01,86,104,4_M_GUSLIMAN,Aged Stranger	at:mosk_in,131,92,4_M_RUSKING,Csar Alexsay III	next:18120
 18120	by:mosk_fild01,86,104	at:mosk_in,131,92,4_M_RUSKING,Csar Alexsay III	end

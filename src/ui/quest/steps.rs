@@ -21,6 +21,8 @@ pub struct Steps {
     /// Who gives it, when nothing shows who takes it on.
     pub back: Option<Spot>,
     pub by: Vec<Spot>,
+    /// Who to talk to before that, in order, while the log says nothing new: twice for two talks.
+    pub via: Vec<Spot>,
     pub items: Vec<(u32, u32)>,
     pub zeny: u32,
     /// Monsters the script calls.
@@ -50,6 +52,7 @@ fn read(files: &[&str]) -> HashMap<u32, Steps> {
             match kind {
                 "at" => steps.at.extend(spot(value)),
                 "back" => steps.back = spot(value),
+                "via" => steps.via.extend(spot(value)),
                 "by" => steps.by.extend(spot(value)),
                 "item" => steps.items.extend(value.split_once(',').and_then(|(id, count)| Some((id.parse().ok()?, count.parse().ok()?)))),
                 "zeny" => steps.zeny = value.parse().unwrap_or(0),
@@ -101,5 +104,12 @@ mod tests {
         let steps = of(10078).unwrap();
         assert_eq!((steps.at[0].name.as_str(), steps.at[0].cell, steps.fights.len(), steps.first.len()), ("Munkenro", [230, 197], 0, 2));
         assert_eq!(short(10078).as_deref(), Some("Talk to Munkenro"));
+        // Between two friends who don't talk, three times over while the log shows one quest.
+        let via: Vec<&str> = of(12002).unwrap().via.iter().map(|spot| spot.name.as_str()).collect();
+        assert_eq!((via, of(12002).unwrap().at[0].name.as_str()), (vec!["Digotz", "Maku", "Maku"], "Digotz"));
+        // Every quest of that chain has someone to see, those standing as copies in other files too.
+        for id in 10057..=10078 {
+            assert!(!of(id).unwrap().at.is_empty(), "{id}");
+        }
     }
 }

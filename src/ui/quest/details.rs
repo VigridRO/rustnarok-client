@@ -258,13 +258,30 @@ fn plan(id: u32, text: &QuestText, steps: Option<&steps::Steps>, texts: &HashMap
         let map = navigation::navi_map(navi, &map.to_ascii_lowercase().replacen("morroc", "morocc", 1));
         let old = seen.iter().map(|(map, cell)| (map.as_str(), *cell)).chain(own.place.iter().map(|(map, cell)| (map.as_str(), *cell)));
         let passed = steps.at.iter().chain(&steps.by).any(|spot| near(spot, (&map, cell)));
-        if spots.is_empty() || passed || seen.len() == 3 || !navi.maps.contains_key(&map) || old.into_iter().any(|at| same_place(navi, at, (&map, cell))) {
+        if spots.is_empty()
+            || !steps.via.is_empty()
+            || passed
+            || seen.len() == 3
+            || !navi.maps.contains_key(&map)
+            || old.into_iter().any(|at| same_place(navi, at, (&map, cell)))
+        {
             continue;
         }
         let town = navi.maps[&map].clone();
         let words = if words.is_empty() { "Visit the marked spot".to_owned() } else { format!("Visit {words}") };
         rows.push(Row::Go { words, town, place: Some((map.clone(), cell)), or: false });
         seen.push((map, cell));
+    }
+    // The talks between that only the script knows of.
+    let same = |spot: &steps::Spot, other: &steps::Spot| (&spot.map, spot.cell) == (&other.map, other.cell);
+    let times = |talks: usize| if talks > 1 { format!(" ({talks} times)") } else { String::new() };
+    let mut talks: Vec<&[steps::Spot]> = steps.via.chunk_by(|one, next| same(one, next)).collect();
+    // The last ones may be with the one to see last.
+    let more = talks.pop_if(|talk| spots.first().is_some_and(|last| same(&talk[0], last))).map_or(0, <[steps::Spot]>::len);
+    for talk in talks {
+        let one = step_of(&talk[0], navi);
+        let words = if one.npc.is_empty() { "Go to the marked spot".to_owned() } else { format!("Talk to {}{}", one.npc, times(talk.len())) };
+        rows.push(Row::Go { words, town: one.town, place: one.place, or: false });
     }
     // Who to see last; any of them will do.
     let to_see = |npc: &str, town: &str, or: bool| match (npc, text.cooldown) {
@@ -273,7 +290,7 @@ fn plan(id: u32, text: &QuestText, steps: Option<&steps::Steps>, texts: &HashMap
         (npc, true) => format!("Back to {npc} when the wait is over"),
         (npc, false) if or => format!("or talk to {npc}"),
         (npc, false) if steps.at.is_empty() && steps.back.is_some() => format!("Return to {npc}"),
-        (npc, false) => format!("Talk to {npc}"),
+        (npc, false) => format!("Talk to {npc}{}", times(more + 1)),
     };
     let mut told: Vec<&str> = Vec::new();
     let others: Vec<Step> = spots.iter().skip(1).map(|spot| step_of(spot, navi)).collect();
@@ -296,7 +313,9 @@ fn plan(id: u32, text: &QuestText, steps: Option<&steps::Steps>, texts: &HashMap
         } else if !summary.is_empty() {
             rows.push(then(format!("Then: {summary}"), to.town));
         } else if !to.npc.is_empty() {
-            let again = if to.npc == own.npc { " again" } else { "" };
+            // Another of the same name elsewhere isn't the same one.
+            let here = own.place.iter().zip(&to.place).any(|(here, there)| same_place(navi, (&here.0, here.1), (&there.0, there.1)));
+            let again = if to.npc == own.npc && here { " again" } else { "" };
             rows.push(then(format!("Then: talk to {}{again}", to.npc), to.town));
         }
     } else if steps.end && !text.cooldown {
@@ -1004,6 +1023,25 @@ mod tests {
             then("Then: done, until you can take it again"),
         ];
         assert_eq!(rows, wanted);
+        // What follows is with him again only where he stands; another Bob elsewhere is another.
+        let texts = HashMap::from([(8, quest(&link("Bob", "castle", 90), "")), (9, quest(&link("Bob", "town", 60), ""))]);
+        for (next, words, town) in [(8, "Then: talk to Bob", "Town Castle"), (9, "Then: talk to Bob", "Old Town")] {
+            let steps = steps::Steps { at: vec![spot("Bob", "castle", [90, 30])], next: Some(next), ..Default::default() };
+            let words = if next == 8 { format!("{words} again") } else { words.to_owned() };
+            // No quest 8 or 9 is in the scripts, so their own words say where.
+            assert_eq!(plan(7, &quest("", ""), Some(&steps), &texts, &navi).1.last(), Some(&Row::Then { words, town: town.into() }));
+        }
+        // The talks on the way come in order, the same one twice too.
+        let steps = steps::Steps {
+            at: vec![spot("Bob", "castle", [90, 90])],
+            via: [("Bob", "castle", [90, 90]), ("Ann", "town", [5, 30]), ("Ann", "town", [5, 30]), ("Bob", "castle", [90, 90])]
+                .map(|(name, map, cell)| spot(name, map, cell))
+                .into(),
+            ..Default::default()
+        };
+        let rows = plan(7, &quest(&line, ""), Some(&steps), &texts, &navi).1;
+        let talks: Vec<&str> = rows.iter().filter_map(|row| if let Row::Go { words, .. } = row { Some(words.as_str()) } else { None }).collect();
+        assert_eq!(talks, ["Talk to Bob", "Talk to Ann (2 times)", "Talk to Bob (2 times)"]);
         // With no script, its own words.
         let (_, rows) = plan(7, &quest(&link("Bob", "castle", 20), "Rest"), None, &texts, &navi);
         assert_eq!(rows, [Row::Summary("Rest".into()), go("Talk to Bob", "Town Castle", Some(("castle", [20, 30])), false)]);
