@@ -15,6 +15,9 @@ use crate::render::{Gpu, Texture};
 use crate::window::{self, Chrome, Frame};
 use crate::{Layer, UI, contains, offset};
 
+pub mod details;
+pub mod steps;
+
 /// 381 × 466 from the tabs' left edge: the tabs (30 wide), the title bar and background from x 29.
 const WIDTH: f32 = 381.0;
 pub const HEIGHT: f32 = 466.0;
@@ -204,9 +207,6 @@ const GLASS_LOCK: [f32; 2] = [359.0, 22.0];
 const GLASS_BAR_WIDTH: f32 = 11.0;
 const GLASS_CLOSE: [f32; 2] = [340.0, 397.0];
 const GLASS_SHOW: [f32; 4] = [18.0, 397.0, 130.0, 26.0];
-/// The details, their places as the game's but the footer's: a little taller, for the larger Close.
-const GLASS_DETAIL_HEIGHT: f32 = 424.0;
-const GLASS_DETAIL_CLOSE: [f32; 2] = [244.0, 388.0];
 
 /// The window's size in the look shown.
 pub fn size() -> [f32; 2] {
@@ -214,20 +214,16 @@ pub fn size() -> [f32; 2] {
 }
 
 pub fn detail_height() -> f32 {
-    if window::glass() { GLASS_DETAIL_HEIGHT } else { DETAIL_HEIGHT }
+    if window::glass() { details::SIZE[1] } else { DETAIL_HEIGHT }
+}
+
+fn detail_width() -> f32 {
+    if window::glass() { details::SIZE[0] } else { DETAIL_WIDTH }
 }
 
 /// The rows the list shows.
 fn rows() -> usize {
     if window::glass() { GLASS_ROWS } else { ROWS }
-}
-
-fn close_size() -> [f32; 2] {
-    if window::glass() { crate::glass::HEX_SIZE } else { CLOSE_SIZE }
-}
-
-fn detail_close() -> [f32; 2] {
-    if window::glass() { GLASS_DETAIL_CLOSE } else { DETAIL_CLOSE }
 }
 
 /// A quest's words, from questid2display.txt.
@@ -266,13 +262,46 @@ fn marked(text: &str) -> String {
     text
 }
 
+/// A cell of a map.
+type Place = (&'static str, [i32; 2]);
+
+/// Places the data gives wrong, and where rathena's scripts have the NPC.
+const MISPLACED: [(Place, Place); 9] = [
+    // Sikaiz, and the Alliance Manager in Prontera Castle
+    (("lhz_in01", [201, 152]), ("lhz_in01", [132, 259])),
+    (("prt_cas", [163, 53]), ("prt_cas", [19, 98])),
+    // Orian, and Map Examiner Lauren
+    (("tur_d03_i", [125, 86]), ("tur_d03_i", [125, 186])),
+    (("ra_fild01", [368, 183]), ("ra_fild03", [368, 183])),
+    // Jerry, Kaci on the airship, and Leitner (the data has the street outside)
+    (("prt_in", [157, 66]), ("prt_elib", [57, 18])),
+    (("man_fild01", [0, 101]), ("airplane", [33, 69])),
+    (("lighthalzen", [104, 240]), ("lhz_in01", [75, 209])),
+    // The academy's Poring and Adept Adventurer
+    (("prt_fild08.gat", [362, 272]), ("new_1-3", [99, 169])),
+    (("prt_fild08.gat", [358, 272]), ("new_1-3", [92, 169])),
+];
+
+/// Puts a quest's NPC and its description's links where the NPCs stand.
+fn put_right(text: &mut QuestText) {
+    for ((map, cell), (right_map, right_cell)) in MISPLACED {
+        if text.npc_map.eq_ignore_ascii_case(map) && text.npc == Some(cell) {
+            (text.npc_map, text.npc) = (right_map.to_owned(), Some(right_cell));
+        }
+        let place = |map: &str, [x, y]: [i32; 2]| format!("<INFO>{map},{x},{y},");
+        for line in &mut text.description {
+            *line = line.replace(&place(map, cell), &place(right_map, right_cell));
+        }
+    }
+}
+
 /// The quests' words: the translation's quest info Lua where there is one, else questid2display.txt.
 pub fn texts(grf: &Grf) -> HashMap<u32, QuestText> {
     let mut texts: HashMap<u32, QuestText> =
         grf.read("data\\questid2display.txt").map(|bytes| parse_texts(&encoding_rs::EUC_KR.decode(&bytes).0)).unwrap_or_default();
     for (id, info) in rustnarok_client::lua::quest_info(grf).unwrap_or_default() {
         let icon = (!info.icon.is_empty()).then_some(info.icon);
-        let text = QuestText {
+        let mut text = QuestText {
             title: info.title,
             description: info.description,
             // Lists and the tracker show it on one line, a link by its words.
@@ -286,6 +315,7 @@ pub fn texts(grf: &Grf) -> HashMap<u32, QuestText> {
             reward_job_exp: info.reward_job_exp,
             reward_items: info.reward_items,
         };
+        put_right(&mut text);
         texts.insert(id, text);
     }
     texts
@@ -382,6 +412,10 @@ pub enum Hit {
     DetailClose,
     DetailNpc,
     Detail,
+    /// The Glass look's: the way there on foot, a row's GO, and the tracker's tick.
+    DetailNavigate,
+    DetailGo(usize),
+    DetailTrack,
     /// The Glass look's header button, and its scroll bar.
     Minimize,
     Bar,
@@ -417,9 +451,9 @@ fn glass_row_at(row: usize) -> [f32; 2] {
 pub fn details_place(list: Option<[f32; 2]>, screen: [f32; 2]) -> [f32; 2] {
     match list {
         // The Glass look keeps them, with their buttons, on the screen.
-        Some([x, y]) if window::glass() => [(x + GLASS_SIZE[0]).min(screen[0] - DETAIL_WIDTH).max(0.0), y],
+        Some([x, y]) if window::glass() => [(x + GLASS_SIZE[0]).min(screen[0] - detail_width()).max(0.0), y],
         Some(list) => offset(list, [WIDTH, 0.0]),
-        None => [((screen[0] - DETAIL_WIDTH) / 2.0).floor(), ((screen[1] - detail_height()) / 2.0).floor()],
+        None => [((screen[0] - detail_width()) / 2.0).floor(), ((screen[1] - detail_height()) / 2.0).floor()],
     }
 }
 
@@ -442,7 +476,7 @@ fn deadline_line(message: &str, end: u32, offset: i64) -> Option<String> {
 /// details beside it, so both are on screen.
 pub fn centred(screen: [f32; 2]) -> [f32; 2] {
     if window::glass() {
-        let [width, height] = [GLASS_SIZE[0] + DETAIL_WIDTH, GLASS_SIZE[1]];
+        let [width, height] = [GLASS_SIZE[0] + detail_width(), GLASS_SIZE[1]];
         return [((screen[0] - width) / 2.0).floor().max(0.0), ((screen[1] - height) / 2.0).floor().max(0.0)];
     }
     [(screen[0] / 2.0 - 190.0).floor(), (screen[1] / 2.0 - 233.0).floor()]
@@ -472,6 +506,10 @@ pub struct QuestWindow {
     pub detail: Frame,
     detail_scroll: f32,
     reward_scroll: usize,
+    /// The Glass look's: what it reads of the picked quest.
+    read: details::Read,
+    /// How many of each item is carried, for the steps that ask for some.
+    pub have: HashMap<u32, u32>,
     description: links::LinkedLines,
     /// The description's links on screen, by their boxes.
     pub links: Vec<([f32; 4], Target)>,
@@ -495,9 +533,11 @@ impl Default for QuestWindow {
             scroll: 0,
             thumb: window::Thumb::default(),
             picked: None,
-            detail: Frame::new([0.0; 2], DETAIL_WIDTH),
+            detail: Frame::new([0.0; 2], detail_width()),
             detail_scroll: 0.0,
             reward_scroll: 0,
+            read: details::Read::default(),
+            have: HashMap::new(),
             description: Vec::new(),
             links: Vec::new(),
             filters: Filters::default(),
@@ -531,12 +571,16 @@ impl QuestWindow {
     pub fn pick(&mut self, id: u32, screen: [f32; 2]) {
         self.picked = Some(id);
         self.detail.position = details_place(self.frame.open.then_some(self.frame.position), screen);
+        self.detail.set_width(detail_width());
         self.detail_scroll = 0.0;
         self.reward_scroll = 0;
     }
 
     /// Wraps the picked quest's description to the text box, for the panels' heights, and finds where its links stand.
     pub fn lay_out(&mut self, font: &Font, quests: &[Quest], texts: &HashMap<u32, QuestText>) {
+        if window::glass() {
+            return self.lay_out_glass(font);
+        }
         let lines = self.picked.and_then(|id| texts.get(&id)).map_or(&[][..], |text| &text.description[..]);
         let lines = lines.iter().flat_map(|line| line.split('\n'));
         self.description = lines.flat_map(|line| crate::wrap_linked(font, &marked(line), TEXT_BOX_WIDTH)).collect();
@@ -575,6 +619,9 @@ impl QuestWindow {
     /// The wheel on the details: over the reward items an item a notch, elsewhere the panels a line a notch, as far as
     /// they go.
     pub fn scroll_details(&mut self, rows: i32, cursor: [f32; 2], quests: &[Quest], texts: &HashMap<u32, QuestText>) {
+        if window::glass() {
+            return self.scroll_glass(rows, cursor, quests, texts);
+        }
         let hunts = self.hunt_count(quests);
         let [x, y, w, h] = ITEM_LIST;
         let [_, _, reward] = self.panel_tops(hunts);
@@ -590,7 +637,7 @@ impl QuestWindow {
 
     /// Whether the pointer is on the details.
     pub fn on_details(&self, cursor: [f32; 2]) -> bool {
-        self.picked.is_some() && contains(self.detail.position, [DETAIL_WIDTH, detail_height()], cursor)
+        self.picked.is_some() && contains(self.detail.position, [detail_width(), detail_height()], cursor)
     }
 
     /// The NPC's picture on screen, when the picked quest has one.
@@ -622,6 +669,9 @@ impl QuestWindow {
 
     /// The picked quest's NPC: its map and cell, to navigate to.
     pub fn npc_place(&self, texts: &HashMap<u32, QuestText>) -> Option<(String, [i32; 2])> {
+        if window::glass() {
+            return self.step_place();
+        }
         let text = texts.get(&self.picked?)?;
         (!text.npc_map.is_empty()).then(|| (text.npc_map.clone(), text.npc.unwrap_or_default()))
     }
@@ -839,11 +889,10 @@ impl QuestWindow {
 
     pub fn hit(&self, cursor: [f32; 2], quests: &[Quest], texts: &HashMap<u32, QuestText>) -> Option<Hit> {
         if self.on_details(cursor) {
-            if contains(self.detail.at(detail_close()), close_size(), cursor) {
-                return Some(Hit::DetailClose);
+            if window::glass() {
+                return Some(self.hit_details_glass(cursor, quests, texts));
             }
-            let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
-            if window::glass() && contains(self.detail.at([x, y]), [w, h], cursor) {
+            if contains(self.detail.at(DETAIL_CLOSE), CLOSE_SIZE, cursor) {
                 return Some(Hit::DetailClose);
             }
             if self.npc_box(texts, self.hunt_count(quests)).is_some_and(|[x, y, w, h]| contains([x, y], [w, h], cursor)) {
@@ -906,7 +955,7 @@ impl QuestWindow {
         if glass {
             let tab = |(tab, &(x, width, _)): (usize, &(f32, f32, &str))| (format!("quest_tab:{tab}"), place([x, GLASS_TABS_TOP], [width, GLASS_TAB_HEIGHT]));
             boxes.extend(GLASS_TABS.iter().enumerate().map(tab));
-            boxes.push(("quest_close".into(), place(GLASS_CLOSE, close_size())));
+            boxes.push(("quest_close".into(), place(GLASS_CLOSE, crate::glass::HEX_SIZE)));
             boxes.extend(FILTER_NAMES.iter().enumerate().map(|(filter, name)| (format!("quest_filter:{name}"), place(glass_filter_at(filter), GLASS_FILTER))));
             let [x, y, w, h] = GLASS_SHOW;
             boxes.push(("quest_show_tracker".into(), place([x, y], [w, h])));
@@ -922,8 +971,10 @@ impl QuestWindow {
             boxes.push(("quest_search_box".into(), place([x, y], [w, h])));
             boxes.push(("quest_search".into(), place(SEARCH_BUTTON, SEARCH_BUTTON_SIZE)));
         }
-        if self.picked.is_some() {
-            let ([x, y], [w, h]) = (self.detail.at(detail_close()), close_size());
+        if self.picked.is_some() && glass {
+            boxes.extend(self.detail_boxes_glass(quests, texts));
+        } else if self.picked.is_some() {
+            let ([x, y], [w, h]) = (self.detail.at(DETAIL_CLOSE), CLOSE_SIZE);
             boxes.push(("quest_detail_close".into(), [x, y, w, h]));
             if let Some(area) = self.npc_box(texts, self.hunt_count(quests)) {
                 boxes.push(("quest_detail_npc".into(), area));
@@ -977,7 +1028,8 @@ impl QuestWindow {
                 self.typing = false;
                 self.frame.click_title(window::TitleHit::Minimize);
             }
-            Hit::DetailNpc | Hit::Detail | Hit::Window | Hit::Bar => {}
+            Hit::DetailTrack => self.click_track(),
+            Hit::DetailNpc | Hit::DetailNavigate | Hit::DetailGo(_) | Hit::Detail | Hit::Window | Hit::Bar => {}
         }
         None
     }
@@ -994,7 +1046,7 @@ impl QuestWindow {
 
     #[allow(clippy::too_many_arguments)]
     pub fn draw<'a>(
-        &self,
+        &'a self,
         layer: &mut Layer<'a>,
         tooltip: &mut Layer<'a>,
         chrome: &'a Chrome,
@@ -1006,6 +1058,7 @@ impl QuestWindow {
         messages: &[String],
         quests: &[Quest],
         texts: &HashMap<u32, QuestText>,
+        figure: Vec<(&'a Texture, [f32; 2], [f32; 2])>,
         pointer: ([f32; 2], bool),
         caret: bool,
     ) {
@@ -1013,7 +1066,7 @@ impl QuestWindow {
             if self.frame.open {
                 self.draw_list_glass(layer, tooltip, chrome, assets, glass, icons, font, messages, quests, texts, pointer.0, caret);
             }
-            return self.draw_details_glass(layer.window(), glass, icons, items, font, messages, quests, texts, pointer.0);
+            return self.draw_details_glass(layer.window(), tooltip, chrome, glass, icons, items, font, messages, quests, texts, figure, pointer.0);
         }
         if self.frame.open {
             self.draw_list(layer, tooltip, chrome, assets, icons, font, messages, quests, texts, pointer);
@@ -1124,137 +1177,6 @@ impl QuestWindow {
         let color = if hit == Some(Hit::ShowTracker) { GOLD_TEXT } else { TEXT };
         shadowed(layer, message(SHOW_TRACKER).to_owned(), at([GLASS_SHOW[0] + 20.0, GLASS_SHOW[1] + middle]), color, false);
         draw_hex_button(layer, glass, font, at(GLASS_CLOSE), "CLOSE", HexLook::Gold, true, hit == Some(Hit::Close));
-    }
-
-    /// The Glass look's details, the panels where the game has them.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_details_glass<'a>(
-        &self,
-        layer: &mut Layer<'a>,
-        glass: &'a crate::glass::Assets,
-        icons: &'a HashMap<String, Option<Texture>>,
-        items: &HashMap<u32, ItemInfo>,
-        font: &Font,
-        messages: &[String],
-        quests: &[Quest],
-        texts: &HashMap<u32, QuestText>,
-        pointer: [f32; 2],
-    ) {
-        use crate::glass::{GOLD_TEXT, HEAVY_TEXT, HexLook, MUTED, TEXT, draw_hex_button, draw_scroll_bar, draw_title_button, shadowed};
-        let Some(id) = self.picked else { return };
-        let message = |id: usize| messages.get(id).map_or("", String::as_str);
-        let at = |local: [f32; 2]| self.detail.at(local);
-        let hit = self.hit(pointer, quests, texts);
-        let text = texts.get(&id).cloned().unwrap_or_default();
-        let caption = "QUEST DETAILS";
-        glass.tech.draw_panel_frame(layer, at([0.0; 2]), [DETAIL_WIDTH, GLASS_DETAIL_HEIGHT], caption, font.ui_bold_width(caption));
-        let [_, [x, y, w, h]] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
-        draw_title_button(layer, glass, at([x, y]), [w, h], true, contains(at([x, y]), [w, h], pointer));
-        let title = if text.title.is_empty() { id.to_string() } else { text.title.clone() };
-        let title = window::fit(font, &title, DETAIL_WIDTH - 40.0);
-        shadowed(layer, title.clone(), at([((DETAIL_WIDTH - font.ui_bold_width(&title)) / 2.0).floor(), 43.0]), GOLD_TEXT, true);
-        let [_, area_top, _, area_height] = SCROLL_AREA;
-        glass.input.draw(layer, at([10.0, area_top]), [DETAIL_WIDTH - 20.0, area_height]);
-        // ponytail: what doesn't fit whole in the scroll area isn't drawn, as in the game's look.
-        let inside = |top: f32, height: f32| top >= area_top && top + height <= area_top + area_height;
-        let hunts = self.hunt_lines(quests, messages);
-        let tops = self.panel_tops(hunts.len());
-        for (panel, header) in [DESCRIPTION, MONSTERS, REWARD].into_iter().enumerate() {
-            let top = tops[panel];
-            if inside(top + HEADER[1], DETAIL_LINE) {
-                let bullet = &glass.tech.bullet_diamond;
-                layer.sprites.push((bullet, at([17.0, top + HEADER[1] + 4.0]), bullet.size));
-                shadowed(layer, message(header).to_owned(), at([HEADER[0] + 5.0, top + HEADER[1]]), GOLD_TEXT, true);
-            }
-            if panel > 0 && inside(top, 1.0) {
-                layer.sprites.push((&glass.divider, at([16.0, top]), [DETAIL_WIDTH - 40.0, 1.0]));
-            }
-        }
-        for (row, pieces) in self.description.iter().enumerate() {
-            let [mut x, top] = [TEXT_BOX[0], tops[0] + TEXT_BOX[1] + row as f32 * DETAIL_LINE];
-            if !inside(top, DETAIL_LINE) {
-                continue;
-            }
-            for (_, words, target) in pieces {
-                let width = font.width(words);
-                let link = target.as_ref().is_some_and(|target| *target != Target::Tip(None));
-                let over = link && contains(at([x, top]), [width, DETAIL_LINE], pointer);
-                shadowed(
-                    layer,
-                    words.clone(),
-                    at([x, top]),
-                    if over {
-                        GOLD_TEXT
-                    } else if link {
-                        crate::tipbox::LINK
-                    } else {
-                        TEXT
-                    },
-                    false,
-                );
-                if link {
-                    layer.sprites.push((&glass.tech.line_cyan, at([x, top + font.line_height() - 1.0]), [width, 1.0]));
-                }
-                x += width;
-            }
-        }
-        for (row, line) in hunts.iter().enumerate() {
-            let top = tops[1] + TEXT_BOX[1] + row as f32 * DETAIL_LINE;
-            if inside(top, DETAIL_LINE) {
-                // Without the colour codes a line may hold.
-                shadowed(layer, crate::memorial::plain(line), at([TEXT_BOX[0], top]), TEXT, false);
-            }
-        }
-        let top = tops[2];
-        for (row, (label, value)) in
-            [(REWARD_EXP, text.reward_exp.as_str()), (REWARD_JOB_EXP, text.reward_job_exp.as_str()), (REWARD_ITEMS, "")].into_iter().enumerate()
-        {
-            let row_top = top + REWARD_ROWS[row];
-            if inside(row_top, DETAIL_LINE) {
-                shadowed(layer, message(label).to_owned(), at([REWARD_LABEL, row_top]), MUTED, false);
-                shadowed(layer, value.to_owned(), at([REWARD_VALUE, row_top]), TEXT, false);
-            }
-        }
-        let [x, y, w, h] = ITEM_LIST;
-        if let Some(&(item, count)) = text.reward_items.get(self.reward_scroll)
-            && inside(top + y, h)
-        {
-            let corner = [x, top + y];
-            glass.slot.draw(layer, at(offset(corner, [2.0, 3.0])), [34.0, 34.0]);
-            let icon = items.get(&item).and_then(|info| icons.get(&crate::inventory::icon_path(info, true))).and_then(Option::as_ref);
-            if let Some(icon) = icon {
-                layer.sprites.push((icon, at(offset(corner, ITEM_ICON)), icon.size));
-            }
-            let name = crate::inventory::item_name(items, item, true, 0);
-            shadowed(layer, window::fit(font, &name, w - ITEM_NAME[0] - 24.0), at(offset(corner, ITEM_NAME)), TEXT, false);
-            let each = rustnarok_client::messages::fill(message(EACH), &[&count]);
-            shadowed(layer, each, at(offset(corner, ITEM_COUNT)), MUTED, false);
-            // Its bar; the wheel over the items moves it.
-            let bar = window::ScrollBar {
-                at: at([x + 203.0, top + y]),
-                height: h,
-                shown: 1,
-                rows: text.reward_items.len(),
-                first: self.reward_scroll,
-                size: SCROLL_WIDTH,
-            };
-            draw_scroll_bar(layer, glass, &bar);
-        }
-        let total: f32 = panel_heights(self.description.len(), hunts.len()).iter().sum();
-        let bar = window::ScrollBar {
-            at: at([DETAIL_WIDTH - 22.0, area_top + 3.0]),
-            height: area_height - 6.0,
-            shown: (area_height / DETAIL_LINE) as usize,
-            rows: (total / DETAIL_LINE).ceil() as usize,
-            first: (self.detail_scroll / DETAIL_LINE) as usize,
-            size: SCROLL_WIDTH,
-        };
-        draw_scroll_bar(layer, glass, &bar);
-        let end = quests.iter().find(|quest| quest.id == id).map_or(0, |quest| quest.end);
-        if let Some(line) = deadline_line(message(DEADLINE_MESSAGE), end, crate::char_select::local_offset()) {
-            shadowed(layer, line, at([16.0, GLASS_DETAIL_CLOSE[1] + 6.0]), HEAVY_TEXT, false);
-        }
-        draw_hex_button(layer, glass, font, at(GLASS_DETAIL_CLOSE), "CLOSE", HexLook::Gold, true, hit == Some(Hit::DetailClose));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1637,9 +1559,9 @@ mod tests {
         assert_eq!(window.scroll, 1);
         // The details open beside it on the smallest screen, with both of their close buttons.
         window.pick(3, [1024.0, 768.0]);
-        assert!(window.detail.position[0] >= window.frame.position[0] + GLASS_SIZE[0] || window.detail.position[0] + DETAIL_WIDTH == 1024.0);
-        let [_, close] = crate::glass::tech_title_buttons(DETAIL_WIDTH);
-        for local in [middle(close), offset(GLASS_DETAIL_CLOSE, [20.0, 10.0])] {
+        assert!(window.detail.position[0] >= window.frame.position[0] + GLASS_SIZE[0]);
+        let [_, close] = crate::glass::tech_title_buttons(details::SIZE[0]);
+        for local in [middle(close), middle(details::CLOSE)] {
             assert_eq!(window.hit(window.detail.at(local), &quests, &texts), Some(Hit::DetailClose));
         }
         window.click(Hit::DetailClose, &quests, &texts);
@@ -1673,6 +1595,25 @@ mod tests {
         let hidden: HashSet<u32> = [7001, 12].into_iter().collect();
         assert_eq!(hidden_text(&hidden), "12\n7001");
         assert_eq!(hidden_from("12\n7001\nnot a number\n"), hidden);
+    }
+
+    #[test]
+    fn puts_misplaced_npcs_right() {
+        let quest = |map: &str, [x, y]: [i32; 2]| QuestText {
+            description: vec![format!("See <NAVI>A<INFO>{map},{x},{y},0,101,0</INFO></NAVI>.")],
+            npc_map: map.into(),
+            npc: Some([x, y]),
+            ..QuestText::default()
+        };
+        for ((map, cell), (right_map, right_cell)) in MISPLACED {
+            let mut text = quest(map, cell);
+            put_right(&mut text);
+            assert_eq!(text, quest(right_map, right_cell));
+        }
+        // Another place on such a map stays.
+        let mut text = quest("lhz_in01", [32, 22]);
+        put_right(&mut text);
+        assert_eq!(text, quest("lhz_in01", [32, 22]));
     }
 
     #[test]

@@ -7,7 +7,9 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod quest_art;
 mod tip_art;
+pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
 pub use tip_art::{SCHOLAR, TipArt, TipIcon};
 
 /// Text colours on translucent dark glass, paired with `SHADOW` so every glyph reads clearly over bright maps.
@@ -252,6 +254,7 @@ pub struct Assets {
     pub item_card: ItemCardArt,
     pub guide: GuideArt,
     pub tip: TipArt,
+    pub quest: QuestArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -361,6 +364,7 @@ impl Assets {
             item_card: ItemCardArt::load(gpu),
             guide: GuideArt::load(gpu),
             tip: TipArt::load(gpu),
+            quest: QuestArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(

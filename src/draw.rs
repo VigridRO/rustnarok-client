@@ -1552,16 +1552,40 @@ impl App {
             None => Vec::new(),
         };
         // The quest details: the description wrapped for its panel, its links' boxes; the NPC picture's sprite, loaded once per name.
+        if window::glass() {
+            if game.quest_window.picked.is_some() {
+                game.quest_window.have.clear();
+                for item in &game.inventory.items {
+                    *game.quest_window.have.entry(item.id).or_default() += u32::from(item.amount);
+                }
+            }
+            game.quest_window.read(quest_texts, &self.navi_tables, font);
+            game.quest_window.write_title(gpu, quest_texts, font);
+        }
         game.quest_window.lay_out(font, &game.quests, quest_texts);
-        let quest_npc = game.quest_window.npc_sprite(quest_texts, &game.quests);
-        if let Some((name, _)) = &quest_npc
-            && game.quest_npc.as_ref().is_none_or(|(loaded, _)| loaded != name)
+        let classic_npc = if window::glass() { None } else { game.quest_window.npc_sprite(quest_texts, &game.quests) };
+        let quest_npc = match &classic_npc {
+            Some((name, _)) => Some(quest::details::Figure::Named(name.clone())),
+            None if window::glass() => game.quest_window.figure(),
+            None => None,
+        };
+        if let Some(figure) = &quest_npc
+            && game.quest_npc.as_ref().is_none_or(|(loaded, _)| loaded != figure)
         {
-            game.quest_npc = Some((name.clone(), SpriteSet::at(grf, &format!("data\\sprite\\npc\\{name}"))));
+            let sprites = match figure {
+                quest::details::Figure::Named(name) => SpriteSet::at(grf, &format!("data\\sprite\\npc\\{name}")),
+                quest::details::Figure::Job(job) => job_sprites(grf, &self.job_names, NPC, *job),
+            };
+            game.quest_npc = Some((figure.clone(), sprites));
         }
         let quest_npc_frame = match (quest_npc, game.quest_npc.as_mut()) {
-            (Some((_, feet)), Some((_, Some(sprite)))) => sprite.frame(gpu, 0, 0, 0, Timing::Span(0.0)).into_iter().map(|placed| (placed, feet)).collect(),
+            (Some(_), Some((_, Some(sprite)))) => sprite.flat_frame(gpu, 0, 0, 0, Timing::Span(0.0)),
             _ => Vec::new(),
+        };
+        // Glass draws it in the window; the game's look over everything, as before.
+        let (quest_figure, quest_npc_frame) = match classic_npc {
+            Some((_, feet)) => (Vec::new(), quest_npc_frame.into_iter().map(|placed| (placed, feet)).collect()),
+            None => (game.quest_window.on_stage(quest_npc_frame), Vec::new()),
         };
         // The cart choice's carts: each sprite loaded once, its first frame.
         let cart_frames = match &game.cart_choice {
@@ -2288,7 +2312,7 @@ impl App {
         for path in skill_icons.chain(status_paths).chain(shop_icons).chain(pick_icons).chain(game.storage.icons(items)).chain(trade_icons) {
             icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
         }
-        if game.tip_box.is_some() {
+        if game.tip_box.is_some() || (window::glass() && game.quest_window.picked.is_some()) {
             icons.entry(tipbox::ART_KEY.to_owned()).or_insert_with(|| tipbox::load_art(gpu, grf));
         }
         if let Some((key, path, area)) = game.guide.as_ref().and_then(guide::Window::picture) {
@@ -3241,6 +3265,10 @@ impl App {
         if let Some(store) = &game.my_buying_store {
             store.draw(shop_layer.esc(W::MyBuyingStore), &assets.chrome, &assets.vend, icons, items, (card_names, &game.char_names), font, messages, pointer);
         }
+        let quest_figure = match &game.quest_npc {
+            Some((_, Some(sprite))) => quest_figure.into_iter().map(|(key, at, size, _)| (sprite.texture(key), at, size)).collect(),
+            _ => Vec::new(),
+        };
         game.quest_window.draw(
             shop_layer.esc(W::Quests),
             &mut tooltip,
@@ -3253,6 +3281,7 @@ impl App {
             messages,
             &game.quests,
             quest_texts,
+            quest_figure,
             pointer,
             caret,
         );

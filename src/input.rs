@@ -408,14 +408,28 @@ impl App {
                     let _ = game.session.claim_achievement(id);
                 }
             }
-            // The quest details' NPC picture: the way to it, as a <NAVI> link of theirs.
-            Scene::Game(game) if on(Esc(W::Quests)) && game.quest_window.hit(cursor, &game.quests, &self.quest_texts) == Some(quest::Hit::DetailNpc) => {
-                if let Some((map, cell)) = game.quest_window.npc_place(&self.quest_texts) {
+            // The quest details' NPC picture and GO: the way to it, as a <NAVI> link of theirs. NAVIGATE leads there on foot.
+            Scene::Game(game)
+                if on(Esc(W::Quests))
+                    && matches!(
+                        game.quest_window.hit(cursor, &game.quests, &self.quest_texts),
+                        Some(quest::Hit::DetailNpc | quest::Hit::DetailNavigate | quest::Hit::DetailGo(_))
+                    ) =>
+            {
+                let hit = game.quest_window.hit(cursor, &game.quests, &self.quest_texts);
+                let on_foot = hit == Some(quest::Hit::DetailNavigate);
+                let place = match hit {
+                    Some(quest::Hit::DetailGo(row)) => game.quest_window.go_place(row),
+                    _ => game.quest_window.npc_place(&self.quest_texts),
+                };
+                if let Some((map, cell)) = place {
                     let map = navigation::map_key(&map);
                     let name = self.navi_tables.maps.get(&map).cloned().unwrap_or_else(|| map.clone());
                     let cell = (cell != [0, 0]).then(|| cell.map(|value| value.clamp(0, i32::from(u16::MAX)) as u16));
                     let target = navigation::Target { cell, monster: None, name, map };
-                    if navigation::warps_to(&self.navi_tables, &target) {
+                    if on_foot {
+                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                    } else if navigation::warps_to(&self.navi_tables, &target) {
                         game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
                     } else {
                         game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);

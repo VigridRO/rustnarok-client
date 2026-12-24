@@ -1288,7 +1288,7 @@ struct Game {
     capturing: bool,
     slot_sprite: Option<SpriteSet>,
     /// The quest details' NPC picture: the sprite's name and the sprite.
-    quest_npc: Option<(String, Option<SpriteSet>)>,
+    quest_npc: Option<(quest::details::Figure, Option<SpriteSet>)>,
     /// The taming slot machine, open on a monster.
     slot: Option<taming::Machine>,
     /// Change Cart's (or Change Cart 2's) choice, each cart's sprite once loaded, and the red lines when it can't open.
