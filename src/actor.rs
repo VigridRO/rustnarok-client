@@ -187,7 +187,7 @@ const DRAGONS: [u32; 5] = [0x8_0000, 0x80_0000, 0x100_0000, 0x200_0000, 0x400_00
 const WOLF_RIDING: u32 = 0x20_0000;
 const MADOGEAR: u32 = 0x40_0000;
 /// The mounts that swap the body for a mounted one.
-const MOUNTS: u32 = RIDING | DRAGONS[0] | DRAGONS[1] | DRAGONS[2] | DRAGONS[3] | DRAGONS[4] | WOLF_RIDING | MADOGEAR;
+pub const MOUNTS: u32 = RIDING | DRAGONS[0] | DRAGONS[1] | DRAGONS[2] | DRAGONS[3] | DRAGONS[4] | WOLF_RIDING | MADOGEAR;
 /// Not a rathena option bit (theirs stop at 0x2000_0000): the all-jobs mount of the halter-lead items (status 613),
 /// kept in `Look::option` so every body choice through `sprite_job` sees it. It never comes from the server.
 pub const ALL_RIDING_LOOK: u32 = 0x8000_0000;
