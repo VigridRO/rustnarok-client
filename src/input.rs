@@ -22,6 +22,7 @@ impl App {
         if let Scene::Game(game) = &mut self.scene {
             game.storage.typing = false;
             game.inventory.typing = false;
+            game.cart.typing = false;
             game.pet_window.typing = false;
             game.homunculus_window.typing = false;
             game.quest_window.typing = false;
@@ -1896,6 +1897,9 @@ impl App {
                     }
                     Panel::Cart => {
                         let hit = game.cart.hit(cursor).unwrap();
+                        if hit == inventory::Hit::Sort {
+                            game.cart.sort_cart(&self.items);
+                        }
                         game.cart.click(hit);
                     }
                     Panel::Guild => match game.guild.as_ref().and_then(|guild| game.guild_window.hit(cursor, guild)) {
@@ -2319,6 +2323,7 @@ impl App {
             game.chat.drag_to(self.cursor);
             game.inventory.resize_to(self.cursor);
             game.cart.resize_to(self.cursor);
+            game.cart.drag_thumb(self.cursor[1]);
             game.storage.resize_to(self.cursor);
             game.storage.drag_thumbs(self.cursor[1]);
             game.vigrid_gacha.bar_to(self.cursor);
@@ -3424,6 +3429,7 @@ impl App {
                     | game.storage.categories.iter_mut().fold(false, |any, category| category.stop_resize() | any)
                     | game.inventory.stop_resize()
                     | game.cart.stop_resize()
+                    | game.cart.drop_thumb()
                     | game.storage.stop_resize()
                     | game.storage.drop_thumbs()
                     | game.party_window.stop_resize()
@@ -4269,6 +4275,7 @@ impl App {
                 Panel::Clan if game.clan.is_some() && game.clan_window.hit(cursor) == Some(clan::Hit::Title(TitleHit::Title)) => {
                     game.clan_window.frame.start_drag(cursor)
                 }
+                Panel::Cart if game.cart.press_bar(cursor) => {}
                 Panel::Cart if game.cart.hit(cursor) == Some(inventory::Hit::Title(TitleHit::Title)) => game.cart.frame.start_drag(cursor),
                 // The corner grip resizes.
                 Panel::Inventory if game.inventory.hit(cursor) == Some(inventory::Hit::Resize) => game.inventory.start_resize(cursor),
@@ -5234,6 +5241,9 @@ impl App {
                     game.raise(Panel::StorageSearch);
                     game.sync_esc();
                 }
+            }
+            Scene::Game(game) if game.cart.typing => {
+                game.cart.key(key, event.text.as_deref().unwrap_or_default(), &self.items);
             }
             Scene::Game(game) if game.inventory.typing => {
                 game.inventory.key(key, event.text.as_deref().unwrap_or_default(), &self.items);

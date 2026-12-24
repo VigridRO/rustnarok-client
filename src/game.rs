@@ -1189,6 +1189,8 @@ impl Game {
             self.shop_sizes = sizes;
         }
         places += &size_lines(self.inventory.size(), self.cart.size(), self.storage.rows(), self.shop_sizes);
+        let [columns, rows] = self.cart.glass_cells();
+        places += &format!("{GLASS_CART_SIZE} {columns} {rows} 0\n");
         places += &format!("{STORAGE_CATEGORIES} 0 {} 0\n", self.storage.mask);
         places += &format!("{ROOM_SIZE} {} {} 0\n", self.room_size[0], self.room_size[1]);
         places += &format!("{ROOM_PLACE} {} {} 0\n", self.room_place[0], self.room_place[1]);
@@ -1283,6 +1285,9 @@ impl Game {
         }
         if let Some(&([columns, rows], _)) = saved.get(CART_SIZE) {
             self.cart.set_size([columns as usize, rows as usize]);
+        }
+        if let Some(&([columns, rows], _)) = saved.get(GLASS_CART_SIZE) {
+            self.cart.set_glass_cells([columns as usize, rows as usize]);
         }
         if let Some(&checks) = saved.get(minimap_window::CHECKS_LINE) {
             self.minimap_window.checks = minimap_window::checks_from(checks);
@@ -3745,6 +3750,7 @@ impl Game {
             || self.guild_window.typing.is_some()
             || self.storage.typing
             || self.inventory.typing
+            || self.cart.typing
             || self.pet_window.typing
             || self.homunculus_window.typing
             || self.quest_window.typing

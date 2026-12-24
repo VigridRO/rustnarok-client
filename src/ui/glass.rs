@@ -7,9 +7,11 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod cart_art;
 mod deal_art;
 mod quest_art;
 mod tip_art;
+pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
 pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
 pub use tip_art::{SCHOLAR, TipArt, TipIcon};
@@ -258,6 +260,7 @@ pub struct Assets {
     pub tip: TipArt,
     pub quest: QuestArt,
     pub deal: DealArt,
+    pub cart: CartArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -369,6 +372,7 @@ impl Assets {
             tip: TipArt::load(gpu),
             quest: QuestArt::load(gpu),
             deal: DealArt::load(gpu),
+            cart: CartArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(

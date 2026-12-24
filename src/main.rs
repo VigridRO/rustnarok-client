@@ -3626,6 +3626,8 @@ fn web_address(login: &str) -> String {
 /// rows, and an NPC shop's goods width and both windows' rows (the next shop opens at those).
 const INVENTORY_SIZE: &str = "inventory_size";
 const CART_SIZE: &str = "cart_size";
+/// The Glass cart's columns and rows.
+const GLASS_CART_SIZE: &str = "glass_cart_size";
 const STORAGE_SIZE: &str = "storage_size";
 /// The storage's category windows that are on, a bit each (Use first): they open with it.
 const STORAGE_CATEGORIES: &str = "storage_categories";
@@ -5345,6 +5347,7 @@ impl App {
                 }
                 None if game.storage.typing => game.storage.type_text(text),
                 None if game.inventory.typing => game.inventory.type_text(text, &self.items),
+                None if game.cart.typing => game.cart.type_text(text, &self.items),
                 None if game.pet_window.typing => game.pet_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.homunculus_window.typing => game.homunculus_window.name_text.get_or_insert_with(String::new).push_str(text),
                 None if game.quest_window.typing => game.quest_window.type_text(text),

@@ -2488,6 +2488,7 @@ impl App {
             MapEvent::CartOff => {
                 game.cart.clear();
                 game.cart.frame.open = false;
+                game.cart.clear_search();
             }
             MapEvent::CartAddFailed(result) => {
                 if let Some(&id) = CART_ADD_FAILURES.get(usize::from(result)) {

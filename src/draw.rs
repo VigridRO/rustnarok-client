@@ -2543,6 +2543,7 @@ impl App {
             game.new_items = false;
         }
         game.inventory.note_open();
+        game.cart.note_open();
         // What the equipment window's dismount and Cart Items buttons go by.
         game.equipment.option = game.player.hide_option;
         game.equipment.job = game.me.job;
@@ -2729,6 +2730,10 @@ impl App {
         game.skill_window.sync_skin();
         game.hotkeys.sync_skin();
         game.inventory.sync_skin();
+        game.cart.sync_skin();
+        if game.cart.frame.open {
+            game.cart.refresh_filter(items);
+        }
         game.party_window.sync_skin();
         game.guild_window.sync_skin();
         if !game.inventory.search.is_empty() {
