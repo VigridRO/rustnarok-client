@@ -66,8 +66,12 @@ impl App {
         let mut room_command = None;
         match &mut self.scene {
             Scene::Login => {
-                let local = offset(cursor, login_position().map(|value| -value));
-                let part = login_part(assets.login_layout, local, self.account_list);
+                let part = if window::glass() {
+                    login_card::part(offset(cursor, login_card::corner(screen()).map(|value| -value)), self.account_list)
+                } else {
+                    login_part(assets.login_layout, offset(cursor, login_position().map(|value| -value)), self.account_list)
+                };
+                let list_open = self.account_list;
                 self.account_list = false;
                 match part {
                     Some(LoginPart::Start) => self.submit_login(),
@@ -79,7 +83,11 @@ impl App {
                         self.ask(QUIT_MESSAGE, Then::Quit);
                     }
                     Some(LoginPart::Save) => self.save_id = !self.save_id,
-                    Some(LoginPart::Drop) => self.account_list = true,
+                    Some(LoginPart::Drop) => self.account_list = !list_open,
+                    Some(LoginPart::Reveal) => {
+                        self.reveal_password = !self.reveal_password;
+                        self.focus = 1;
+                    }
                     Some(LoginPart::Account(row)) => self.account_kind = row,
                     Some(LoginPart::Field(field)) => {
                         self.focus = field;
@@ -100,6 +108,23 @@ impl App {
                     self.choose_connection(picked);
                 } else if hit(offset(service, RIGHT_BUTTON), &assets.cancel) {
                     self.quitting = true;
+                }
+            }
+            Scene::ServerSelect { accepted, selected, scroll } if window::glass() => {
+                use server_card::Hit;
+                let count = accepted.char_servers.len();
+                let corner = server_card::corner(screen(), count);
+                match server_card::hit(offset(cursor, corner.map(|value| -value)), count, *scroll) {
+                    Some(Hit::Server(row)) => {
+                        *selected = row;
+                        if self.server_clicks.double(row as u16) {
+                            self.confirm_server();
+                        }
+                    }
+                    Some(Hit::Scroll(first)) => *scroll = first,
+                    Some(Hit::Connect) => self.confirm_server(),
+                    Some(Hit::Cancel | Hit::Close) => self.scene = Scene::Login,
+                    None => {}
                 }
             }
             Scene::ServerSelect { accepted, selected, scroll } => {
@@ -2268,15 +2293,16 @@ impl App {
                 }
             }
             Scene::Message(..) => {
-                if hit(offset(dialog_position(&assets.message), RIGHT_BUTTON), &assets.ok) {
+                if hit(offset(front_dialog_position(), RIGHT_BUTTON), &assets.ok) {
                     self.close_message();
                 }
             }
             Scene::Confirm(..) | Scene::Prompt { .. } => {
-                let dialog = dialog_position(&assets.message);
-                if hit(offset(dialog, LEFT_BUTTON), &assets.ok) {
+                let dialog = front_dialog_position();
+                let [ok, cancel] = answer_places();
+                if hit(offset(dialog, ok), &assets.ok) {
                     self.answer();
-                } else if hit(offset(dialog, RIGHT_BUTTON), &assets.cancel) {
+                } else if hit(offset(dialog, cancel), &assets.cancel) {
                     self.dismiss();
                 }
             }
@@ -2966,6 +2992,11 @@ impl App {
     /// The wheel turned `rows` notches (positive: toward the player): it scrolls what the pointer is over, or zooms.
     pub(crate) fn wheel(&mut self, rows: i32) {
         if rows == 0 {
+            return;
+        }
+        if let Scene::ServerSelect { accepted, scroll, .. } = &mut self.scene {
+            let most = accepted.char_servers.len().saturating_sub(servers::visible());
+            *scroll = scroll.saturating_add_signed(rows.signum() as isize).min(most);
             return;
         }
         // /q2: the wheel off the windows (or over one with Ctrl) presses F7 toward you and F8 away instead of zooming,

@@ -1177,11 +1177,23 @@ fn state(app: &mut App) -> Value {
         state["under"] = scene_name(base).into();
     }
     match base {
-        Scene::Login => state["login_id"] = app.fields[0].as_str().into(),
+        Scene::Login => {
+            state["login_id"] = app.fields[0].as_str().into();
+            if crate::window::glass() {
+                let parts = crate::login_card::targets(crate::screen()).into_iter();
+                state["targets"] = parts.map(|(name, area)| json!({"kind": "button", "name": name, "box": area})).collect();
+            }
+        }
         Scene::ServerSelect { accepted, selected, scroll } => {
             state["servers"] = accepted.char_servers.iter().map(|server| server.name.as_str()).collect();
             state["selected"] = (*selected).into();
             state["scroll"] = (*scroll).into();
+            if crate::window::glass() {
+                let (window, parts) = crate::server_card::targets(crate::screen(), accepted.char_servers.len(), *scroll, *selected);
+                state["server_window"] = json!(window);
+                state["targets"] = parts.into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})).collect();
+                return state;
+            }
             let origin = crate::servers::place(crate::screen());
             state["server_window"] = json!([origin[0], origin[1], crate::servers::WIDTH, crate::servers::HEIGHT]);
             let list = crate::offset(origin, crate::servers::LIST);

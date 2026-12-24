@@ -59,6 +59,8 @@ const SC_NOTIFY_BAN: u16 = 0x0081;
 /// Fixed part of AC_ACCEPT_LOGIN before the char server list.
 const ACCEPT_HEADER: usize = 64;
 const CHAR_SERVER_SIZE: usize = 160;
+/// Vigrid's login server ends a char server with this and its player count (u32); rathena leaves zeros there.
+const PLAYER_COUNT_TAG: &[u8] = b"VGPC";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CharServer {
@@ -70,6 +72,8 @@ pub struct CharServer {
     pub kind: u16,
     /// PACKET_AC_ACCEPT_LOGIN_sub::new_ (1 when the server is new).
     pub new: u16,
+    /// How many play on it, when the login server says (Vigrid's).
+    pub players: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +173,7 @@ fn decode_reply(packet: &[u8]) -> Result<LoginAccepted, LoginError> {
                     users: u16::from_le_bytes([server[26], server[27]]),
                     kind: u16::from_le_bytes([server[28], server[29]]),
                     new: u16::from_le_bytes([server[30], server[31]]),
+                    players: server[152..].strip_prefix(PLAYER_COUNT_TAG).map(|count| u32::from_le_bytes(count.try_into().unwrap())),
                 })
                 .collect(),
         }),

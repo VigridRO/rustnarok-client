@@ -822,8 +822,12 @@ impl App {
             "Tip: Press F12 to toggle the Hotbar rows and keep your key skills ready.",
         ];
         let Some(gpu) = &self.gpu else { return };
-        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos() as usize;
-        let image = (!self.loading_images.is_empty()).then(|| {
+        // Microseconds: Windows counts in steps of 100 ns, so nanoseconds would only ever pick a few.
+        let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_micros() as usize;
+        // The skin's own pictures have their logo at the top left; the data's are kept by the middle.
+        let own = if self.graphics.skin == window::GLASS_SKIN { glass::loading_picture(gpu, seed) } else { None };
+        let keep = if own.is_some() { [0.0; 2] } else { [0.5; 2] };
+        let image = (own.is_none() && !self.loading_images.is_empty()).then(|| {
             let pick = seed % self.loading_images.len();
             gpu.try_load_texture(&self.grf, &self.loading_images[pick], true).ok()
         });
@@ -841,7 +845,8 @@ impl App {
         let now = Instant::now();
         let preview = std::env::var("RUSTNAROK_CLIENT_SHOT_LOADING_PROGRESS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0).clamp(0.0, 1.0);
         self.loading = Some(Loading {
-            image: image.flatten(),
+            image: own.or(image.flatten()),
+            keep,
             title,
             map_id,
             tip: TIPS[seed % TIPS.len()],
