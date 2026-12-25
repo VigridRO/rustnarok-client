@@ -2130,6 +2130,8 @@ impl App {
                 icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
             }
         }
+        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names };
+        game.vigrid_db.gallery.make(&source, icons);
         let jobs = skills::tabs(skill_trees, game.me.job, &game.skills);
         let points = game.skill_points();
         let sheet = skills::Sheet { trees: skill_trees, jobs: &jobs, skills: &game.skills, info: skill_info, points };

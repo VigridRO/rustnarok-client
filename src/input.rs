@@ -1030,7 +1030,20 @@ impl App {
             // Vigrid's Database: tabs, the search, the list, the page's links and buttons.
             Scene::Game(game) if on(Esc(W::VigridDb)) => {
                 if let Some(hit) = game.vigrid_db.hit(cursor, &self.font) {
-                    game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
+                    match hit {
+                        vigrid_db::Hit::CopyId => {
+                            if let Some(id) = game.vigrid_db.copied() {
+                                set_clipboard(&id);
+                            }
+                        }
+                        vigrid_db::Hit::Navigate => {
+                            if let Some((map, cell, name)) = game.vigrid_db.goal() {
+                                let target = navigation::Target { cell: Some(cell), monster: None, name, map };
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                            }
+                        }
+                        hit => game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref())),
+                    }
                 }
             }
             // Vigrid's Auto window: tabs, switches, choices, numbers, lists and its popups.

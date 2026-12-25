@@ -10,6 +10,11 @@
 //! ponytail: the game has one 12 px font, so Caravan's 14, 16, 19 and 34 px texts are all 12 px (bold where Caravan's
 //! are); its gradients and rounded corners are flat fills; the scroll bars show where the list is but don't drag
 //! (the wheel scrolls); the search box has no caret movement or selection (typing and Backspace only).
+//!
+//! The Glass skin's layout is `glass`, with pictures from `art`; it takes the same rows, clicks and names.
+
+pub mod art;
+mod glass;
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -32,34 +37,24 @@ use crate::{Layer, UI};
 
 pub const WIDTH: f32 = 760.0;
 pub const HEIGHT: f32 = 480.0;
-const GLASS_EXTRA_TOP: i32 = 22;
-const GLASS_Y_OFF: i32 = 20;
 const TITLE: &str = "Vigrid Database";
 
-/// Window height for the active skin (adds room for `TechWindow`'s 36 px header under Glass).
+/// The window's size under the skin.
+pub fn window_width() -> f32 {
+    if crate::window::glass() { glass::WIDTH } else { WIDTH }
+}
+
 pub fn window_height() -> f32 {
-    if crate::window::glass() { HEIGHT + GLASS_EXTRA_TOP as f32 } else { HEIGHT }
+    if crate::window::glass() { glass::HEIGHT } else { HEIGHT }
 }
 
-fn y_off() -> i32 {
-    if crate::window::glass() { GLASS_Y_OFF } else { 0 }
-}
-
-/// Right pane inner horizontal bounds (gives 12 px inner padding inside the Glass recessed pane `278..744`).
-fn right_x() -> i32 {
-    if crate::window::glass() { 290 } else { RIGHT_X }
-}
-
-fn right_w() -> i32 {
-    if crate::window::glass() { 442 } else { RIGHT_W }
-}
-
+/// The page's rows' room under the skin.
 fn page_w() -> i32 {
-    right_w() - BAR - 6
+    if crate::window::glass() { glass::PAGE_W } else { RIGHT_W - BAR - 6 }
 }
 
-fn right_dy() -> i32 {
-    y_off() + if crate::window::glass() { 8 } else { 0 }
+fn page_h() -> i32 {
+    if crate::window::glass() { glass::PAGE_H } else { PAGE_H }
 }
 
 // The DLL's layout (ui_db.cpp), in its px, under the client's title bar.
@@ -108,6 +103,11 @@ const DESC_BORDER: u32 = 0xE9D6A6;
 const BLUE: u32 = 0x2B5797;
 const ORANGE: u32 = 0xD9822B;
 const HELL: u32 = 0x7A1F1F;
+/// What a monster's badges say, for the Glass skin's colours: the plain look's own are `HINT` and `TEXT`.
+const RACE: u32 = HINT + 1;
+const ELEMENT: u32 = TEXT - 1;
+/// A label that can't be pressed.
+const DIMMED: u32 = 0x6C84A4;
 /// The Database's own colours, besides `vigrid_paint::SHARED`.
 const OWN_COLORS: [u32; 10] = [GOLD, LIST_SELECTED, DESC_BOX, DESC_BORDER, BLUE, ORANGE, HELL, 0x9AA3B5, 0xB4C5E0, 0x000000];
 
@@ -153,6 +153,9 @@ pub enum Hit {
     Link(usize),
     Place(usize),
     Act(usize, usize),
+    /// The open entry's id to the clipboard, and the way to the open NPC: the app's to do (`Window::click`).
+    CopyId,
+    Navigate,
     Window,
 }
 
@@ -173,6 +176,8 @@ impl Hit {
             Self::Link(i) => format!("vigrid_db_link_{i}"),
             Self::Place(i) => format!("vigrid_db_place_{i}"),
             Self::Act(i, act) => format!("vigrid_db_act_{i}_{act}"),
+            Self::CopyId => "vigrid_db_copy".into(),
+            Self::Navigate => "vigrid_db_navigate".into(),
             Self::Title(_) | Self::Window => return None,
         })
     }
@@ -200,6 +205,11 @@ pub struct Window {
     /// The open page's rows, and the client revision they were made for.
     rows: Vec<ViewRow>,
     rows_revision: u64,
+    /// The rows are laid out for the Glass skin.
+    rows_glass: bool,
+    /// The Glass skin's pictures, and the open entry's map.
+    pub gallery: art::Gallery,
+    place: art::Place,
 }
 
 impl Default for Window {
@@ -212,6 +222,9 @@ impl Default for Window {
             list_key: String::new(),
             rows: Vec::new(),
             rows_revision: 0,
+            rows_glass: false,
+            gallery: art::Gallery::default(),
+            place: art::Place::default(),
         }
     }
 }
@@ -232,7 +245,8 @@ impl Window {
                 return None;
             }
             let h = if self.frame.minimized { crate::glass::TECH_HEADER_H } else { window_height() };
-            return crate::contains(self.frame.position, [WIDTH, h], cursor).then(|| [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]]);
+            return crate::contains(self.frame.position, [window_width(), h], cursor)
+                .then(|| [cursor[0] - self.frame.position[0], cursor[1] - self.frame.position[1]]);
         }
         self.frame.local(cursor, HEIGHT)
     }
@@ -244,7 +258,9 @@ impl Window {
 
     /// Every tick, after the client's: the page's rows again when what it shows changed, and the list back to its
     /// top for another list.
-    pub fn refresh(&mut self, font: &Font, items: &HashMap<u32, ItemInfo>) {
+    pub fn refresh(&mut self, font: &Font, items: &HashMap<u32, ItemInfo>, place: impl Fn(&str) -> art::Place) {
+        self.frame.set_width(window_width());
+        let is_glass = crate::window::glass();
         let tab = self.client.tab();
         let st = self.client.tab_state(tab);
         let key = format!("{tab}|{}|{}", st.filter, st.text);
@@ -252,10 +268,10 @@ impl Window {
             self.list_key = key;
             self.list_top = 0;
         }
-        if self.rows_revision == self.client.revision() {
+        if self.rows_revision == self.client.revision() && self.rows_glass == is_glass {
             return;
         }
-        self.rows_revision = self.client.revision();
+        (self.rows_revision, self.rows_glass) = (self.client.revision(), is_glass);
         self.rows = match self.client.page() {
             Some(page) if page.kind != "none" => {
                 let description = if page.kind == "item" {
@@ -267,7 +283,15 @@ impl Window {
                     Vec::new()
                 };
                 // ponytail: one font size, so the regular and the small text measure alike.
-                db_page_view::page_rows(page, &description, page_w(), &|text, _| font.width(text).ceil() as i32)
+                let rows = db_page_view::page_rows(page, &description, page_w(), &|text, _| font.width(text).ceil() as i32);
+                if is_glass {
+                    if page.kind == "npc" {
+                        self.place = place(field(&page.head, 2));
+                    }
+                    db_page_view::roomy(rows, page)
+                } else {
+                    rows
+                }
             }
             _ => Vec::new(),
         };
@@ -294,8 +318,9 @@ impl Window {
     fn chips(&self, font: &Font) -> (db_layout::ChipRows, i32) {
         let filters = TABS[self.client.tab()].filters;
         let widths: Vec<i32> = if filters.len() > 1 { filters.iter().map(|filter| font.width(filter.label).ceil() as i32).collect() } else { Vec::new() };
-        let rows = db_layout::chip_rows(&widths, LEFT_WIDTH);
-        let list_y = CHIPS_Y + if rows.height > 0 { rows.height + LEFT_SPACING } else { 0 };
+        let (room, top) = if crate::window::glass() { (glass::LEFT_ROOM, glass::CHIPS_Y) } else { (LEFT_WIDTH, CHIPS_Y) };
+        let rows = db_layout::chip_rows(&widths, room);
+        let list_y = top + if rows.height > 0 { rows.height + LEFT_SPACING } else { 0 };
         (rows, list_y)
     }
 
@@ -319,17 +344,18 @@ impl Window {
         let (note, more) = self.footer();
         let footer_h = if note.is_some() || more { FOOTER_H } else { 0 };
         let count = self.client.tab_state(self.client.tab()).rows.len() as i32;
-        (db_layout::list_view(count, LIST_ROW, footer_h, INNER_BOTTOM - list_y, self.list_top), list_y)
+        let (row, bottom) = if crate::window::glass() { (glass::LIST_ROW, glass::LIST_BOTTOM) } else { (LIST_ROW, INNER_BOTTOM) };
+        (db_layout::list_view(count, row, footer_h, bottom - list_y, self.list_top), list_y)
     }
 
     /// The wheel over the window: the list or the page under the pointer scrolls (a row, or three of the page's).
     pub fn wheel(&mut self, cursor: [f32; 2], rows: i32, font: &Font) {
         let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) else { return };
-        if local[0] < (RIGHT_X - PAD / 2) as f32 {
+        if local[0] < if crate::window::glass() { glass::SPLIT } else { (RIGHT_X - PAD / 2) as f32 } {
             let (view, _) = self.list_view(font);
             self.list_top = (view.top + rows).clamp(0, view.max_top);
         } else if !self.rows.is_empty() {
-            let max = db_page_view::scroll_max(&self.rows, PAGE_H) as i32;
+            let max = db_page_view::scroll_max(&self.rows, page_h()) as i32;
             let top = (self.client.page_top() as i32 + rows * 3).clamp(0, max);
             self.client.set_page_top(top as usize);
         }
@@ -337,29 +363,21 @@ impl Window {
 
     /// Every part, in window px, in drawing order.
     fn parts(&self, font: &Font, now: u64, pointer: [f32; 2]) -> Vec<Part<Hit>> {
-        let is_glass = crate::window::glass();
-        let dy = y_off();
         let mut p = Parts::new(font, pointer);
-        // The window's own background under the client's title bar (`TechWindow` draws the frame under Glass).
-        if !is_glass {
-            p.fill(0, TITLE_HEIGHT as i32, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32, WINDOW_BG);
-            p.outline(0, TITLE_HEIGHT as i32 - 1, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32 + 1, BORDER);
-        }
-        if self.client.support() == Support::No {
-            p.text(CONTENT_X + 8, CONTENT_TOP + dy + 20, "This server has no Database yet.", TEXT);
+        if crate::window::glass() {
+            self.glass_parts(&mut p, now);
             return p.parts;
         }
-        if is_glass {
-            // Dual recessed dark glass panes: left search/list (`x = 16..270`), right detail (`x = 278..744`).
-            let pane_y = BODY_Y + dy + 6;
-            let pane_h = BODY_BOTTOM + dy - pane_y + 2;
-            p.glass_card([16, pane_y, 254, pane_h], false);
-            p.glass_card([278, pane_y, 466, pane_h], false);
-        } else {
-            // The body: white with the border, the tabs on its top edge.
-            p.fill(CONTENT_X, BODY_Y, CONTENT_W, BODY_BOTTOM - BODY_Y, PANEL);
-            p.outline(CONTENT_X, BODY_Y, CONTENT_W, BODY_BOTTOM - BODY_Y, BORDER);
+        // The window's own background under the client's title bar.
+        p.fill(0, TITLE_HEIGHT as i32, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32, WINDOW_BG);
+        p.outline(0, TITLE_HEIGHT as i32 - 1, WIDTH as i32, HEIGHT as i32 - TITLE_HEIGHT as i32 + 1, BORDER);
+        if self.client.support() == Support::No {
+            p.text(CONTENT_X + 8, CONTENT_TOP + 20, "This server has no Database yet.", TEXT);
+            return p.parts;
         }
+        // The body: white with the border, the tabs on its top edge.
+        p.fill(CONTENT_X, BODY_Y, CONTENT_W, BODY_BOTTOM - BODY_Y, PANEL);
+        p.outline(CONTENT_X, BODY_Y, CONTENT_W, BODY_BOTTOM - BODY_Y, BORDER);
         self.tabs(&mut p);
         self.left(&mut p);
         self.right(&mut p, now);
@@ -367,32 +385,6 @@ impl Window {
     }
 
     fn tabs(&self, p: &mut Parts<Hit>) {
-        if crate::window::glass() {
-            let tab_y = CONTENT_TOP + y_off() - 1;
-            let tab_w = 140;
-            let tab_gap = 7;
-            for (i, tab) in TABS.iter().enumerate() {
-                let x = 16 + i as i32 * (tab_w + tab_gap);
-                let rect = [x, tab_y, tab_w, TAB_H];
-                let selected = i == self.client.tab();
-                let hovered = !selected && p.hovered(rect);
-                p.glass_tab(rect, selected, hovered);
-                if selected {
-                    p.glass_cyan_pip([x + 6, tab_y + TAB_H / 2 - 1, 3, 3]);
-                    p.glass_cyan_pip([x + tab_w - 9, tab_y + TAB_H / 2 - 1, 3, 3]);
-                } else {
-                    p.hit(rect, Hit::Tab(i), None);
-                }
-                let label = tab.label.to_uppercase();
-                let icon_sz = 14;
-                let gap = 6;
-                let content_w = icon_sz + gap + p.bold_width(&label);
-                let start_x = x + (tab_w - content_w) / 2;
-                p.glass_db_tab_icon([start_x, tab_y + (TAB_H - icon_sz) / 2, icon_sz, icon_sz], i);
-                p.bold(start_x + icon_sz + gap, tab_y + (TAB_H - SMALL_H) / 2 + 1, &label, if selected { WHITE } else { TEXT });
-            }
-            return;
-        }
         let mut x = TABS_X;
         for (i, tab) in TABS.iter().enumerate() {
             let w = p.font.bold_width(tab.label).ceil() as i32 + TAB_PAD_X;
@@ -416,59 +408,31 @@ impl Window {
     }
 
     fn left(&self, p: &mut Parts<Hit>) {
-        let is_glass = crate::window::glass();
-        let dy = y_off() + if is_glass { 4 } else { 0 };
         let tab = self.client.tab();
         let def = &TABS[tab];
         let st = self.client.tab_state(tab);
-        let left_x = if is_glass { 24 } else { INNER_X };
-        let left_w = if is_glass { 238 } else { LEFT_WIDTH };
+        let (left_x, left_w) = (INNER_X, LEFT_WIDTH);
         // The search box, with its placeholder while empty and a caret while typing.
-        let search = [left_x, INNER_TOP + dy, left_w, SEARCH_H];
-        if is_glass {
-            p.glass_input(search, self.typing || p.hovered(search));
-            p.glass_search_icon([left_x + 7, INNER_TOP + dy + 6, 14, 14]);
-        } else {
-            p.fill(left_x, INNER_TOP, left_w, SEARCH_H, STRIP);
-            p.outline(left_x, INNER_TOP, left_w, SEARCH_H, if self.typing { ACCENT } else { BORDER });
-        }
-        let text_x = left_x + if is_glass { 25 } else { 10 };
-        let text_y = INNER_TOP + dy + (SEARCH_H - SMALL_H) / 2 + 1;
-        if st.text.is_empty() && !self.typing {
-            p.text(text_x, text_y, def.placeholder, HINT);
-        } else {
-            // The end of a long text stays in view.
-            let room = left_w - (text_x - left_x) - 10;
-            let mut shown = st.text.as_str();
-            while p.width(shown) > room {
-                shown = &shown[shown.char_indices().nth(1).map_or(shown.len(), |(at, _)| at)..];
-            }
-            let w = p.text(text_x, text_y, shown, TEXT);
-            if self.typing {
-                p.fill(text_x + 1 + w, text_y - 1, 1, SMALL_H + 1, TEXT);
-            }
-        }
+        let search = [left_x, INNER_TOP, left_w, SEARCH_H];
+        p.fill(left_x, INNER_TOP, left_w, SEARCH_H, STRIP);
+        p.outline(left_x, INNER_TOP, left_w, SEARCH_H, if self.typing { ACCENT } else { BORDER });
+        self.search_text(p, [left_x + 10, INNER_TOP + (SEARCH_H - SMALL_H) / 2 + 1], left_w - 20);
         p.hit(search, Hit::Search, None);
 
-        let (chips, list_y_base) = self.chips(p.font);
-        let list_y = list_y_base + dy;
+        let (chips, list_y) = self.chips(p.font);
         for (i, (place, filter)) in chips.chips.iter().zip(def.filters).enumerate() {
-            let rect = [left_x + place.x, CHIPS_Y + dy + place.y, place.w, db_layout::CHIP_H];
+            let rect = [left_x + place.x, CHIPS_Y + place.y, place.w, db_layout::CHIP_H];
             let on = i == st.filter;
-            if is_glass {
-                p.glass_button(rect, on, false, !on && p.hovered(rect), true);
+            let fill = if on {
+                ACCENT
+            } else if p.hovered(rect) {
+                TAB_BOTTOM
             } else {
-                let fill = if on {
-                    ACCENT
-                } else if p.hovered(rect) {
-                    TAB_BOTTOM
-                } else {
-                    STRIP
-                };
-                p.fill(rect[0], rect[1], rect[2], rect[3], fill);
-                if !on {
-                    p.outline(rect[0], rect[1], rect[2], rect[3], BORDER);
-                }
+                STRIP
+            };
+            p.fill(rect[0], rect[1], rect[2], rect[3], fill);
+            if !on {
+                p.outline(rect[0], rect[1], rect[2], rect[3], BORDER);
             }
             p.text(rect[0] + db_layout::CHIP_PAD_X / 2, rect[1] + 4, filter.label, if on { WHITE } else { TEXT });
             if !on {
@@ -486,23 +450,12 @@ impl Window {
             let y = list_y + shown as i32 * LIST_ROW;
             let rect = [left_x, y, row_w, LIST_ROW];
             let selected = !self.client.nav().crumbs().is_empty() && open.0 == def.page_kind && open.1 == row.id;
-            if is_glass {
-                let card = [left_x, y + 1, row_w, LIST_ROW - 3];
-                if selected {
-                    p.glass_card(card, true);
-                } else if p.hovered(rect) {
-                    p.glass_button(card, false, false, true, true);
-                } else {
-                    p.glass_card(card, false);
-                }
-            } else {
-                if selected {
-                    p.fill(left_x, y, row_w, LIST_ROW, LIST_SELECTED);
-                } else if p.hovered(rect) {
-                    p.fill(left_x, y, row_w, LIST_ROW, LIST_HOVER);
-                }
-                p.fill(left_x, y + LIST_ROW - 1, row_w, 1, ROW_SEPARATOR);
+            if selected {
+                p.fill(left_x, y, row_w, LIST_ROW, LIST_SELECTED);
+            } else if p.hovered(rect) {
+                p.fill(left_x, y, row_w, LIST_ROW, LIST_HOVER);
             }
+            p.fill(left_x, y + LIST_ROW - 1, row_w, 1, ROW_SEPARATOR);
             let mut x = left_x + 8;
             if icons {
                 p.icon(left_x + 7, y + 6, 24, db_model::atoi(&row.id).max(0) as u32);
@@ -510,73 +463,82 @@ impl Window {
             }
             let room = left_x + row_w - 6 - x;
             let name = p.fit(&row.name, room);
-            if is_glass {
-                p.bold(x, y + 4, &name, TEXT);
-            } else {
-                p.text(x, y + 4, &name, TEXT);
-            }
+            p.text(x, y + 4, &name, TEXT);
             let sub = p.fit(&row.sub, room);
             p.text(x, y + 19, &sub, HINT);
             p.hit(rect, Hit::Row(i as usize), (name != row.name).then(|| row.name.clone()));
         }
-        p.scroll_bar(left_x + left_w - BAR + 2, list_y, BAR - 2, INNER_BOTTOM + dy - list_y - 4, view.top as usize, view.rows as usize, st.rows.len());
+        p.scroll_bar(left_x + left_w - BAR + 2, list_y, BAR - 2, INNER_BOTTOM - list_y - 4, view.top as usize, view.rows as usize, st.rows.len());
         if view.footer {
-            let y = list_y + view.rows * LIST_ROW + 4;
-            let (note, more) = self.footer();
-            if let Some((note, error)) = note {
-                let lines = wrap_px(note, left_w - 8, &|piece| p.width(piece));
-                let last = lines.last().map_or(0, |line| p.width(line));
-                for (n, line) in lines.iter().enumerate() {
-                    p.text(left_x + 4, y + 2 + n as i32 * SMALL_H, line, if error { DANGER } else { HINT });
-                }
-                if error {
-                    let retry_y = y + 2 + (lines.len() as i32 - 1).max(0) * SMALL_H;
-                    let x = left_x + 4 + last + SPACING;
-                    let (x, retry_y) = if x + p.width("Try again") <= left_x + left_w { (x, retry_y) } else { (left_x + 4, retry_y + SMALL_H + 2) };
-                    p.link(x, retry_y, "Try again", left_w, Hit::RetrySearch);
-                }
-            } else if more {
-                let w = p.width("More") + 2 * 20;
-                p.button([left_x + (left_w - w) / 2, y, w, 22], "More", true, Some(Hit::More), None);
+            self.list_footer(p, [left_x, list_y + view.rows * LIST_ROW + 4], left_w);
+        }
+    }
+
+    /// Under the list's last row: the note, or More.
+    fn list_footer(&self, p: &mut Parts<Hit>, [left_x, y]: [i32; 2], left_w: i32) {
+        let (note, more) = self.footer();
+        if let Some((note, error)) = note {
+            let lines = wrap_px(note, left_w - 8, &|piece| p.width(piece));
+            let last = lines.last().map_or(0, |line| p.width(line));
+            for (n, line) in lines.iter().enumerate() {
+                p.text(left_x + 4, y + 2 + n as i32 * SMALL_H, line, if error { DANGER } else { HINT });
             }
+            if error {
+                let retry_y = y + 2 + (lines.len() as i32 - 1).max(0) * SMALL_H;
+                let x = left_x + 4 + last + SPACING;
+                let (x, retry_y) = if x + p.width("Try again") <= left_x + left_w { (x, retry_y) } else { (left_x + 4, retry_y + SMALL_H + 2) };
+                p.link(x, retry_y, "Try again", left_w, Hit::RetrySearch);
+            }
+        } else if more {
+            let w = p.width("More") + 2 * 20;
+            p.button([left_x + (left_w - w) / 2, y, w, 22], "More", true, Some(Hit::More), None);
+        }
+    }
+
+    /// What the search box says at `[x, y]`: its placeholder while empty, else the text's end, with a caret while typing.
+    fn search_text(&self, p: &mut Parts<Hit>, [x, y]: [i32; 2], room: i32) {
+        let tab = self.client.tab();
+        let text = &self.client.tab_state(tab).text;
+        if text.is_empty() && !self.typing {
+            p.text(x, y, TABS[tab].placeholder, HINT);
+            return;
+        }
+        let mut shown = text.as_str();
+        while p.width(shown) > room {
+            shown = &shown[shown.char_indices().nth(1).map_or(shown.len(), |(at, _)| at)..];
+        }
+        let w = p.text(x, y, shown, TEXT);
+        if self.typing {
+            p.fill(x + 1 + w, y - 1, 1, SMALL_H + 1, TEXT);
         }
     }
 
     fn right(&self, p: &mut Parts<Hit>, now: u64) {
-        let is_glass = crate::window::glass();
-        let dy = y_off() + if is_glass { 4 } else { 0 };
-        let client = &self.client;
         self.crumbs(p);
-        let page = client.page();
-        let head = page.filter(|page| page.kind != "none");
-        if let Some(page) = head {
+        if let Some(page) = self.client.page().filter(|page| page.kind != "none") {
             self.head(p, page);
             self.page(p, now);
-            return;
+        } else if self.client.nav().crumbs().is_empty() {
+            for (n, line) in wrap_px(EMPTY_HINT, RIGHT_W, &|piece| p.width(piece)).iter().enumerate() {
+                p.text(RIGHT_X, HINT_Y + n as i32 * SMALL_H, line, HINT);
+            }
+        } else {
+            self.page_note(p, [RIGHT_X, STATE_Y], RIGHT_W);
         }
-        // Under Glass: centered ornate compass-over-book emblem + crisp empty prompt matching mockup.
-        if is_glass && client.nav().crumbs().is_empty() {
-            let cx = 278 + 466 / 2;
-            p.glass_db_empty([cx - 24, 198, 48, 48]);
-            let lead = "Pick an entry on the left.";
-            p.bold(cx - p.bold_width(lead) / 2, 258, lead, WHITE);
-            let sub = "Every underlined name is a link: click it to open that entry.";
-            p.text(cx - p.width(sub) / 2, 278, sub, HINT);
-            return;
-        }
-        // Before any entry, loading, an error, or an entry the server doesn't have.
-        let (text, rgb, y, retry) = if client.nav().crumbs().is_empty() {
-            (EMPTY_HINT, HINT, HINT_Y + dy, false)
-        } else if client.page_loading() {
-            ("Loading...", HINT, STATE_Y + dy, false)
+    }
+
+    /// In place of a page: loading, an error, or an entry the server doesn't have.
+    fn page_note(&self, p: &mut Parts<Hit>, [rx, y]: [i32; 2], rw: i32) {
+        let client = &self.client;
+        let (text, rgb, y, retry) = if client.page_loading() {
+            ("Loading...", HINT, y, false)
         } else if !client.page_msg().is_empty() {
-            (client.page_msg(), DANGER, STATE_Y + dy, true)
-        } else if page.is_some() {
-            ("This entry is not in the database.", HINT, STATE_Y + dy + 15, false)
+            (client.page_msg(), DANGER, y, true)
+        } else if client.page().is_some() {
+            ("This entry is not in the database.", HINT, y + 15, false)
         } else {
             return;
         };
-        let (rx, rw) = (right_x(), right_w());
         let lines = wrap_px(text, rw, &|piece| p.width(piece));
         for (n, line) in lines.iter().enumerate() {
             p.text(rx, y + n as i32 * SMALL_H, line, rgb);
@@ -589,10 +551,19 @@ impl Window {
         }
     }
 
-    /// Up to four crumbs, the oldest folded into "... ›" until the row ends 12 px before "← back".
     fn crumbs(&self, p: &mut Parts<Hit>) {
-        let (rx, rw, dy) = (right_x(), right_w(), right_dy());
-        let top = INNER_TOP + dy;
+        if self.client.nav().crumbs().len() < 2 {
+            self.crumb_row(p, [RIGHT_X, INNER_TOP], RIGHT_W, HINT);
+            return;
+        }
+        let back_w = p.width(BACK);
+        let back_x = RIGHT_X + RIGHT_W - back_w - CRUMB_GAP;
+        self.crumb_row(p, [RIGHT_X, INNER_TOP], back_x - 12 - RIGHT_X, HINT);
+        p.link(back_x, INNER_TOP, BACK, back_w, Hit::Back);
+    }
+
+    /// Up to four crumbs, the oldest folded into "... ›" until the row fits `room`; the last in `rgb`.
+    fn crumb_row(&self, p: &mut Parts<Hit>, [rx, top]: [i32; 2], room: i32, rgb: u32) {
         let client = &self.client;
         let crumbs = client.nav().crumbs();
         let count = crumbs.len();
@@ -605,9 +576,6 @@ impl Window {
         let widths: Vec<i32> = crumbs[..count - 1].iter().map(|entry| p.width(&p.fit(&client.name_of(entry), CRUMB_LINK_W))).collect();
         let current = p.fit(&client.name_of(&crumbs[count - 1]), CRUMB_CURRENT_W);
         let current_w = p.width(&current);
-        let back_w = p.width(BACK);
-        let back_x = rx + rw - back_w - CRUMB_GAP;
-        let room = if count > 1 { back_x - 12 - rx } else { rw };
         let first = db_layout::crumb_first(&widths, current_w, room, more_w, after_link);
         let mut x = rx;
         if first > 0 {
@@ -618,26 +586,19 @@ impl Window {
             x += p.link(x, top, &client.name_of(entry), CRUMB_LINK_W, Hit::Crumb(i)) + CRUMB_GAP;
             x += p.text(x, top, SEPARATOR, HINT) + CRUMB_GAP;
         }
-        p.text(x, top, &current, HINT);
-        if count > 1 {
-            p.link(back_x, top, BACK, back_w, Hit::Back);
-        }
+        p.text(x, top, &current, rgb);
     }
 
-    /// The page's head: the picture, the title with its #id, and the badges.
-    fn head(&self, p: &mut Parts<Hit>, page: &db_model::Page) {
+    /// What the page's head says: the title, and the badges with their colours.
+    fn head_words(&self, page: &db_model::Page) -> (String, Vec<(String, u32)>) {
         let is_glass = crate::window::glass();
-        let (rx, rw, dy) = (right_x(), right_w(), right_dy());
-        let head_x = rx + PICTURE + 10;
         let h = &page.head;
         let map = page.kind == "map";
         let name = field(h, if map { 0 } else { 1 });
         let mut title = name.to_owned();
         let mut badges: Vec<(String, u32)> = Vec::new();
-        let mut item = 0;
         match page.kind.as_str() {
             "item" => {
-                item = db_model::atoi(field(h, 0)).max(0) as u32;
                 let slots = db_model::atoi(field(h, 3));
                 if slots > 0 {
                     title += &format!(" [{slots}]");
@@ -660,7 +621,7 @@ impl Window {
                 if page.lines.iter().any(|(tag, _)| tag == "hell") {
                     badges.push(("Hell".into(), HELL));
                 }
-                for (i, rgb) in [(8, HINT), (9, TEXT), (10, BLUE)] {
+                for (i, rgb) in [(8, if is_glass { RACE } else { HINT }), (9, if is_glass { ELEMENT } else { TEXT }), (10, BLUE)] {
                     if !field(h, i).is_empty() {
                         badges.push((field(h, i).into(), rgb));
                     }
@@ -672,93 +633,62 @@ impl Window {
             }
             _ => badges.push(("Map".into(), BLUE)),
         }
-        // The picture: gold-framed 64 px tile under Glass, or classic two-tone box.
-        if is_glass {
-            p.glass_card([rx, STATE_Y + dy, PICTURE, PICTURE], true);
-        } else {
-            p.fill(rx, STATE_Y, PICTURE, PICTURE / 2, 0xB4C5E0);
-            p.fill(rx, STATE_Y + PICTURE / 2, PICTURE, PICTURE / 2, BLUE);
-        }
+        (title, badges)
+    }
+
+    /// The page's head: the picture, the title with its #id, and the badges.
+    fn head(&self, p: &mut Parts<Hit>, page: &db_model::Page) {
+        let (rx, rw) = (RIGHT_X, RIGHT_W);
+        let head_x = rx + PICTURE + 10;
+        let h = &page.head;
+        let map = page.kind == "map";
+        let name = field(h, if map { 0 } else { 1 });
+        let item = if page.kind == "item" { db_model::atoi(field(h, 0)).max(0) as u32 } else { 0 };
+        let (title, badges) = self.head_words(page);
+        p.fill(rx, STATE_Y, PICTURE, PICTURE / 2, 0xB4C5E0);
+        p.fill(rx, STATE_Y + PICTURE / 2, PICTURE, PICTURE / 2, BLUE);
         if item > 0 {
-            p.icon(rx + 8, STATE_Y + dy + 8, 48, item);
+            p.icon(rx + 8, STATE_Y + 8, 48, item);
         } else {
             let letter = first_letter(name);
             let w = p.font.bold_width(&letter).ceil() as i32;
-            p.bold(rx + (PICTURE - w) / 2, STATE_Y + dy + (PICTURE - SMALL_H) / 2, &letter, if is_glass { SECTION_TITLE } else { WHITE });
+            p.bold(rx + (PICTURE - w) / 2, STATE_Y + (PICTURE - SMALL_H) / 2, &letter, WHITE);
         }
         let tag = if map { String::new() } else { format!("#{}", field(h, 0)) };
         let tag_w = if tag.is_empty() { 0 } else { p.width(&tag) + 6 };
         let room = rx + rw - head_x - tag_w;
         let shown = fit_px(&title, room.max(10), &|piece| p.font.bold_width(piece).ceil() as i32);
-        let w = p.bold(head_x, TITLE_Y + dy, &shown, TEXT);
-        p.text(head_x + w + 6, TITLE_Y + dy, &tag, HINT);
+        let w = p.bold(head_x, TITLE_Y, &shown, TEXT);
+        p.text(head_x + w + 6, TITLE_Y, &tag, HINT);
         let mut x = head_x;
         for (text, rgb) in badges.iter().take(6) {
             let w = p.width(text) + 12;
-            if is_glass {
-                p.glass_card([x, BADGES_Y + dy, w, BADGE_H], false);
-                p.text(x + 6, BADGES_Y + dy + 3, text, if *rgb == TEXT { TEXT } else { *rgb });
-            } else {
-                p.fill(x, BADGES_Y, w, BADGE_H, *rgb);
-                p.text(x + 6, BADGES_Y + 3, text, WHITE);
-            }
+            p.fill(x, BADGES_Y, w, BADGE_H, *rgb);
+            p.text(x + 6, BADGES_Y + 3, text, WHITE);
             x += w + 4;
         }
     }
 
     /// The page's rows from its scroll, as many as fit, and its scroll bar.
     fn page(&self, p: &mut Parts<Hit>, now: u64) {
-        let is_glass = crate::window::glass();
-        let (rx, rw, pw, dy) = (right_x(), right_w(), page_w(), right_dy());
+        let (rx, rw, pw) = (RIGHT_X, RIGHT_W, page_w());
         let rows = &self.rows;
         let top = self.client.page_top().min(rows.len().saturating_sub(1));
         let fit = db_page_view::rows_fit(rows, top, PAGE_H);
-        // Which rows are inside the description box.
-        let mut in_box = vec![false; rows.len()];
-        let mut open = false;
-        for (i, row) in rows.iter().enumerate() {
-            open |= row.kind == RowKind::DescTop;
-            in_box[i] = open;
-            open &= row.kind != RowKind::DescEnd;
-        }
-        let mut y = PAGE_TOP + dy;
+        let in_box = boxed_rows(rows);
+        let mut y = PAGE_TOP;
         for i in top..top + fit {
             let row = &rows[i];
             let h = db_page_view::row_height(row);
             let x = rx;
             let w = pw;
             if in_box[i] {
-                // This row's slice of the box; DescEnd's last 5 px are the spacing under it.
-                let box_h = if row.kind == RowKind::DescEnd { h - 5 } else { h };
-                p.fill(x, y, w, box_h, DESC_BOX);
-                p.fill(x, y, 1, box_h, DESC_BORDER);
-                p.fill(x + w - 1, y, 1, box_h, DESC_BORDER);
-                match row.kind {
-                    RowKind::DescTop => p.fill(x, y, w, 1, DESC_BORDER),
-                    RowKind::DescEnd => p.fill(x, y + box_h - 1, w, 1, DESC_BORDER),
-                    RowKind::DescRule => p.fill(x + db_page_view::DESC_PAD_X, y + 3, w - 2 * db_page_view::DESC_PAD_X, 1, DESC_BORDER),
-                    _ => {}
-                }
+                description_box(p, row, [x, y, w, h]);
             }
             match row.kind {
                 RowKind::Title => {
                     p.bold(x, y + 6, &row.text, SECTION_TITLE);
                     p.fill(x, y + 23, w, 1, BORDER);
-                }
-                RowKind::Desc => {
-                    p.text(x + db_page_view::DESC_PAD_X, y + 1, &row.text, TEXT);
-                }
-                RowKind::DescStats => {
-                    p.text(x + db_page_view::DESC_PAD_X, y, &row.text, HINT);
-                }
-                RowKind::Text => {
-                    p.text(x, y + 1, &row.text, TEXT);
-                }
-                RowKind::Note | RowKind::Footnote => {
-                    p.text(x, y, &row.text, HINT);
-                }
-                RowKind::Mvp => {
-                    p.text(x + 12, y, &row.text, GOLD);
                 }
                 RowKind::Entry => self.entry(p, i, row, y, now),
                 RowKind::Stats => {
@@ -766,30 +696,26 @@ impl Window {
                     for (n, (label, value)) in row.stats.iter().enumerate().take(6) {
                         let cx = x + (n as i32 % 3) * (cell_w + STATS_GAP);
                         let cy = y + (n as i32 / 3) * (STATS_CELL + STATS_GAP);
-                        if is_glass {
-                            p.glass_card([cx, cy, cell_w, STATS_CELL], false);
-                        } else {
-                            p.fill(cx, cy, cell_w, STATS_CELL, STRIP);
-                        }
+                        p.fill(cx, cy, cell_w, STATS_CELL, STRIP);
                         let value = p.fit(value, cell_w - 12);
                         p.bold(cx + 6, cy + 5, &value, TEXT);
                         let label = p.fit(label, cell_w - 12);
                         p.text(cx + 6, cy + 22, &label, HINT);
                     }
                 }
-                RowKind::Gap | RowKind::DescRule | RowKind::DescTop | RowKind::DescEnd => {}
+                _ => plain_row(p, row, [x, y]),
             }
             y += h;
         }
         let bar_x = rx + rw - BAR;
         let max = db_page_view::scroll_max(rows, PAGE_H);
-        p.scroll_bar(bar_x, PAGE_TOP + dy, BAR, PAGE_H - 4, top, fit, fit + max);
+        p.scroll_bar(bar_x, PAGE_TOP, BAR, PAGE_H - 4, top, fit, fit + max);
     }
 
     /// An entry: [icon] link  info ... right [buttons] on line 1; sub, or a place link and its x,y, on line 2. An act's
     /// result note takes line 2's place (or the info's, on a one-line row).
     fn entry(&self, p: &mut Parts<Hit>, i: usize, row: &ViewRow, y: i32, now: u64) {
-        let (rx, pw) = (right_x(), page_w());
+        let (rx, pw) = (RIGHT_X, page_w());
         let client = &self.client;
         let two = row.two_lines();
         let x0 = rx + if row.icon > 0 { 30 } else { 0 };
@@ -797,14 +723,13 @@ impl Window {
             let icon_y = if two { 7 } else { 0 };
             p.icon(rx, y + icon_y, 24, row.icon);
         }
-        let busy_label = |kind| if kind == db_page_view::ActKind::Hunt { "Adding..." } else { "Warping..." };
         let mut right = rx + pw;
         for (n, act) in row.acts.iter().enumerate().take(2).rev() {
             let busy = client.act_busy(&act.key);
             let w = p.width(&act.label).max(p.width(busy_label(act.kind))) + 2 * ACT_PAD_X;
             right -= w;
             let on = act.enabled && !busy;
-            let tip = (!act.tooltip.is_empty()).then(|| act.tooltip.clone());
+            let tip = tip_of(act);
             p.button([right, y, w, ACT_H], if busy { busy_label(act.kind) } else { &act.label }, on, on.then_some(Hit::Act(i, n)), tip);
             right -= 4;
         }
@@ -854,7 +779,7 @@ impl Window {
     pub fn hit(&self, cursor: [f32; 2], font: &Font) -> Option<Hit> {
         let local = self.local_pos(cursor)?;
         if crate::window::glass() {
-            let [min_btn, close_btn] = crate::glass::tech_title_buttons(WIDTH);
+            let [min_btn, close_btn] = crate::glass::tech_title_buttons(glass::WIDTH);
             if crate::contains([close_btn[0], close_btn[1]], [close_btn[2], close_btn[3]], local) {
                 return Some(Hit::Title(TitleHit::Close));
             }
@@ -913,8 +838,21 @@ impl Window {
                     client.act(act, io);
                 }
             }
-            Hit::Window => {}
+            // The app's own (`copied`, `goal`).
+            Hit::CopyId | Hit::Navigate | Hit::Window => {}
         }
+    }
+
+    /// What a press on the id copies.
+    pub fn copied(&self) -> Option<String> {
+        self.client.page().map(|page| field(&page.head, 0).to_owned())
+    }
+
+    /// Where the open NPC stands: its map, cell and name.
+    pub fn goal(&self) -> Option<(String, [u16; 2], String)> {
+        let page = self.client.page().filter(|page| page.kind == "npc" && field(&page.head, 5) == "1")?;
+        let cell = [field(&page.head, 3).parse().ok()?, field(&page.head, 4).parse().ok()?];
+        Some((field(&page.head, 2).to_owned(), cell, field(&page.head, 1).to_owned()))
     }
 
     /// The item icons the window shows now, so they're loaded before it's drawn.
@@ -930,7 +868,7 @@ impl Window {
             items.extend((view.top..view.top + view.rows).filter_map(|i| rows.get(i as usize)).map(|row| db_model::atoi(&row.id).max(0) as u32));
         }
         let top = self.client.page_top().min(self.rows.len().saturating_sub(1));
-        let fit = db_page_view::rows_fit(&self.rows, top, PAGE_H);
+        let fit = db_page_view::rows_fit(&self.rows, top, page_h());
         items.extend(self.rows.iter().skip(top).take(fit).map(|row| row.icon));
         if let Some(page) = self.client.page().filter(|page| page.kind == "item") {
             items.push(db_model::atoi(field(&page.head, 0)).max(0) as u32);
@@ -946,7 +884,7 @@ impl Window {
         }
         let [x0, y0] = self.frame.position;
         let close = if crate::window::glass() {
-            let [_, c] = crate::glass::tech_title_buttons(WIDTH);
+            let [_, c] = crate::glass::tech_title_buttons(glass::WIDTH);
             [c[0], c[1], c[2], c[3]]
         } else {
             let c = self.frame.close_button();
@@ -983,7 +921,7 @@ impl Window {
                 layer,
                 glass,
                 self.frame.position,
-                [WIDTH, h],
+                [glass::WIDTH, h],
                 "VIGRID DATABASE",
                 font.width("VIGRID DATABASE"),
                 self.frame.minimized,
@@ -1005,6 +943,53 @@ impl Window {
         let parts = self.parts(font, now_ms(), [pointer[0] - x0, pointer[1] - y0]);
         paint(layer, parts, [x0, y0], &assets.colors, icons, items, |_| {});
     }
+}
+
+fn busy_label(kind: db_page_view::ActKind) -> &'static str {
+    if kind == db_page_view::ActKind::Hunt { "Adding..." } else { "Warping..." }
+}
+
+fn tip_of(act: &db_page_view::Act) -> Option<String> {
+    (!act.tooltip.is_empty()).then(|| act.tooltip.clone())
+}
+
+/// Which rows are inside the description box.
+fn boxed_rows(rows: &[ViewRow]) -> Vec<bool> {
+    let mut open = false;
+    let inside = |row: &ViewRow| {
+        open |= row.kind == RowKind::DescTop;
+        let now = open;
+        open &= row.kind != RowKind::DescEnd;
+        now
+    };
+    rows.iter().map(inside).collect()
+}
+
+/// A row's slice of the description box; DescEnd's last 5 px are the spacing under it.
+fn description_box(p: &mut Parts<Hit>, row: &ViewRow, [x, y, w, h]: [i32; 4]) {
+    let box_h = if row.kind == RowKind::DescEnd { h - 5 } else { h };
+    p.fill(x, y, w, box_h, DESC_BOX);
+    p.fill(x, y, 1, box_h, DESC_BORDER);
+    p.fill(x + w - 1, y, 1, box_h, DESC_BORDER);
+    match row.kind {
+        RowKind::DescTop => p.fill(x, y, w, 1, DESC_BORDER),
+        RowKind::DescEnd => p.fill(x, y + box_h - 1, w, 1, DESC_BORDER),
+        RowKind::DescRule => p.fill(x + db_page_view::DESC_PAD_X, y + 3, w - 2 * db_page_view::DESC_PAD_X, 1, DESC_BORDER),
+        _ => {}
+    }
+}
+
+/// A row that is one line of words.
+fn plain_row(p: &mut Parts<Hit>, row: &ViewRow, [x, y]: [i32; 2]) {
+    let (dx, dy, rgb) = match row.kind {
+        RowKind::Desc => (db_page_view::DESC_PAD_X, 1, TEXT),
+        RowKind::DescStats => (db_page_view::DESC_PAD_X, 0, HINT),
+        RowKind::Text => (0, 1, TEXT),
+        RowKind::Note | RowKind::Footnote => (0, 0, HINT),
+        RowKind::Mvp => (12, 0, GOLD),
+        _ => return,
+    };
+    p.text(x + dx, y + dy, &row.text, rgb);
 }
 
 pub struct Assets {
@@ -1044,5 +1029,8 @@ pub fn state(window: &Window) -> serde_json::Value {
         "page_top": client.page_top(),
         "loading": client.page_loading(),
         "page_message": client.page_msg(),
+        "pictures": window.gallery.counts(),
+        "figures": window.figures(),
+        "place": [window.place.name.clone(), format!("{:?}", window.place.size)],
     })
 }

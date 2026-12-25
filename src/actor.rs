@@ -1159,6 +1159,44 @@ impl SpriteSet {
         }
     }
 
+    /// Its first frame, facing the viewer, as one plain picture; None when that frame shows nothing.
+    pub fn still(&self) -> Option<RgbaImage> {
+        let pieces: Vec<(RgbaImage, [f32; 2], [u8; 4])> = self
+            .place(0, 0, Timing::Span(0.0))
+            .into_iter()
+            .filter_map(|((layer, kind, image, color, _), [x, y], [w, h], angle)| {
+                let part = &self.layers[layer];
+                let picture = part.spr.image(kind, image, part.palette.as_deref())?;
+                let (across, down) = ((w.abs().round() as u32).clamp(1, 1024), (h.abs().round() as u32).clamp(1, 1024));
+                let picture = if picture.dimensions() == (across, down) {
+                    picture
+                } else {
+                    image::imageops::resize(&picture, across, down, image::imageops::FilterType::Nearest)
+                };
+                let turned = turn_image(&picture, angle.round() as i32, w < 0.0);
+                let middle = [x + w / 2.0, y + h / 2.0];
+                let corner = [middle[0] - turned.width() as f32 / 2.0, middle[1] - turned.height() as f32 / 2.0];
+                Some((turned, corner, color))
+            })
+            .collect();
+        let edge = |axis: usize| pieces.iter().map(|(_, corner, _)| corner[axis]).reduce(f32::min);
+        let [left, top] = [edge(0)?, edge(1)?];
+        let at = |corner: [f32; 2]| [(corner[0] - left).round() as u32, (corner[1] - top).round() as u32];
+        let width = pieces.iter().map(|(image, corner, _)| at(*corner)[0] + image.width()).max()?;
+        let height = pieces.iter().map(|(image, corner, _)| at(*corner)[1] + image.height()).max()?;
+        let mut whole = RgbaImage::new(width.min(2048), height.min(2048));
+        for (mut piece, corner, color) in pieces {
+            for pixel in piece.pixels_mut() {
+                for (channel, tint) in pixel.0.iter_mut().zip(color) {
+                    *channel = (u16::from(*channel) * u16::from(tint) / 255) as u8;
+                }
+            }
+            let [x, y] = at(corner);
+            image::imageops::overlay(&mut whole, &piece, i64::from(x), i64::from(y));
+        }
+        whole.pixels().any(|pixel| pixel[3] > 8).then_some(whole)
+    }
+
     pub fn single(grf: &Grf, name: &str, kind: u8) -> Option<Self> {
         Self::folders(kind).iter().find_map(|folder| Self::at(grf, &format!("data\\sprite\\{folder}\\{name}")))
     }
