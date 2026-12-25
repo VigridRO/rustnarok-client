@@ -2710,6 +2710,8 @@ enum LoadTarget {
 
 struct Loading {
     image: Option<Texture>,
+    /// The part of the picture that stays on a canvas of another shape (`draw::cover_place`).
+    keep: [f32; 2],
     /// Map display title (e.g. "Prontera Field") and raw map id (e.g. "prt_fild08").
     title: String,
     map_id: String,
@@ -3539,11 +3541,19 @@ enum LoginPart {
     /// A row of the open drop-down's list.
     Account(usize),
     Field(usize),
+    /// The eye that shows the password as typed (the Glass look's).
+    Reveal,
     Save,
     Opening,
     SignUp,
     Start,
     Exit,
+}
+
+/// Where OK and Cancel are on a question before the game: in the Glass look OK is at the right, like the login card's
+/// and the server list's own.
+fn answer_places() -> [[f32; 2]; 2] {
+    if window::glass() { [RIGHT_BUTTON, LEFT_BUTTON] } else { [LEFT_BUTTON, RIGHT_BUTTON] }
 }
 
 /// The open drop-down's rows, under it.
@@ -3852,6 +3862,12 @@ fn friend_box_position(screen: [f32; 2]) -> [f32; 2] {
 /// at 1024×768.
 fn dialog_position_of(screen: [f32; 2]) -> [f32; 2] {
     [((screen[0] - 640.0) / 2.0 + 185.0).floor(), ((screen[1] - 480.0) / 2.0 + 180.0).floor()]
+}
+
+/// A message box before the game: in the Glass look in the middle of the login card and the server list, not over
+/// their titles.
+fn front_dialog_position() -> [f32; 2] {
+    if window::glass() { door::place(screen(), [280.0, 120.0]) } else { dialog_position_of(screen()) }
 }
 
 /// The service and server lists: centred across, two thirds of the free height down.
@@ -5079,6 +5095,8 @@ struct App {
     // ponytail: the pick isn't sent with the login (rathena has no account class).
     account_kind: usize,
     account_list: bool,
+    /// The password box shows what is typed, until the login goes out.
+    reveal_password: bool,
     focus: usize,
     cursor: [f32; 2],
     /// Trackpad scroll pixels short of a whole notch (`pixel_rows`).
@@ -5164,6 +5182,7 @@ impl App {
 
     /// Sends the login (the dev switch's too, which skips the button's checks).
     fn send_login(&mut self) {
+        self.reveal_password = false;
         self.wait(Wait::Login);
         let proxy = self.proxy.clone();
         let [id, password] = self.fields.clone();
@@ -6407,6 +6426,7 @@ fn main() {
         save_id: saved_id().is_some(),
         account_kind: 0,
         account_list: false,
+        reveal_password: false,
         focus: usize::from(saved_id().is_some()),
         cursor: std::env::var("RUSTNAROK_CLIENT_CURSOR")
             .ok()

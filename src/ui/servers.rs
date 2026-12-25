@@ -6,7 +6,7 @@ pub const HEIGHT: f32 = 200.0;
 pub const LIST: [f32; 2] = [12.0, 22.0];
 pub const LIST_SIZE: [f32; 2] = [256.0, 145.0];
 pub const ROW: f32 = 16.0;
-pub const VISIBLE: usize = 9;
+const VISIBLE: usize = 9;
 /// The selected row's white band (one pixel shorter than the row).
 pub const BAND: [f32; 2] = [256.0, 15.0];
 pub const TEXT_X: f32 = 3.0;
@@ -107,6 +107,25 @@ pub fn row(name: &str, users: u16, kind: u16, new: u16, words: &Words) -> Row {
     }
 }
 
+/// How busy a server says it is, from 0 (quiet) to 3 (full), with the game's word for it; none when it doesn't say.
+pub fn load<'a>(users: u16, words: &Words<'a>) -> Option<(usize, &'a str)> {
+    let load = usize::from(users);
+    [words.smooth, words.normal, words.busy, words.crowded].get(load).map(|&word| (load, word))
+}
+
+/// What a server is, under its name: its type or that it's new, else the game's own.
+pub fn about(kind: u16, new: u16, words: &Words) -> String {
+    let kind = match kind {
+        2 => words.age,
+        3 => words.paid,
+        4 => words.free,
+        _ if new == 1 => words.new_server,
+        _ => "",
+    };
+    let kind = kind.trim_matches(|letter: char| letter.is_whitespace() || "-[]".contains(letter));
+    if kind.is_empty() { "Main Game Server".to_owned() } else { kind.to_owned() }
+}
+
 /// Cuts `text` so it is at most 64 bytes, on a character boundary.
 fn cut(text: &str) -> String {
     if text.len() <= ROW_BYTES {
@@ -127,12 +146,17 @@ pub fn clamped_row(saved: Option<usize>, len: usize) -> usize {
     }
 }
 
-/// Scrolls so `selected` stays among the nine rows on screen.
+/// How many rows show at once: the Glass look's cards are taller.
+pub fn visible() -> usize {
+    if crate::window::glass() { crate::server_card::VISIBLE } else { VISIBLE }
+}
+
+/// Scrolls so `selected` stays among the rows on screen.
 pub fn keep_visible(selected: usize, scroll: usize) -> usize {
     if selected < scroll {
         selected
-    } else if selected >= scroll + VISIBLE {
-        selected + 1 - VISIBLE
+    } else if selected >= scroll + visible() {
+        selected + 1 - visible()
     } else {
         scroll
     }
@@ -140,7 +164,7 @@ pub fn keep_visible(selected: usize, scroll: usize) -> usize {
 
 /// The rows on screen, from `scroll`.
 pub fn shown(scroll: usize, len: usize) -> std::ops::Range<usize> {
-    scroll..len.min(scroll + VISIBLE)
+    scroll..len.min(scroll + visible())
 }
 
 #[cfg(test)]
@@ -179,6 +203,17 @@ mod tests {
         assert_eq!(shown_text(0, 0, 4), ("Smooth".into(), SMOOTH_COLOR, "  Prontera - Free server".into()));
         // users 4 with a type: the suffix alone, even when the server is new.
         assert_eq!(shown_text(4, 1, 3), (String::new(), [0, 0, 0], " - Paid server".into()));
+    }
+
+    #[test]
+    fn a_card_says_how_busy_and_what_kind() {
+        let words = words();
+        assert_eq!(load(0, &words), Some((0, "Smooth")));
+        assert_eq!(load(3, &words), Some((3, "Crowded")));
+        assert_eq!(load(4, &words), None);
+        assert_eq!(about(0, 0, &words), "Main Game Server");
+        assert_eq!(about(0, 1, &words), "New Server");
+        assert_eq!(about(3, 1, &words), "Paid server");
     }
 
     #[test]

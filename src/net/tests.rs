@@ -78,7 +78,10 @@ fn decodes_accept_and_refuse() {
     assert_eq!(accepted.account_id, 2_000_000);
     assert_eq!(accepted.sex, 1);
     assert_eq!(accepted.web_token, "0123456789abcdef");
-    assert_eq!(accepted.char_servers, vec![CharServer { ip: [127, 0, 0, 1], port: 6121, name: "rAthena".into(), users: 3, kind: 2, new: 1 }]);
+    assert_eq!(accepted.char_servers, vec![CharServer { ip: [127, 0, 0, 1], port: 6121, name: "rAthena".into(), users: 3, kind: 2, new: 1, players: None }]);
+    // Vigrid's login server ends it with the player count.
+    packet[ACCEPT_HEADER + 152..ACCEPT_HEADER + 160].copy_from_slice(b"VGPC\x2c\x01\0\0");
+    assert_eq!(decode_reply(&packet).unwrap().char_servers[0].players, Some(300));
 
     let mut refuse = vec![0u8; 26];
     refuse[..2].copy_from_slice(&AC_REFUSE_LOGIN.to_le_bytes());
@@ -115,7 +118,7 @@ fn fails_a_login_reply_too_short_to_read() {
 fn a_dropped_connection_says_why() {
     // What the client writes to crash.log when a connection ends (#1626): an unknown packet's ID, or the server closing.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let server = CharServer { ip: [127, 0, 0, 1], port: listener.local_addr().unwrap().port(), name: String::new(), users: 0, kind: 0, new: 0 };
+    let server = CharServer { ip: [127, 0, 0, 1], port: listener.local_addr().unwrap().port(), name: String::new(), users: 0, kind: 0, new: 0, players: None };
     let login = LoginAccepted { login_id1: 1, account_id: 2, login_id2: 3, sex: 0, web_token: String::new(), char_servers: Vec::new() };
     assert_eq!(packet_length(0xffff), None);
     for (sent, why) in [(&[2, 0, 0, 0, 0xff, 0xff][..], "unknown packet 0xffff"), (&[2, 0, 0, 0][..], "failed to fill whole buffer")] {
@@ -142,7 +145,7 @@ fn connects_to_the_char_and_map_servers_with_nodelay() {
     assert_eq!(CONNECT_TIMEOUT, Duration::from_secs(10));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let server = CharServer { ip: [127, 0, 0, 1], port, name: String::new(), users: 0, kind: 0, new: 0 };
+    let server = CharServer { ip: [127, 0, 0, 1], port, name: String::new(), users: 0, kind: 0, new: 0, players: None };
     let login = LoginAccepted { login_id1: 1, account_id: 2, login_id2: 3, sex: 0, web_token: String::new(), char_servers: Vec::new() };
     let char_session = CharSession::connect(&server, &login, |_| {}).unwrap();
     assert!(char_session.stream.nodelay().unwrap());

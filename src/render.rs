@@ -655,6 +655,11 @@ impl Gpu {
         Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: false, _slot: None }
     }
 
+    /// A full-screen picture, often drawn far smaller than it is: its smaller copies keep fine lines from flickering.
+    pub fn picture(&self, image: &RgbaImage) -> Texture {
+        self.texture_mipmapped(image, &self.smooth_sampler)
+    }
+
     /// A sprite frame, drawn with the nearest sampler: on an atlas page, or in a texture of its own when it's too big for
     /// one (over a quarter of a page's side).
     pub fn sprite_texture(&self, image: &RgbaImage) -> Texture {
