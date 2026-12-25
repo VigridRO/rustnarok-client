@@ -2466,6 +2466,44 @@ fn decodes_memorial_dungeon() {
 }
 
 #[test]
+fn asks_for_and_decodes_the_rune_tablet() {
+    use RuneRequest::*;
+    let sent = |request| encode_rune(request);
+    assert_eq!(sent(Lists(500)), [0xCB, 0x0B, 0xF4, 1]);
+    assert_eq!(sent(Activate { category: 17, rune: 0x01020304 }), [0xCE, 0x0B, 17, 0, 4, 3, 2, 1]);
+    assert_eq!(sent(ActivateSet { category: 17, set: 1 }), [0xD0, 0x0B, 17, 0, 1, 0, 0, 0]);
+    assert_eq!(sent(Upgrade { category: 17, set: 1 }), [0xD2, 0x0B, 17, 0, 1, 0, 0, 0]);
+    assert_eq!(sent(Wear { category: 17, set: 0 }), [0xD6, 0x0B, 17, 0, 0, 0, 0, 0]);
+    assert_eq!(sent(Decompose { item: 4001, index: 5, mode: 2 }), [0xD8, 0x0B, 0xA1, 0x0F, 0, 0, 5, 0, 0, 0, 2, 0, 0, 0]);
+    assert_eq!(sent(Reward { category: 17, set: 1, slot: 7 }), [0x16, 0x0C, 17, 0, 1, 0, 0, 0, 7]);
+    assert_eq!(sent(Window(false)), [0xE0, 0x0B, 0]);
+
+    assert!(matches!(decode_map_packet(&[0xDF, 0x0B, 1]), Some(MapEvent::RuneWindow { open: true })));
+    // Two rows, and a count that says three: the packet's end wins.
+    let runes = [0xCC, 0x0B, 17, 0, 0, 17, 0, 3, 0, 1, 0, 0, 0, 2, 0, 0, 0];
+    assert!(matches!(decode_map_packet(&runes), Some(MapEvent::Runes { category: 17, runes }) if runes == [1, 2]));
+    let sets = [0xCD, 0x0B, 17, 0, 0, 17, 0, 1, 0, 9, 0, 0, 0, 5, 0, 2, 0];
+    assert!(matches!(decode_map_packet(&sets), Some(MapEvent::RuneSets { category: 17, sets }) if sets == [(9, 5, 2)]));
+    let rewards = [0x15, 0x0C, 14, 0, 0, 17, 0, 1, 0, 9, 0, 0, 0, 3];
+    assert!(matches!(decode_map_packet(&rewards), Some(MapEvent::RuneRewards { category: 17, claimed }) if claimed == [(9, 3)]));
+    assert!(decode_map_packet(&[0xCC, 0x0B, 4, 0]).is_none());
+
+    let rune = [0xCF, 0x0B, 3, 17, 0, 9, 0, 0, 0];
+    assert!(matches!(decode_map_packet(&rune), Some(MapEvent::RuneActivated { set: false, result: 3, category: 17, id: 9 })));
+    let set = [0xD1, 0x0B, 0, 17, 0, 9, 0, 0, 0, 0, 0, 0, 0];
+    assert!(matches!(decode_map_packet(&set), Some(MapEvent::RuneActivated { set: true, result: 0, category: 17, id: 9 })));
+    let upgraded = [0xD3, 0x0B, 0, 17, 0, 9, 0, 0, 0, 4, 0, 1, 0];
+    assert!(matches!(decode_map_packet(&upgraded), Some(MapEvent::RuneUpgraded { result: 0, category: 17, set: 9, level: 4, failures: 1 })));
+    assert!(matches!(decode_map_packet(&[0xD7, 0x0B, 0, 17, 0, 9, 0, 0, 0]), Some(MapEvent::RuneWorn { result: 0, category: 17, set: 9 })));
+    assert!(matches!(decode_map_packet(&[0xF2, 0x0B, 0, 17, 0, 9, 0, 0, 0, 4, 0, 2, 0]), Some(MapEvent::RuneNow { category: 17, set: 9 })));
+    assert!(matches!(decode_map_packet(&[0x17, 0x0C, 0, 17, 0, 9, 0, 0, 0, 2]), Some(MapEvent::RuneRewarded { result: 0, category: 17, set: 9, claimed: 2 })));
+    let mut gave = [0u8; 51];
+    gave[..2].copy_from_slice(&[0xD9, 0x0B]);
+    (gave[6], gave[36]) = (77, 3);
+    assert!(matches!(decode_map_packet(&gave), Some(MapEvent::RuneDecomposed { result: 0, items }) if items == [(77, 3)]));
+}
+
+#[test]
 fn asks_for_and_decodes_the_attendance_check() {
     assert_eq!(encode_open_ui(OPEN_ATTENDANCE), [0x68, 0x0A, 5]);
     assert_eq!(encode_attendance_reward(), [0xEF, 0x0A]);

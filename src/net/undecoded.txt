@@ -1002,28 +1002,19 @@
 0x0BC8 unsent: newer than rathena
 0x0BC9 unsent: newer than rathena
 0x0BCA unsent: newer than rathena
-0x0BCB unsent: newer than rathena
-0x0BCC unsent: newer than rathena
-0x0BCD unsent: newer than rathena
-0x0BCE unsent: newer than rathena
-0x0BCF unsent: newer than rathena
-0x0BD0 unsent: newer than rathena
-0x0BD1 unsent: newer than rathena
-0x0BD2 unsent: newer than rathena
-0x0BD3 unsent: newer than rathena
-0x0BD4 unsent: newer than rathena
-0x0BD5 unsent: newer than rathena
-0x0BD6 unsent: newer than rathena
-0x0BD7 unsent: newer than rathena
-0x0BD8 unsent: newer than rathena
-0x0BD9 unsent: newer than rathena
+0x0BCB client: CZ: a Rune Tablet category's lists
+0x0BCE client: CZ: activates a rune
+0x0BD0 client: CZ: activates a rune set
+0x0BD2 client: CZ: upgrades a rune set
+0x0BD4 client: CZ: takes the rune set off; 0x0BD6 with set 0 does the same
+0x0BD6 client: CZ: puts a rune set on
+0x0BD8 client: CZ: decomposes an item
 0x0BDA unsent: newer than rathena
 0x0BDB unsent: newer than rathena
 0x0BDC unsent: newer than rathena
 0x0BDD client
 0x0BDE unsent: newer than rathena
-0x0BDF unsent: newer than rathena
-0x0BE0 unsent: newer than rathena
+0x0BE0 client: CZ: the Rune Tablet opened or closed
 0x0BE1 unsent: newer than rathena
 0x0BE2 client
 0x0BE3 unsent: the macro report's result; newer than rathena
@@ -1040,7 +1031,6 @@
 0x0BEF unsent: newer than rathena
 0x0BF0 unsent: newer than rathena
 0x0BF1 unsent: newer than rathena
-0x0BF2 unsent: newer than rathena
 0x0BF3 client
 0x0BF4 unsent: newer than rathena
 0x0BF5 unsent: a PACKETVER 20250402 packet
@@ -1074,9 +1064,7 @@
 0x0C11 unsent: newer than rathena
 0x0C13 unsent: newer than rathena
 0x0C14 unsent: newer than rathena
-0x0C15 unsent: newer than rathena
-0x0C16 unsent: newer than rathena
-0x0C17 unsent: newer than rathena
+0x0C16 client: CZ: claims a rune set's reward
 0x0C18 unsent: newer than rathena
 0x0C19 unsent: newer than rathena
 0x0C1A unsent: newer than rathena

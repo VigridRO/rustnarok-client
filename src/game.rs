@@ -59,7 +59,8 @@ impl Framed<'_> {
                     | escape::WindowId::Attendance
                     | escape::WindowId::TipBox
                     | escape::WindowId::EquipPreview
-                    | escape::WindowId::AdventureGuide,
+                    | escape::WindowId::AdventureGuide
+                    | escape::WindowId::RuneTablet,
                 )
                 | Top::PartyBooking
                 | Top::ChatSettings => {
@@ -970,6 +971,7 @@ impl Game {
             esc(Macros, self.macro_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(TipBox, self.tip_box.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(AdventureGuide, self.guide.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(RuneTablet, self.rune_tablet.hit(cursor).is_some()),
             esc(Attributes, self.attributes.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
             esc(EmotionList, self.emotion_list.as_ref().is_some_and(|list| list.hit(cursor).is_some())),
             esc(Roulette, self.roulette.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
@@ -3660,6 +3662,14 @@ impl Game {
         }
     }
 
+    /// Shuts the Rune Tablet and tells the server, which lets the player do nothing else until then.
+    pub(crate) fn close_rune_tablet(&mut self) {
+        if self.rune_tablet.close() {
+            let _ = self.session.rune(net::RuneRequest::Window(false));
+            escape::remove(&mut self.esc_order, escape::WindowId::RuneTablet);
+        }
+    }
+
     pub(crate) fn toggle_guide(&mut self) {
         if self.guide.take().is_some() {
             escape::remove(&mut self.esc_order, escape::WindowId::AdventureGuide);
@@ -3843,6 +3853,7 @@ impl Game {
         self.attributes = None;
         self.tip_box = None;
         self.guide = None;
+        self.close_rune_tablet();
         self.emotion_list = None;
         self.world_map = None;
         self.minimap_window.close();
@@ -4533,6 +4544,7 @@ impl Game {
         if let Some(window) = &mut self.guide {
             frames.push(title(&mut window.frame, guide::SIZE[1], Top::Esc(AdventureGuide)));
         }
+        frames.push(title(&mut self.rune_tablet.frame, rune_tablet::SIZE[1], Top::Esc(RuneTablet)));
         if let Some(settings) = &mut self.chat.settings {
             frames.push(title(&mut settings.frame, chat::settings_size()[1], Top::ChatSettings));
         }
@@ -4838,6 +4850,7 @@ impl Game {
             Attributes => self.attributes.is_some(),
             TipBox => self.tip_box.is_some(),
             AdventureGuide => self.guide.is_some(),
+            RuneTablet => self.rune_tablet.frame.open,
             VendSetup => self.vend_setup.is_some(),
             MyShop => self.my_shop.is_some(),
             SellHistory => self.sell_history.is_some(),
@@ -5164,6 +5177,11 @@ impl Game {
             Attributes => self.attributes = None,
             TipBox => self.tip_box = None,
             AdventureGuide => self.guide = None,
+            RuneTablet => {
+                if !self.rune_tablet.drop_question() {
+                    self.close_rune_tablet();
+                }
+            }
             VendSetup => {
                 let _ = self.session.open_shop("", false, &[]);
                 self.vend_setup = None;
@@ -6157,6 +6175,7 @@ mod tests {
         ("reputation", 1, 0),
         // The game doesn't move it.
         ("roulette", 0, 1),
+        ("rune_tablet", 1, 0),
         // The two shop windows resize and scroll in `Shop::drag_to`; the amount box sits on them.
         ("shop", 0, 2),
         ("shortcut_window", 0, 1),

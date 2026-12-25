@@ -193,9 +193,15 @@ pub enum Look {
     GlassScrollTrack,
     GlassScrollThumb,
     GlassSearchIcon,
-    GlassDbTabIcon(usize),
     GlassDbEmpty,
-    GlassCyanPip,
+    /// One of the Glass skin's own textures, or boxes, stretched to the part.
+    Piece(fn(&crate::glass::Assets) -> &Texture),
+    Plate(fn(&crate::glass::Assets) -> &crate::glass::NineSlice),
+    /// The box for words of a colour (`ItemCardArt::pill`).
+    Pill([u8; 3]),
+    /// Light around a lit button.
+    Glow,
+    DbIcon(crate::glass::DbIcon),
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -342,16 +348,28 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look(rect, Look::GlassSearchIcon);
     }
 
-    pub fn glass_db_tab_icon(&mut self, rect: [i32; 4], tab: usize) {
-        self.look(rect, Look::GlassDbTabIcon(tab));
-    }
-
     pub fn glass_db_empty(&mut self, rect: [i32; 4]) {
         self.look(rect, Look::GlassDbEmpty);
     }
 
-    pub fn glass_cyan_pip(&mut self, rect: [i32; 4]) {
-        self.look(rect, Look::GlassCyanPip);
+    pub fn piece(&mut self, rect: [i32; 4], texture: fn(&crate::glass::Assets) -> &Texture) {
+        self.look(rect, Look::Piece(texture));
+    }
+
+    pub fn plate(&mut self, rect: [i32; 4], plate: fn(&crate::glass::Assets) -> &crate::glass::NineSlice) {
+        self.look(rect, Look::Plate(plate));
+    }
+
+    pub fn pill(&mut self, rect: [i32; 4], color: [u8; 3]) {
+        self.look(rect, Look::Pill(color));
+    }
+
+    pub fn glow(&mut self, rect: [i32; 4]) {
+        self.look(rect, Look::Glow);
+    }
+
+    pub fn db_icon(&mut self, rect: [i32; 4], icon: crate::glass::DbIcon) {
+        self.look(rect, Look::DbIcon(icon));
     }
 
     pub fn hit(&mut self, rect: [i32; 4], hit: H, tip: Option<String>) {
@@ -640,23 +658,29 @@ fn paint_themed<'a, H>(
                 }
                 None
             }
-            Some(Look::GlassDbTabIcon(tab)) => {
-                if let Some(glass) = glass
-                    && let Some(icon) = glass.tech.icon_db_tabs.get(tab)
-                {
-                    layer.sprites.push((icon, at, [w, h]));
-                }
-                None
-            }
             Some(Look::GlassDbEmpty) => {
                 if let Some(glass) = glass {
                     layer.sprites.push((&glass.tech.icon_db_empty, at, [w, h]));
                 }
                 None
             }
-            Some(Look::GlassCyanPip) => {
+            Some(Look::Piece(texture)) => glass.map(texture),
+            Some(Look::DbIcon(icon)) => glass.map(|glass| glass.db.icon(icon)),
+            Some(Look::Plate(plate)) => {
                 if let Some(glass) = glass {
-                    layer.sprites.push((&glass.tech.line_cyan, at, [w, h]));
+                    plate(glass).draw(layer, at, [w, h]);
+                }
+                None
+            }
+            Some(Look::Pill(color)) => {
+                if let Some(glass) = glass {
+                    glass.item_card.pill(color).draw(layer, at, [w, h]);
+                }
+                None
+            }
+            Some(Look::Glow) => {
+                if let Some(glass) = glass {
+                    glass.draw_glow(layer, at, [w, h]);
                 }
                 None
             }

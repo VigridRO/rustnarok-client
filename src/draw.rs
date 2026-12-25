@@ -1386,6 +1386,9 @@ impl App {
                 tables.as_ref().map(|tables| tables.totals(worn, &skill))
             });
         }
+        if game.rune_tablet.frame.open {
+            game.rune_tablet.refresh(&game.inventory.items, &self.font);
+        }
         // The Tip Box and the guide are read the first time one of them opens; the guide's rows take their names from both.
         if game.tip_box.is_some() || game.guide.is_some() {
             let tips = self.tips.get_or_insert_with(|| {
@@ -2127,6 +2130,11 @@ impl App {
                 icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
             }
         }
+        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font };
+        game.vigrid_db.gallery.make(&source, icons);
+        if let Some(shop) = game.cashshop.as_ref().filter(|_| is_glass) {
+            cashshop::make_pictures(shop, items, &self.font, icons, (gpu, grf));
+        }
         let jobs = skills::tabs(skill_trees, game.me.job, &game.skills);
         let points = game.skill_points();
         let sheet = skills::Sheet { trees: skill_trees, jobs: &jobs, skills: &game.skills, info: skill_info, points };
@@ -2184,10 +2192,14 @@ impl App {
             });
         let mut trade_icons = game.trade.as_ref().map(|trade| trade.icons(items)).unwrap_or_default();
         if is_glass {
-            for path in game.item_window.iter().chain(&game.card_window).chain(&compared).filter_map(|window| window.picture(items)) {
-                icons
-                    .entry(iteminfo::shown_key(&path))
-                    .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true)));
+            for window in game.item_window.iter().chain(&game.card_window).chain(&compared) {
+                let Some(path) = window.picture(items) else { continue };
+                icons.entry(iteminfo::shown_key(&path)).or_insert_with(|| {
+                    // The skin's own picture, at the size of the data's.
+                    let own = glass::item_art(window.shown.item).and_then(|image| glass::fit_picture(&image, 75, 100, 1.0));
+                    let drawn = || crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true));
+                    own.map(|image| gpu.texture_hd(&image, 2.0)).or_else(drawn)
+                });
             }
         }
         trade_icons.extend(game.item_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
@@ -2216,6 +2228,12 @@ impl App {
         trade_icons.extend(game.catalog.as_ref().map(|catalog| catalog.icons(items)).unwrap_or_default());
         trade_icons.extend(game.tip_box.iter().flat_map(|window| window.icons(items)));
         trade_icons.extend(game.guide.iter().flat_map(|window| window.icons(items)));
+        if game.rune_tablet.frame.open {
+            trade_icons.extend(game.rune_tablet.icons(items));
+            for picture in game.rune_tablet.pictures() {
+                icons.entry(picture.key()).or_insert_with(|| picture.load(gpu, grf));
+            }
+        }
         let said = game.dialog.iter().flat_map(|dialog| npc_say::pictures(&dialog.lines));
         trade_icons.extend(said.filter_map(|id| items.get(&id)).map(|info| inventory::icon_path(info, true)));
         let vigrid_state = vigrid_auto::bridge_state(game.vigrid.as_ref());
@@ -3250,6 +3268,11 @@ impl App {
         }
         // What their rows and links open, taken by clicks until the next frame.
         let over = |id: W| if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(id)) { pointer.0 } else { [-1.0; 2] };
+        if game.rune_tablet.frame.open {
+            let look = rune_tablet::Look { chrome: &assets.chrome, glass: &assets.glass, icons, items, font, pointer: over(W::RuneTablet), now };
+            game.rune_tablet.draw(shop_layer.esc(W::RuneTablet), &mut tooltip, look);
+            game.rune_tablet.draw_question(shop_layer.esc(W::RuneTablet), look);
+        }
         let guide_links = game.guide.as_ref().map(|window| {
             let level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
             let layer = shop_layer.esc(W::AdventureGuide);
@@ -3439,7 +3462,11 @@ impl App {
         {
             let dialog = dialog_position(&assets.message);
             let cash = shop.cart_total().saturating_sub(shop.free_to_spend);
-            let question = messages::fill(message(1312), &[&cash, &shop.free_to_spend]);
+            let question = if is_glass {
+                format!("Do you really want to purchase these items? You will spend {} Cash Points.", shop::group(u64::from(cash)))
+            } else {
+                messages::fill(message(1312), &[&cash, &shop.free_to_spend])
+            };
             if is_glass {
                 let win = shop_layer.window();
                 let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];

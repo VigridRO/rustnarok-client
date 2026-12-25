@@ -822,6 +822,16 @@ impl App {
                 Some(hit) => game.tip_box.as_mut().unwrap().click(hit),
                 None => {}
             },
+            Scene::Game(game) if on(Esc(W::RuneTablet)) => {
+                let click = game.rune_tablet.hit(cursor).and_then(|hit| game.rune_tablet.click(hit, Instant::now()));
+                match click {
+                    Some(rune_tablet::Click::Send(request)) => {
+                        let _ = game.session.rune(request);
+                    }
+                    Some(rune_tablet::Click::Close) => game.close_rune_tablet(),
+                    None => {}
+                }
+            }
             Scene::Game(game) if on(Esc(W::AdventureGuide)) => match game.guide.as_ref().unwrap().hit(cursor) {
                 Some(guide::Hit::Title(TitleHit::Close) | guide::Hit::Close) => game.toggle_guide(),
                 Some(guide::Hit::Tick(page, quest)) => game.change_guide(|done| done.toggle(page, quest)),
@@ -1020,7 +1030,20 @@ impl App {
             // Vigrid's Database: tabs, the search, the list, the page's links and buttons.
             Scene::Game(game) if on(Esc(W::VigridDb)) => {
                 if let Some(hit) = game.vigrid_db.hit(cursor, &self.font) {
-                    game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
+                    match hit {
+                        vigrid_db::Hit::CopyId => {
+                            if let Some(id) = game.vigrid_db.copied() {
+                                set_clipboard(&id);
+                            }
+                        }
+                        vigrid_db::Hit::Navigate => {
+                            if let Some((map, cell, name)) = game.vigrid_db.goal() {
+                                let target = navigation::Target { cell: Some(cell), monster: None, name, map };
+                                game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                            }
+                        }
+                        hit => game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref())),
+                    }
                 }
             }
             // Vigrid's Auto window: tabs, switches, choices, numbers, lists and its popups.
@@ -1405,6 +1428,7 @@ impl App {
                 match shop.click(hit) {
                     Some(cashshop::Action::Buy) => game.cashshop_buy_asked = true,
                     Some(cashshop::Action::Close) => game.close_cashshop(),
+                    Some(cashshop::Action::Charge) => open_page(game, cashshop::CHARGE_PAGE),
                     Some(cashshop::Action::Search) => shop.search(&self.items),
                     None => {}
                 }
@@ -2424,6 +2448,7 @@ impl App {
             if let Some(window) = &mut game.tip_box {
                 window.drag_thumb(self.cursor[1]);
             }
+            game.rune_tablet.drag_thumb(self.cursor[1]);
             if let Some(window) = &mut game.guide {
                 window.drag_thumb(self.cursor[1]);
             }
@@ -2490,6 +2515,14 @@ impl App {
         // A right press on a Gacha prize (a "Your Pull" card or a Rewards slot) describes the item.
         if let (Scene::Game(game), Some(assets), ElementState::Pressed) = (&mut self.scene, &self.assets, state)
             && let Some(id) = game.vigrid_gacha.info_item_at(self.cursor, game.top_at(self.cursor, assets.message.size))
+        {
+            game.toggle_item(iteminfo::Shown::of_link(id, 0, [0; 4], false, &self.items));
+            return;
+        }
+        // A right press on a Cash Shop good, or on one being bought, describes it.
+        if let (Scene::Game(game), Some(assets), ElementState::Pressed) = (&mut self.scene, &self.assets, state)
+            && game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::CashShop))
+            && let Some(id) = game.cashshop.as_ref().and_then(|shop| shop.item_at(self.cursor))
         {
             game.toggle_item(iteminfo::Shown::of_link(id, 0, [0; 4], false, &self.items));
             return;
@@ -2924,6 +2957,8 @@ impl App {
             });
             // A trade's, a letter's, a vending window's or a catalog result's item; an attendance slot's reward.
             let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance)).filter(|&(item, _)| item != 0);
+            let on_runes = assets.is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::RuneTablet)));
+            let reward = reward.or_else(|| game.rune_tablet.item_at(self.cursor).filter(|_| on_runes));
             let listed = game.listed_item_at(self.cursor).or(reward.map(|(id, amount)| net::InventoryItem {
                 id,
                 amount: amount as u16,
@@ -3128,6 +3163,7 @@ impl App {
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
                 _ if game.tip_box.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.tip_box.as_mut().unwrap().wheel(self.cursor, rows),
+                _ if game.rune_tablet.hit(self.cursor).is_some() => game.rune_tablet.wheel(self.cursor, rows),
                 _ if game.guide.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.guide.as_mut().unwrap().wheel(self.cursor, rows),
                 _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
@@ -3447,6 +3483,7 @@ impl App {
                     | game.attributes.as_mut().is_some_and(attributes::Window::drop_thumb)
                     | game.tip_box.as_mut().is_some_and(tipbox::Window::drop_thumb)
                     | game.guide.as_mut().is_some_and(guide::Window::drop_thumb)
+                    | game.rune_tablet.drop_thumb()
                     | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
@@ -4106,6 +4143,7 @@ impl App {
             && match top {
                 Some(Esc(W::TipBox)) => game.tip_box.as_mut().is_some_and(|window| window.press(cursor)),
                 Some(Esc(W::AdventureGuide)) => game.guide.as_mut().is_some_and(|window| window.press(cursor)),
+                Some(Esc(W::RuneTablet)) => game.rune_tablet.press(cursor),
                 _ => false,
             }
         {

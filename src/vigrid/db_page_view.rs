@@ -14,6 +14,9 @@ pub const DESC_PAD_Y: i32 = 6;
 pub const STATS_CELL: i32 = FONT_SIZE + FONT_SMALL + 8;
 pub const STATS_GAP: i32 = 4;
 
+/// How tall the row of an NPC's place is.
+pub const LOCATION: i32 = 164;
+
 const DOT: &str = " · ";
 const TIMES: &str = "×";
 const FOOTNOTE: &str = "Base chance. VIP, Bubble Gum and gear bonuses not included.";
@@ -66,6 +69,8 @@ pub enum RowKind {
     Footnote,
     Mvp,
     Entry,
+    /// An NPC's place, with its map (`roomy`): the link is its map, `info` its cell.
+    Location,
     Stats,
     DescTop,
     DescStats,
@@ -96,6 +101,10 @@ pub struct ViewRow {
     pub stats: Vec<(String, String)>,
     /// A wrapped text's last line: the spacing after the paragraph follows it.
     pub last: bool,
+    /// Entry: the map with the most of a monster.
+    pub best: bool,
+    /// Entry: as tall as one with two lines (`roomy`).
+    pub tall: bool,
 }
 
 impl Default for ViewRow {
@@ -113,6 +122,8 @@ impl Default for ViewRow {
             place_info: String::new(),
             stats: Vec::new(),
             last: true,
+            best: false,
+            tall: false,
         }
     }
 }
@@ -339,6 +350,16 @@ fn mob_rows(b: &mut Builder, page: &Page, width: i32) {
         }
         b.rows.push(row);
     }
+    let counts: Vec<i32> = lines_of(page, "where").map(|fields| super::db_model::atoi(field(fields, 1))).collect();
+    let most = counts.iter().copied().max().unwrap_or(0);
+    // Said only where one map has more than every other.
+    if counts.len() > 1
+        && counts.iter().filter(|&&count| count == most).count() == 1
+        && let Some(at) = counts.iter().position(|&count| count == most)
+    {
+        let first = b.rows.len() - counts.len();
+        b.rows[first + at].best = true;
+    }
     if !has(page, "where") {
         b.wrapped(RowKind::Note, "No permanent spawn.", width);
     }
@@ -448,6 +469,18 @@ pub fn page_rows(page: &Page, description: &[String], width: i32, measure: Measu
     b.rows
 }
 
+/// The rows with room for a picture on every entry, and an NPC's place as one big row.
+pub fn roomy(mut rows: Vec<ViewRow>, page: &Page) -> Vec<ViewRow> {
+    if page.kind == "npc" && field(&page.head, 5) == "1" && rows.len() >= 2 {
+        rows[0] = ViewRow { kind: RowKind::Title, text: "Location".into(), ..ViewRow::default() };
+        rows[1].kind = RowKind::Location;
+    }
+    for row in &mut rows {
+        row.tall = row.kind == RowKind::Entry;
+    }
+    rows
+}
+
 /// The DLL's pitches in its px (the page's ItemSpacing 6 x 5; 4 x 2 in the description box): Title 30; Text 16 and
 /// Note / Footnote / Mvp 14, + 5 after a paragraph's last line; Desc 16 and DescStats 14, + 2 after the last line;
 /// DescRule 8; Gap 6; DescTop 6; DescEnd 9; Entry 26 (40 with a second line); Stats 85.
@@ -464,7 +497,8 @@ pub fn row_height(row: &ViewRow) -> i32 {
         RowKind::Desc => FONT_SIZE + after(BOX_SPACING),
         RowKind::DescStats => FONT_SMALL + after(BOX_SPACING),
         RowKind::Stats => 2 * STATS_CELL + STATS_GAP + PAGE_SPACING,
-        RowKind::Entry if row.two_lines() => 40,
+        RowKind::Location => LOCATION,
+        RowKind::Entry if row.tall || row.two_lines() => 40,
         RowKind::Entry => 26,
         RowKind::Text => FONT_SIZE + after(PAGE_SPACING),
         RowKind::Note | RowKind::Footnote | RowKind::Mvp => FONT_SMALL + after(PAGE_SPACING),
@@ -732,5 +766,30 @@ mod tests {
         assert_eq!(rows_fit(&rows, 0, 80), 3);
         assert_eq!(rows_fit(&rows, 1, 80), 3);
         assert_eq!(scroll_max(&rows, 85), 3);
+    }
+
+    #[test]
+    fn a_roomy_page_has_pictures_and_a_place() {
+        let mob = [
+            "[vgauto] db mob 1005|Familiar|24|330|1|1|26|5|Brute|Shadow 1|Small|normal",
+            "[vgauto] db where a|20|5s|-1",
+            "[vgauto] db where b|72|5s|-1",
+            "[vgauto] db where c|31|5s|-1",
+        ];
+        let best: Vec<bool> = rows_of(&mob, &[], W).iter().filter(|row| row.kind == RowKind::Entry).map(|row| row.best).collect();
+        assert_eq!(best, [false, true, false], "the map with the most");
+        let even = [mob[0], mob[1], "[vgauto] db where b|20|5s|-1"];
+        assert!(rows_of(&even, &[], W).iter().all(|row| !row.best), "none has more");
+        assert!(rows_of(&mob[..2], &[], W).iter().all(|row| !row.best), "no choice, no mark");
+
+        let npc = ["[vgauto] db npc 7|Crew|airplane|100|69|1|npc".to_owned()];
+        let page = parse_page(&npc);
+        let rows = roomy(page_rows(&page, &[], W, &measure), &page);
+        assert_eq!(rows.iter().map(|row| row.kind).collect::<Vec<_>>(), [RowKind::Title, RowKind::Location]);
+        assert_eq!((rows[1].info.as_str(), rows[1].link.id.as_str(), row_height(&rows[1])), ("100,69", "airplane", LOCATION));
+        // One the server can't place keeps its note.
+        let page = parse_page(&["[vgauto] db npc 7|Crew||0|0|0|npc".to_owned()]);
+        let rows = roomy(page_rows(&page, &[], W, &measure), &page);
+        assert_eq!(rows[0].kind, RowKind::Note);
     }
 }

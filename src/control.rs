@@ -1505,6 +1505,7 @@ fn game_state(app: &App, game: &Game) -> Value {
                 .chain(game.tip_box.iter().flat_map(crate::tipbox::Window::button_boxes))
                 .chain(game.equip_preview.iter().flat_map(crate::equip_preview::Window::button_boxes))
                 .chain(game.guide.iter().flat_map(crate::guide::Window::button_boxes))
+                .chain(game.rune_tablet.button_boxes())
                 .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
         .chain(game.macro_window.iter().flat_map(crate::macros::Window::button_boxes).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
@@ -2233,6 +2234,7 @@ fn game_state(app: &App, game: &Game) -> Value {
             let (page, title, found, typed) = window.state();
             json!({"page": page, "title": title, "found": found, "typed": typed, "typing": window.typing})
         }),
+        "rune_tablet": game.rune_tablet.frame.open.then(|| game.rune_tablet.state()),
         "adventure_guide": game.guide.as_ref().map(|window| {
             let (tab, list, count, names) = window.state();
             let (title, done, total, typed) = window.progress();
@@ -2843,6 +2845,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("attendance", Fair),
         ("tip_box", Fair),
         ("adventure_guide", Fair),
+        ("rune_tablet", Fair),
         ("roulette", Fair),
         ("rsm1_moving", Test),
         ("rsm2_models", Test),

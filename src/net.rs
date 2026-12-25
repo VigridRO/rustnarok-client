@@ -1421,6 +1421,28 @@ const OPEN_ATTENDANCE: u8 = 5;
 /// Today's attendance reward: the request, and the answer with the days attended now (the reward comes by mail).
 const CZ_ATTENDANCE_REWARD: u16 = 0x0AEF;
 const ZC_ATTENDANCE_REWARD: u16 = 0x0AF0;
+/// The Rune Tablet (rathena's `rune_tablet.cpp`): a category's lists, activating a rune or a set, upgrading, wearing
+/// (ID 0 takes the worn set off), decomposing an item, claiming a collection reward, and the window's opening and close.
+const CZ_RUNE_LISTS: u16 = 0x0BCB;
+const ZC_RUNES: u16 = 0x0BCC;
+const ZC_RUNE_SETS: u16 = 0x0BCD;
+const CZ_RUNE_ACTIVATE: u16 = 0x0BCE;
+const ZC_RUNE_ACTIVATED: u16 = 0x0BCF;
+const CZ_RUNE_SET_ACTIVATE: u16 = 0x0BD0;
+const ZC_RUNE_SET_ACTIVATED: u16 = 0x0BD1;
+const CZ_RUNE_SET_UPGRADE: u16 = 0x0BD2;
+const ZC_RUNE_SET_UPGRADED: u16 = 0x0BD3;
+const ZC_RUNE_SET_OFF: u16 = 0x0BD5;
+const CZ_RUNE_SET_WEAR: u16 = 0x0BD6;
+const ZC_RUNE_SET_WORN: u16 = 0x0BD7;
+const CZ_RUNE_DECOMPOSE: u16 = 0x0BD8;
+const ZC_RUNE_DECOMPOSED: u16 = 0x0BD9;
+const ZC_RUNE_WINDOW: u16 = 0x0BDF;
+const CZ_RUNE_WINDOW: u16 = 0x0BE0;
+const ZC_RUNE_SET_NOW: u16 = 0x0BF2;
+const ZC_RUNE_REWARDS: u16 = 0x0C15;
+const CZ_RUNE_REWARD: u16 = 0x0C16;
+const ZC_RUNE_REWARDED: u16 = 0x0C17;
 const ZC_STYLE_CHANGE_RES: u16 = 0x0A47;
 /// The 16-byte style request. The 14-byte CZ_REQ_STYLE_CHANGE (0x0A46) is not what this version reads.
 const CZ_REQ_STYLE_CHANGE2: u16 = 0x0AFC;
@@ -3019,6 +3041,60 @@ fn encode_synthesis(box_id: u32, entries: &[(u16, u16)]) -> Vec<u8> {
 /// CZ_GRADE_ENCHANT_CLOSE_UI.
 fn encode_close_grade() -> [u8; 2] {
     CZ_GRADE_ENCHANT_CLOSE_UI.to_le_bytes()
+}
+
+/// A request about the Rune Tablet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RuneRequest {
+    /// What the player has of a category; the server answers with its runes, sets and rewards.
+    Lists(u16),
+    Activate {
+        category: u16,
+        rune: u32,
+    },
+    ActivateSet {
+        category: u16,
+        set: u32,
+    },
+    Upgrade {
+        category: u16,
+        set: u32,
+    },
+    /// Puts a set on; set 0 takes the worn one off.
+    Wear {
+        category: u16,
+        set: u32,
+    },
+    /// `index` is the item's place in the inventory. Mode 1 takes one of it, mode 2 takes 30.
+    Decompose {
+        item: u32,
+        index: u16,
+        mode: u8,
+    },
+    /// Slot 1 to 7 of a set's rewards.
+    Reward {
+        category: u16,
+        set: u32,
+        slot: u8,
+    },
+    /// The window opened, or closed: until it hears of the close, the server lets the player do nothing else.
+    Window(bool),
+}
+
+fn encode_rune(request: RuneRequest) -> Vec<u8> {
+    let about = |id: u16, category: u16, what: u32| [&id.to_le_bytes()[..], &category.to_le_bytes(), &what.to_le_bytes()].concat();
+    match request {
+        RuneRequest::Lists(category) => [CZ_RUNE_LISTS.to_le_bytes(), category.to_le_bytes()].concat(),
+        RuneRequest::Activate { category, rune } => about(CZ_RUNE_ACTIVATE, category, rune),
+        RuneRequest::ActivateSet { category, set } => about(CZ_RUNE_SET_ACTIVATE, category, set),
+        RuneRequest::Upgrade { category, set } => about(CZ_RUNE_SET_UPGRADE, category, set),
+        RuneRequest::Wear { category, set } => about(CZ_RUNE_SET_WEAR, category, set),
+        RuneRequest::Decompose { item, index, mode } => {
+            [&CZ_RUNE_DECOMPOSE.to_le_bytes()[..], &item.to_le_bytes(), &u32::from(index).to_le_bytes(), &u32::from(mode).to_le_bytes()].concat()
+        }
+        RuneRequest::Reward { category, set, slot } => [&about(CZ_RUNE_REWARD, category, set)[..], &[slot]].concat(),
+        RuneRequest::Window(open) => [&CZ_RUNE_WINDOW.to_le_bytes()[..], &[u8::from(open)]].concat(),
+    }
 }
 
 /// CZ_OPEN_UI: the window's kind (`OPEN_ATTENDANCE`).

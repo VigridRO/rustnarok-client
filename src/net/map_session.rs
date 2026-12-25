@@ -335,6 +335,10 @@ impl MapSession {
         self.stream.write_all(&encode_bank_move(deposit, account, zeny))
     }
 
+    pub fn rune(&mut self, request: RuneRequest) -> io::Result<()> {
+        self.stream.write_all(&encode_rune(request))
+    }
+
     /// Asks for the attendance check's window; the server opens it (`MapEvent::UiOpen`) or says there is no event.
     pub fn open_attendance(&mut self) -> io::Result<()> {
         self.stream.write_all(&encode_open_ui(OPEN_ATTENDANCE))

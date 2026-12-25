@@ -719,6 +719,7 @@ impl App {
                     emotion_list: None,
                     tip_box: None,
                     guide: None,
+                    rune_tablet: rune_tablet::Window::default(),
                     emotion_sent: None,
                     macro_window: None,
                     attributes: None,
@@ -1210,8 +1211,9 @@ impl App {
                     game.chat_line(self.messages.get(id).cloned().unwrap_or_default(), CHAT_ERROR);
                 }
             }
-            MapEvent::CashShopOpen { cash, free, tab } => {
-                let mut shop = cashshop::CashShop::new(cash, free);
+            MapEvent::CashShopOpen { cash, tab, .. } => {
+                // Vigrid's server takes a whole price from the cash points and never touches the free ones, so none are offered.
+                let mut shop = cashshop::CashShop::new(cash, 0);
                 shop.tabs.clone_from(&game.cashshop_lists);
                 if usize::try_from(tab).ok().is_some_and(|tab| tab < shop.tabs.len() && !shop.tabs[tab].is_empty()) {
                     shop.selected_tab = tab as usize;
@@ -1235,9 +1237,9 @@ impl App {
                     }
                 }
             }
-            MapEvent::CashShopBuyResult { result, cash, free, .. } => {
+            MapEvent::CashShopBuyResult { result, cash, .. } => {
                 if let Some(shop) = &mut game.cashshop {
-                    shop.clear_cart_on_success(result, cash, free);
+                    shop.clear_cart_on_success(result, cash, 0);
                 }
                 let id = cashshop::buy_result_message(result);
                 game.chat_line(self.messages.get(id).cloned().unwrap_or_default(), if result == 0 { CHAT_ITEM } else { CHAT_ERROR });
@@ -1339,6 +1341,39 @@ impl App {
                     }
                 }
             }
+            MapEvent::RuneWindow { open: true } => {
+                let tables = self.rune_tables.get_or_insert_with(|| {
+                    let tables = rustnarok_client::lua::rune::tables(&|file| grf.read(file));
+                    std::rc::Rc::new(tables.inspect_err(|error| eprintln!("no rune tablet: {error}")).unwrap_or_default())
+                });
+                if tables.categories.is_empty() {
+                    // The server waits for its close.
+                    let _ = game.session.rune(net::RuneRequest::Window(false));
+                    game.chat_line("This client's data has no Rune Tablet.".to_owned(), CHAT_ERROR);
+                } else {
+                    let _ = game.session.rune(net::RuneRequest::Window(true));
+                    for request in game.rune_tablet.open(tables.clone()) {
+                        let _ = game.session.rune(request);
+                    }
+                    escape::touch(&mut game.esc_order, escape::WindowId::RuneTablet);
+                }
+            }
+            // The server shut it already: it needs no word back.
+            MapEvent::RuneWindow { open: false } => {
+                game.rune_tablet.close();
+                game.sync_esc();
+            }
+            MapEvent::Runes { category, runes } => game.rune_tablet.runes(category, runes),
+            MapEvent::RuneSets { category, sets } => game.rune_tablet.sets(category, sets),
+            MapEvent::RuneRewards { category, claimed } => game.rune_tablet.rewards(category, claimed),
+            MapEvent::RuneNow { category, set } => game.rune_tablet.now_worn(category, set),
+            MapEvent::RuneActivated { set, result, category, id } => game.rune_tablet.activated(set, result, category, id),
+            MapEvent::RuneUpgraded { result, category, set, level, failures } => {
+                game.rune_tablet.upgraded(result, category, set, level, failures, Instant::now())
+            }
+            MapEvent::RuneWorn { result, category, set } => game.rune_tablet.wore(result, category, set),
+            MapEvent::RuneRewarded { result, category, set, claimed } => game.rune_tablet.rewarded(result, category, set, claimed),
+            MapEvent::RuneDecomposed { result, items } => game.rune_tablet.decomposed(result, items),
             // Today's reward is on its way by mail: the calendar marks the day. A failure says so and shuts it.
             MapEvent::AttendanceRewarded { failed: false, days } => {
                 if let Some(window) = &mut game.attendance {
@@ -1738,6 +1773,7 @@ impl App {
                 game.amount = None;
                 game.bank = None;
                 game.attendance = None;
+                game.rune_tablet.close();
                 game.combos.clear();
                 game.locks.clear();
                 game.hold_locked();

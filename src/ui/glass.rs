@@ -8,11 +8,15 @@ use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
 mod cart_art;
+mod cash_art;
+mod db_art;
 mod deal_art;
 mod door_art;
 mod quest_art;
 mod tip_art;
 pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
+pub use cash_art::{CASH_BANNER, CASH_CARD, CASH_LINE, CASH_SHOWCASE, CashArt, CashTier};
+pub use db_art::{DB_HERO, DB_PIN, DB_PIN_TIP, DbArt, DbIcon};
 pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use door_art::{DOOR_ICON, DOOR_SWITCH, DoorArt, DoorIcon, LOADS, SERVER_TILE};
 pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
@@ -264,6 +268,8 @@ pub struct Assets {
     pub deal: DealArt,
     pub cart: CartArt,
     pub door: DoorArt,
+    pub db: DbArt,
+    pub cash: CashArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -377,6 +383,8 @@ impl Assets {
             deal: DealArt::load(gpu),
             cart: CartArt::load(gpu),
             door: DoorArt::load(gpu),
+            db: DbArt::load(gpu),
+            cash: CashArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
@@ -1783,8 +1791,7 @@ pub struct TechWindow {
     /// Dedicated 2×2 SSAA 16×16 glowing cyan radio circles (`[off, on]`) and 10×7 cyan dropdown chevron (`▼`).
     pub radio: [Texture; 2],
     pub icon_down_cyan: Texture,
-    /// Dedicated icons for Glass Vigrid Database: 5 tab icons (`Items`, `Equipment`, `Monsters`, `NPCs`, `Maps`) + 48×48 empty-state compass-tome emblem.
-    pub icon_db_tabs: [Texture; 5],
+    /// The Glass Vigrid Database's 48×48 empty-state compass-tome emblem.
     pub icon_db_empty: Texture,
     /// Dedicated 2×2 SSAA 10×10 glowing emerald online status dot for Glass Chat Room member rows.
     pub dot_online: Texture,
@@ -2205,15 +2212,49 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
     Some(gpu.picture(&skin_image(name)?))
 }
 
+/// A sharper picture of an item than the game data's, when the skin has one (`items/<id>.png`).
+pub fn item_art(id: u32) -> Option<RgbaImage> {
+    skin_image(&format!("items/{id}.png"))
+}
+
+/// Large gold words with their shadow, `size` interface pixels at 2× HD.
+pub fn gold_title(font: &rustnarok_client::text::Font, words: &str, size: f32) -> RgbaImage {
+    let ink = font.render_ui_bold(words, TEXT, size * HD as f32);
+    let (w, h) = ink.dimensions();
+    let seen = |x: i64, y: i64| if x < 0 || y < 0 || x >= i64::from(w) || y >= i64::from(h) { 0 } else { ink.get_pixel(x as u32, y as u32)[3] };
+    RgbaImage::from_fn(w + 6, h + 6, |x, y| {
+        let (x, y) = (i64::from(x) - 2, i64::from(y) - 2);
+        let mut soft = 0;
+        for (dx, dy) in [(0, 1), (2, 3), (4, 3), (2, 5), (2, 1), (0, 3)] {
+            soft += u32::from(seen(x - dx + 1, y - dy + 1));
+        }
+        let shadow = [0x12, 0x08, 0x20, (soft / 6).min(220) as u8];
+        // Light above, a darker band just under the middle, warm below.
+        let down = y as f32 / h as f32;
+        let mut gold = if down < 0.55 {
+            lerp_rgba([0xFF, 0xF6, 0xD8, 0xFF], [0xF4, 0xCC, 0x78, 0xFF], (down - 0.2) / 0.35)
+        } else {
+            lerp_rgba([0xD8, 0xA0, 0x48, 0xFF], [0xFF, 0xE0, 0x9C, 0xFF], (down - 0.55) / 0.3)
+        };
+        gold[3] = seen(x, y);
+        Rgba(over(shadow, gold))
+    })
+}
+
 /// `image` without its empty edges, fitted in the middle of `w × h` interface pixels at 2× HD. Each pixel is the average
 /// of all it covers, so a big picture keeps its fine lines. None for an empty picture.
 fn shrink(image: &RgbaImage, w: u32, h: u32) -> Option<RgbaImage> {
+    fit_picture(image, w, h, f32::MAX)
+}
+
+/// Like `shrink`, a small picture enlarged at most `most` times.
+pub fn fit_picture(image: &RgbaImage, w: u32, h: u32, most: f32) -> Option<RgbaImage> {
     let seen = || image.enumerate_pixels().filter(|(.., pixel)| pixel[3] > 8);
     let (left, right) = (seen().map(|(x, ..)| x).min()?, seen().map(|(x, ..)| x).max()? + 1);
     let (top, bottom) = (seen().map(|(_, y, _)| y).min()?, seen().map(|(_, y, _)| y).max()? + 1);
     let [across, down] = [right - left, bottom - top].map(|side| side as f32);
     let (w, h) = (w * HD, h * HD);
-    let step = (across / w as f32).max(down / h as f32);
+    let step = (across / w as f32).max(down / h as f32).max(1.0 / (most * HD as f32));
     // Where a pixel starts in the picture, the picture in the middle.
     let from = |n: u32, size: u32, start: u32, side: f32| start as f32 + side * 0.5 + (n as f32 - size as f32 * 0.5) * step;
     Some(RgbaImage::from_fn(w, h, |x, y| {
@@ -2779,29 +2820,6 @@ fn bake_down_cyan_icon() -> RgbaImage {
             return [0, 0, 0, 0];
         }
         [0x6E, 0xC6, 0xFA, (245.0 * cov).round() as u8]
-    })
-}
-
-/// Bakes a 2×2 SSAA 14×14 compass circle icon for the Glass Vigrid Database `MAPS` tab.
-fn bake_compass_icon() -> RgbaImage {
-    ssaa_image(14, 14, |px, py| {
-        let mut col = [0u8; 4];
-        let dx = px - 7.0;
-        let dy = py - 7.0;
-        let r = dx.hypot(dy);
-        let ring = (1.05 - (r - 5.2).abs()).clamp(0.0, 1.0);
-        if ring > 0.0 {
-            col = over(col, [0xE6, 0xC6, 0x7A, (240.0 * ring).round() as u8]);
-        }
-        // Diagonal compass needle pointing NE/SW.
-        let n1 = [[7.0, 2.8], [8.5, 7.0], [7.0, 11.2], [5.5, 7.0]];
-        let d1 = poly_sdf(px, py, &n1);
-        let cov1 = (0.5 - d1).clamp(0.0, 1.0);
-        if cov1 > 0.0 {
-            let c = if py < 7.0 { [0xFF, 0xF0, 0xC0, 255] } else { [0x8A, 0xC6, 0xF0, 230] };
-            col = over(col, [c[0], c[1], c[2], (f32::from(c[3]) * cov1).round() as u8]);
-        }
-        col
     })
 }
 
@@ -3748,86 +3766,6 @@ impl TechWindow {
             icon_crosshair: tex(bake_crosshair_icon()),
             radio: [tex(bake_radio_icon(false)), tex(bake_radio_icon(true))],
             icon_down_cyan: tex(bake_down_cyan_icon()),
-            icon_db_tabs: [
-                // 0: ITEMS (diagonal blade)
-                tex(bake_pixel_icon(
-                    [
-                        "........+++.",
-                        ".......+##+.",
-                        "......+##+..",
-                        ".....+##+...",
-                        "....+##+....",
-                        "...+##+.....",
-                        ".+.+##......",
-                        ".###+.......",
-                        "..##+.......",
-                        ".+#.##......",
-                        ".++.........",
-                        "............",
-                    ],
-                    [0xB4, 0xCA, 0xE6, 0xFF],
-                    [0xF4, 0xFA, 0xFF, 0xFF],
-                )),
-                // 1: EQUIPMENT (chestplate armor)
-                tex(bake_pixel_icon(
-                    [
-                        "............",
-                        ".+++....+++.",
-                        "++##++++##++",
-                        "+##########+",
-                        "..+######+..",
-                        "..+######+..",
-                        "..+######+..",
-                        "..+#++++#+..",
-                        "..+######+..",
-                        "...+####+...",
-                        "....++++....",
-                        "............",
-                    ],
-                    [0xA8, 0xC2, 0xE2, 0xFF],
-                    [0xEC, 0xF4, 0xFF, 0xFF],
-                )),
-                // 2: MONSTERS (horned skull)
-                tex(bake_pixel_icon(
-                    [
-                        ".+........+.",
-                        ".#+......+#.",
-                        ".##+....+##.",
-                        "..+######+..",
-                        ".+########+.",
-                        ".+##+##+##+.",
-                        ".+#..##..#+.",
-                        ".+########+.",
-                        "..+######+..",
-                        "...#.##.#...",
-                        "............",
-                        "............",
-                    ],
-                    [0xB8, 0xCE, 0xE8, 0xFF],
-                    [0xF2, 0xF8, 0xFF, 0xFF],
-                )),
-                // 3: NPCs (person bust)
-                tex(bake_pixel_icon(
-                    [
-                        "....++++....",
-                        "...+####+...",
-                        "...+####+...",
-                        "...+####+...",
-                        "....++++....",
-                        "............",
-                        "..++++++++..",
-                        ".+########+.",
-                        ".+########+.",
-                        ".+########+.",
-                        "............",
-                        "............",
-                    ],
-                    [0xA8, 0xC2, 0xE2, 0xFF],
-                    [0xEC, 0xF4, 0xFF, 0xFF],
-                )),
-                // 4: MAPS (compass circle)
-                tex(bake_compass_icon()),
-            ],
             icon_db_empty: tex(bake_db_empty_emblem()),
             dot_online: tex(bake_online_dot()),
             chat_smoke: gpu.texture(&bake_chat_smoke(), true),

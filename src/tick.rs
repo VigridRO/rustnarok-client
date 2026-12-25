@@ -22,6 +22,7 @@ impl App {
                 if push.starts_with("[vgauto] hello ok") {
                     db.client.new_session(vigrid_db::now_ms());
                     db.close();
+                    db.gallery.forget();
                 } else if push == "[vgauto] db open" {
                     db.open();
                 } else if db.client.owns(reply.req_id) {
@@ -39,7 +40,13 @@ impl App {
         db.client.on_bridge_state(ready, &mut io);
         db.client.tick(db.frame.open, &mut io);
         game.vigrid_auto.tick(ready, &mut io);
-        db.refresh(&self.font, &self.items);
+        if db.frame.open && window::glass() {
+            db.gallery.list(&self.navi_tables);
+            for (&id, unit) in game.units.iter().filter(|(_, unit)| matches!(unit.kind, NPC | NPC_MOB_SPRITE)) {
+                db.gallery.meet(id, vigrid_db::art::figure_of(unit.kind, unit.job));
+            }
+        }
+        db.refresh(&self.font, &self.items, |map| vigrid_db::art::place(&self.navi_tables, &self.map_names, grf, map));
         game.vigrid_quick.sync(game.vigrid.as_ref(), db.client.support() != vigrid::db_client::Support::No);
         game.vigrid_gacha.pump(game.vigrid.as_ref(), gacha_now);
         // Names go out one a frame each, as the game asks them: a burst can get a client dropped by a server.
