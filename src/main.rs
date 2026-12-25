@@ -1431,6 +1431,7 @@ struct Game {
     captcha: Option<captcha::Captcha>,
     cashshop: Option<cashshop::CashShop>,
     cashshop_lists: Vec<Vec<(u32, u32)>>,
+    /// The goods were asked for again and none came yet: the first to come takes the place of the old list.
     cashshop_list_requested: bool,
     cashshop_buy_asked: bool,
     trade_asked: Option<(String, u32, u16)>,

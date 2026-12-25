@@ -357,6 +357,22 @@ impl CashShop {
         }
     }
 
+    /// Takes the goods off, before a new list.
+    pub fn clear_goods(&mut self) {
+        self.tabs.iter_mut().for_each(Vec::clear);
+        self.found = None;
+        self.page = 0;
+    }
+
+    /// Off a tab with nothing in it, to the first that has goods.
+    pub fn leave_empty_tab(&mut self) {
+        if self.tabs[self.selected_tab].is_empty()
+            && let Some(first) = self.tabs.iter().position(|goods| !goods.is_empty())
+        {
+            self.selected_tab = first;
+        }
+    }
+
     pub fn append(&mut self, tab: i16, list: Vec<(u32, u32)>) {
         if let Some(items) = usize::try_from(tab).ok().and_then(|tab| self.tabs.get_mut(tab)) {
             items.extend(list);
@@ -1033,6 +1049,19 @@ mod tests {
         shop.cart.truncate(1);
         shop.cart_scroll = 0;
         assert_eq!(at(&shop, row_place(1)), None);
+    }
+
+    #[test]
+    fn a_new_list_replaces_the_old_and_an_empty_tab_is_left() {
+        let mut shop = CashShop::new(0, 0);
+        shop.append(7, vec![(501, 5)]);
+        shop.leave_empty_tab();
+        assert_eq!(shop.selected_tab, 7);
+        shop.clear_goods();
+        shop.append(1, vec![(502, 9)]);
+        shop.leave_empty_tab();
+        assert_eq!(shop.selected_tab, 1);
+        assert_eq!(shop.shown(), vec![(502, 9, 1)]);
     }
 
     #[test]

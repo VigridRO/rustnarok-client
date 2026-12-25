@@ -2739,8 +2739,12 @@ fn encode_bank_move(deposit: bool, account: u32, zeny: i32) -> [u8; 10] {
     packet
 }
 
+/// Tells Vigrid's server that a second goods list takes the place of the first, so it may send one after the shop was
+/// changed. Rathena only hands the tab number back.
+const CASHSHOP_RELIST: u32 = 0x10000;
+
 fn encode_cashshop_open(tab: u32) -> Vec<u8> {
-    [&CZ_SE_CASHSHOP_OPEN2.to_le_bytes()[..], &tab.to_le_bytes()].concat()
+    [&CZ_SE_CASHSHOP_OPEN2.to_le_bytes()[..], &(tab | CASHSHOP_RELIST).to_le_bytes()].concat()
 }
 
 fn encode_cashshop_list_request() -> Vec<u8> {
