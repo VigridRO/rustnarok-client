@@ -1215,26 +1215,26 @@ impl App {
                 // Vigrid's server takes a whole price from the cash points and never touches the free ones, so none are offered.
                 let mut shop = cashshop::CashShop::new(cash, 0);
                 shop.tabs.clone_from(&game.cashshop_lists);
-                if usize::try_from(tab).ok().is_some_and(|tab| tab < shop.tabs.len() && !shop.tabs[tab].is_empty()) {
-                    shop.selected_tab = tab as usize;
-                }
+                shop.selected_tab = usize::try_from(tab).ok().filter(|&tab| tab < shop.tabs.len()).unwrap_or(0);
+                shop.leave_empty_tab();
                 game.cashshop = Some(shop);
-                if !game.cashshop_list_requested {
-                    game.cashshop_list_requested = true;
-                    let _ = game.session.request_cashshop_list();
-                }
+                // Each time: the server answers when it has a list this client hasn't seen, and is silent otherwise.
+                game.cashshop_list_requested = true;
+                let _ = game.session.request_cashshop_list();
             }
             MapEvent::CashShopList { tab, items } => {
+                if std::mem::take(&mut game.cashshop_list_requested) {
+                    game.cashshop_lists.iter_mut().for_each(Vec::clear);
+                    if let Some(shop) = &mut game.cashshop {
+                        shop.clear_goods();
+                    }
+                }
                 if let Some(list) = usize::try_from(tab).ok().and_then(|tab| game.cashshop_lists.get_mut(tab)) {
                     list.extend(items.iter().copied());
                 }
                 if let Some(shop) = &mut game.cashshop {
                     shop.append(tab, items);
-                    if shop.tabs[shop.selected_tab].is_empty()
-                        && let Some(first) = shop.tabs.iter().position(|items| !items.is_empty())
-                    {
-                        shop.selected_tab = first;
-                    }
+                    shop.leave_empty_tab();
                 }
             }
             MapEvent::CashShopBuyResult { result, cash, .. } => {

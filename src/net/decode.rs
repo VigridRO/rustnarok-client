@@ -479,7 +479,7 @@ pub(crate) fn decode_map_packet(packet: &[u8]) -> Option<MapEvent> {
             balance: i64::from_le_bytes(packet[4..12].try_into().unwrap()),
             zeny: u32_at(12) as i32,
         },
-        ZC_SE_CASHSHOP_OPEN => MapEvent::CashShopOpen { cash: u32_at(2), free: u32_at(6), tab: u32_at(10) },
+        ZC_SE_CASHSHOP_OPEN => MapEvent::CashShopOpen { cash: u32_at(2), free: u32_at(6), tab: u32_at(10) & !CASHSHOP_RELIST },
         ZC_ACK_SCHEDULER_CASHITEM => {
             if packet.len() < 8 {
                 return None;

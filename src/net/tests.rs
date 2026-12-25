@@ -907,8 +907,8 @@ fn speaks_to_the_bank() {
 
 #[test]
 fn decodes_cash_shop() {
-    assert_eq!(encode_cashshop_open(0), [0x6D, 0x0B, 0, 0, 0, 0]);
-    assert_eq!(&encode_cashshop_open(3)[2..6], &3u32.to_le_bytes());
+    assert_eq!(encode_cashshop_open(0), [0x6D, 0x0B, 0, 0, 1, 0]);
+    assert_eq!(&encode_cashshop_open(3)[2..6], &0x10003u32.to_le_bytes());
     assert_eq!(encode_cashshop_list_request(), [0xC9, 0x08]);
 
     let buy = encode_cashshop_buy(25, &[(501, 2, 3), (1201, 99, 8)]);
