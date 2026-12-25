@@ -1,5 +1,7 @@
 //! The cash shop: its category tabs, pages of goods, points and the list being bought.
 
+mod glass;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,43 +13,17 @@ use crate::inventory;
 use crate::iteminfo::picture_path;
 use crate::render::{Gpu, Texture};
 use crate::shop::group;
-use crate::window::{self, BUTTON_SIZE as TITLE_BUTTON, Chrome, Frame, TitleHit};
+use crate::window::{BUTTON_SIZE as TITLE_BUTTON, Chrome, Frame, TitleHit};
 use crate::{Layer, UI, contains, offset};
+
+pub use glass::make_pictures;
 
 // The window is `img_shop_bg.bmp` (723 x 540), title bar included; every place below is from its top-left corner.
 const WIDTH: f32 = 723.0;
 pub const HEIGHT: f32 = 540.0;
-/// Glass 2026 HD Cash Shop geometry (Special Offer banner, 9 category tabs, 3×3 item cards, right Buy List cart).
-const GLASS_W: f32 = 760.0;
-const GLASS_H: f32 = 532.0;
-const GLASS_HEADER_H: f32 = 34.0;
-const GLASS_SPLIT_X: f32 = 540.0;
-const GLASS_MIN_BTN: [f32; 4] = [GLASS_W - 45.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
-const GLASS_CLOSE_BTN: [f32; 4] = [GLASS_W - 25.0, 9.0, crate::glass::TECH_BTN_SIZE[0], crate::glass::TECH_BTN_SIZE[1]];
-const GLASS_BANNER: [f32; 4] = [18.0, 44.0, 510.0, 50.0];
-const GLASS_TABS_AT: [f32; 2] = [18.0, 102.0];
-const GLASS_TAB_SIZE: [f32; 2] = [54.0, 30.0];
-const GLASS_TAB_STEP: f32 = 57.0;
-const GLASS_GOODS_AT: [f32; 2] = [18.0, 142.0];
-const GLASS_GOOD_SIZE: [f32; 2] = [164.0, 94.0];
-const GLASS_GOOD_STEP: [f32; 2] = [173.0, 102.0];
-const GLASS_ADD_LOCAL: [f32; 4] = [88.0, 64.0, 68.0, 22.0];
-const GLASS_ARROWS: [[f32; 4]; 4] = [[196.0, 452.0, 22.0, 22.0], [222.0, 452.0, 22.0, 22.0], [302.0, 452.0, 22.0, 22.0], [328.0, 452.0, 22.0, 22.0]];
-const GLASS_SEARCH_ICON_BTN: [f32; 4] = [18.0, 486.0, 28.0, 28.0];
-const GLASS_SEARCH_FIELD: [f32; 4] = [18.0, 486.0, 412.0, 28.0];
-const GLASS_REFRESH_BTN: [f32; 4] = [438.0, 486.0, 90.0, 28.0];
-const GLASS_CHARGE_BTN: [f32; 4] = [670.0, 66.0, 72.0, 24.0];
-const GLASS_CART_BOX: [f32; 4] = [554.0, 98.0, 188.0, 284.0];
-const GLASS_CART_ROW_W: f32 = 172.0;
-const GLASS_CART_ROW_H: f32 = 52.0;
-const GLASS_CART_STEP: f32 = 56.0;
-const GLASS_CART_ROWS: usize = 5;
-const GLASS_CART_BAR_X: f32 = 732.0;
-const GLASS_FREE_FIELD: [f32; 4] = [650.0, 412.0, 92.0, 20.0];
-const GLASS_BUY_BTN: [f32; 4] = [554.0, 484.0, 188.0, 32.0];
 
 pub fn window_height() -> f32 {
-    if crate::window::glass() { GLASS_H } else { HEIGHT }
+    if crate::window::glass() { glass::HEIGHT } else { HEIGHT }
 }
 // ponytail: opens in the middle of a 1024 x 768 screen; the game's own first place wasn't looked up.
 const POSITION: [f32; 2] = [150.0, 114.0];
@@ -116,6 +92,8 @@ const BUY: [f32; 2] = [552.0, 508.0];
 const BUY_SIZE: [f32; 2] = [154.0, 23.0];
 const TITLE_MESSAGE: usize = 3288;
 const CART_MESSAGE: usize = 3289;
+/// Where a player buys cash points.
+pub const CHARGE_PAGE: &str = "https://www.vigrid.my/shop";
 const CHARGE_MESSAGE: usize = 3299;
 const BUY_MESSAGE: usize = 3300;
 const SEARCH_MESSAGE: usize = 3302;
@@ -252,6 +230,8 @@ pub enum Hit {
 pub enum Action {
     Buy,
     Close,
+    /// The charge button: `CHARGE_PAGE`, in the browser.
+    Charge,
     /// The search button: `search` needs the item names.
     Search,
 }
@@ -295,8 +275,8 @@ impl CashShop {
     pub fn new(cash_points: u32, free_points: u32) -> Self {
         let mut frame = if crate::window::glass() {
             let [sw, sh] = crate::screen();
-            let pos = [((sw - GLASS_W) * 0.5).floor().max(12.0), ((sh - GLASS_H) * 0.5).floor().max(16.0)];
-            Frame::new(pos, GLASS_W)
+            let pos = [((sw - glass::WIDTH) * 0.5).floor().max(12.0), ((sh - glass::HEIGHT) * 0.5).floor().max(16.0)];
+            Frame::new(pos, glass::WIDTH)
         } else {
             Frame::new(POSITION, WIDTH)
         };
@@ -441,7 +421,7 @@ impl CashShop {
     }
 
     fn cart_rows(&self) -> usize {
-        if crate::window::glass() { GLASS_CART_ROWS } else { CART_ROWS }
+        if crate::window::glass() { glass::CART_ROWS } else { CART_ROWS }
     }
 
     fn cart_most(&self) -> usize {
@@ -455,11 +435,7 @@ impl CashShop {
     /// The wheel turned over the window: it scrolls the list being bought.
     pub fn scroll_at(&mut self, cursor: [f32; 2], rows: i32) {
         if crate::window::glass() {
-            if !self.frame.open || self.frame.minimized {
-                return;
-            }
-            let local = offset(cursor, self.frame.position.map(|v| -v));
-            if contains([GLASS_CART_BOX[0], GLASS_CART_BOX[1]], [GLASS_CART_BOX[2], GLASS_CART_BOX[3]], local) {
+            if self.glass_over_lines(cursor) {
                 self.scroll_cart(rows);
             }
             return;
@@ -481,82 +457,7 @@ impl CashShop {
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
         if crate::window::glass() {
-            if !self.frame.open {
-                return None;
-            }
-            let h = if self.frame.minimized { GLASS_HEADER_H } else { GLASS_H };
-            let local = offset(cursor, self.frame.position.map(|v| -v));
-            if !contains([0.0, 0.0], [GLASS_W, h], local) {
-                return None;
-            }
-            let in_rect = |r: [f32; 4]| contains([r[0], r[1]], [r[2], r[3]], local);
-            if in_rect(GLASS_CLOSE_BTN) {
-                return Some(Hit::Title(TitleHit::Close));
-            }
-            if in_rect(GLASS_MIN_BTN) {
-                return Some(Hit::Title(TitleHit::Minimize));
-            }
-            if local[1] < GLASS_HEADER_H {
-                return Some(Hit::Title(TitleHit::Title));
-            }
-            if self.frame.minimized {
-                return Some(Hit::Window);
-            }
-            for tab in 0..self.tabs.len() {
-                if contains([GLASS_TABS_AT[0] + tab as f32 * GLASS_TAB_STEP, GLASS_TABS_AT[1]], GLASS_TAB_SIZE, local) {
-                    return Some(Hit::Tab(tab));
-                }
-            }
-            for cell in 0..self.shown().len() {
-                let cpos = [
-                    GLASS_GOODS_AT[0] + (cell % GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[0],
-                    GLASS_GOODS_AT[1] + (cell / GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[1],
-                ];
-                if contains([cpos[0] + GLASS_ADD_LOCAL[0], cpos[1] + GLASS_ADD_LOCAL[1]], [GLASS_ADD_LOCAL[2], GLASS_ADD_LOCAL[3]], local) {
-                    return Some(Hit::Add(cell));
-                }
-            }
-            for (arrow, &rect) in GLASS_ARROWS.iter().enumerate() {
-                if in_rect(rect) {
-                    return Some(Hit::Arrow(arrow));
-                }
-            }
-            let visible = self.cart.len().saturating_sub(self.cart_scroll).min(GLASS_CART_ROWS);
-            for row in 0..visible {
-                let ry = GLASS_CART_BOX[1] + 4.0 + row as f32 * GLASS_CART_STEP;
-                let rx = GLASS_CART_BOX[0];
-                let line = row + self.cart_scroll;
-                if contains([rx + GLASS_CART_ROW_W - 18.0, ry + 3.0], [15.0, 15.0], local) {
-                    return Some(Hit::CartRemove(line));
-                }
-                if contains([rx + 44.0, ry + 29.0], [16.0, 16.0], local) {
-                    return Some(Hit::CartAmount(line, false));
-                }
-                if contains([rx + 84.0, ry + 29.0], [16.0, 16.0], local) {
-                    return Some(Hit::CartAmount(line, true));
-                }
-            }
-            if contains([GLASS_CART_BAR_X - 2.0, GLASS_CART_BOX[1]], [12.0, 16.0], local) {
-                return Some(Hit::CartScroll(false));
-            }
-            if contains([GLASS_CART_BAR_X - 2.0, GLASS_CART_BOX[1] + GLASS_CART_BOX[3] - 16.0], [12.0, 16.0], local) {
-                return Some(Hit::CartScroll(true));
-            }
-            if in_rect(GLASS_SEARCH_ICON_BTN) && !self.typed_search.trim().is_empty() {
-                return Some(Hit::Search);
-            }
-            return Some(
-                [
-                    (GLASS_SEARCH_FIELD, Hit::SearchField),
-                    (GLASS_REFRESH_BTN, Hit::Refresh),
-                    (GLASS_CHARGE_BTN, Hit::Charge),
-                    (GLASS_FREE_FIELD, Hit::FreeSpend),
-                    (GLASS_BUY_BTN, Hit::Buy),
-                ]
-                .into_iter()
-                .find(|&(rect, _)| in_rect(rect))
-                .map_or(Hit::Window, |(_, hit)| hit),
-            );
+            return self.glass_hit(cursor);
         }
         let local = self.frame.local(cursor, HEIGHT)?;
         // The window has no minimize button: its place is plain title bar.
@@ -653,8 +554,8 @@ impl CashShop {
             Hit::CartScroll(down) => self.scroll_cart(if down { 1 } else { -1 }),
             Hit::FreeSpend => self.field = Field::Free,
             Hit::Buy if !self.cart.is_empty() => return Some(Action::Buy),
-            // ponytail: Charge opens the server's payment page in the game; it does nothing here.
-            Hit::Charge | Hit::Buy | Hit::Window => {}
+            Hit::Charge => return Some(Action::Charge),
+            Hit::Buy | Hit::Window => {}
         }
         None
     }
@@ -682,8 +583,11 @@ impl CashShop {
         self.set_free_spend(amount);
     }
 
-    /// The pictures to load: the page's goods and the list's.
+    /// The pictures to load: the page's goods and the list's. The Glass look makes its own (`make_pictures`).
     pub fn icons(&self, items: &HashMap<u32, ItemInfo>) -> Vec<String> {
+        if crate::window::glass() {
+            return Vec::new();
+        }
         let shown = self.shown();
         shown
             .iter()
@@ -693,22 +597,25 @@ impl CashShop {
             .collect()
     }
 
+    /// The item under the pointer: a good's card, or a line of the list being bought.
+    pub fn item_at(&self, cursor: [f32; 2]) -> Option<u32> {
+        self.hit(cursor)?;
+        if self.frame.minimized {
+            return None;
+        }
+        let glass = crate::window::glass();
+        let within = |corner: [f32; 2], size: [f32; 2]| contains(self.frame.at(corner), size, cursor);
+        let good = |cell: usize| if glass { within(glass::good_at(cell), crate::glass::CASH_CARD) } else { within(cell_place(cell), GOOD_SIZE) };
+        let line = |row: usize| if glass { within(glass::line_at(row), crate::glass::CASH_LINE) } else { within(row_place(row), CART_ROW_SIZE) };
+        let goods = self.shown().into_iter().map(|good| good.0).enumerate();
+        let lines = self.cart.iter().skip(self.cart_scroll).take(self.cart_rows()).map(|line| line.0).enumerate();
+        goods.filter(|&(cell, _)| good(cell)).chain(lines.filter(|&(row, _)| line(row))).map(|(_, item)| item).next()
+    }
+
     /// Each good on the page with its button, the one that puts it on the list.
     pub fn item_boxes(&self) -> Vec<(u32, [f32; 4])> {
         if crate::window::glass() {
-            return self
-                .shown()
-                .iter()
-                .enumerate()
-                .map(|(cell, &(item, ..))| {
-                    let cpos = [
-                        GLASS_GOODS_AT[0] + (cell % GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[0],
-                        GLASS_GOODS_AT[1] + (cell / GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[1],
-                    ];
-                    let place = self.frame.at([cpos[0] + GLASS_ADD_LOCAL[0], cpos[1] + GLASS_ADD_LOCAL[1]]);
-                    (item, [place[0], place[1], GLASS_ADD_LOCAL[2], GLASS_ADD_LOCAL[3]])
-                })
-                .collect();
+            return self.glass_goods();
         }
         self.shown()
             .iter()
@@ -720,19 +627,17 @@ impl CashShop {
             .collect()
     }
 
-    /// The buy button, and the title bar's close button: the window has no other.
-    pub fn button_boxes(&self) -> [(&'static str, [f32; 4]); 2] {
+    /// The buy button and the title bar's close button; in the Glass look, every button.
+    pub fn button_boxes(&self) -> Vec<(String, [f32; 4])> {
         if crate::window::glass() {
-            let buy = self.frame.at([GLASS_BUY_BTN[0], GLASS_BUY_BTN[1]]);
-            let close = self.frame.at([GLASS_CLOSE_BTN[0], GLASS_CLOSE_BTN[1]]);
-            return [
-                ("cashshop_buy", [buy[0], buy[1], GLASS_BUY_BTN[2], GLASS_BUY_BTN[3]]),
-                ("cashshop_close", [close[0], close[1], GLASS_CLOSE_BTN[2], GLASS_CLOSE_BTN[3]]),
-            ];
+            return self.glass_buttons();
         }
         let buy = self.frame.at(BUY);
         let close = self.frame.at(self.frame.close_button());
-        [("cashshop_buy", [buy[0], buy[1], BUY_SIZE[0], BUY_SIZE[1]]), ("cashshop_close", [close[0], close[1], TITLE_BUTTON[0], TITLE_BUTTON[1]])]
+        vec![
+            ("cashshop_buy".to_owned(), [buy[0], buy[1], BUY_SIZE[0], BUY_SIZE[1]]),
+            ("cashshop_close".to_owned(), [close[0], close[1], TITLE_BUTTON[0], TITLE_BUTTON[1]]),
+        ]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -903,335 +808,6 @@ impl CashShop {
         layer.texts.push((typed, at(offset(FREE_FIELD, [2.0, 0.0])), BLACK));
         let total = points(self.cart_total());
         layer.texts.push((total.clone(), centred(&total, TOTAL, BUY_SIZE[0]), WHITE));
-    }
-
-    /// Renders the redesigned Glass 2026 HD Cash Shop matching Vigrid's 2-column navy-gold layout.
-    #[allow(clippy::too_many_arguments)]
-    fn draw_glass<'a>(
-        &self,
-        layer: &mut Layer<'a>,
-        tooltip: &mut Layer<'a>,
-        chrome: &'a Chrome,
-        glass: &'a crate::glass::Assets,
-        icons: &'a HashMap<String, Option<Texture>>,
-        items: &HashMap<u32, ItemInfo>,
-        messages: &[String],
-        font: &Font,
-        pointer: ([f32; 2], bool),
-        caret: bool,
-    ) {
-        if !self.frame.open {
-            return;
-        }
-        let message = |id: usize| messages.get(id).map_or("", String::as_str);
-        let at = |local: [f32; 2]| self.frame.at(local);
-        let picture = |item: u32| items.get(&item).and_then(|info| icons.get(&picture_path(info, true))).and_then(Option::as_ref);
-        let hit = self.hit(pointer.0);
-        let h = if self.frame.minimized { GLASS_HEADER_H } else { GLASS_H };
-
-        // 1. Chamfered midnight-navy + antique-gold main frame + header tint + top cyan accent.
-        glass.tech.panel.draw(layer, self.frame.position, [GLASS_W, h]);
-        layer.sprites.push((&glass.tech.header_tint, at([6.0, 4.0]), [GLASS_W - 12.0, GLASS_HEADER_H - 4.0]));
-        layer.sprites.push((&glass.tech.cyan_accent, at([220.0, 0.0]), [160.0, 2.0]));
-
-        // Winged shield crest + gold title banner (`CASH SHOP`).
-        let [b_left, b_mid, b_right] = &glass.tech.banner;
-        let mid_w = 136.0;
-        layer.sprites.push((b_left, at([0.0, 0.0]), b_left.size));
-        layer.sprites.push((b_mid, at([b_left.size[0], 0.0]), [mid_w, b_mid.size[1]]));
-        layer.sprites.push((b_right, at([b_left.size[0] + mid_w, 0.0]), b_right.size));
-        let ty = ((GLASS_HEADER_H - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, "CASH SHOP".to_owned(), at([b_left.size[0] + 6.0, ty]), crate::glass::GOLD_TEXT, true);
-
-        // Minimize (`—`) & Close (`×`) buttons.
-        for (rect, close, target) in [(GLASS_MIN_BTN, false, Hit::Title(TitleHit::Minimize)), (GLASS_CLOSE_BTN, true, Hit::Title(TitleHit::Close))] {
-            crate::glass::draw_title_button(layer, glass, at([rect[0], rect[1]]), [rect[2], rect[3]], close, hit == Some(target));
-        }
-
-        if self.frame.minimized {
-            return;
-        }
-
-        // 2. Vertical antique-gold divider splitting Left Catalog and Right Buy List.
-        layer.sprites.push((&glass.tech.rule_line, at([GLASS_SPLIT_X, 42.0]), [1.0, GLASS_H - 54.0]));
-        layer.sprites.push((&glass.tech.line_gold, at([GLASS_SPLIT_X - 4.0, 42.0]), [9.0, 1.0]));
-        layer.sprites.push((&glass.tech.line_gold, at([GLASS_SPLIT_X - 4.0, GLASS_H - 12.0]), [9.0, 1.0]));
-
-        // 3. Left Hero Special Offer Banner (`VIGRID CASH SHOP • SPECIAL OFFER`).
-        glass.tech.tab_gold.draw(layer, at([GLASS_BANNER[0], GLASS_BANNER[1]]), [GLASS_BANNER[2], GLASS_BANNER[3]]);
-        layer.sprites.push((&glass.tech.header_tint, at([GLASS_BANNER[0] + 4.0, GLASS_BANNER[1] + 4.0]), [GLASS_BANNER[2] - 8.0, GLASS_BANNER[3] - 8.0]));
-        let banner_txt = "VIGRID CASH SHOP • SPECIAL OFFER";
-        let bw = font.ui_bold_width(banner_txt);
-        let bx = GLASS_BANNER[0] + ((GLASS_BANNER[2] - bw) * 0.5).floor();
-        let by = GLASS_BANNER[1] + ((GLASS_BANNER[3] - font.line_height()) * 0.5).floor();
-        let line_y = GLASS_BANNER[1] + (GLASS_BANNER[3] * 0.5).floor();
-        layer.sprites.push((&glass.tech.line_gold, at([GLASS_BANNER[0] + 24.0, line_y]), [(bx - GLASS_BANNER[0] - 42.0).max(0.0), 1.0]));
-        layer.sprites.push((&glass.tech.line_gold, at([bx + bw + 18.0, line_y]), [(GLASS_BANNER[0] + GLASS_BANNER[2] - bx - bw - 42.0).max(0.0), 1.0]));
-        layer.sprites.push((&glass.tech.diamond_emblem, at([GLASS_BANNER[0] + 18.0, line_y - 6.0]), glass.tech.diamond_emblem.size));
-        layer.sprites.push((&glass.tech.diamond_emblem, at([GLASS_BANNER[0] + GLASS_BANNER[2] - 46.0, line_y - 6.0]), glass.tech.diamond_emblem.size));
-        crate::glass::shadowed(layer, banner_txt.to_owned(), at([bx, by]), crate::glass::GOLD_TEXT, true);
-
-        // 4. Nine Category Tabs with distinct crisp badges/icons + localized hover tooltip.
-        let tab_glyphs = ["N", "★", "NEW", "RENT", "GEAR", "BUFF", "USE", "ETC", "%"];
-        for (tab, &name_id) in TAB_MESSAGES.iter().enumerate().take(self.tabs.len()) {
-            let tx = GLASS_TABS_AT[0] + tab as f32 * GLASS_TAB_STEP;
-            let ty = GLASS_TABS_AT[1];
-            let empty = self.tabs[tab].is_empty();
-            let active = !empty && tab == self.selected_tab && self.found.is_none();
-            let hov = hit == Some(Hit::Tab(tab));
-            if active {
-                glass.tech.btn_primary[usize::from(hov)].draw(layer, at([tx, ty]), GLASS_TAB_SIZE);
-                let dx = tx + ((GLASS_TAB_SIZE[0] - glass.tech.bullet_diamond.size[0]) * 0.5).floor();
-                layer.sprites.push((&glass.tech.bullet_diamond, at([dx, ty + GLASS_TAB_SIZE[1] - 4.0]), glass.tech.bullet_diamond.size));
-            } else if empty {
-                glass.slot.draw(layer, at([tx, ty]), GLASS_TAB_SIZE);
-            } else {
-                (if hov { &glass.tech.tab_gold } else { &glass.tech.tab_dark }).draw(layer, at([tx, ty]), GLASS_TAB_SIZE);
-            }
-            if tab == 1 {
-                let ix = tx + ((GLASS_TAB_SIZE[0] - glass.tech.icon_star.size[0]) * 0.5).floor();
-                let iy = ty + ((GLASS_TAB_SIZE[1] - glass.tech.icon_star.size[1]) * 0.5).floor();
-                layer.sprites.push((&glass.tech.icon_star, at([ix, iy]), glass.tech.icon_star.size));
-            } else {
-                let g = tab_glyphs[tab];
-                let gx = tx + ((GLASS_TAB_SIZE[0] - font.ui_bold_width(g)) * 0.5).floor();
-                let gy = ty + ((GLASS_TAB_SIZE[1] - font.line_height()) * 0.5).floor();
-                let col = if active {
-                    crate::glass::GOLD_TEXT
-                } else if empty {
-                    [0x5E, 0x6E, 0x84]
-                } else if hov {
-                    crate::glass::GOLD_TEXT
-                } else {
-                    [0xC0, 0xCE, 0xE2]
-                };
-                crate::glass::shadowed(layer, g.to_owned(), at([gx, gy]), col, true);
-            }
-            if hov {
-                let lbl = message(name_id);
-                let tip = if lbl.is_empty() { tab_glyphs[tab] } else { lbl };
-                window::tooltip(tooltip, chrome, font, tip, at([tx, ty - 22.0]), WHITE);
-            }
-        }
-        layer.sprites.push((&glass.tech.rule_line, at([GLASS_TABS_AT[0], GLASS_TABS_AT[1] + GLASS_TAB_SIZE[1] + 2.0]), [510.0, 1.0]));
-
-        // 5. 3×3 Grid of 9 Chamfered Item Cards (always draws all 9 frames for crisp RPG catalog feel).
-        let shown = self.shown();
-        for cell in 0..PAGE {
-            let cx = GLASS_GOODS_AT[0] + (cell % GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[0];
-            let cy = GLASS_GOODS_AT[1] + (cell / GOOD_COLUMNS) as f32 * GLASS_GOOD_STEP[1];
-            let Some(&(item, price, _)) = shown.get(cell) else {
-                glass.slot.draw(layer, at([cx, cy]), GLASS_GOOD_SIZE);
-                continue;
-            };
-            let card_hov = contains(at([cx, cy]), GLASS_GOOD_SIZE, pointer.0);
-            (if card_hov { &glass.slot_hover } else { &glass.tech.row_bar }).draw(layer, at([cx, cy]), GLASS_GOOD_SIZE);
-
-            // Portrait frame on left (`60×74`).
-            let pbox = [cx + 8.0, cy + 10.0];
-            glass.slot.draw(layer, at(pbox), [60.0, 74.0]);
-            if let Some(pic) = picture(item) {
-                let s = (52.0 / pic.size[0].max(1.0)).min(66.0 / pic.size[1].max(1.0)).min(1.0);
-                let sz = [pic.size[0] * s, pic.size[1] * s];
-                let px = pbox[0] + ((60.0 - sz[0]) * 0.5).floor();
-                let py = pbox[1] + ((74.0 - sz[1]) * 0.5).floor();
-                layer.sprites.push((pic, at([px, py]), sz));
-            }
-
-            // Item name (top right) + hover full-name tooltip.
-            let full_name = inventory::item_name(items, item, true, 0);
-            if card_hov && hit != Some(Hit::Add(cell)) {
-                window::tooltip(tooltip, chrome, font, &full_name, at([cx, cy - 22.0]), WHITE);
-            }
-            let name_lines = window::wrap(font, &full_name, GLASS_GOOD_SIZE[0] - 82.0, 2);
-            for (r, line) in name_lines.into_iter().enumerate() {
-                crate::glass::shadowed(layer, line, at([cx + 76.0, cy + 10.0 + r as f32 * 14.0]), crate::glass::TEXT, true);
-            }
-
-            // Price in bright antique gold.
-            let price_str = format!("{} C", group(u64::from(price)));
-            crate::glass::shadowed(layer, price_str, at([cx + 76.0, cy + 43.0]), crate::glass::GOLD_TEXT, true);
-
-            // `+ ADD` button.
-            let add_hov = hit == Some(Hit::Add(cell));
-            let add_at = [cx + GLASS_ADD_LOCAL[0], cy + GLASS_ADD_LOCAL[1]];
-            let add_btn = if add_hov { &glass.tech.btn_primary[1] } else { &glass.tech.btn_secondary[0] };
-            add_btn.draw(layer, at(add_at), [GLASS_ADD_LOCAL[2], GLASS_ADD_LOCAL[3]]);
-            let raw_add = message(ADD_MESSAGE);
-            let add_lbl = if raw_add.is_empty() { "ADD".to_owned() } else { raw_add.to_uppercase() };
-            let ax = add_at[0] + ((GLASS_ADD_LOCAL[2] - font.ui_bold_width(&add_lbl)) * 0.5).floor();
-            let ay = add_at[1] + ((GLASS_ADD_LOCAL[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, add_lbl, at([ax, ay]), crate::glass::TEXT, true);
-        }
-
-        // 6. Centered Pagination (`« ‹ 0 / 0 › »`).
-        let glyphs = ["«", "‹", "›", "»"];
-        for (arrow, &rect) in GLASS_ARROWS.iter().enumerate() {
-            let hov = hit == Some(Hit::Arrow(arrow));
-            if hov {
-                glass.button_hover.draw(layer, at([rect[0], rect[1]]), [rect[2], rect[3]]);
-            }
-            let gx = rect[0] + ((rect[2] - font.width(glyphs[arrow])) * 0.5).floor();
-            let gy = rect[1] + ((rect[3] - font.line_height()) * 0.5).floor();
-            crate::glass::shadowed(layer, glyphs[arrow].to_owned(), at([gx, gy]), if hov { crate::glass::GOLD_TEXT } else { [0x90, 0xC8, 0xF0] }, true);
-        }
-        let pages = self.pages();
-        let page_str = if pages == 0 { "0 / 0".to_owned() } else { format!("{} / {pages}", self.page + 1) };
-        let px = GLASS_ARROWS[1][0]
-            + GLASS_ARROWS[1][2]
-            + ((GLASS_ARROWS[2][0] - (GLASS_ARROWS[1][0] + GLASS_ARROWS[1][2]) - font.ui_bold_width(&page_str)) * 0.5).floor();
-        let py = GLASS_ARROWS[0][1] + ((GLASS_ARROWS[0][3] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, page_str, at([px, py]), crate::glass::TEXT, true);
-
-        // 7. Bottom Search Bar + `REFRESH` button.
-        let searching = self.typing && self.field == Field::Search;
-        (if searching { &glass.slot_cyan } else { &glass.slot }).draw(
-            layer,
-            at([GLASS_SEARCH_FIELD[0], GLASS_SEARCH_FIELD[1]]),
-            [GLASS_SEARCH_FIELD[2], GLASS_SEARCH_FIELD[3]],
-        );
-        layer.sprites.push((&glass.tech.icon_search, at([GLASS_SEARCH_FIELD[0] + 8.0, GLASS_SEARCH_FIELD[1] + 7.0]), [14.0, 14.0]));
-        let sy = GLASS_SEARCH_FIELD[1] + ((GLASS_SEARCH_FIELD[3] - font.line_height()) * 0.5).floor();
-        if self.typed_search.is_empty() && !searching {
-            crate::glass::shadowed(layer, "Search items...".to_owned(), at([GLASS_SEARCH_FIELD[0] + 28.0, sy]), crate::glass::MUTED, false);
-        } else {
-            let fitted = window::fit(font, &self.typed_search, GLASS_SEARCH_FIELD[2] - 40.0);
-            let qw = font.width(&fitted);
-            crate::glass::shadowed(layer, fitted, at([GLASS_SEARCH_FIELD[0] + 28.0, sy]), crate::glass::TEXT, false);
-            if searching && caret {
-                layer.sprites.push((&glass.tech.line_cyan, at([GLASS_SEARCH_FIELD[0] + 29.0 + qw, GLASS_SEARCH_FIELD[1] + 6.0]), [1.5, 16.0]));
-            }
-        }
-        let ref_hov = hit == Some(Hit::Refresh);
-        glass.tech.btn_secondary[usize::from(ref_hov)].draw(
-            layer,
-            at([GLASS_REFRESH_BTN[0], GLASS_REFRESH_BTN[1]]),
-            [GLASS_REFRESH_BTN[2], GLASS_REFRESH_BTN[3]],
-        );
-        let rx = GLASS_REFRESH_BTN[0] + ((GLASS_REFRESH_BTN[2] - font.ui_bold_width("REFRESH")) * 0.5).floor();
-        let ry = GLASS_REFRESH_BTN[1] + ((GLASS_REFRESH_BTN[3] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, "REFRESH".to_owned(), at([rx, ry]), if ref_hov { crate::glass::GOLD_TEXT } else { crate::glass::TEXT }, true);
-
-        // 8. Right Column: `BUY LIST`, Cash Balance + `CHARGING`, Cart Slots, Points Summary, `PURCHASE`.
-        let buy_hdr = "BUY LIST";
-        let hdr_w = 16.0 + font.ui_bold_width(buy_hdr);
-        let hx = GLASS_CART_BOX[0] + ((GLASS_CART_BOX[2] - hdr_w) * 0.5).floor();
-        layer.sprites.push((&glass.tech.icon_guild, at([hx, 45.0]), [12.0, 12.0]));
-        crate::glass::shadowed(layer, buy_hdr.to_owned(), at([hx + 16.0, 44.0]), crate::glass::GOLD_TEXT, true);
-
-        // Cash balance pill + CHARGING button.
-        glass.slot.draw(layer, at([GLASS_CART_BOX[0], 66.0]), [112.0, 24.0]);
-        let cash_str = group(u64::from(self.cash_points));
-        let cy = 66.0 + ((24.0 - font.line_height()) * 0.5).floor();
-        layer.sprites.push((&glass.status_hud.icon_zeny, at([GLASS_CART_BOX[0] + 92.0, 71.0]), [14.0, 14.0]));
-        crate::glass::shadowed(layer, cash_str.clone(), at([GLASS_CART_BOX[0] + 88.0 - font.ui_bold_width(&cash_str), cy]), crate::glass::GOLD_TEXT, true);
-
-        let chg_hov = hit == Some(Hit::Charge);
-        glass.tech.btn_primary[usize::from(chg_hov)].draw(layer, at([GLASS_CHARGE_BTN[0], GLASS_CHARGE_BTN[1]]), [GLASS_CHARGE_BTN[2], GLASS_CHARGE_BTN[3]]);
-        let cx = GLASS_CHARGE_BTN[0] + ((GLASS_CHARGE_BTN[2] - font.ui_bold_width("CHARGING")) * 0.5).floor();
-        let chy = GLASS_CHARGE_BTN[1] + ((GLASS_CHARGE_BTN[3] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, "CHARGING".to_owned(), at([cx, chy]), crate::glass::TEXT, true);
-
-        // Cart rows (5 visible slots; empty slots show subtle "Empty Slot" placeholders).
-        let shown_cart = self.cart.len().saturating_sub(self.cart_scroll).min(GLASS_CART_ROWS);
-        for row in 0..GLASS_CART_ROWS {
-            let ry = GLASS_CART_BOX[1] + 4.0 + row as f32 * GLASS_CART_STEP;
-            let rx = GLASS_CART_BOX[0];
-            if row >= shown_cart {
-                glass.slot.draw(layer, at([rx, ry]), [GLASS_CART_ROW_W, GLASS_CART_ROW_H]);
-                glass.slot.draw(layer, at([rx + 6.0, ry + 11.0]), [30.0, 30.0]);
-                let ey = ry + ((GLASS_CART_ROW_H - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, "Empty Slot".to_owned(), at([rx + 44.0, ey]), [0x6E, 0x7E, 0x94], false);
-                continue;
-            }
-            let line = row + self.cart_scroll;
-            let (item, amount, _, price) = self.cart[line];
-            glass.tech.row_bar.draw(layer, at([rx, ry]), [GLASS_CART_ROW_W, GLASS_CART_ROW_H]);
-            glass.slot.draw(layer, at([rx + 5.0, ry + 6.0]), [34.0, 40.0]);
-            if let Some(pic) = picture(item) {
-                let s = (28.0 / pic.size[0].max(1.0)).min(34.0 / pic.size[1].max(1.0)).min(1.0);
-                let sz = [pic.size[0] * s, pic.size[1] * s];
-                layer.sprites.push((pic, at([rx + 5.0 + ((34.0 - sz[0]) * 0.5).floor(), ry + 6.0 + ((40.0 - sz[1]) * 0.5).floor()]), sz));
-            }
-            let name = inventory::item_name(items, item, true, 0);
-            if contains(at([rx + 44.0, ry + 4.0]), [108.0, 18.0], pointer.0) {
-                window::tooltip(tooltip, chrome, font, &name, at([rx, ry - 18.0]), WHITE);
-            }
-            crate::glass::shadowed(layer, crate::glass::fit_bold(font, &name, 108.0), at([rx + 44.0, ry + 6.0]), crate::glass::TEXT, true);
-
-            // Remove `×` top-right.
-            let rm_hov = hit == Some(Hit::CartRemove(line));
-            crate::glass::shadowed(
-                layer,
-                "×".to_owned(),
-                at([rx + GLASS_CART_ROW_W - 14.0, ry + 3.0]),
-                if rm_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED },
-                true,
-            );
-
-            // `-` [qty] `+` stepper + subtotal price.
-            for (bx, glyph, more) in [(rx + 44.0, "-", false), (rx + 84.0, "+", true)] {
-                let hov = hit == Some(Hit::CartAmount(line, more));
-                glass.tech.btn_secondary[usize::from(hov)].draw(layer, at([bx, ry + 29.0]), [16.0, 16.0]);
-                let gx = bx + ((16.0 - font.width(glyph)) * 0.5).floor();
-                let gy = ry + 29.0 + ((16.0 - font.line_height()) * 0.5).floor();
-                crate::glass::shadowed(layer, glyph.to_owned(), at([gx, gy]), crate::glass::TEXT, true);
-            }
-            let qty = amount.to_string();
-            let qx = rx + 60.0 + ((24.0 - font.ui_bold_width(&qty)) * 0.5).floor();
-            crate::glass::shadowed(layer, qty, at([qx, ry + 30.0]), [0x7E, 0xDC, 0xFF], true);
-            let pstr = format!("{} C", group(u64::from(price) * u64::from(amount)));
-            crate::glass::shadowed(layer, pstr.clone(), at([rx + GLASS_CART_ROW_W - 6.0 - font.width(&pstr), ry + 30.0]), crate::glass::GOLD_TEXT, false);
-        }
-
-        // Slim cart scrollbar track + thumb.
-        let track_y = GLASS_CART_BOX[1] + 4.0;
-        let track_h = GLASS_CART_BOX[3] - 8.0;
-        layer.sprites.push((&glass.scroll_track, at([GLASS_CART_BAR_X, track_y]), [5.0, track_h]));
-        if let most @ 1.. = self.cart_most() {
-            let thumb_h = (track_h * (GLASS_CART_ROWS as f32 / self.cart.len() as f32)).clamp(24.0, track_h);
-            let frac = self.cart_scroll as f32 / most as f32;
-            layer.sprites.push((&glass.scroll_thumb, at([GLASS_CART_BAR_X, track_y + (track_h - thumb_h) * frac]), [5.0, thumb_h]));
-        }
-
-        // Points summary (`Free points`, `Use Free`, `Owned points`) + Cart Total + `PURCHASE`.
-        let pts = |v: u32| format!("{} C", group(u64::from(v)));
-        let r_edge = GLASS_CART_BOX[0] + GLASS_CART_BOX[2];
-        crate::glass::shadowed(layer, "Free points:".to_owned(), at([GLASS_CART_BOX[0], 392.0]), crate::glass::MUTED, false);
-        let fp = pts(self.free_points);
-        crate::glass::shadowed(layer, fp.clone(), at([r_edge - font.ui_bold_width(&fp), 392.0]), crate::glass::TEXT, true);
-
-        crate::glass::shadowed(layer, "Use Free:".to_owned(), at([GLASS_CART_BOX[0], 414.0]), crate::glass::MUTED, false);
-        let free_focused = self.typing && self.field == Field::Free;
-        (if free_focused { &glass.slot_cyan } else { &glass.slot }).draw(
-            layer,
-            at([GLASS_FREE_FIELD[0], GLASS_FREE_FIELD[1]]),
-            [GLASS_FREE_FIELD[2], GLASS_FREE_FIELD[3]],
-        );
-        let f_disp = if free_focused && caret { format!("{}| C", self.typed_free) } else { format!("{} C", self.typed_free) };
-        let fy = GLASS_FREE_FIELD[1] + ((GLASS_FREE_FIELD[3] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(
-            layer,
-            f_disp.clone(),
-            at([GLASS_FREE_FIELD[0] + GLASS_FREE_FIELD[2] - 8.0 - font.width(&f_disp), fy]),
-            crate::glass::TEXT,
-            false,
-        );
-
-        crate::glass::shadowed(layer, "Owned points:".to_owned(), at([GLASS_CART_BOX[0], 438.0]), crate::glass::MUTED, false);
-        let op = pts(self.cash_points);
-        crate::glass::shadowed(layer, op.clone(), at([r_edge - font.ui_bold_width(&op), 438.0]), crate::glass::TEXT, true);
-
-        let total = pts(self.cart_total());
-        let tx = GLASS_BUY_BTN[0] + ((GLASS_BUY_BTN[2] - font.ui_bold_width(&total)) * 0.5).floor();
-        crate::glass::shadowed(layer, total, at([tx, 460.0]), crate::glass::GOLD_TEXT, true);
-
-        let buy_hov = hit == Some(Hit::Buy);
-        glass.tech.btn_primary[usize::from(buy_hov)].draw(layer, at([GLASS_BUY_BTN[0], GLASS_BUY_BTN[1]]), [GLASS_BUY_BTN[2], GLASS_BUY_BTN[3]]);
-        let b_lbl = "PURCHASE";
-        let bx = GLASS_BUY_BTN[0] + ((GLASS_BUY_BTN[2] - font.ui_bold_width(b_lbl)) * 0.5).floor();
-        let by = GLASS_BUY_BTN[1] + ((GLASS_BUY_BTN[3] - font.line_height()) * 0.5).floor();
-        crate::glass::shadowed(layer, b_lbl.to_owned(), at([bx, by]), crate::glass::TEXT, true);
     }
 }
 
@@ -1444,6 +1020,22 @@ mod tests {
     }
 
     #[test]
+    fn a_good_or_a_line_under_the_pointer_gives_its_item() {
+        let mut shop = CashShop::new(0, 0);
+        stock(&mut shop, 0, 20);
+        shop.page = 1;
+        shop.cart = (0..8).map(|n| (900 + n, 1, 0, 10)).collect();
+        shop.cart_scroll = 1;
+        let at = |shop: &CashShop, corner: [f32; 2]| shop.item_at(shop.frame.at(offset(corner, [4.0, 4.0])));
+        assert_eq!(at(&shop, cell_place(2)), Some(shop.shown()[2].0));
+        assert_eq!(at(&shop, row_place(0)), Some(901));
+        assert_eq!(at(&shop, [300.0, 0.0]), None);
+        shop.cart.truncate(1);
+        shop.cart_scroll = 0;
+        assert_eq!(at(&shop, row_place(1)), None);
+    }
+
+    #[test]
     fn search_shows_every_tabs_matches_until_a_tab_or_refresh() {
         // Without item names an item is known by its number.
         let items = HashMap::new();
@@ -1460,6 +1052,7 @@ mod tests {
         // A found good goes on the list under its own tab.
         shop.click(Hit::Add(1));
         assert_eq!(shop.cart, [(2501, 1, 3, 30)]);
+        assert_eq!(shop.click(Hit::Charge), Some(Action::Charge));
         assert_eq!(shop.click(Hit::Search), Some(Action::Search));
         shop.click(Hit::Refresh);
         assert_eq!(shop.shown(), [(501, 10, 0), (1201, 20, 0)]);

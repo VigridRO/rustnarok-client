@@ -1,6 +1,6 @@
 //! The Database under the Glass skin: the same parts and clicks as the plain one (`super`), laid out with pictures.
 
-use super::art::{Figure, Picture};
+use super::art::{Figure, Picture, TITLE, TITLE_H, title_width};
 use super::*;
 use crate::glass::{DB_HERO, DB_PIN, DB_PIN_TIP, DbIcon};
 use crate::vigrid::db_page_view::ActKind;
@@ -285,8 +285,14 @@ impl Window {
         let x = X + side + 14;
         let chip = if map { String::new() } else { format!("#{id}") };
         let chip_w = if map { 0 } else { p.width(&chip) + 34 };
-        let shown = fit_px(&title, X + W - x - chip_w - 10, &|piece| p.font.bold_width(piece).ceil() as i32);
-        let w = p.bold(x, HERO_Y + 20, &shown, WHITE);
+        let shown = fit_px(&title, X + W - x - chip_w - 10, &|piece| title_width(p.font, piece));
+        let w = title_width(p.font, &shown);
+        let picture = Picture::Title(p.font.name().to_owned(), shown.clone());
+        match self.gallery.ready(&picture, TITLE) {
+            Some(true) => p.image([x, HERO_Y + 14, w, TITLE_H], picture.key(TITLE)),
+            Some(false) => _ = p.bold(x, HERO_Y + 20, &shown, WHITE),
+            None => {}
+        }
         if !map {
             let rect = [x + w + 10, HERO_Y + 16, chip_w, 22];
             p.glass_button(rect, false, false, p.hovered(rect), true);

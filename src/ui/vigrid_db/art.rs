@@ -8,6 +8,7 @@ use image::{Rgba, RgbaImage};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::{ItemInfo, NaviTables};
 use rustnarok_client::map::Gat;
+use rustnarok_client::text::Font;
 
 use crate::render::{self, Gpu, Texture};
 use crate::{UI, glass, navigation};
@@ -25,6 +26,8 @@ pub enum Picture {
     Npc(u16),
     Map(String),
     Item(u32),
+    /// An entry's name in large letters: the font and the words.
+    Title(String, String),
 }
 
 impl Picture {
@@ -35,6 +38,7 @@ impl Picture {
             Self::Npc(job) => format!("vigrid_db/npc/{job}/{side}"),
             Self::Map(map) => format!("vigrid_db/map/{map}/{side}"),
             Self::Item(id) => format!("vigrid_db/item/{id}/{side}"),
+            Self::Title(font, words) => format!("vigrid_db/title/{font}/{side}/{words}"),
         }
     }
 }
@@ -65,6 +69,7 @@ pub struct Source<'a> {
     pub grf: &'a Grf,
     pub items: &'a HashMap<u32, ItemInfo>,
     pub job_names: &'a HashMap<u16, String>,
+    pub font: &'a Font,
 }
 
 #[derive(Default)]
@@ -200,10 +205,13 @@ fn paint(picture: &Picture, side: i32, source: &Source) -> Option<RgbaImage> {
         Picture::Mob(id) => sprite(crate::MONSTER, *id)?,
         Picture::Npc(job) => sprite(crate::NPC, *job)?,
         Picture::Item(id) => {
-            let info = source.items.get(id)?;
-            let image = render::load_image(source.grf, &crate::iteminfo::picture_path(info, true)).ok()?;
-            render::cut_out(image)
+            let drawn = || {
+                let path = crate::iteminfo::picture_path(source.items.get(id)?, true);
+                render::load_image(source.grf, &path).ok().map(crate::item_card::picture_on_dark)
+            };
+            glass::item_art(*id).or_else(drawn)?
         }
+        Picture::Title(_, words) => return Some(title(source.font, words)),
         Picture::Map(map) => {
             let drawn = render::load_image(source.grf, &format!("{UI}map\\{map}.bmp")).ok().filter(|image| !is_blank(image));
             let image = drawn.or_else(|| ground(&Gat::parse(&source.grf.read(&format!("data\\{map}.gat")).ok()?).ok()?))?;
@@ -214,6 +222,24 @@ fn paint(picture: &Picture, side: i32, source: &Source) -> Option<RgbaImage> {
         }
     };
     glass::fit_picture(&image, side, side, MOST)
+}
+
+/// A title's box: `TITLE_H` tall, its letters `TITLE` px. Made at twice that.
+pub const TITLE: i32 = 18;
+pub const TITLE_H: i32 = 26;
+
+pub fn title_width(font: &Font, words: &str) -> i32 {
+    (font.ui_bold_width(words) * TITLE as f32 / rustnarok_client::text::SIZE).ceil() as i32 + 1
+}
+
+fn title(font: &Font, words: &str) -> RgbaImage {
+    let mut whole = RgbaImage::new(title_width(font, words) as u32 * 2, TITLE_H as u32 * 2);
+    for (color, down) in [(glass::SHADOW, 2), (glass::TEXT, 0)] {
+        let line = font.render_ui_bold(words, color, TITLE as f32 * 2.0);
+        let top = (i64::from(whole.height()) - i64::from(line.height())) / 2;
+        image::imageops::overlay(&mut whole, &line, down, top + down);
+    }
+    whole
 }
 
 #[cfg(test)]

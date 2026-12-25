@@ -1211,8 +1211,9 @@ impl App {
                     game.chat_line(self.messages.get(id).cloned().unwrap_or_default(), CHAT_ERROR);
                 }
             }
-            MapEvent::CashShopOpen { cash, free, tab } => {
-                let mut shop = cashshop::CashShop::new(cash, free);
+            MapEvent::CashShopOpen { cash, tab, .. } => {
+                // Vigrid's server takes a whole price from the cash points and never touches the free ones, so none are offered.
+                let mut shop = cashshop::CashShop::new(cash, 0);
                 shop.tabs.clone_from(&game.cashshop_lists);
                 if usize::try_from(tab).ok().is_some_and(|tab| tab < shop.tabs.len() && !shop.tabs[tab].is_empty()) {
                     shop.selected_tab = tab as usize;
@@ -1236,9 +1237,9 @@ impl App {
                     }
                 }
             }
-            MapEvent::CashShopBuyResult { result, cash, free, .. } => {
+            MapEvent::CashShopBuyResult { result, cash, .. } => {
                 if let Some(shop) = &mut game.cashshop {
-                    shop.clear_cart_on_success(result, cash, free);
+                    shop.clear_cart_on_success(result, cash, 0);
                 }
                 let id = cashshop::buy_result_message(result);
                 game.chat_line(self.messages.get(id).cloned().unwrap_or_default(), if result == 0 { CHAT_ITEM } else { CHAT_ERROR });

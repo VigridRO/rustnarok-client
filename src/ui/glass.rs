@@ -8,12 +8,14 @@ use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
 mod cart_art;
+mod cash_art;
 mod db_art;
 mod deal_art;
 mod door_art;
 mod quest_art;
 mod tip_art;
 pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
+pub use cash_art::{CASH_BANNER, CASH_CARD, CASH_LINE, CASH_SHOWCASE, CashArt, CashTier};
 pub use db_art::{DB_HERO, DB_PIN, DB_PIN_TIP, DbArt, DbIcon};
 pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use door_art::{DOOR_ICON, DOOR_SWITCH, DoorArt, DoorIcon, LOADS, SERVER_TILE};
@@ -267,6 +269,7 @@ pub struct Assets {
     pub cart: CartArt,
     pub door: DoorArt,
     pub db: DbArt,
+    pub cash: CashArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
     pub loading: LoadingAssets,
@@ -381,6 +384,7 @@ impl Assets {
             cart: CartArt::load(gpu),
             door: DoorArt::load(gpu),
             db: DbArt::load(gpu),
+            cash: CashArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
             button: NineSlice::bake(
@@ -2206,6 +2210,35 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
     let names = loading_pictures();
     let name = names.get(seed % names.len().max(1))?;
     Some(gpu.picture(&skin_image(name)?))
+}
+
+/// A sharper picture of an item than the game data's, when the skin has one (`items/<id>.png`).
+pub fn item_art(id: u32) -> Option<RgbaImage> {
+    skin_image(&format!("items/{id}.png"))
+}
+
+/// Large gold words with their shadow, `size` interface pixels at 2× HD.
+pub fn gold_title(font: &rustnarok_client::text::Font, words: &str, size: f32) -> RgbaImage {
+    let ink = font.render_ui_bold(words, TEXT, size * HD as f32);
+    let (w, h) = ink.dimensions();
+    let seen = |x: i64, y: i64| if x < 0 || y < 0 || x >= i64::from(w) || y >= i64::from(h) { 0 } else { ink.get_pixel(x as u32, y as u32)[3] };
+    RgbaImage::from_fn(w + 6, h + 6, |x, y| {
+        let (x, y) = (i64::from(x) - 2, i64::from(y) - 2);
+        let mut soft = 0;
+        for (dx, dy) in [(0, 1), (2, 3), (4, 3), (2, 5), (2, 1), (0, 3)] {
+            soft += u32::from(seen(x - dx + 1, y - dy + 1));
+        }
+        let shadow = [0x12, 0x08, 0x20, (soft / 6).min(220) as u8];
+        // Light above, a darker band just under the middle, warm below.
+        let down = y as f32 / h as f32;
+        let mut gold = if down < 0.55 {
+            lerp_rgba([0xFF, 0xF6, 0xD8, 0xFF], [0xF4, 0xCC, 0x78, 0xFF], (down - 0.2) / 0.35)
+        } else {
+            lerp_rgba([0xD8, 0xA0, 0x48, 0xFF], [0xFF, 0xE0, 0x9C, 0xFF], (down - 0.55) / 0.3)
+        };
+        gold[3] = seen(x, y);
+        Rgba(over(shadow, gold))
+    })
 }
 
 /// `image` without its empty edges, fitted in the middle of `w × h` interface pixels at 2× HD. Each pixel is the average

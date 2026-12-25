@@ -2130,8 +2130,11 @@ impl App {
                 icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
             }
         }
-        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names };
+        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font };
         game.vigrid_db.gallery.make(&source, icons);
+        if let Some(shop) = game.cashshop.as_ref().filter(|_| is_glass) {
+            cashshop::make_pictures(shop, items, &self.font, icons, (gpu, grf));
+        }
         let jobs = skills::tabs(skill_trees, game.me.job, &game.skills);
         let points = game.skill_points();
         let sheet = skills::Sheet { trees: skill_trees, jobs: &jobs, skills: &game.skills, info: skill_info, points };
@@ -2189,10 +2192,14 @@ impl App {
             });
         let mut trade_icons = game.trade.as_ref().map(|trade| trade.icons(items)).unwrap_or_default();
         if is_glass {
-            for path in game.item_window.iter().chain(&game.card_window).chain(&compared).filter_map(|window| window.picture(items)) {
-                icons
-                    .entry(iteminfo::shown_key(&path))
-                    .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true)));
+            for window in game.item_window.iter().chain(&game.card_window).chain(&compared) {
+                let Some(path) = window.picture(items) else { continue };
+                icons.entry(iteminfo::shown_key(&path)).or_insert_with(|| {
+                    // The skin's own picture, at the size of the data's.
+                    let own = glass::item_art(window.shown.item).and_then(|image| glass::fit_picture(&image, 75, 100, 1.0));
+                    let drawn = || crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true));
+                    own.map(|image| gpu.texture_hd(&image, 2.0)).or_else(drawn)
+                });
             }
         }
         trade_icons.extend(game.item_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
@@ -3455,7 +3462,11 @@ impl App {
         {
             let dialog = dialog_position(&assets.message);
             let cash = shop.cart_total().saturating_sub(shop.free_to_spend);
-            let question = messages::fill(message(1312), &[&cash, &shop.free_to_spend]);
+            let question = if is_glass {
+                format!("Do you really want to purchase these items? You will spend {} Cash Points.", shop::group(u64::from(cash)))
+            } else {
+                messages::fill(message(1312), &[&cash, &shop.free_to_spend])
+            };
             if is_glass {
                 let win = shop_layer.window();
                 let frame_at = [dialog[0] - 8.0, dialog[1] - 24.0];

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use image::RgbaImage;
+use image::{Rgba, RgbaImage};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::text::Font;
 
@@ -51,6 +51,50 @@ fn parse_moves(bytes: &[u8]) -> Moves {
         Some((item, rules))
     };
     String::from_utf8_lossy(bytes).lines().filter_map(line).collect()
+}
+
+/// `picture` for a dark box, where a pale shadow would shine.
+pub(crate) fn picture_on_dark(image: RgbaImage) -> RgbaImage {
+    let mut image = picture(image);
+    darken_shadow(&mut image);
+    image
+}
+
+/// Some pictures throw a pale grey shadow on their white paper that runs out of the picture, so nothing takes it off with
+/// the paper. On a dark box it turns to a shadow again: the even, light, colourless patch at the picture's edge.
+fn darken_shadow(image: &mut RgbaImage) {
+    const LIGHT: u8 = 120;
+    const EVEN: u8 = 10;
+    let (w, h) = image.dimensions();
+    let solid = image.pixels().filter(|pixel| pixel[3] > 0).count();
+    let pale = |pixel: &Rgba<u8>| {
+        let (least, most) = (pixel.0[..3].iter().min(), pixel.0[..3].iter().max());
+        pixel[3] > 0 && least.zip(most).is_some_and(|(&least, &most)| least >= LIGHT && most - least <= 28)
+    };
+    let mut patch: Vec<(u32, u32)> =
+        (0..h).map(|y| (w - 1, y)).chain((0..w).map(|x| (x, h - 1))).chain((0..h).map(|y| (0, y))).filter(|&(x, y)| pale(image.get_pixel(x, y))).collect();
+    let mut seen: std::collections::HashSet<(u32, u32)> = patch.iter().copied().collect();
+    let mut next = 0;
+    while let Some(&(x, y)) = patch.get(next) {
+        next += 1;
+        let here = *image.get_pixel(x, y);
+        for (x, y) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+            if x < w && y < h && !seen.contains(&(x, y)) {
+                let there = image.get_pixel(x, y);
+                if pale(there) && (0..3).all(|channel| here[channel].abs_diff(there[channel]) <= EVEN) {
+                    seen.insert((x, y));
+                    patch.push((x, y));
+                }
+            }
+        }
+    }
+    // More than a corner of it is the drawing itself.
+    if patch.len() * 4 <= solid {
+        for (x, y) in patch {
+            let alpha = image.get_pixel(x, y)[3];
+            image.put_pixel(x, y, Rgba([0x04, 0x07, 0x10, (u16::from(alpha) * 2 / 5) as u8]));
+        }
+    }
 }
 
 /// An item's picture as the window shows it: off its paper (`cut_out`), and without the shadow on the floor under it,
@@ -657,5 +701,18 @@ mod tests {
         assert_eq!(moves, Moves::from([(16260, [true, true, false, true, true, true, true, true])]));
         let open = Card::of(&lines(&BOX), false, "", category("ITEM"), moves.get(&16260).copied(), &measure, 15.0);
         assert!(open.height > card(&BOX, "").height);
+    }
+
+    #[test]
+    fn a_pale_shadow_at_the_edge_turns_dark_and_a_drawing_stays() {
+        // A red box with a grey shadow that runs out of the right side.
+        let shadowed = |wide: u32| RgbaImage::from_fn(20, 10, |x, _| if x < 20 - wide { Rgba([200, 40, 40, 255]) } else { Rgba([170, 165, 176, 255]) });
+        let mut image = shadowed(3);
+        darken_shadow(&mut image);
+        assert_eq!((image.get_pixel(16, 5).0, image.get_pixel(17, 5).0), ([200, 40, 40, 255], [4, 7, 16, 102]));
+        // Half the picture is no shadow.
+        let mut image = shadowed(10);
+        darken_shadow(&mut image);
+        assert_eq!(image, shadowed(10));
     }
 }

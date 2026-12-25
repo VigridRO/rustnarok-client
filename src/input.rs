@@ -1428,6 +1428,7 @@ impl App {
                 match shop.click(hit) {
                     Some(cashshop::Action::Buy) => game.cashshop_buy_asked = true,
                     Some(cashshop::Action::Close) => game.close_cashshop(),
+                    Some(cashshop::Action::Charge) => open_page(game, cashshop::CHARGE_PAGE),
                     Some(cashshop::Action::Search) => shop.search(&self.items),
                     None => {}
                 }
@@ -2514,6 +2515,14 @@ impl App {
         // A right press on a Gacha prize (a "Your Pull" card or a Rewards slot) describes the item.
         if let (Scene::Game(game), Some(assets), ElementState::Pressed) = (&mut self.scene, &self.assets, state)
             && let Some(id) = game.vigrid_gacha.info_item_at(self.cursor, game.top_at(self.cursor, assets.message.size))
+        {
+            game.toggle_item(iteminfo::Shown::of_link(id, 0, [0; 4], false, &self.items));
+            return;
+        }
+        // A right press on a Cash Shop good, or on one being bought, describes it.
+        if let (Scene::Game(game), Some(assets), ElementState::Pressed) = (&mut self.scene, &self.assets, state)
+            && game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::CashShop))
+            && let Some(id) = game.cashshop.as_ref().and_then(|shop| shop.item_at(self.cursor))
         {
             game.toggle_item(iteminfo::Shown::of_link(id, 0, [0; 4], false, &self.items));
             return;
