@@ -1386,6 +1386,9 @@ impl App {
                 tables.as_ref().map(|tables| tables.totals(worn, &skill))
             });
         }
+        if game.rune_tablet.frame.open {
+            game.rune_tablet.refresh(&game.inventory.items, &self.font);
+        }
         // The Tip Box and the guide are read the first time one of them opens; the guide's rows take their names from both.
         if game.tip_box.is_some() || game.guide.is_some() {
             let tips = self.tips.get_or_insert_with(|| {
@@ -2216,6 +2219,12 @@ impl App {
         trade_icons.extend(game.catalog.as_ref().map(|catalog| catalog.icons(items)).unwrap_or_default());
         trade_icons.extend(game.tip_box.iter().flat_map(|window| window.icons(items)));
         trade_icons.extend(game.guide.iter().flat_map(|window| window.icons(items)));
+        if game.rune_tablet.frame.open {
+            trade_icons.extend(game.rune_tablet.icons(items));
+            for picture in game.rune_tablet.pictures() {
+                icons.entry(picture.key()).or_insert_with(|| picture.load(gpu, grf));
+            }
+        }
         let said = game.dialog.iter().flat_map(|dialog| npc_say::pictures(&dialog.lines));
         trade_icons.extend(said.filter_map(|id| items.get(&id)).map(|info| inventory::icon_path(info, true)));
         let vigrid_state = vigrid_auto::bridge_state(game.vigrid.as_ref());
@@ -3250,6 +3259,11 @@ impl App {
         }
         // What their rows and links open, taken by clicks until the next frame.
         let over = |id: W| if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(id)) { pointer.0 } else { [-1.0; 2] };
+        if game.rune_tablet.frame.open {
+            let look = rune_tablet::Look { chrome: &assets.chrome, glass: &assets.glass, icons, items, font, pointer: over(W::RuneTablet), now };
+            game.rune_tablet.draw(shop_layer.esc(W::RuneTablet), &mut tooltip, look);
+            game.rune_tablet.draw_question(shop_layer.esc(W::RuneTablet), look);
+        }
         let guide_links = game.guide.as_ref().map(|window| {
             let level = game.status.get(&net::STATUS_BASE_LEVEL).copied().unwrap_or(1);
             let layer = shop_layer.esc(W::AdventureGuide);

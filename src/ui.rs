@@ -77,6 +77,7 @@ pub(crate) mod refine;
 pub(crate) mod reform;
 pub(crate) mod reputation;
 pub(crate) mod roulette;
+pub(crate) mod rune_tablet;
 pub(crate) mod server_card;
 pub(crate) mod servers;
 pub(crate) mod shop;

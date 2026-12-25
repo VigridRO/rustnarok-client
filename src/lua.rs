@@ -10,6 +10,7 @@ use crate::grf::Grf;
 
 pub mod gear;
 pub mod guide;
+pub mod rune;
 
 const NPC_IDENTITY: &str = "data\\luafiles514\\lua files\\datainfo\\npcidentity.lub";
 const JOB_NAME: &str = "data\\luafiles514\\lua files\\datainfo\\jobname.lub";

@@ -744,6 +744,62 @@ pub enum MapEvent {
         failed: bool,
         days: u32,
     },
+    /// The Rune Tablet opens, or the server shuts it.
+    RuneWindow {
+        open: bool,
+    },
+    /// The active runes of a category.
+    Runes {
+        category: u16,
+        runes: Vec<u32>,
+    },
+    /// The active sets of a category: each with its level and its failures since the last upgrade.
+    RuneSets {
+        category: u16,
+        sets: Vec<(u32, u16, u16)>,
+    },
+    /// The sets of a category that have collection rewards, each with the last slot claimed.
+    RuneRewards {
+        category: u16,
+        claimed: Vec<(u32, u8)>,
+    },
+    /// The answer to activating a rune or a set; result 0 did it.
+    RuneActivated {
+        set: bool,
+        result: u8,
+        category: u16,
+        id: u32,
+    },
+    /// The answer to an upgrade. Result 0 is both a success and a failure: the level tells which.
+    RuneUpgraded {
+        result: u8,
+        category: u16,
+        set: u32,
+        level: u16,
+        failures: u16,
+    },
+    /// The answer to putting a set on or taking it off (set 0).
+    RuneWorn {
+        result: u8,
+        category: u16,
+        set: u32,
+    },
+    /// The set worn now (0: none), told at login and after a change to it.
+    RuneNow {
+        category: u16,
+        set: u32,
+    },
+    RuneRewarded {
+        result: u8,
+        category: u16,
+        set: u32,
+        claimed: u8,
+    },
+    /// What a decomposed item gave.
+    RuneDecomposed {
+        result: u8,
+        items: Vec<(u32, u16)>,
+    },
     /// What grades an item, or index −1 when its level has none. Chance is a percent. Blessing steps add `chance`
     /// each, up to `most`. Each material row is one option, in the order the request numbers them.
     GradeMaterials {

@@ -576,6 +576,41 @@ pub(crate) fn decode_map_packet(packet: &[u8]) -> Option<MapEvent> {
         ZC_UI_OPEN => MapEvent::UiOpen { kind: packet[2], data: u32_at(3) },
         // The result (0 given), then the days.
         ZC_ATTENDANCE_REWARD => MapEvent::AttendanceRewarded { failed: u32_at(2) != 0, days: u32_at(6) },
+        ZC_RUNE_WINDOW => MapEvent::RuneWindow { open: packet[2] != 0 },
+        // A list's length, a 0, the category and the count, then the rows.
+        ZC_RUNES | ZC_RUNE_SETS | ZC_RUNE_REWARDS => {
+            if packet.len() < 9 {
+                return None;
+            }
+            let (category, count, row) = (
+                u16_at(5),
+                usize::from(u16_at(7)),
+                match u16_at(0) {
+                    ZC_RUNES => 4,
+                    ZC_RUNE_SETS => 8,
+                    _ => 5,
+                },
+            );
+            let rows = (0..count).map(|index| 9 + index * row).take_while(|at| at + row <= packet.len());
+            match u16_at(0) {
+                ZC_RUNES => MapEvent::Runes { category, runes: rows.map(u32_at).collect() },
+                ZC_RUNE_SETS => MapEvent::RuneSets { category, sets: rows.map(|at| (u32_at(at), u16_at(at + 4), u16_at(at + 6))).collect() },
+                _ => MapEvent::RuneRewards { category, claimed: rows.map(|at| (u32_at(at), packet[at + 4])).collect() },
+            }
+        }
+        ZC_RUNE_ACTIVATED | ZC_RUNE_SET_ACTIVATED => {
+            MapEvent::RuneActivated { set: u16_at(0) == ZC_RUNE_SET_ACTIVATED, result: packet[2], category: u16_at(3), id: u32_at(5) }
+        }
+        ZC_RUNE_SET_UPGRADED => MapEvent::RuneUpgraded { result: packet[2], category: u16_at(3), set: u32_at(5), level: u16_at(9), failures: u16_at(11) },
+        ZC_RUNE_SET_WORN | ZC_RUNE_SET_OFF => MapEvent::RuneWorn { result: packet[2], category: u16_at(3), set: u32_at(5) },
+        // Its level and active runes follow; the lists sent before it have them too.
+        ZC_RUNE_SET_NOW => MapEvent::RuneNow { category: u16_at(3), set: u32_at(5) },
+        ZC_RUNE_REWARDED => MapEvent::RuneRewarded { result: packet[2], category: u16_at(3), set: u32_at(5), claimed: packet[9] },
+        // Eight items, their amounts, then the result.
+        ZC_RUNE_DECOMPOSED => {
+            let items = (0..8).map(|index| (u32_at(2 + index * 4), u16_at(34 + index * 2))).filter(|&(item, amount)| item != 0 && amount != 0);
+            MapEvent::RuneDecomposed { result: packet[50], items: items.collect() }
+        }
         // Index −1: this level has no grades. Rows of 17 bytes start at 34.
         ZC_GRADE_ENCHANT_MATERIAL_LIST => {
             if packet.len() < 34 {

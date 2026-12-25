@@ -1750,6 +1750,8 @@ struct Game {
     attributes: Option<attributes::Window>,
     tip_box: Option<tipbox::Window>,
     guide: Option<guide::Window>,
+    /// The Rune Tablet; what the server told of it stays while it's closed.
+    rune_tablet: rune_tablet::Window,
     /// What this character has ticked in it; None until it's first needed.
     guide_done: Option<guide::Done>,
     /// The guide as GO closed it; where GO leads, and since when the player is there.
@@ -4943,6 +4945,8 @@ struct App {
     /// none.
     tips: Option<std::rc::Rc<HashMap<u32, rustnarok_client::lua::guide::Tip>>>,
     guide_lists: Option<std::rc::Rc<Vec<rustnarok_client::lua::guide::Section>>>,
+    /// The Rune Tablet's, read when it first opens.
+    rune_tables: Option<std::rc::Rc<rustnarok_client::lua::rune::Tables>>,
     /// NPC and monster sprite names by job ID, from the client's Lua tables.
     job_names: HashMap<u16, String>,
     /// Sprite scale by monster job. A job that isn't listed is drawn at 1×.
@@ -6333,6 +6337,7 @@ fn main() {
         grf,
         gear_tables: None,
         tips: None,
+        rune_tables: None,
         guide_lists: None,
         job_names,
         monster_sizes,

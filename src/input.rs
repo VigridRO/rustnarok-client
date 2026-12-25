@@ -822,6 +822,16 @@ impl App {
                 Some(hit) => game.tip_box.as_mut().unwrap().click(hit),
                 None => {}
             },
+            Scene::Game(game) if on(Esc(W::RuneTablet)) => {
+                let click = game.rune_tablet.hit(cursor).and_then(|hit| game.rune_tablet.click(hit, Instant::now()));
+                match click {
+                    Some(rune_tablet::Click::Send(request)) => {
+                        let _ = game.session.rune(request);
+                    }
+                    Some(rune_tablet::Click::Close) => game.close_rune_tablet(),
+                    None => {}
+                }
+            }
             Scene::Game(game) if on(Esc(W::AdventureGuide)) => match game.guide.as_ref().unwrap().hit(cursor) {
                 Some(guide::Hit::Title(TitleHit::Close) | guide::Hit::Close) => game.toggle_guide(),
                 Some(guide::Hit::Tick(page, quest)) => game.change_guide(|done| done.toggle(page, quest)),
@@ -2424,6 +2434,7 @@ impl App {
             if let Some(window) = &mut game.tip_box {
                 window.drag_thumb(self.cursor[1]);
             }
+            game.rune_tablet.drag_thumb(self.cursor[1]);
             if let Some(window) = &mut game.guide {
                 window.drag_thumb(self.cursor[1]);
             }
@@ -2924,6 +2935,8 @@ impl App {
             });
             // A trade's, a letter's, a vending window's or a catalog result's item; an attendance slot's reward.
             let reward = game.attendance.as_ref().and_then(|window| window.reward_at(self.cursor, &self.attendance)).filter(|&(item, _)| item != 0);
+            let on_runes = assets.is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::RuneTablet)));
+            let reward = reward.or_else(|| game.rune_tablet.item_at(self.cursor).filter(|_| on_runes));
             let listed = game.listed_item_at(self.cursor).or(reward.map(|(id, amount)| net::InventoryItem {
                 id,
                 amount: amount as u16,
@@ -3128,6 +3141,7 @@ impl App {
                 _ if on_merge => game.merge.as_mut().unwrap().scroll_by(rows),
                 _ if game.achievement_window.covers(self.cursor) => game.achievement_window.scroll_by(rows, &self.achievement_info),
                 _ if game.tip_box.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.tip_box.as_mut().unwrap().wheel(self.cursor, rows),
+                _ if game.rune_tablet.hit(self.cursor).is_some() => game.rune_tablet.wheel(self.cursor, rows),
                 _ if game.guide.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.guide.as_mut().unwrap().wheel(self.cursor, rows),
                 _ if game.attributes.as_ref().is_some_and(|window| window.hit(self.cursor).is_some()) => game.attributes.as_mut().unwrap().wheel(rows),
                 _ if game.emotion_list.as_ref().is_some_and(|list| list.hit(self.cursor).is_some()) => game.emotion_list.as_mut().unwrap().wheel(rows),
@@ -3447,6 +3461,7 @@ impl App {
                     | game.attributes.as_mut().is_some_and(attributes::Window::drop_thumb)
                     | game.tip_box.as_mut().is_some_and(tipbox::Window::drop_thumb)
                     | game.guide.as_mut().is_some_and(guide::Window::drop_thumb)
+                    | game.rune_tablet.drop_thumb()
                     | game.quest_window.drop_thumb()
                     | game.enchant.as_mut().is_some_and(|window| window.drop_thumb())
                     | game.pick.as_mut().is_some_and(|(list, _)| list.drop_drag())
@@ -4106,6 +4121,7 @@ impl App {
             && match top {
                 Some(Esc(W::TipBox)) => game.tip_box.as_mut().is_some_and(|window| window.press(cursor)),
                 Some(Esc(W::AdventureGuide)) => game.guide.as_mut().is_some_and(|window| window.press(cursor)),
+                Some(Esc(W::RuneTablet)) => game.rune_tablet.press(cursor),
                 _ => false,
             }
         {
