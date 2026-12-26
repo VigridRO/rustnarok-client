@@ -222,6 +222,12 @@ const SLOTS: [[(u32, usize, usize); 10]; 2] = [
     ],
 ];
 
+/// A tab's slots as Glass has them: each one's place, its column (left, right), its row and its name.
+pub(crate) fn glass_slots(tab: usize) -> impl Iterator<Item = (u32, usize, usize, &'static str)> {
+    let tab = tab.min(1);
+    SLOTS[tab].into_iter().map(move |(bit, column, row)| (bit, column, row, GLASS_SLOT_LABELS[tab][column][row]))
+}
+
 pub struct Assets {
     /// The one-piece title bar.
     title: Texture,
@@ -599,6 +605,17 @@ impl Equipment {
             self.tab = 0;
             self.swapping = false;
         }
+    }
+
+    /// The Handbook's Equipment button: closed when it's in view, whatever its tab, else opened. Whether it's in view now.
+    pub fn toggle_shown(&mut self) -> bool {
+        let show = !self.in_view();
+        (self.frame.open, self.frame.minimized) = (show, false);
+        show
+    }
+
+    pub fn in_view(&self) -> bool {
+        self.frame.open && !self.frame.minimized
     }
 
     /// The item in each slot of the current tab, with the slot's place: what's worn, or the swap set's.
@@ -1748,6 +1765,16 @@ mod tests {
         window.swapping = true;
         window.toggle_general();
         assert!(window.frame.open && !window.swapping);
+    }
+
+    #[test]
+    fn the_handbooks_button_opens_and_closes() {
+        let mut window = Equipment { tab: 1, ..Equipment::default() };
+        assert!(window.toggle_shown() && window.in_view() && window.tab == 1);
+        // Rolled up, it's opened out, not closed.
+        window.frame.minimized = true;
+        assert!(window.toggle_shown() && window.in_view());
+        assert!(!window.toggle_shown() && !window.frame.open);
     }
 
     #[test]

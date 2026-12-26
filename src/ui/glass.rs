@@ -7,6 +7,8 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod book_art;
+mod book_scene;
 mod cart_art;
 mod cash_art;
 mod db_art;
@@ -14,6 +16,9 @@ mod deal_art;
 mod door_art;
 mod quest_art;
 mod tip_art;
+pub use book_art::{
+    BOOK_CIRCLE, BOOK_GROVE, BOOK_HALL, BOOK_HEADER_H, BOOK_MARK, BOOK_NIGHT, BOOK_NODE, BOOK_SEAL, BOOK_TAG, BookArt, COMPASS, Tint, book_buttons, radar,
+};
 pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
 pub use cash_art::{CASH_BANNER, CASH_CARD, CASH_LINE, CASH_SHOWCASE, CashArt, CashTier};
 pub use db_art::{DB_HERO, DB_PIN, DB_PIN_TIP, DbArt, DbIcon};
@@ -269,6 +274,7 @@ pub struct Assets {
     pub cart: CartArt,
     pub door: DoorArt,
     pub db: DbArt,
+    pub book: BookArt,
     pub cash: CashArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
@@ -384,6 +390,7 @@ impl Assets {
             cart: CartArt::load(gpu),
             door: DoorArt::load(gpu),
             db: DbArt::load(gpu),
+            book: BookArt::load(gpu),
             cash: CashArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
@@ -2215,6 +2222,49 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
 /// A sharper picture of an item than the game data's, when the skin has one (`items/<id>.png`).
 pub fn item_art(id: u32) -> Option<RgbaImage> {
     skin_image(&format!("items/{id}.png"))
+}
+
+/// Item `id`'s picture with its white paper: the skin's own, else the game data's (`painted`).
+pub fn painted_item(grf: &rustnarok_client::grf::Grf, id: u32, path: &str) -> Option<RgbaImage> {
+    item_art(id).or_else(|| painted(grf, path))
+}
+
+/// The item picture at `path` in the game data, enlarged if the skin has it so (`paper/<grf::content_key>.jpg`, which
+/// `examples/item_papers.rs` names).
+pub fn painted(grf: &rustnarok_client::grf::Grf, path: &str) -> Option<RgbaImage> {
+    let bytes = grf.read(path).ok()?;
+    skin_image(&format!("paper/{}.jpg", rustnarok_client::grf::content_key(&bytes))).or_else(|| crate::render::load_image(grf, path).ok())
+}
+
+/// An item's picture as it's painted, on a card of its own white paper with round corners, `w` by `h` interface pixels.
+pub fn on_paper(image: &RgbaImage, [w, h]: [u32; 2]) -> Option<RgbaImage> {
+    const ROUND: f32 = 7.0;
+    /// The white left round the picture, and how much larger than the game's own, 75 wide, it's drawn at most.
+    const MARGIN: u32 = 4;
+    const MOST: f32 = 1.25;
+    // On the paper, and what of it isn't bare.
+    let mut sheet = RgbaImage::from_pixel(image.width(), image.height(), Rgba([255; 4]));
+    image::imageops::overlay(&mut sheet, image, 0, 0);
+    let drawn = || sheet.enumerate_pixels().filter(|(.., pixel)| pixel.0[..3].iter().any(|&channel| channel < 248));
+    let (left, right) = (drawn().map(|(x, ..)| x).min()?, drawn().map(|(x, ..)| x).max()? + 1);
+    let (top, bottom) = (drawn().map(|(_, y, _)| y).min()?, drawn().map(|(_, y, _)| y).max()? + 1);
+    let cut = image::imageops::crop_imm(&sheet, left, top, right - left, bottom - top).to_image();
+    let [room_w, room_h] = [w, h].map(|side| (side.saturating_sub(MARGIN * 2) * HD) as f32);
+    let scale = (room_w / cut.width() as f32).min(room_h / cut.height() as f32).min(MOST * HD as f32 * 75.0 / image.width().max(75) as f32);
+    let size = [cut.width(), cut.height()].map(|side| ((side as f32 * scale).round() as u32).max(1));
+    let cut = image::imageops::resize(&cut, size[0], size[1], image::imageops::FilterType::CatmullRom);
+    let mut card = RgbaImage::from_pixel(w * HD, h * HD, Rgba([255; 4]));
+    image::imageops::replace(&mut card, &cut, i64::from((w * HD).saturating_sub(size[0]) / 2), i64::from((h * HD).saturating_sub(size[1]) / 2));
+    for (x, y, pixel) in card.enumerate_pixels_mut() {
+        let d = rounded_box_sdf((x as f32 + 0.5) / HD as f32, (y as f32 + 0.5) / HD as f32, w as f32, h as f32, [ROUND; 4]);
+        pixel[3] = ((0.5 - d * HD as f32).clamp(0.0, 1.0) * 255.0) as u8;
+    }
+    Some(card)
+}
+
+/// The picture for one of the player's numbers, when the skin has it (`stats/str.png` and so on).
+pub fn stat_art(name: &str) -> Option<RgbaImage> {
+    skin_image(&format!("stats/{name}.png"))
 }
 
 /// Large gold words with their shadow, `size` interface pixels at 2× HD.
@@ -4985,6 +5035,17 @@ fn chrome_text_button_hd(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_items_card_is_white_with_round_corners_and_the_picture_in_its_middle() {
+        let picture = RgbaImage::from_fn(75, 100, |x, y| if (30..40).contains(&x) && (70..90).contains(&y) { Rgba([200, 20, 20, 255]) } else { Rgba([0; 4]) });
+        let card = on_paper(&picture, [58, 58]).unwrap();
+        assert_eq!(card.dimensions(), (58 * HD, 58 * HD));
+        assert_eq!((card.get_pixel(0, 0)[3], card.get_pixel(58, 3).0), (0, [255; 4]));
+        let middle = card.get_pixel(58, 58);
+        assert!(middle[0] > 180 && middle[1] < 40, "{middle:?}");
+        assert!(on_paper(&RgbaImage::new(75, 100), [58, 58]).is_none());
+    }
 
     #[test]
     fn the_settings_pictures_stay_inside_their_cells() {

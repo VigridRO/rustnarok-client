@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use image::{Rgba, RgbaImage};
 use rustnarok_client::grf::Grf;
 use rustnarok_client::text::Font;
 
@@ -51,83 +50,6 @@ fn parse_moves(bytes: &[u8]) -> Moves {
         Some((item, rules))
     };
     String::from_utf8_lossy(bytes).lines().filter_map(line).collect()
-}
-
-/// `picture` for a dark box, where a pale shadow would shine.
-pub(crate) fn picture_on_dark(image: RgbaImage) -> RgbaImage {
-    let mut image = picture(image);
-    darken_shadow(&mut image);
-    image
-}
-
-/// Some pictures throw a pale grey shadow on their white paper that runs out of the picture, so nothing takes it off with
-/// the paper. On a dark box it turns to a shadow again: the even, light, colourless patch at the picture's edge.
-fn darken_shadow(image: &mut RgbaImage) {
-    const LIGHT: u8 = 120;
-    const EVEN: u8 = 10;
-    let (w, h) = image.dimensions();
-    let solid = image.pixels().filter(|pixel| pixel[3] > 0).count();
-    let pale = |pixel: &Rgba<u8>| {
-        let (least, most) = (pixel.0[..3].iter().min(), pixel.0[..3].iter().max());
-        pixel[3] > 0 && least.zip(most).is_some_and(|(&least, &most)| least >= LIGHT && most - least <= 28)
-    };
-    let mut patch: Vec<(u32, u32)> =
-        (0..h).map(|y| (w - 1, y)).chain((0..w).map(|x| (x, h - 1))).chain((0..h).map(|y| (0, y))).filter(|&(x, y)| pale(image.get_pixel(x, y))).collect();
-    let mut seen: std::collections::HashSet<(u32, u32)> = patch.iter().copied().collect();
-    let mut next = 0;
-    while let Some(&(x, y)) = patch.get(next) {
-        next += 1;
-        let here = *image.get_pixel(x, y);
-        for (x, y) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-            if x < w && y < h && !seen.contains(&(x, y)) {
-                let there = image.get_pixel(x, y);
-                if pale(there) && (0..3).all(|channel| here[channel].abs_diff(there[channel]) <= EVEN) {
-                    seen.insert((x, y));
-                    patch.push((x, y));
-                }
-            }
-        }
-    }
-    // More than a corner of it is the drawing itself.
-    if patch.len() * 4 <= solid {
-        for (x, y) in patch {
-            let alpha = image.get_pixel(x, y)[3];
-            image.put_pixel(x, y, Rgba([0x04, 0x07, 0x10, (u16::from(alpha) * 2 / 5) as u8]));
-        }
-    }
-}
-
-/// An item's picture as the window shows it: off its paper (`cut_out`), and without the shadow on the floor under it,
-/// which is a faint patch that touches nothing solid.
-pub(crate) fn picture(image: RgbaImage) -> RgbaImage {
-    const SOLID: u8 = 200;
-    let mut image = crate::render::cut_out(image);
-    let (w, h) = image.dimensions();
-    if !image.pixels().any(|pixel| pixel.0[3] >= SOLID) {
-        return image;
-    }
-    let mut seen = vec![false; (w * h) as usize];
-    for start in 0..w * h {
-        let mut patch = vec![(start % w, start / w)];
-        if seen[start as usize] || image.get_pixel(patch[0].0, patch[0].1).0[3] == 0 {
-            continue;
-        }
-        seen[start as usize] = true;
-        let mut next = 0;
-        while let Some(&(x, y)) = patch.get(next) {
-            next += 1;
-            for (x, y) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-                if x < w && y < h && !seen[(y * w + x) as usize] && image.get_pixel(x, y).0[3] > 0 {
-                    seen[(y * w + x) as usize] = true;
-                    patch.push((x, y));
-                }
-            }
-        }
-        if patch.iter().all(|&(x, y)| image.get_pixel(x, y).0[3] < SOLID) {
-            patch.iter().for_each(|&(x, y)| image.get_pixel_mut(x, y).0[3] = 0);
-        }
-    }
-    image
 }
 
 pub(crate) fn weight_words(weight: &str) -> String {
@@ -681,38 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_loses_the_shadow_under_it() {
-        // White paper, a dark thing, and apart from it a faint pink patch.
-        let image = RgbaImage::from_fn(40, 40, |x, y| match (x, y) {
-            (10..30, 5..20) => image::Rgba([40, 20, 90, 255]),
-            (12..28, 30..34) => image::Rgba([255, 215, 215, 255]),
-            _ => image::Rgba([255; 4]),
-        });
-        let cut = picture(image);
-        assert_eq!((cut.get_pixel(20, 12).0[3], cut.get_pixel(20, 32).0[3], cut.get_pixel(2, 2).0[3]), (255, 0, 0));
-        // One that is all faint stays.
-        let faint = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 120]));
-        assert!(picture(faint).pixels().any(|pixel| pixel.0[3] > 0));
-    }
-
-    #[test]
     fn reads_the_move_rules() {
         let moves = parse_moves(b"// \xbe\xc6 ID, drop\r\n16260\t1\t1\t0\t1\t1\t1\t1\t1\t// \xb0\xed\r\n5\t1\r\n");
         assert_eq!(moves, Moves::from([(16260, [true, true, false, true, true, true, true, true])]));
         let open = Card::of(&lines(&BOX), false, "", category("ITEM"), moves.get(&16260).copied(), &measure, 15.0);
         assert!(open.height > card(&BOX, "").height);
-    }
-
-    #[test]
-    fn a_pale_shadow_at_the_edge_turns_dark_and_a_drawing_stays() {
-        // A red box with a grey shadow that runs out of the right side.
-        let shadowed = |wide: u32| RgbaImage::from_fn(20, 10, |x, _| if x < 20 - wide { Rgba([200, 40, 40, 255]) } else { Rgba([170, 165, 176, 255]) });
-        let mut image = shadowed(3);
-        darken_shadow(&mut image);
-        assert_eq!((image.get_pixel(16, 5).0, image.get_pixel(17, 5).0), ([200, 40, 40, 255], [4, 7, 16, 102]));
-        // Half the picture is no shadow.
-        let mut image = shadowed(10);
-        darken_shadow(&mut image);
-        assert_eq!(image, shadowed(10));
     }
 }

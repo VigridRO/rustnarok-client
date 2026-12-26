@@ -75,6 +75,12 @@ impl Files {
     }
 }
 
+/// A name for a file by what's in it (64-bit FNV-1a), so copies under other names share it and a changed one doesn't.
+pub fn content_key(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xCBF2_9CE4_8422_2325_u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01B3));
+    format!("{hash:016x}")
+}
+
 pub struct Grf {
     /// The archive files, the first winning where two have a file, and whether each one's data is encrypted.
     archives: Vec<(Mutex<File>, bool)>,

@@ -5,6 +5,7 @@
 //! ponytail: no animation (the flag doesn't wave), no skeleton; the guild flag's emblem plate isn't the guild's emblem (the
 //! file's own picture of it is blank).
 
+use image::RgbaImage;
 use rustnarok_client::gr2::{self, Model};
 use rustnarok_client::grf::Grf;
 
@@ -89,6 +90,81 @@ pub fn lit(normal: Vector, (direction, ambient, diffuse): (Vector, [f32; 3], [f3
     std::array::from_fn(|channel| (d * diffuse[channel] + ambient[channel]).min(1.0))
 }
 
+/// The picture on the parts named `file`: the one the model carries first, then a bitmap of the same name in the data.
+fn skin(grf: &Grf, model: &Model, file: &str) -> Option<RgbaImage> {
+    let embedded = model.textures.iter().find(|(name, _)| name == file);
+    embedded
+        .and_then(|(_, image)| RgbaImage::from_raw(image.width as u32, image.height as u32, image.rgba.clone()))
+        .or_else(|| texture_paths(file).iter().find_map(|path| crate::render::load_image(grf, path).ok()))
+}
+
+/// A picture of the model `name` for a window, `side` px: turned a little to its side and seen from a little above.
+pub fn portrait(grf: &Grf, name: &str, side: u32) -> Option<RgbaImage> {
+    let model = Model::parse(&grf.read(&model_path(name)).ok()?).ok()?;
+    let parts: Vec<_> = parts(&model).into_iter().map(|(file, corners)| (skin(grf, &model, &file), corners)).collect();
+    paint(&parts, side)
+}
+
+fn paint(parts: &[(Option<RgbaImage>, Vec<Corner>)], side: u32) -> Option<RgbaImage> {
+    const TURN: f32 = 30.0;
+    const ABOVE: f32 = 25.0;
+    const LIGHT: (Vector, [f32; 3], [f32; 3]) = ([-0.4, 0.75, -0.53], [0.5; 3], [0.65; 3]);
+    let (sin, cos) = ABOVE.to_radians().sin_cos();
+    // Across, down, and how near it is.
+    let seen = |corner: &Corner| {
+        let [x, y, z] = turn(corner.position, TURN);
+        [x, -(y * cos + z * sin), y * sin - z * cos]
+    };
+    let every = || parts.iter().flat_map(|(_, corners)| corners).map(seen);
+    let low = every().reduce(|a, b| std::array::from_fn(|axis| a[axis].min(b[axis])))?;
+    let high = every().reduce(|a, b| std::array::from_fn(|axis| a[axis].max(b[axis])))?;
+    let scale = (side as f32 - 2.0) / (high[0] - low[0]).max(high[1] - low[1]).max(1e-6);
+    let start = [0, 1].map(|axis| (side as f32 - (high[axis] - low[axis]) * scale) * 0.5 - low[axis] * scale);
+    let mut image = RgbaImage::new(side, side);
+    let mut near = vec![f32::NEG_INFINITY; (side * side) as usize];
+    for (skin, corners) in parts {
+        for triangle in corners.as_chunks::<3>().0 {
+            let at = triangle.each_ref().map(seen).map(|[x, y, depth]| [x * scale + start[0], y * scale + start[1], depth]);
+            let cross = |a: [f32; 3], b: [f32; 3], x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+            let area = cross(at[0], at[1], at[2][0], at[2][1]);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let light = triangle.each_ref().map(|corner| lit(turn(corner.normal, TURN), LIGHT));
+            let span = |axis: usize| {
+                let ends = at.map(|point| point[axis]);
+                let from = ends.into_iter().fold(f32::MAX, f32::min).floor().max(0.0) as u32;
+                from..(ends.into_iter().fold(0.0, f32::max).ceil() as u32 + 1).min(side)
+            };
+            for (y, x) in span(1).flat_map(|y| span(0).map(move |x| (y, x))) {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let share = [cross(at[1], at[2], px, py), cross(at[2], at[0], px, py), cross(at[0], at[1], px, py)].map(|part| part / area);
+                if share.iter().any(|&part| part < 0.0) {
+                    continue;
+                }
+                let mix = |values: [f32; 3]| values.iter().zip(share).map(|(value, part)| value * part).sum::<f32>();
+                let depth = mix(at.map(|point| point[2]));
+                let behind = &mut near[(y * side + x) as usize];
+                if depth <= *behind {
+                    continue;
+                }
+                let color = skin.as_ref().map_or(GREY, |skin| {
+                    let [u, v] = [0, 1].map(|axis| mix(triangle.each_ref().map(|corner| corner.uv[axis])).rem_euclid(1.0));
+                    let pick = |share: f32, size: u32| ((share * size as f32) as u32).min(size - 1);
+                    skin.get_pixel(pick(u, skin.width()), pick(v, skin.height())).0
+                });
+                if color[3] < 128 {
+                    continue;
+                }
+                *behind = depth;
+                let shade = [0, 1, 2].map(|channel| (f32::from(color[channel]) * mix(light.map(|light| light[channel]))).min(255.0) as u8);
+                image.put_pixel(x, y, image::Rgba([shade[0], shade[1], shade[2], 255]));
+            }
+        }
+    }
+    Some(image)
+}
+
 /// A model ready to draw.
 pub struct Prop {
     parts: Vec<(Texture, Vec<Corner>)>,
@@ -102,16 +178,7 @@ impl Prop {
         let parts = parts(&model)
             .into_iter()
             .map(|(file, corners)| {
-                // The picture the file carries first, then a bitmap of the same name in the data, then grey.
-                let embedded = model
-                    .textures
-                    .iter()
-                    .find(|(name, _)| *name == file)
-                    .and_then(|(_, image)| image::RgbaImage::from_raw(image.width as u32, image.height as u32, image.rgba.clone()));
-                let texture = embedded
-                    .map(|image| gpu.texture(&image, true))
-                    .or_else(|| texture_paths(&file).iter().find_map(|path| gpu.try_load_texture(grf, path, true).ok()))
-                    .unwrap_or_else(|| gpu.solid(GREY));
+                let texture = skin(grf, &model, &file).map_or_else(|| gpu.solid(GREY), |image| gpu.texture(&image, true));
                 (texture, corners)
             })
             .collect::<Vec<_>>();
@@ -182,6 +249,27 @@ mod tests {
         near(lit([0.0, -1.0, 0.0], light), [0.3; 3]);
         near(lit([0.0, 1.0, 0.0], light), [0.8; 3]);
         near(lit([0.0, 50.0, 0.0], ([0.0, 1.0, 0.0], [0.9; 3], [0.5; 3])), [1.0; 3]);
+    }
+
+    #[test]
+    fn a_portrait_shows_what_is_nearest() {
+        // A red sheet facing south, and a larger green one behind it.
+        let sheet = |half: f32, z: f32| {
+            let corner = |x: f32, y: f32| Corner { position: [x * half, y * half, z], normal: [0.0, 0.0, -1.0], uv: [0.5; 2] };
+            let [a, b, c, d] = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+            vec![a, b, c, a, c, d]
+        };
+        let skin = |rgba: [u8; 4]| Some(RgbaImage::from_pixel(2, 2, image::Rgba(rgba)));
+        let red = (skin([255, 0, 0, 255]), sheet(1.0, 0.0));
+        let green = (skin([0, 255, 0, 255]), sheet(3.0, 0.5));
+        for parts in [[red.clone(), green.clone()], [green, red]] {
+            let image = paint(&parts, 64).unwrap();
+            let [r, g, _, a] = image.get_pixel(32, 32).0;
+            assert!(r > 100 && g == 0 && a == 255);
+            assert_eq!(image.get_pixel(0, 0).0[3], 0);
+            assert!(image.pixels().any(|pixel| pixel[1] > 100));
+        }
+        assert!(paint(&[], 64).is_none());
     }
 
     #[test]

@@ -119,9 +119,9 @@ fn mostly_costumes(offers: &[Offer], items: &HashMap<u32, ItemInfo>) -> bool {
     costumes > 0 && costumes * 2 >= offers.len()
 }
 
-/// Where the loaded images keep an item's picture without its white paper, apart from the picture as it is.
-pub fn cut_out_key(path: &str) -> String {
-    format!("cut out:{path}")
+/// Where the loaded images keep an item's picture on its white card, apart from the picture as it is.
+pub fn paper_key(path: &str) -> String {
+    format!("on paper:{path}")
 }
 
 /// How many percent every offer is off: worked out from the dearest one, and right for each to the zeny (the server
@@ -657,7 +657,7 @@ impl Shop {
         let tech = &glass.tech;
         let at = |local: [f32; 2]| self.frames[0].at(local);
         let info = items.get(&offer.item);
-        if let Some(Some(picture)) = info.and_then(|info| icons.get(&cut_out_key(&iteminfo::picture_path(info, true)))) {
+        if let Some(Some(picture)) = info.and_then(|info| icons.get(&paper_key(&iteminfo::picture_path(info, true)))) {
             let scale = ((PICTURE[2] - 10.0) / picture.size[0]).min((PICTURE[3] - 10.0) / picture.size[1]).min(1.0);
             let size = picture.size.map(|side| (side * scale).floor());
             let place = [0, 1].map(|axis| PICTURE[axis] + ((PICTURE[axis + 2] - size[axis]) * 0.5).floor());

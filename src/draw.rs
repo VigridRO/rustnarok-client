@@ -2130,7 +2130,7 @@ impl App {
                 icons.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, false).ok());
             }
         }
-        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font };
+        let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font, look_tables: &self.look_tables };
         game.vigrid_db.gallery.make(&source, icons);
         if let Some(shop) = game.cashshop.as_ref().filter(|_| is_glass) {
             cashshop::make_pictures(shop, items, &self.font, icons, (gpu, grf));
@@ -2161,8 +2161,8 @@ impl App {
         let mut shop_icons = game.shop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default();
         if let Some(path) = game.shop.as_ref().and_then(|shop| shop.picture(items, pointer.0)) {
             icons
-                .entry(shop::cut_out_key(&path))
-                .or_insert_with(|| crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&crate::render::cut_out(image), true)));
+                .entry(shop::paper_key(&path))
+                .or_insert_with(|| glass::on_paper(&glass::painted(grf, &path)?, iteminfo::GLASS_PAPER).map(|card| gpu.texture_hd(&card, 2.0)));
         }
         shop_icons.extend(game.stylist.as_ref().map(|window| window.icons(items, &style_rows)).unwrap_or_default());
         shop_icons.extend(game.cashshop.as_ref().map(|shop| shop.icons(items)).unwrap_or_default());
@@ -2195,10 +2195,9 @@ impl App {
             for window in game.item_window.iter().chain(&game.card_window).chain(&compared) {
                 let Some(path) = window.picture(items) else { continue };
                 icons.entry(iteminfo::shown_key(&path)).or_insert_with(|| {
-                    // The skin's own picture, at the size of the data's.
-                    let own = glass::item_art(window.shown.item).and_then(|image| glass::fit_picture(&image, 75, 100, 1.0));
-                    let drawn = || crate::render::load_image(grf, &path).ok().map(|image| gpu.texture(&item_card::picture(image), true));
-                    own.map(|image| gpu.texture_hd(&image, 2.0)).or_else(drawn)
+                    // The skin's own picture, else the data's.
+                    let picture = glass::painted_item(grf, window.shown.item, &path)?;
+                    glass::on_paper(&picture, iteminfo::GLASS_PAPER).map(|card| gpu.texture_hd(&card, 2.0))
                 });
             }
         }
@@ -2714,6 +2713,8 @@ impl App {
             Some((Dragged::Item(index), _, true)) => game.inventory.get(index).map(|item| item.location),
             _ => None,
         };
+        // The Handbook covers most of the screen: what's under it shows no hover text through it.
+        let under = if game.vigrid_db.covers(pointer.0) { [-1.0; 2] } else { pointer.0 };
         for &id in &game.windows {
             let mut layer = Layer::of(Top::Panel(id));
             match id {
@@ -2730,7 +2731,7 @@ impl App {
                     &game.inventory.items,
                     font,
                     messages,
-                    pointer.0,
+                    under,
                     &cooling,
                     &self.keybinds,
                 ),
@@ -2763,7 +2764,7 @@ impl App {
                         keys: Some(&self.keybinds),
                         exp_hundredths: self.graphics.exp_hundredths,
                     };
-                    game.basic_info.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.basic_info, &assets.glass, font, messages, &info, pointer.0);
+                    game.basic_info.draw(&mut layer, &mut tooltip, &assets.chrome, &assets.basic_info, &assets.glass, font, messages, &info, under);
                 }
                 Panel::Inventory => game.inventory.draw(
                     &mut layer,
@@ -3586,11 +3587,16 @@ impl App {
             choice.draw(shop_layer.window_of(Top::CartChoice), &assets.chrome, &assets.cart_choice, sprites, messages, pointer.0);
         }
         if game.vigrid_db.frame.open {
-            game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.chrome, &assets.vigrid_db, &assets.glass, icons, items, font, pointer.0);
-            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridDb))
-                && let Some(text) = game.vigrid_db.tip_at(pointer.0, font)
-            {
-                window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+            game.vigrid_db.draw(shop_layer.esc(W::VigridDb), &assets.vigrid_db, &assets.glass, icons, items, font, pointer.0);
+            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::VigridDb)) {
+                if let Some(worn) = game.vigrid_db.worn_at(pointer.0, font) {
+                    let name = inventory::full_name(items, card_names, messages, &game.char_names, &worn.item, true);
+                    let color = equipment::glass_slot_name_color(&worn.item, items);
+                    let lines = vigrid_db::worn_tip(worn, (name, color), items, |option| iteminfo::option_text(option_texts, option), font);
+                    vigrid_db::draw_worn_tip(&mut tooltip, &assets.glass, font, &lines, pointer.0);
+                } else if let Some(text) = game.vigrid_db.tip_at(pointer.0, font) {
+                    window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+                }
             }
         }
         if game.vigrid_auto.frame.open {
@@ -3974,10 +3980,6 @@ impl App {
             let pins = minimap_window::Pins { player: game.player.cell, party: &party_cells, guild: &guild, boss, quests: &quests };
             game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
         }
-        let mut popup_layer = Layer::over();
-        if let Some(id) = game.special_popup {
-            special_popup::draw(&mut popup_layer, &assets.chrome, &assets.pickup, id);
-        }
         // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin.
         let mut fade_layer = Layer::over();
         if self.graphics.skin == "Glass"
@@ -3994,19 +3996,7 @@ impl App {
             }
         }
         // Bottom to top. `Game::top_at` lists the windows in this order, top first: presses and clicks go by it.
-        layers.extend([
-            catalog_layer,
-            shop_layer,
-            navi_layer,
-            popup_layer,
-            minimap_layer,
-            overlay,
-            menu_layer,
-            tooltip,
-            minimap_tooltip,
-            world_layer,
-            fade_layer,
-        ]);
+        layers.extend([catalog_layer, shop_layer, navi_layer, minimap_layer, overlay, menu_layer, tooltip, minimap_tooltip, world_layer, fade_layer]);
         let mut composed = compose(gpu, font, layers);
         order_windows(&mut composed, &mut game.front);
         // What F11 hid isn't drawn; one that closed since is forgotten, to show when it opens again.

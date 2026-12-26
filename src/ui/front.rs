@@ -21,7 +21,7 @@ pub enum Place {
 pub fn place(top: Top) -> Place {
     use WindowId::*;
     match top {
-        Top::Slot | Top::GuildReason | Top::TradeAsked | Top::BookingAsked | Top::SpecialPopup => Place::Over,
+        Top::Slot | Top::GuildReason | Top::TradeAsked | Top::BookingAsked => Place::Over,
         Top::Esc(
             WorldMap | Menu | Notice | PartyAsked | SaveAsked | MemorialAsked | PackageAsked | SkillApplyAsked | Amount | PartyInvite | AdoptAsked | QueueAsked
             | FriendAsked | DismissAsked | HomunculusAsked | LeaderAsked | BindAsked | ExpansionAsked | PetAsked | GuildInvite | GuildAsked | CashShopBuy,

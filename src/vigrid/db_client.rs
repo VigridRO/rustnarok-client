@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use super::db_handbook as handbook;
 use super::db_model::{self as model, Nav, Page, Row, field};
 use super::db_page_view::{Act, ActKind};
 
@@ -14,6 +15,11 @@ pub const TIMEOUT_MS: u64 = 15_000;
 pub const BUSY_RETRY_MS: u64 = 1000;
 pub const CACHE_MS: u64 = 60_000;
 pub const DEAD_MS: u64 = 60_000;
+/// The tab of monsters, and how far from the player's own level its list goes until they pick the levels.
+pub const MONSTERS: usize = 2;
+const NEAR: i32 = 10;
+/// A list this far on both sides is every monster.
+const FAR: i32 = 1000;
 pub const CACHE_MAX: usize = 32;
 pub const DEAD_MAX: usize = 64;
 /// How long a Warp / Hunt result note stays beside its button.
@@ -69,6 +75,18 @@ fn warp_reply(line: &str) -> Option<Result<(), &str>> {
 /// What the reply to an action says: a warp's `warp ok` / `warpnpc ok` is "Warped", `refused <why>` the reason,
 /// anything else means the server has no warp verb; a hunt's `ok` / `rejected`.
 pub fn act_result(kind: ActKind, lines: &[String]) -> ActNote {
+    if kind == ActKind::Pin {
+        let ok = lines.iter().any(|line| line.starts_with("[vgauto] ok target_toggle"));
+        let refused = lines.iter().any(|line| line.starts_with("[vgauto] rejected target_toggle"));
+        let text = if ok {
+            "Auto's target list changed"
+        } else if refused {
+            "Auto's target list is full"
+        } else {
+            "Vigrid Auto can't take that right now"
+        };
+        return ActNote { text: text.into(), ok };
+    }
     if kind == ActKind::Hunt {
         // The first `[vgauto] ok ...` or `rejected ...` line decides (Caravan's ui_classify_reply).
         let verdict = lines.iter().filter_map(|line| line.strip_prefix("[vgauto] ")).find_map(|body| {
@@ -116,6 +134,9 @@ pub struct TabDef {
 const fn filter(label: &'static str, wire: &'static str) -> FilterDef {
     FilterDef { label, wire }
 }
+
+/// `db search <this> ...`: monsters of some levels, the lowest first.
+const BY_LEVEL: &str = "moblv";
 
 /// The five tabs, in the window's order: Items, Equipment, Monsters, NPCs, Maps.
 pub const TABS: [TabDef; 5] = [
@@ -190,6 +211,8 @@ enum Kind {
     Probe,
     Search,
     Page,
+    /// One of the Handbook's own pages.
+    Guide,
     Action,
 }
 
@@ -202,7 +225,7 @@ struct Req {
     sent_at: u64,
     retried: bool,
     text: String,
-    /// A page's "kind|id"; an action's note key.
+    /// A page's "kind|id"; what of the Handbook; an action's note key.
     key: String,
     act: ActKind,
 }
@@ -227,12 +250,40 @@ fn key_of((kind, id): &(String, String)) -> String {
     format!("{kind}|{id}")
 }
 
+/// One of the Handbook's replies: "index", "page <id>", "leveling", "farming" or "rates".
+#[derive(Debug, Clone, Default)]
+pub struct Guide {
+    pub reply: Option<handbook::Reply>,
+    /// Why there's none; it's asked for again only by `retry_guide`.
+    pub msg: String,
+    at: u64,
+    loading: bool,
+    /// To be asked for again, shown meanwhile.
+    stale: bool,
+}
+
+/// The numbers in these are the player's own and change; the rest only changes with the text's version.
+fn is_live(what: &str) -> bool {
+    matches!(what, "leveling" | "me" | "rates" | "farming") || what.starts_with("farm ") || what.starts_with("zeny")
+}
+
 pub struct Client {
     ready: bool,
     support: Support,
     probe_sent: bool,
     tab: usize,
+    /// The tabs' own searches, then the one search over them all.
     tabs: Vec<TabRun>,
+    /// The shown tab's list is on screen.
+    pub listing: bool,
+    /// Whether the server has the Handbook's own pages, and those read so far.
+    handbook: Support,
+    guides: HashMap<String, Guide>,
+    level: i32,
+    /// Whether the server lists monsters by level. Which levels: so far from the player's own, else as typed.
+    leveled: Support,
+    near: Option<i32>,
+    levels: [String; 2],
     /// Waiting: req_id -> request.
     reqs: HashMap<u16, Req>,
     /// Answered `busy` once: the request and when it goes again.
@@ -266,7 +317,14 @@ impl Default for Client {
             support: Support::Unknown,
             probe_sent: false,
             tab: 0,
-            tabs: vec![TabRun::default(); TABS.len()],
+            tabs: vec![TabRun::default(); 2 * TABS.len()],
+            listing: true,
+            handbook: Support::Unknown,
+            guides: HashMap::new(),
+            level: 0,
+            leveled: Support::Unknown,
+            near: Some(NEAR),
+            levels: Default::default(),
             reqs: HashMap::new(),
             retries: Vec::new(),
             dead: Vec::new(),
@@ -345,7 +403,11 @@ impl Client {
         self.support = Support::Unknown;
         self.probe_sent = false;
         self.tab = 0;
-        self.tabs = vec![TabRun::default(); TABS.len()];
+        self.tabs = vec![TabRun::default(); 2 * TABS.len()];
+        self.handbook = Support::Unknown;
+        self.leveled = Support::Unknown;
+        (self.near, self.levels) = (Some(NEAR), Default::default());
+        self.guides.clear();
         self.nav.clear();
         self.cache.clear();
         self.names.clear();
@@ -393,6 +455,17 @@ impl Client {
                     self.changed();
                 }
             }
+            Kind::Guide => {
+                let guide = self.guides.entry(req.key.clone()).or_default();
+                guide.loading = false;
+                if guide.reply.is_some() {
+                    // What's there stays; asked for again in a minute.
+                    (guide.stale, guide.at) = (false, now);
+                } else {
+                    guide.msg = msg.into();
+                }
+                self.changed();
+            }
             // A lost probe leaves the support unknown (the button stays).
             Kind::Probe => {}
             Kind::Search => {
@@ -410,11 +483,16 @@ impl Client {
     }
 
     fn search(&mut self, tab: usize, page: i32, io: &mut dyn Io) {
-        let def = &TABS[tab];
+        let def = &TABS[tab % TABS.len()];
+        let levels = (tab == MONSTERS && self.leveled != Support::No).then(|| self.level_range());
         let run = &mut self.tabs[tab];
         run.edit_pending = false;
         run.seq += 1;
-        let mut req = Req::new(Kind::Search, model::req_search(def.verb, def.filters[run.st.filter].wire, page, &run.st.text));
+        let (verb, text) = match levels {
+            Some([low, high]) => (BY_LEVEL, format!("{low}-{high} {}", run.st.text)),
+            None => (def.verb, run.st.text.clone()),
+        };
+        let mut req = Req::new(Kind::Search, model::req_search(verb, def.filters[run.st.filter].wire, page, &text));
         req.tab = tab;
         req.page = page;
         req.seq = run.seq;
@@ -450,7 +528,11 @@ impl Client {
             return;
         }
         if req.kind == Kind::Action {
-            self.notes.insert(req.key.clone(), (act_result(req.act, lines), now));
+            let note = act_result(req.act, lines);
+            if req.act == ActKind::Pin && note.ok {
+                self.retake("zeny");
+            }
+            self.notes.insert(req.key.clone(), (note, now));
             self.changed();
             return;
         }
@@ -461,6 +543,7 @@ impl Client {
         match req.kind {
             Kind::Search => self.apply_search(&req, lines, now),
             Kind::Page => self.apply_page(&req, lines, now),
+            Kind::Guide => self.apply_guide(&req, lines, now),
             _ => {}
         }
     }
@@ -470,12 +553,28 @@ impl Client {
         if req.seq != self.tabs[req.tab].seq {
             return;
         }
+        let by_level = req.tab == MONSTERS && self.leveled != Support::No;
         if model::reply_error(lines) {
+            // An older server has no list by level: the plain one, at the next tick.
+            if by_level && self.leveled == Support::Unknown {
+                self.leveled = Support::No;
+                self.tabs[req.tab].edit_pending = true;
+                return self.changed();
+            }
             return self.fail(req, "The server refused that search.", now);
         }
         let search = model::parse_search(lines);
+        if by_level {
+            self.leveled = Support::Yes;
+            // None about the player's level: further from it.
+            if let Some(near) = self.near.filter(|near| search.rows.is_empty() && req.page == 0 && *near < FAR) {
+                self.near = Some(near * 2);
+                self.tabs[req.tab].edit_pending = true;
+                return self.changed();
+            }
+        }
         for row in &search.rows {
-            self.names.insert(format!("{}|{}", TABS[req.tab].page_kind, row.id), row.name.clone());
+            self.names.insert(format!("{}|{}", TABS[req.tab % TABS.len()].page_kind, row.id), row.name.clone());
         }
         let st = &mut self.tabs[req.tab].st;
         if req.page == 0 {
@@ -488,6 +587,139 @@ impl Client {
         st.loaded = true;
         st.searching = false;
         st.msg.clear();
+        self.changed();
+    }
+
+    fn apply_guide(&mut self, req: &Req, lines: &[String], now: u64) {
+        // An older server: `db guide` is no request of its Database, or it has the Handbook but not this page of it.
+        if model::reply_error(lines) {
+            if req.key == "index" {
+                self.handbook = Support::No;
+            }
+            return self.fail(req, "This server has no guides yet.", now);
+        }
+        let Some(reply) = handbook::parse(&req.key, lines) else {
+            return self.fail(req, "The server could not read that page.", now);
+        };
+        self.handbook = Support::Yes;
+        if let handbook::Reply::Index { version, .. } = &reply {
+            let had = match self.guides.get("index").and_then(|guide| guide.reply.as_ref()) {
+                Some(handbook::Reply::Index { version, .. }) => Some(*version),
+                _ => None,
+            };
+            if had.is_some_and(|had| had != *version) {
+                self.guides.values_mut().for_each(|guide| guide.stale = true);
+            }
+        }
+        self.guides.insert(req.key.clone(), Guide { reply: Some(reply), at: now, ..Guide::default() });
+        self.changed();
+    }
+
+    /// Whether the server has the Handbook's own pages.
+    pub fn handbook(&self) -> Support {
+        self.handbook
+    }
+
+    /// Asks for one of the Handbook's pages when it isn't here, or is too old. For what's on screen, every tick.
+    pub fn want_guide(&mut self, what: &str, io: &mut dyn Io) {
+        if !self.ready || self.handbook == Support::No || self.support == Support::No {
+            return;
+        }
+        let now = io.now();
+        let guide = self.guides.entry(what.to_owned()).or_default();
+        let old = guide.stale || (is_live(what) && now >= guide.at + CACHE_MS);
+        if guide.loading || !guide.msg.is_empty() || (guide.reply.is_some() && !old) {
+            return;
+        }
+        guide.loading = true;
+        let mut req = Req::new(Kind::Guide, format!("db guide {what}"));
+        req.key = what.to_owned();
+        self.send(req, io);
+    }
+
+    /// Every page read whose name starts so is asked for again; what it said stays until then.
+    pub fn retake(&mut self, what: &str) {
+        self.guides.iter_mut().filter(|(own, _)| own.starts_with(what)).for_each(|(_, guide)| guide.stale = true);
+        self.changed();
+    }
+
+    /// The page is being read again.
+    pub fn retaking(&self, what: &str) -> bool {
+        self.guides.get(what).is_some_and(|guide| guide.stale || guide.loading)
+    }
+
+    pub fn guide(&self, what: &str) -> Option<&Guide> {
+        self.guides.get(what)
+    }
+
+    /// After an error: `want_guide` asks again.
+    pub fn retry_guides(&mut self) {
+        self.guides.values_mut().for_each(|guide| guide.msg.clear());
+        self.changed();
+    }
+
+    /// The window opened: the text may have a new version.
+    pub fn check_guides(&mut self) {
+        if let Some(index) = self.guides.get_mut("index") {
+            index.stale = true;
+        }
+        self.retry_guides();
+    }
+
+    /// The player's base level: the pages read for another one are asked for again.
+    pub fn set_level(&mut self, level: i32) {
+        if level != self.level {
+            self.level = level;
+            self.tabs[MONSTERS].edit_pending |= self.near.is_some() && self.tabs[MONSTERS].st.loaded;
+            self.guides.iter_mut().filter(|(what, _)| is_live(what)).for_each(|(_, guide)| guide.stale = true);
+            self.changed();
+        }
+    }
+
+    pub fn level(&self) -> i32 {
+        self.level
+    }
+
+    /// The one search over every tab, after the typing delay; an empty text finds nothing.
+    pub fn search_all(&mut self, text: &str, now: u64) {
+        for run in &mut self.tabs[TABS.len()..] {
+            if run.st.text == text {
+                continue;
+            }
+            run.st.text = text.to_owned();
+            run.edit_at = now;
+            run.edit_pending = !text.trim().is_empty() && handbook::level_query(text).is_none();
+            if !run.edit_pending {
+                // What's on its way is for a text that's gone.
+                run.seq += 1;
+                run.st = TabState { text: text.to_owned(), ..TabState::default() };
+            }
+        }
+        self.changed();
+    }
+
+    /// What the search over every tab found in `tab`.
+    pub fn found(&self, tab: usize) -> &TabState {
+        &self.tabs[TABS.len() + tab].st
+    }
+
+    /// The text of the search over every tab.
+    pub fn found_text(&self) -> &str {
+        &self.found(0).text
+    }
+
+    /// The search over every tab hasn't heard from `tab` yet.
+    pub fn found_waits(&self, tab: usize) -> bool {
+        let run = &self.tabs[TABS.len() + tab];
+        run.edit_pending || run.st.searching
+    }
+
+    /// Closes the open page and its history.
+    pub fn leave_page(&mut self) {
+        self.nav.clear();
+        self.page_seq += 1;
+        self.page_loading = false;
+        self.page_msg.clear();
         self.changed();
     }
 
@@ -631,6 +863,15 @@ impl Client {
             self.fail(&req, "No answer from the server - try again", now);
         }
         if window_shown {
+            // One after the other, so five at once don't meet the server's request limit.
+            let all = TABS.len()..self.tabs.len();
+            if !self.tabs[all.clone()].iter().any(|run| run.st.searching)
+                && let Some(tab) = all.into_iter().find(|&tab| self.tabs[tab].edit_pending && now >= self.tabs[tab].edit_at + DEBOUNCE_MS)
+            {
+                self.search(tab, 0, io);
+            }
+        }
+        if window_shown && self.listing {
             let run = &self.tabs[self.tab];
             if run.edit_pending {
                 if now >= run.edit_at + DEBOUNCE_MS {
@@ -644,7 +885,7 @@ impl Client {
 
     /// The shown tab; its first look searches page 0.
     pub fn set_tab(&mut self, tab: usize) {
-        if tab < self.tabs.len() && tab != self.tab {
+        if tab < TABS.len() && tab != self.tab {
             self.tab = tab;
             self.changed();
         }
@@ -663,7 +904,70 @@ impl Client {
         run.st.text = text.to_owned();
         run.edit_at = now;
         run.edit_pending = true;
+        // A name is looked for among all of them, until the player says which levels.
+        if self.tab == MONSTERS && !text.is_empty() {
+            self.near = None;
+        }
         self.changed();
+    }
+
+    /// The shown tab's list is of what was asked for before; the new one is on its way.
+    pub fn waits(&self) -> bool {
+        self.tabs[self.tab].edit_pending
+    }
+
+    /// Whether the player can pick the monsters' levels here.
+    pub fn picks_levels(&self) -> bool {
+        self.leveled != Support::No
+    }
+
+    /// The list is of the levels about the player's own.
+    pub fn near(&self) -> bool {
+        self.picks_levels() && self.near.is_some()
+    }
+
+    /// The lowest and the highest level listed.
+    fn level_range(&self) -> [i32; 2] {
+        match self.near {
+            Some(near) => [(self.level - near).max(1), self.level + near],
+            None => {
+                let [low, high] = [0, 1].map(|end: usize| self.levels[end].parse::<i32>().ok());
+                let [low, high] = [low.unwrap_or(0), high.unwrap_or(99_999)];
+                [low.min(high), high.max(low)]
+            }
+        }
+    }
+
+    /// What the two level boxes hold; "" = no limit.
+    pub fn levels(&self) -> [String; 2] {
+        if self.near.is_some_and(|near| near >= FAR) {
+            Default::default()
+        } else if self.near.is_some() {
+            self.level_range().map(|level| level.to_string())
+        } else {
+            self.levels.clone()
+        }
+    }
+
+    /// One of the level boxes changed: searched after the delay.
+    pub fn edit_level(&mut self, end: usize, text: &str, now: u64) {
+        let mut levels = self.levels();
+        text.clone_into(&mut levels[end.min(1)]);
+        self.pick_levels(None, levels, now);
+    }
+
+    /// The monsters about the player's level, or all of them.
+    pub fn list_near(&mut self, near: bool, now: u64) {
+        self.pick_levels(near.then_some(NEAR), Default::default(), now.saturating_sub(DEBOUNCE_MS));
+    }
+
+    fn pick_levels(&mut self, near: Option<i32>, levels: [String; 2], now: u64) {
+        if self.near != near || self.levels != levels {
+            (self.near, self.levels) = (near, levels);
+            let run = &mut self.tabs[MONSTERS];
+            (run.edit_at, run.edit_pending) = (now, true);
+            self.changed();
+        }
     }
 
     /// The shown tab's filter: page 0 at once; nothing when unchanged.
@@ -673,6 +977,9 @@ impl Client {
             return;
         }
         run.st.filter = filter;
+        if self.tab == MONSTERS {
+            self.near = self.near.map(|_| NEAR);
+        }
         self.search(self.tab, 0, io);
     }
 
@@ -830,10 +1137,10 @@ mod tests {
         c.edit_text("bap", f.now);
         f.now += 299;
         c.tick(true, &mut f);
-        assert_eq!(f.count("db search mob all 0 bap"), 0);
+        assert_eq!(f.count("db search moblv all 0 0-99999 bap"), 0);
         f.now += 1;
         c.tick(true, &mut f);
-        assert_eq!(f.count("db search mob all 0 bap"), 1);
+        assert_eq!(f.count("db search moblv all 0 0-99999 bap"), 1);
     }
 
     #[test]
@@ -845,6 +1152,47 @@ mod tests {
         assert_eq!(f.count("db search equip myjob 0 "), 1);
         c.set_filter(6, &mut f);
         assert_eq!(f.count("db search equip myjob 0 "), 1);
+    }
+
+    #[test]
+    fn monsters_are_listed_by_level() {
+        let (mut f, mut c) = ready();
+        c.set_level(80);
+        c.set_tab(MONSTERS);
+        c.tick(true, &mut f);
+        // None there: twice as far.
+        reply(&mut c, &f, "db search moblv all 0 70-90 ", &["[vgauto] db more 0"]);
+        assert!(!c.tab_state(MONSTERS).loaded);
+        c.tick(true, &mut f);
+        reply(&mut c, &f, "db search moblv all 0 60-100 ", &["[vgauto] db row 1143|Marionette|Lv 90", "[vgauto] db more 0"]);
+        assert_eq!((c.levels(), c.tab_state(MONSTERS).rows.len()), (["60".into(), "100".into()], 1));
+        // The player's own levels, then a name with them.
+        c.edit_level(0, "85", f.now);
+        c.edit_text("doll", f.now);
+        f.now += DEBOUNCE_MS;
+        c.tick(true, &mut f);
+        assert_eq!(f.count("db search moblv all 0 85-100 doll"), 1);
+        // A name alone is looked for in every level.
+        c.edit_text("", f.now);
+        c.list_near(true, f.now);
+        c.edit_text("poring", f.now);
+        f.now += DEBOUNCE_MS;
+        c.tick(true, &mut f);
+        assert_eq!((c.near(), c.levels()), (false, Default::default()));
+        assert_eq!(f.count("db search moblv all 0 0-99999 poring"), 1);
+    }
+
+    #[test]
+    fn an_older_server_lists_monsters_its_way() {
+        let (mut f, mut c) = ready();
+        c.set_tab(MONSTERS);
+        c.tick(true, &mut f);
+        let asked = f.last_id("db search moblv all 0 1-10 ");
+        c.on_reply(asked, &lines(&["[vgauto] usage db search <item|equip|mob|npc|map> <filter> <page> <text...>"]), f.now);
+        assert!(!c.picks_levels() && !c.near() && c.tab_state(MONSTERS).msg.is_empty());
+        c.tick(true, &mut f);
+        reply(&mut c, &f, "db search mob all 0 ", &["[vgauto] db row 1002|Poring|Lv 1", "[vgauto] db more 0"]);
+        assert_eq!(c.tab_state(MONSTERS).rows.len(), 1);
     }
 
     #[test]
@@ -1052,6 +1400,9 @@ mod tests {
         assert_eq!(note(ActKind::Warp, "[vgauto] warp refused").text, "Can't warp there (see chat)");
         assert_eq!(note(ActKind::Warp, "[vgauto] unknown warp").text, "Warp isn't available on this server yet");
         assert_eq!(note(ActKind::WarpNpc, "[vgauto] warpnpc ok map=prontera x=150 y=180"), ActNote { text: "Warped".into(), ok: true });
+        assert_eq!(note(ActKind::Pin, "[vgauto] ok target_toggle=1884"), ActNote { text: "Auto's target list changed".into(), ok: true });
+        assert_eq!(note(ActKind::Pin, "[vgauto] rejected target_toggle").text, "Auto's target list is full");
+        assert!(!note(ActKind::Pin, "[vgauto] busy").ok);
         assert_eq!(note(ActKind::Hunt, "[vgauto] ok tick"), ActNote { text: "Added to your MVP Hunt".into(), ok: true });
         assert_eq!(note(ActKind::Hunt, "[vgauto] rejected tick"), ActNote { text: "Can't be added right now".into(), ok: false });
         assert_eq!(act_result(ActKind::Hunt, &[]), ActNote { text: "MVP Hunt didn't answer".into(), ok: false });
@@ -1146,5 +1497,83 @@ mod tests {
         reply(&mut c, &f, "warp prontera", &["[vgauto] unknown db"]);
         assert_eq!(c.support(), Support::Unknown);
         assert_eq!(c.act_note("map:prontera", f.now).text, "Warp isn't available on this server yet");
+    }
+
+    #[test]
+    fn an_older_server_has_no_handbook() {
+        let (mut f, mut c) = ready();
+        c.want_guide("index", &mut f);
+        c.want_guide("index", &mut f);
+        assert_eq!(f.count("db guide index"), 1);
+        reply(&mut c, &f, "db guide index", &["[vgauto] usage db <search|item|mob|npc|map>"]);
+        assert_eq!((c.handbook(), c.support()), (Support::No, Support::Yes));
+        c.want_guide("leveling", &mut f);
+        assert_eq!(f.count("db guide leveling"), 0);
+    }
+
+    #[test]
+    fn guides_are_read_again_for_a_new_version_level_or_minute() {
+        let (mut f, mut c) = ready();
+        let ask = |c: &mut Client, f: &mut Fake, what: &str| c.want_guide(what, f);
+        for (what, line) in [("index", "gver 1"), ("page a", "ghead a|A|"), ("leveling", "gband 1|30|")] {
+            ask(&mut c, &mut f, what);
+            reply(&mut c, &f, &format!("db guide {what}"), &[&format!("[vgauto] db {line}")]);
+        }
+        f.now += CACHE_MS;
+        ask(&mut c, &mut f, "page a");
+        ask(&mut c, &mut f, "leveling");
+        assert_eq!((f.count("db guide page a"), f.count("db guide leveling")), (1, 2));
+        // The old one is shown meanwhile.
+        assert!(c.guide("leveling").unwrap().reply.is_some());
+        reply(&mut c, &f, "db guide leveling", &["[vgauto] db gband 1|30|"]);
+        c.set_level(50);
+        ask(&mut c, &mut f, "leveling");
+        assert_eq!(f.count("db guide leveling"), 3);
+        c.check_guides();
+        ask(&mut c, &mut f, "index");
+        reply(&mut c, &f, "db guide index", &["[vgauto] db gver 2"]);
+        ask(&mut c, &mut f, "page a");
+        assert_eq!(f.count("db guide page a"), 2);
+    }
+
+    #[test]
+    fn a_guide_that_fails_waits_for_a_retry() {
+        let (mut f, mut c) = ready();
+        c.want_guide("rates", &mut f);
+        reply(&mut c, &f, "db guide rates", &["[vgauto] db none"]);
+        c.want_guide("rates", &mut f);
+        assert_eq!((f.count("db guide rates"), c.guide("rates").unwrap().msg.is_empty()), (1, false));
+        c.retry_guides();
+        c.want_guide("rates", &mut f);
+        assert_eq!(f.count("db guide rates"), 2);
+    }
+
+    #[test]
+    fn a_page_an_older_handbook_lacks_leaves_the_rest() {
+        let (mut f, mut c) = ready();
+        c.want_guide("index", &mut f);
+        c.want_guide("me", &mut f);
+        reply(&mut c, &f, "db guide index", &["[vgauto] db gver 1"]);
+        reply(&mut c, &f, "db guide me", &["[vgauto] usage db guide <index|page|leveling>"]);
+        assert_eq!((c.handbook(), c.guide("me").unwrap().msg.is_empty()), (Support::Yes, false));
+    }
+
+    #[test]
+    fn the_one_search_asks_tab_by_tab() {
+        let (mut f, mut c) = ready();
+        c.listing = false;
+        c.search_all("poring", f.now);
+        f.now += DEBOUNCE_MS;
+        c.tick(true, &mut f);
+        c.tick(true, &mut f);
+        assert_eq!((f.count("db search item all 0 poring"), f.count("db search equip all 0 poring")), (1, 0));
+        reply(&mut c, &f, "db search item all 0 poring", &["[vgauto] db row 741|Poring Doll|Etc", "[vgauto] db more 0"]);
+        c.tick(true, &mut f);
+        assert_eq!((c.found(0).rows.len(), f.count("db search equip all 0 poring")), (1, 1));
+        c.search_all("", f.now);
+        reply(&mut c, &f, "db search equip all 0 poring", &["[vgauto] db row 5|X|y"]);
+        assert!(c.found(0).rows.is_empty() && c.found(1).rows.is_empty());
+        // The tab's own list is another search.
+        assert_eq!(c.tab_state(0).text, "");
     }
 }

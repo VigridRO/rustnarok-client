@@ -108,7 +108,7 @@ pub enum MapEvent {
         y: i32,
         percent: bool,
     },
-    /// A special popup by id (ZC_SPECIALPOPUP). The picture and lines are System/spopup.lub's.
+    /// A special popup by id (ZC_SPECIALPOPUP). Its lines are System/spopup.lub's.
     SpecialPopup(i32),
     /// Show the dialog's "close" button.
     NpcClose {

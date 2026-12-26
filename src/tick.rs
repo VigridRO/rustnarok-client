@@ -38,9 +38,45 @@ impl App {
         let ready = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
         let mut io = vigrid_db::BridgeIo(game.vigrid.as_ref());
         db.client.on_bridge_state(ready, &mut io);
+        let me = || {
+            let value = |id: u16| game.status.get(&id).copied().unwrap_or(0);
+            // As the Status window reads them: base, then bonus.
+            let both = |id: u16| value(id) + value(id | net::STATUS_BONUS);
+            let [atk, atk2, matk1, matk2, def, def2, mdef, mdef2, hit, flee, flee2] = std::array::from_fn(|place| value(net::STATUS_ATK + place as u16));
+            vigrid_db::Me {
+                name: game.me.name.clone(),
+                map: game.map.clone(),
+                job: self.pc_job_names.get(&game.me.job).cloned().unwrap_or_default(),
+                level: value(net::STATUS_BASE_LEVEL),
+                job_level: value(net::STATUS_JOB_LEVEL),
+                exp: [value(net::STATUS_BASE_EXP), value(net::STATUS_NEXT_BASE_EXP)],
+                hp: [value(net::STATUS_HP), value(net::STATUS_MAX_HP)],
+                sp: [value(net::STATUS_SP), value(net::STATUS_MAX_SP)],
+                stats: std::array::from_fn(|place| both(net::STATUS_STR + place as u16)),
+                atk: [atk, atk2],
+                matk: [matk2, matk1],
+                def: [def, def2],
+                mdef: [mdef, mdef2],
+                hit,
+                flee: [flee, flee2],
+                zeny: value(net::STATUS_ZENY),
+                worn: game
+                    .inventory
+                    .items
+                    .iter()
+                    .filter(|item| item.worn & (equipment::GENERAL_PIECES | equipment::COSTUME_PIECES) != 0)
+                    .map(|item| vigrid_db::Worn { item: item.clone(), slots: self.items.get(&item.id).map_or(0, |info| info.slots) })
+                    .collect(),
+                costumes: game.equipment.costumes_shown,
+                gear_open: game.equipment.in_view(),
+                targets: game.vigrid_auto.target_list(),
+            }
+        };
+        db.sync(me, &self.map_names, &mut io);
         db.client.tick(db.frame.open, &mut io);
         game.vigrid_auto.tick(ready, &mut io);
-        if db.frame.open && window::glass() {
+        if db.frame.open {
+            db.gallery.dress(game.player.look.as_ref());
             db.gallery.list(&self.navi_tables);
             for (&id, unit) in game.units.iter().filter(|(_, unit)| matches!(unit.kind, NPC | NPC_MOB_SPRITE)) {
                 db.gallery.meet(id, vigrid_db::art::figure_of(unit.kind, unit.job));

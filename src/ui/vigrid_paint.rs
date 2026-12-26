@@ -202,6 +202,10 @@ pub enum Look {
     /// Light around a lit button.
     Glow,
     DbIcon(crate::glass::DbIcon),
+    /// Its shape alone, faint: what would be there.
+    Ghost(crate::glass::DbIcon),
+    /// A bar filled to this share.
+    Bar(f32, crate::glass::Tint),
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -222,11 +226,18 @@ pub struct Parts<'a, H> {
     pub parts: Vec<Part<H>>,
     pub font: &'a Font,
     pub pointer: [f32; 2],
+    /// In the Glass look, whatever the skin.
+    glass: bool,
 }
 
 impl<'a, H: Copy> Parts<'a, H> {
     pub fn new(font: &'a Font, pointer: [f32; 2]) -> Self {
-        Self { parts: Vec::new(), font, pointer }
+        Self { parts: Vec::new(), font, pointer, glass: crate::window::glass() }
+    }
+
+    /// For a window that is in the Glass look under every skin.
+    pub fn glass(font: &'a Font, pointer: [f32; 2]) -> Self {
+        Self { glass: true, ..Self::new(font, pointer) }
     }
 
     pub fn width(&self, text: &str) -> i32 {
@@ -372,6 +383,14 @@ impl<'a, H: Copy> Parts<'a, H> {
         self.look(rect, Look::DbIcon(icon));
     }
 
+    pub fn ghost(&mut self, rect: [i32; 4], icon: crate::glass::DbIcon) {
+        self.look(rect, Look::Ghost(icon));
+    }
+
+    pub fn bar(&mut self, rect: [i32; 4], share: f32, tint: crate::glass::Tint) {
+        self.look(rect, Look::Bar(share, tint));
+    }
+
     pub fn hit(&mut self, rect: [i32; 4], hit: H, tip: Option<String>) {
         self.parts.push(Part { rect, look: None, hit: Some(hit), tip });
     }
@@ -390,7 +409,7 @@ impl<'a, H: Copy> Parts<'a, H> {
     /// A filled button with its label centred; `on` false draws it switched off.
     pub fn button(&mut self, rect: [i32; 4], label: &str, on: bool, hit: Option<H>, tip: Option<String>) {
         let [x, y, w, h] = rect;
-        if crate::window::glass() {
+        if self.glass {
             self.glass_button(rect, on, false, on && self.hovered(rect), on);
             let label_w = self.width(label);
             self.text(x + (w - label_w) / 2, y + (h - SMALL_H) / 2 + 1, label, if on { WHITE } else { HINT });
@@ -424,7 +443,7 @@ impl<'a, H: Copy> Parts<'a, H> {
         let room = (h - thumb).max(0);
         let max_top = total - shown;
         let at = (room as f32 * top.min(max_top) as f32 / max_top.max(1) as f32) as i32;
-        if crate::window::glass() {
+        if self.glass {
             let cx = x + (bar - 3).max(0) / 2;
             self.look([cx, y, 3, h], Look::GlassScrollTrack);
             self.look([cx, y + at, 3, thumb], Look::GlassScrollThumb);
@@ -530,7 +549,8 @@ fn paint_themed<'a, H>(
     items: &HashMap<u32, ItemInfo>,
     mut above: impl FnMut(&mut Layer<'a>),
 ) {
-    let is_glass = crate::window::glass();
+    let is_glass = glass.is_some();
+    let shade = |value: u32| if is_glass { shade_glass(value) } else { shade(value) };
     let text_rgb = |value: u32| {
         // `WHITE` shares `0xFFFFFF` with `PANEL`: keep text crisp white under Glass instead of dark panel navy.
         let value = if is_glass && value == WHITE { WHITE } else { shade(value) };
@@ -561,12 +581,13 @@ fn paint_themed<'a, H>(
                 }
                 None
             }
-            Some(Look::Icon(item)) => items
-                .get(&item)
-                .map(|info| inventory::icon_path(info, true))
-                .and_then(|path| icons.get(&path))
-                .and_then(Option::as_ref)
-                .or_else(|| colors.get(&shade(NO_ICON))),
+            Some(Look::Icon(item)) => {
+                items.get(&item).map(|info| inventory::icon_path(info, true)).and_then(|path| icons.get(&path)).and_then(Option::as_ref).or_else(|| {
+                    // The player's data has no picture of it: a bag in the Glass look, not an empty box.
+                    let none = items.get(&item).is_none_or(|info| matches!(icons.get(&inventory::icon_path(info, true)), Some(None)));
+                    glass.filter(|_| none).map(|glass| glass.db.icon(crate::glass::DbIcon::Bag)).or_else(|| colors.get(&shade(NO_ICON)))
+                })
+            }
             Some(Look::Image(path)) => icons.get(&path).and_then(Option::as_ref).or_else(|| colors.get(&shade(NO_ICON))),
             Some(Look::Above) => {
                 above(layer);
@@ -666,6 +687,7 @@ fn paint_themed<'a, H>(
             }
             Some(Look::Piece(texture)) => glass.map(texture),
             Some(Look::DbIcon(icon)) => glass.map(|glass| glass.db.icon(icon)),
+            Some(Look::Ghost(icon)) => glass.map(|glass| glass.db.ghost(icon)),
             Some(Look::Plate(plate)) => {
                 if let Some(glass) = glass {
                     plate(glass).draw(layer, at, [w, h]);
@@ -675,6 +697,12 @@ fn paint_themed<'a, H>(
             Some(Look::Pill(color)) => {
                 if let Some(glass) = glass {
                     glass.item_card.pill(color).draw(layer, at, [w, h]);
+                }
+                None
+            }
+            Some(Look::Bar(share, tint)) => {
+                if let Some(glass) = glass {
+                    glass.book.draw_bar(layer, at, [w, h], share, tint);
                 }
                 None
             }
