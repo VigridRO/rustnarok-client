@@ -1036,9 +1036,21 @@ impl App {
                                 set_clipboard(&id);
                             }
                         }
+                        vigrid_db::Hit::Quick(vigrid_db::BUILD_GUIDE) => open_page(game, vigrid_db::BUILDS_PAGE),
+                        vigrid_db::Hit::Gear(_) => {
+                            if let Some(shown) = game.vigrid_db.worn_at(cursor, &self.font).map(|worn| iteminfo::Shown::of(&worn.item)) {
+                                game.toggle_item(shown);
+                            }
+                        }
+                        vigrid_db::Hit::Costumes => drop(game.session.show_costumes(!game.equipment.costumes_shown)),
+                        vigrid_db::Hit::OpenGear => {
+                            if game.equipment.toggle_shown() {
+                                game.raise(Panel::Equipment);
+                            }
+                        }
                         vigrid_db::Hit::Navigate => {
                             if let Some((map, cell, name)) = game.vigrid_db.goal() {
-                                let target = navigation::Target { cell: Some(cell), monster: None, name, map };
+                                let target = navigation::Target { cell, monster: None, name, map };
                                 game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
                             }
                         }
@@ -2295,10 +2307,6 @@ impl App {
                     game.capturing = false;
                     game.slot = Some(taming::Machine::new(id, Instant::now()));
                 }
-            }
-            // The special popup sits over the map, under the windows: a click on it (and not on a window) dismisses it.
-            Scene::Game(game) if on(Top::SpecialPopup) => {
-                game.special_popup = None;
             }
             // A window the click reached but took nothing: the world under it doesn't get it either.
             Scene::Game(_) if top.is_some() => {}
@@ -4473,10 +4481,6 @@ impl App {
             game.chat_said(said, &self.messages);
             return;
         }
-        // The special popup is a notice: Esc dismisses it before any window.
-        if game.special_popup.take().is_some() {
-            return;
-        }
         game.sync_esc();
         let view = escape::EscView {
             // The always-on line is not this. An open battle-mode line is the first Esc.
@@ -5262,6 +5266,7 @@ impl App {
             Scene::Game(game) if game.vigrid_db.typing => match key {
                 Key::Named(NamedKey::Enter | NamedKey::Escape) => game.vigrid_db.typing = false,
                 Key::Named(NamedKey::Backspace) => game.vigrid_db.backspace(),
+                Key::Named(NamedKey::Tab) => game.vigrid_db.next_box(),
                 _ => game.vigrid_db.type_text(event.text.as_deref().unwrap_or_default()),
             },
             // Glass NPC Shop search box: live-filters offers as you type; Enter and Esc leave it.

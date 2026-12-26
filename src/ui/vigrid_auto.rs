@@ -534,6 +534,11 @@ impl Window {
         self.session.set(field, value, index, io);
     }
 
+    /// How many species are on the target list, and whether Auto fights only those; as last read.
+    pub fn target_list(&self) -> [i32; 2] {
+        ["target_count", "target_mode"].map(|field| self.session.get(field, 0, 0))
+    }
+
     pub fn typing(&self) -> bool {
         self.focus.is_some()
     }

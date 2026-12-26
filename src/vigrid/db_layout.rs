@@ -5,8 +5,6 @@
 //! Caravan's `DbStay` (reopening the window after a map change) isn't here: rustnarok keeps its windows across a map
 //! load.
 
-/// The left (search) pane's width: the DLL's LEFT_W.
-pub const LEFT_WIDTH: i32 = 230;
 pub const CHIP_H: i32 = 20;
 pub const CHIP_PAD_X: i32 = 14;
 pub const CHIP_GAP: i32 = 4;

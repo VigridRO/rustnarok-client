@@ -20,6 +20,8 @@ const WIDTH: f32 = 280.0;
 const GLASS_WIDTH: f32 = 440.0;
 const GLASS_PIC_BOX: [f32; 2] = [16.0, 47.0];
 const GLASS_PIC_SIZE: [f32; 2] = [112.0, 112.0];
+/// The white card in it, with the item's picture on.
+pub const GLASS_PAPER: [u32; 2] = [102, 102];
 const GLASS_NAME: [f32; 2] = [142.0, 48.0];
 const GLASS_NAME_SIZE: f32 = 18.0;
 /// A second line of the name moves the tags and chips down by this.
@@ -855,7 +857,7 @@ pub fn picture_path(info: &ItemInfo, identified: bool) -> String {
     format!("{UI}collection\\{}.bmp", info.resource(identified))
 }
 
-/// Where the loaded images keep a picture as the Glass window shows it (`item_card::picture`).
+/// Where the loaded images keep a picture as the Glass window shows it, on its white card (`glass::on_paper`).
 pub fn shown_key(path: &str) -> String {
     format!("item info:{path}")
 }

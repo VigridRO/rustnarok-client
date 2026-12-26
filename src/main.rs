@@ -1249,8 +1249,6 @@ struct Game {
     dialog: Option<Dialog>,
     /// The NPC say window's place, scroll and button throttle.
     say: npc_say::SayWindow,
-    /// A special popup (ZC_SPECIALPOPUP) by id, until it is clicked or Esc closes it.
-    special_popup: Option<i32>,
     /// Where the NPC menu is.
     npc_menu: window::Frame,
     /// Last frame's clickable units and items.
@@ -1684,6 +1682,8 @@ struct Game {
     top_ten: HashSet<u32>,
     /// Server announcements in the bar across the top.
     announcements: announce::Bar,
+    /// The map's notice told since the player came to it: a teleport on the same map brings it again.
+    map_notice: Option<i32>,
     /// The names whose whispers (and speaker announcements) the player blocks, as far as the server has said.
     blocked: HashSet<String>,
     /// Whether the player refuses party invitations (None until the server says).
@@ -3447,7 +3447,7 @@ impl Assets {
             level_up: level_up::Assets::load(gpu, grf),
             vigrid_quick: vigrid_quick::Assets::load(gpu, grf),
             glass: glass::Assets::load(gpu),
-            vigrid_db: vigrid_db::Assets::load(gpu, grf),
+            vigrid_db: vigrid_db::Assets::load(gpu),
             vigrid_gacha: vigrid_gacha::Assets::load(grf),
             vigrid_auto: vigrid_auto::Assets::load(gpu, grf),
             quest_notice: quest_notice::Assets::load(gpu, grf),

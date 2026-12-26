@@ -20,6 +20,8 @@ pub const LOCATION: i32 = 164;
 const DOT: &str = " · ";
 const TIMES: &str = "×";
 const FOOTNOTE: &str = "Base chance. VIP, Bubble Gum and gear bonuses not included.";
+/// Where the server tells the viewer's whole own chance.
+const OWN_FOOTNOTE: &str = "Your own chance now: server rates, level, VIP, gear and boosts. Base: the drop table's own.";
 const MVP_LABEL: &str = "MVP reward - only the first winning roll is given";
 
 /// The width of a text in the page's font of `size` (FONT_SIZE or FONT_SMALL), as the window draws it.
@@ -39,6 +41,8 @@ pub enum ActKind {
     Warp,
     WarpNpc,
     Hunt,
+    /// A monster on or off Vigrid Auto's target list.
+    Pin,
 }
 
 /// A button on a row: what it sends and where its result note goes.
@@ -199,6 +203,16 @@ impl Builder<'_> {
     }
 }
 
+/// What a warp button says under the pointer where the server wouldn't let the player in.
+pub const NO_WARP: &str = "This map can't be warped to: walk in";
+
+impl Act {
+    /// A warp the server says this player can't make is off. One that says nothing lets them try.
+    pub fn allowed(self, can: bool) -> Self {
+        if can { self } else { Self { enabled: false, tooltip: NO_WARP.into(), ..self } }
+    }
+}
+
 fn warp_npc(npc: &str, label: &str) -> Act {
     Act {
         kind: ActKind::WarpNpc,
@@ -224,11 +238,24 @@ fn item_stats(head: &[String]) -> String {
     parts.join(DOT)
 }
 
+/// The drop table's own chance and the viewer's whole one, of a `drop` or `loot` line; empty from a server without them
+/// and for an MVP's rewards.
+pub fn own_rate(fields: &[String]) -> [&str; 2] {
+    [field(fields, 5), field(fields, 6)]
+}
+
+fn footnote(page: &Page, tag: &str) -> &'static str {
+    if lines_of(page, tag).any(|fields| !own_rate(fields)[1].is_empty()) { OWN_FOOTNOTE } else { FOOTNOTE }
+}
+
 /// A `drop` (item page) or `loot` (mob page) row: the rate, then the viewer's own chance.
 fn drop_entry(kind: &str, fields: &[String], icon: bool) -> ViewRow {
     let mut row = ViewRow::entry(kind, field(fields, 0), field(fields, 1));
-    row.info = field(fields, 2).into();
-    if !field(fields, 3).is_empty() {
+    let [base, own] = own_rate(fields);
+    row.info = if own.is_empty() { field(fields, 2) } else { own }.into();
+    if !own.is_empty() {
+        row.sub = format!("Base {base}");
+    } else if !field(fields, 3).is_empty() {
         row.sub = format!("For you: {}", field(fields, 3));
     }
     if icon {
@@ -276,7 +303,9 @@ fn item_rows(b: &mut Builder, page: &Page, description: &[String], width: i32) {
         }
     }
     if has(page, "drop") || has(page, "mapdrop") {
-        b.wrapped(RowKind::Footnote, FOOTNOTE, width);
+        let words = footnote(page, "drop");
+        let maps = if words == OWN_FOOTNOTE && has(page, "mapdrop") { " A map's own drops: base chance." } else { "" };
+        b.wrapped(RowKind::Footnote, &format!("{words}{maps}"), width);
         any = true;
     }
     if has(page, "shop") {
@@ -287,7 +316,7 @@ fn item_rows(b: &mut Builder, page: &Page, description: &[String], width: i32) {
             if field(fields, 5) == "1" {
                 row.place = Link { kind: "map".into(), id: field(fields, 2).into(), name: field(fields, 2).into() };
                 row.place_info = format!("{},{}", field(fields, 3), field(fields, 4));
-                row.acts.push(warp_npc(field(fields, 0), "Warp"));
+                row.acts.push(warp_npc(field(fields, 0), "Warp").allowed(field(fields, 7) != "0"));
             } else {
                 row.sub = "Opened from another NPC".into();
             }
@@ -330,14 +359,7 @@ fn mob_rows(b: &mut Builder, page: &Page, width: i32) {
         let hunt_row = if field(fields, 3).is_empty() { -1 } else { super::db_model::atoi(field(fields, 3)) };
         let mut row = ViewRow::entry("map", map, map);
         row.sub = format!("{count} {}{DOT}{}", if count == 1 { "spawn" } else { "spawns" }, respawn_words(field(fields, 2)));
-        row.acts.push(Act {
-            kind: ActKind::Warp,
-            label: "Warp here".into(),
-            command: format!("warp {map}"),
-            tooltip: format!("Warp to a random spot on {map}"),
-            key: format!("map:{map}"),
-            enabled: true,
-        });
+        row.acts.push(super::db_handbook::warp_to(map).allowed(field(fields, 4) != "0"));
         if hunt_row >= 0 {
             row.acts.push(Act {
                 kind: ActKind::Hunt,
@@ -393,7 +415,7 @@ fn mob_rows(b: &mut Builder, page: &Page, width: i32) {
     if loot.is_empty() {
         b.wrapped(RowKind::Note, "No drops.", width);
     } else {
-        b.wrapped(RowKind::Footnote, FOOTNOTE, width);
+        b.wrapped(RowKind::Footnote, footnote(page, "loot"), width);
     }
 }
 
@@ -403,7 +425,7 @@ fn npc_rows(b: &mut Builder, page: &Page, width: i32) {
         b.wrapped(RowKind::Text, "Location:", width);
         let mut row = ViewRow::entry("map", field(head, 2), field(head, 2));
         row.info = format!("{},{}", field(head, 3), field(head, 4));
-        row.acts.push(warp_npc(field(head, 0), "Warp to NPC"));
+        row.acts.push(warp_npc(field(head, 0), "Warp to NPC").allowed(field(head, 7) != "0"));
         b.rows.push(row);
     } else {
         b.wrapped(RowKind::Note, "Opened from another NPC", width);
@@ -671,6 +693,9 @@ mod tests {
         assert!(rows[d + 3].link.id == "4147" && rows[d + 3].sub.is_empty());
         assert_eq!(rows[d + 4].link.id, "985");
         assert_eq!(rows[d + 5].kind, RowKind::Footnote);
+        // A server that tells the viewer's whole own chance.
+        let rows = rows_of(&[BAPHO, "[vgauto] db loot 984|Oridecon|90%|81%|0|6%|85.5%"], &[], W);
+        assert!(rows[d + 1].info == "85.5%" && rows[d + 1].sub == "Base 6%" && OWN_FOOTNOTE.starts_with(&rows[d + 2].text));
     }
 
     #[test]
@@ -688,6 +713,12 @@ mod tests {
         let rows = rows_of(&[BAPHO, "[vgauto] db where prontera|3||2"], &[], W);
         let e = &rows[find(&rows, RowKind::Entry, "prontera").unwrap()];
         assert!(!e.acts[1].enabled && e.acts[1].tooltip == "VIP only");
+        // A server that says who may warp there.
+        for (can, on) in [("0", false), ("1", true)] {
+            let rows = rows_of(&[BAPHO, &format!("[vgauto] db where prontera|3||2|{can}")], &[], W);
+            let act = &rows[find(&rows, RowKind::Entry, "prontera").unwrap()].acts[0];
+            assert_eq!((act.enabled, act.tooltip == NO_WARP), (on, !on));
+        }
         let rows = rows_of(&[BAPHO, "[vgauto] db where gld_dun03|1|1h|-1"], &[], W);
         let e = &rows[find(&rows, RowKind::Entry, "gld_dun03").unwrap()];
         assert_eq!(e.acts.len(), 1);

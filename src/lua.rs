@@ -826,7 +826,19 @@ fn decode(text: &mlua::LuaString) -> String {
 
 /// A file name: EUC-KR whatever the langtype, as the archives name their files.
 fn decode_name(text: &mlua::LuaString) -> String {
-    decode_in(&text.as_bytes(), encoding_rs::EUC_KR)
+    let bytes = text.as_bytes();
+    // A few Korean names are also UTF-8 by chance: "철" (C3 B6) reads as "ö", which undone (`decode_in`) isn't Korean,
+    // where a name saved that way is.
+    if let Ok(utf8) = std::str::from_utf8(&bytes)
+        && !utf8.is_ascii()
+        && utf8.chars().all(|letter| u32::from(letter) < 0x800)
+        && let (undone, _, unmappable) = encoding_rs::WINDOWS_1252.encode(utf8)
+        && (unmappable || encoding_rs::EUC_KR.decode_without_bom_handling(&undone).1)
+        && let (korean, false) = encoding_rs::EUC_KR.decode_without_bom_handling(&bytes)
+    {
+        return korean.into_owned();
+    }
+    decode_in(&bytes, encoding_rs::EUC_KR)
 }
 
 /// Lua strings are in `codepage`; in the newer tables those bytes were read as Windows-1252 and saved as UTF-8, which
@@ -1083,6 +1095,54 @@ fn attendance_at(base: Attendance, source: Vec<u8>, now: i64) -> io::Result<Atte
     let (mut attendance, rewards) = event.take();
     attendance.rewards = rewards.into_values().collect();
     Ok(attendance)
+}
+
+/// What a special popup (ZC_SPECIALPOPUP) says, from the System folder's spopup.lub.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Popup {
+    /// 0 in the chat, 1 floating over the game, 2 both.
+    pub place: i64,
+    pub color: [u8; 3],
+    pub lines: Vec<String>,
+}
+
+const POPUPS: &str = "system\\spopup.lub";
+
+/// The special popup numbered `id`; none when the table hasn't it.
+pub fn popup(grf: &Grf, id: i32) -> io::Result<Option<Popup>> {
+    popup_in(grf.read(POPUPS)?, id)
+}
+
+/// Runs the file's `main()` as the game does: its `AddMsg(id, place, color)` and `AddDesc(id, line)` calls make the table.
+fn popup_in(source: Vec<u8>, id: i32) -> io::Result<Option<Popup>> {
+    let lua = new_lua()?;
+    let found = std::rc::Rc::new(std::cell::RefCell::new(None::<Popup>));
+    let (named, described) = (found.clone(), found.clone());
+    let message = lua
+        .create_function(move |_, (number, place, color): (i64, f64, f64)| {
+            if number == i64::from(id) {
+                let [_, r, g, b] = (color as u32).to_be_bytes();
+                *named.borrow_mut() = Some(Popup { place: place as i64, color: [r, g, b], lines: Vec::new() });
+            }
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    let line = lua
+        .create_function(move |_, (number, text): (i64, mlua::LuaString)| {
+            if number == i64::from(id)
+                && let Some(popup) = described.borrow_mut().as_mut()
+            {
+                popup.lines.push(decode(&text));
+            }
+            Ok((true, "good"))
+        })
+        .map_err(lua_error)?;
+    lua.globals().set("AddMsg", message).map_err(lua_error)?;
+    lua.globals().set("AddDesc", line).map_err(lua_error)?;
+    exec_bytes(&lua, POPUPS, source)?;
+    let main: mlua::Function = lua.globals().get("main").map_err(lua_error)?;
+    main.call::<()>(()).map_err(lua_error)?;
+    Ok(found.take())
 }
 
 /// One item a package's set gives.
@@ -2835,6 +2895,22 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_special_popup() {
+        let source = b"popuptbl = { [1] = { 0, 255, { 'one' } }, [7] = { 2, 16763904, { 'first', 'second' } } }
+        function main()
+            for id, row in pairs(popuptbl) do
+                result = AddMsg(id, row[1], row[2])
+                if not result then return false, msg end
+                for _, line in ipairs(row[3]) do result = AddDesc(id, line) end
+            end
+            return true, 'good'
+        end";
+        let popup = super::Popup { place: 2, color: [0xFF, 0xCC, 0], lines: vec!["first".into(), "second".into()] };
+        assert_eq!(super::popup_in(source.to_vec(), 7).unwrap(), Some(popup));
+        assert_eq!(super::popup_in(source.to_vec(), 8).unwrap(), None);
+    }
+
+    #[test]
     fn attendance_files_work_their_month_out() {
         // The server tool's own way: this month by the clock, its last day a day before the next month's first.
         let source = "function main()
@@ -3788,6 +3864,12 @@ mod tests {
         assert_eq!(super::decode_in(&[0xB0, 0xED, 0xB1, 0xDB], encoding_rs::EUC_KR), "고글");
         let lua = super::new_lua().unwrap();
         assert_eq!(super::decode_name(&lua.create_string([0xB0, 0xED, 0xB1, 0xDB]).unwrap()), "고글");
+        // Korean that is UTF-8 too, by chance.
+        for (bytes, name) in [(&[0xC3, 0xB6][..], "철"), (&[0xC8, 0xB8], "회"), (&[0xC4, 0xB8], "캡"), (&[0xC8, 0xB2, 0xC8, 0xA5], "황혼")] {
+            assert_eq!(super::decode_name(&lua.create_string(bytes).unwrap()), name);
+        }
+        // The same name read as Windows-1252 and saved as UTF-8.
+        assert_eq!(super::decode_name(&lua.create_string("Ã¶").unwrap()), "철");
         // Korean read as Windows-1252 and saved as UTF-8 comes back.
         let mangled: String = [0xB0u8, 0xED, 0xB1, 0xDB].iter().map(|&byte| encoding_rs::WINDOWS_1252.decode(&[byte]).0.into_owned()).collect();
         assert_eq!(super::decode_in(mangled.as_bytes(), encoding_rs::EUC_KR), "고글");

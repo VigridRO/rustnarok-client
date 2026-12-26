@@ -370,7 +370,6 @@ impl App {
                     message_look: self.graphics.damage_look,
                     dialog: None,
                     say: npc_say::SayWindow::default(),
-                    special_popup: None,
                     npc_menu: npc_menu::frame(),
                     hit_boxes: Vec::new(),
                     fading_boxes: HashMap::new(),
@@ -562,6 +561,7 @@ impl App {
                     mercenary: None,
                     refusing_party: None,
                     announcements: announce::Bar::default(),
+                    map_notice: None,
                     map_property: None,
                     dress_lists: dress_lists.map(|[hair, hair_color, clothes_color]| dressroom::Lists { hair, hair_color, clothes_color }).unwrap_or_default(),
                     dressroom: None,
@@ -1720,7 +1720,6 @@ impl App {
                 game.close_tabs = front::CloseTabs::default();
                 // A map change or teleport leaves the NPC behind: its windows and picture go, and nothing is sent.
                 game.dismiss_dialog();
-                game.special_popup = None;
                 game.cutin = None;
                 // The new map's weather comes once it has loaded, and the mercenary's news, its type and the PvP count.
                 game.weather.clear();
@@ -1791,6 +1790,7 @@ impl App {
                     let _ = game.session.loaded(tick);
                     game.player.loaded_at = Some(Instant::now());
                 } else {
+                    game.map_notice = None;
                     self.show_loading(LoadTarget::Change { map, position });
                 }
             }
@@ -1836,7 +1836,23 @@ impl App {
             }
             MapEvent::NpcWindowSize { width, height } => game.say.resize(width, height),
             MapEvent::NpcWindowPos { x, y, percent } => game.say.move_to(x, y, percent),
-            MapEvent::SpecialPopup(id) => game.special_popup = Some(id),
+            // A map's notice (no teleport here, say): in the chat, over the game or both, as the data's table says. Once,
+            // not again with every teleport on that map.
+            MapEvent::SpecialPopup(id) if game.map_notice.replace(id) == Some(id) => {}
+            MapEvent::SpecialPopup(id) => match lua::popup(&self.grf, id) {
+                Ok(Some(popup)) => {
+                    for line in popup.lines {
+                        if popup.place != 1 {
+                            game.chat_line(line.clone(), popup.color);
+                        }
+                        if popup.place != 0 {
+                            game.announcements.push(line, popup.color, announce::SIZE, control::now());
+                        }
+                    }
+                }
+                Ok(None) => eprintln!("special popup {id} isn't in the data's table"),
+                Err(error) => eprintln!("special popup {id}: {error}"),
+            },
             // A script may end in `close` without having said anything (rathena's item and event scripts do): no box
             // for that, and no answer, as in the game. rathena ends such a script at once (buildin_close without
             // mes_active), and a server whose event scripts close on every kill sends hundreds when an area skill

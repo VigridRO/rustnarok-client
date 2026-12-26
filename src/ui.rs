@@ -84,7 +84,6 @@ pub(crate) mod shop;
 pub(crate) mod shortcut_window;
 pub(crate) mod skill_descript;
 pub(crate) mod skills;
-pub(crate) mod special_popup;
 pub(crate) mod status;
 pub(crate) mod status_tip;
 pub(crate) mod storage;

@@ -920,6 +920,9 @@ fn layer_color(color: [u8; 4], tint: Option<[u8; 3]>) -> [u8; 4] {
     tint.map_or(color, |tint| multiply_rgb(color, tint))
 }
 
+/// A unit's picture, and where in it the unit stands.
+pub type Still = (RgbaImage, [f32; 2]);
+
 /// A character's sprites (body, head, what it wears) or a single NPC/monster sprite, plus the textures decoded so far.
 pub struct SpriteSet {
     layers: Vec<Layer>,
@@ -1161,8 +1164,18 @@ impl SpriteSet {
 
     /// Its first frame, facing the viewer, as one plain picture; None when that frame shows nothing.
     pub fn still(&self) -> Option<RgbaImage> {
+        Some(self.still_facing(0)?.0)
+    }
+
+    /// The same facing one of the eight ways, and where in the picture the unit stands.
+    pub fn still_facing(&self, direction: u8) -> Option<Still> {
+        self.still_at(usize::from(direction % 8), Timing::Span(0.0))
+    }
+
+    /// The same at a moment of any action (`index`: the action's number times eight, and the way it faces).
+    pub fn still_at(&self, index: usize, timing: Timing) -> Option<Still> {
         let pieces: Vec<(RgbaImage, [f32; 2], [u8; 4])> = self
-            .place(0, 0, Timing::Span(0.0))
+            .place(index, 0, timing)
             .into_iter()
             .filter_map(|((layer, kind, image, color, _), [x, y], [w, h], angle)| {
                 let part = &self.layers[layer];
@@ -1194,7 +1207,7 @@ impl SpriteSet {
             let [x, y] = at(corner);
             image::imageops::overlay(&mut whole, &piece, i64::from(x), i64::from(y));
         }
-        whole.pixels().any(|pixel| pixel[3] > 8).then_some(whole)
+        whole.pixels().any(|pixel| pixel[3] > 8).then_some((whole, [-left, -top]))
     }
 
     pub fn single(grf: &Grf, name: &str, kind: u8) -> Option<Self> {

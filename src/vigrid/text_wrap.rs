@@ -91,6 +91,16 @@ pub fn fit_px(text: &str, width: i32, measure: &dyn Fn(&str) -> i32) -> String {
     best
 }
 
+/// `fit_px`, cut between two words where there's more than one.
+pub fn fit_words(text: &str, width: i32, measure: &dyn Fn(&str) -> i32) -> String {
+    let cut = fit_px(text, width, measure);
+    let Some(kept) = cut.strip_suffix('…').filter(|_| cut != text) else { return cut };
+    if text[kept.len()..].starts_with(' ') {
+        return cut;
+    }
+    kept.rsplit_once(' ').map_or(cut.clone(), |(words, _)| format!("{words}…"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,6 +112,12 @@ mod tests {
 
     fn wrap(text: &str, width: i32) -> Vec<String> {
         wrap_px(text, width, &fake)
+    }
+
+    #[test]
+    fn cuts_between_words() {
+        assert_eq!(fit_words("ab cd ef", 80, &fake), "ab cd ef");
+        assert_eq!(["ab cd ef", "ab cdefgh", "abcdef"].map(|text| fit_words(text, 50, &fake)), ["ab…", "ab…", "abcd…"]);
     }
 
     fn fit(text: &str, width: i32) -> String {

@@ -518,7 +518,7 @@ pub fn maker(cards: &[u32; 4]) -> Option<u32> {
 }
 
 /// Pet eggs and pet accessories, by ID.
-fn pet_item(id: u32) -> bool {
+pub(crate) fn pet_item(id: u32) -> bool {
     (9001..=9499).contains(&id) || (10_000..=10_999).contains(&id)
 }
 

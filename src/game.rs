@@ -104,7 +104,6 @@ pub(crate) enum Top {
     CartChoice,
     /// The NPC's say window, its menu or its input box.
     NpcDialog,
-    SpecialPopup,
     PartyBooking,
     GameMenu,
     GuildReason,
@@ -902,7 +901,6 @@ impl Game {
             esc(Menu, self.menu.as_ref().is_some_and(|menu| menu.hit(cursor).is_some())),
             self.on_npc_window(cursor).then_some(Top::NpcDialog),
             esc(Minimap, self.minimap_window.covers(cursor)),
-            (self.special_popup.is_some() && special_popup::covers(cursor)).then_some(Top::SpecialPopup),
             // The windows' layer.
             esc(if notice { Notice } else { PartyAsked }, asked(self.question_box.is_some())),
             esc(ShortcutSettings, self.shortcuts_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),

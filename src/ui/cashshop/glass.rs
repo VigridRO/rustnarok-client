@@ -120,11 +120,8 @@ pub fn make_pictures(
     let lines = shop.cart.iter().map(|line| (line.0, PICTURES[1]));
     for (item, side) in goods.chain(lines) {
         images.entry(picture_key(item, side)).or_insert_with(|| {
-            let drawn = || {
-                let path = picture_path(items.get(&item)?, true);
-                crate::render::load_image(grf, &path).ok().map(crate::item_card::picture_on_dark)
-            };
-            glass::fit_picture(&glass::item_art(item).or_else(drawn)?, side, side, 1.0).map(hd)
+            let picture = glass::painted_item(grf, item, &picture_path(items.get(&item)?, true))?;
+            glass::on_paper(&picture, [side, side]).map(hd)
         });
     }
 }
