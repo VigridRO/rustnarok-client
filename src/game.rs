@@ -144,6 +144,22 @@ impl Top {
 }
 
 impl Game {
+    /// The map server dropped us: whether it was to farm on offline. Its answer to Start comes on the bridge's own
+    /// connection, so one still on its way gets a second.
+    pub(crate) fn farms_offline(&mut self) -> bool {
+        let until = Instant::now() + Duration::from_secs(1);
+        while self.vigrid_auto.offline.closing.is_none() && self.vigrid_auto.offline.start_pending() && Instant::now() < until {
+            let replies = self.vigrid.as_ref().map(vigrid::Bridge::take_replies).unwrap_or_default();
+            if replies.is_empty() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            for reply in replies {
+                self.vigrid_auto.heard(&reply, &mut vigrid_db::BridgeIo(self.vigrid.as_ref()));
+            }
+        }
+        self.vigrid_auto.offline.closing.is_some()
+    }
+
     pub(crate) fn dialog_for(&mut self, npc: u32) -> &mut Dialog {
         if self.dialog.as_ref().is_none_or(|dialog| dialog.npc != npc) {
             self.dialog = Some(Dialog::new(npc));

@@ -7,8 +7,7 @@
 //! driver's targets agree. A tab is a column of rows (`Row`) that scrolls a row at a time, as Caravan's pages do.
 //!
 //! ponytail: Caravan lays the window out in the DLL's pixels with a 26 px title bar; here the game's 17 px title bar
-//! moves everything up by `SHIFT`. MVP Hunt and Offline say "Coming in the next update", as Caravan's do. Number and
-//! name boxes take typing and Backspace only (no caret moves, no selection); a click on one starts it empty.
+//! moves everything up by `SHIFT`. Number and name boxes take typing and Backspace only (no caret moves, no selection); a click on one starts it empty.
 
 mod tabs;
 
@@ -19,7 +18,9 @@ use rustnarok_client::lua::ItemInfo;
 use rustnarok_client::text::Font;
 
 use crate::render::{Gpu, Texture};
+use crate::vigrid::auto_hunt::Hunt;
 use crate::vigrid::auto_layout::{self as lay, BANNER_H, BANNER_W, BANNER_X, PAD_X, ROW_W, SCROLL_W, TAB_H};
+use crate::vigrid::auto_offline::Offline;
 use crate::vigrid::auto_session::{AutoLog, LearnedAsks, Profiles, RowLocks, SellNow, Session};
 use crate::vigrid::db_client::Io;
 use crate::vigrid::{Bridge, State};
@@ -108,6 +109,8 @@ pub enum Focus {
     ProfileName,
     /// The picker's search box.
     Search,
+    /// The MVP Hunt tab's.
+    HuntSearch,
 }
 
 /// What a picker chooses for (Caravan's `VigridPickerSource`s).
@@ -145,11 +148,45 @@ pub enum ProfileOp {
     No,
 }
 
+/// What the MVP Hunt tab's parts do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HuntOp {
+    /// Start, or Stop while it hunts.
+    Act,
+    Search,
+    /// Empties the search.
+    NoSearch,
+    Filter(crate::vigrid::auto_hunt::Filter),
+    TickShown,
+    Clear,
+    /// Folds or unfolds a region.
+    Region(usize),
+    /// Ticks or unticks a region's rows.
+    Group(usize),
+    /// Ticks or unticks the MVP with this server index.
+    Tick(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OfflineOp {
+    /// Asks, then starts.
+    Start,
+    /// The last session's summary goes.
+    Dismiss,
+    /// The page VIP is sold on.
+    Vip,
+}
+
+/// Where VIP is sold.
+const VIP_PAGE: &str = "https://vigrid.my/shop";
+
 /// Where the wheel scrolls something of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Scroll {
     Log,
     Picker,
+    /// The MVP Hunt tab's list.
+    Hunt,
     /// A list box, by the list it shows.
     List(i32),
 }
@@ -160,6 +197,8 @@ pub enum Then {
     Set(&'static str, i32, i32),
     /// `set sell_now 1`, and Sell Now waits for what was sold.
     SellNow,
+    /// `offline start`.
+    OfflineStart,
 }
 
 /// The question asked: Ask's, or one whose text is made when it's asked ("Remove all 12 items...").
@@ -237,6 +276,8 @@ pub enum Hit {
     Rarity(usize),
     /// A Loot Type's switch, by its place in `LOOT_TYPES`.
     LootType(usize),
+    Hunt(HuntOp),
+    Offline(OfflineOp),
     Window,
 }
 
@@ -257,6 +298,13 @@ impl Hit {
             Self::Remove(field, slot, _) => format!("vigrid_auto_remove_{field}_{slot}"),
             Self::Ask(Ask { then: Then::Set(field, value, index), .. }) => return Self::Set(field, value, index).name(),
             Self::Ask(Ask { then: Then::SellNow, .. }) => "vigrid_auto_sell_now".into(),
+            Self::Ask(Ask { then: Then::OfflineStart, .. }) | Self::Offline(OfflineOp::Start) => "vigrid_auto_offline_start".into(),
+            Self::Offline(op) => format!("vigrid_auto_offline_{}", format!("{op:?}").to_lowercase()),
+            Self::Hunt(HuntOp::Filter(filter)) => format!("vigrid_auto_hunt_filter_{}", format!("{filter:?}").to_lowercase()),
+            Self::Hunt(HuntOp::Region(region)) => format!("vigrid_auto_hunt_region_{region}"),
+            Self::Hunt(HuntOp::Group(region)) => format!("vigrid_auto_hunt_group_{region}"),
+            Self::Hunt(HuntOp::Tick(idx)) => format!("vigrid_auto_hunt_tick_{idx}"),
+            Self::Hunt(op) => format!("vigrid_auto_hunt_{}", format!("{op:?}").to_lowercase()),
             Self::Answer(yes) => format!("vigrid_auto_confirm_{}", if yes { "yes" } else { "no" }),
             Self::OpenPick(Pick::Skill { page, slot }) => format!("vigrid_auto_pick_skill_{page}_{slot}"),
             Self::OpenPick(Pick::Level { page, slot }) => format!("vigrid_auto_pick_level_{page}_{slot}"),
@@ -343,10 +391,18 @@ fn card_spans(rows: &[Row], y: &[i32], page_h: i32) -> Vec<[i32; 2]> {
 
 pub struct Window {
     pub frame: Frame,
+    /// The scroll bar the mouse holds.
+    held_bar: Option<HeldBar>,
     pub session: Session,
     pub profiles: Profiles,
     pub log: AutoLog,
     pub locks: RowLocks,
+    pub hunt: Hunt,
+    pub offline: Offline,
+    /// The farm map as the server names it, and its name for players.
+    offline_place: (String, String),
+    /// A web page a click asked for.
+    page: Option<&'static str>,
     sell_now: SellNow,
     learned: LearnedAsks,
     pub tab: usize,
@@ -367,16 +423,22 @@ pub struct Window {
     /// What's typed in a number box.
     typed: String,
     epoch: u64,
+    open_epoch: u64,
 }
 
 impl Default for Window {
     fn default() -> Self {
         Self {
             frame: Frame::new([140.0, 40.0], WIDTH),
+            held_bar: None,
             session: Session::default(),
             profiles: Profiles::default(),
             log: AutoLog::default(),
             locks: RowLocks::default(),
+            hunt: Hunt::default(),
+            offline: Offline::default(),
+            offline_place: Default::default(),
+            page: None,
             sell_now: SellNow::default(),
             learned: LearnedAsks::default(),
             tab: 0,
@@ -390,6 +452,7 @@ impl Default for Window {
             focus: None,
             typed: String::new(),
             epoch: 0,
+            open_epoch: 0,
         }
     }
 }
@@ -435,9 +498,26 @@ impl Window {
         if reply.req_id == 0 && reply.lines.iter().any(|line| line == "[vgauto] open") {
             self.open();
         }
+        if reply.req_id == 0 {
+            for line in &reply.lines {
+                if line.starts_with("[vgauto] hello ok") {
+                    self.hunt.reset();
+                    self.offline.reset();
+                }
+                // Right behind the hello: how the last Offline Farm went.
+                self.offline.on_summary(line);
+            }
+        }
+        // Another tab's state: the `mapok` of an offline line isn't Auto's.
+        let apart =
+            |line: &String| ["offline", "mvphunt ", "mvprow "].iter().any(|head| line.strip_prefix("[vgauto] ").is_some_and(|rest| rest.starts_with(head)));
         if self.profiles.owns(reply.req_id) {
             self.profiles.on_reply(reply, &mut self.session, &mut self.log, io);
-        } else {
+        } else if self.offline.owns(reply.req_id) {
+            self.offline.on_reply(reply.req_id, &reply.lines);
+        } else if self.hunt.owns(reply.req_id) {
+            self.hunt.on_reply(reply.req_id, &reply.lines, io.now());
+        } else if !reply.lines.iter().any(apart) {
             self.session.on_reply(reply, io.now());
         }
     }
@@ -460,12 +540,77 @@ impl Window {
         }
         self.profiles.tick(&self.session, io);
         self.log.observe(&self.session);
+        if self.session.open_epoch() != self.open_epoch {
+            self.open_epoch = self.session.open_epoch();
+            self.hunt.forget();
+            self.offline.forget();
+        }
+        let shown = |tab| ready && self.frame.open && !self.frame.minimized && self.tab == tab;
+        let (hunt, offline) = (shown(7), shown(8));
+        self.hunt.tick(ready && self.frame.open, hunt, io);
+        self.offline.tick(offline, io);
+        // After `observe`, which empties the Log for a new session.
+        for note in self.offline.take_notes().into_iter().chain(self.hunt.take_notes()) {
+            self.log.add(&note);
+        }
         let now = io.now();
         let session = &self.session;
         self.locks.release(|id| session.get_waiting(id), now);
         self.sell_now.tick(&self.session.model, now);
         if self.frame.open && !self.frame.minimized {
             self.wants(io);
+        }
+    }
+
+    /// The maps the two last tabs show get their names for players.
+    pub fn name_maps(&mut self, name: impl Fn(&str) -> Option<String>) {
+        if let Some(status) = self.offline.status.as_ref().filter(|status| status.map != self.offline_place.0) {
+            self.offline_place = (status.map.clone(), name(&status.map).unwrap_or_default());
+        }
+        self.hunt.name_maps(name);
+    }
+
+    /// The web page a click asked for, once.
+    pub fn take_page(&mut self) -> Option<&'static str> {
+        self.page.take()
+    }
+
+    fn hunt_click(&mut self, op: HuntOp, io: &mut dyn Io) {
+        match op {
+            HuntOp::Act => self.hunt.act(io),
+            HuntOp::Search => self.focus = Some(Focus::HuntSearch),
+            HuntOp::NoSearch => {
+                self.hunt.search.clear();
+                self.focus = Some(Focus::HuntSearch);
+                self.tops.remove(&Scroll::Hunt);
+            }
+            HuntOp::Filter(filter) => {
+                self.hunt.filter = filter;
+                self.tops.remove(&Scroll::Hunt);
+            }
+            HuntOp::TickShown => self.hunt.tick_shown(io),
+            HuntOp::Clear => self.hunt.clear(io),
+            HuntOp::Region(region) => self.hunt.turn(region),
+            HuntOp::Group(region) => self.hunt.tick_group(region, io),
+            HuntOp::Tick(idx) => self.hunt.tick_idx(idx, io),
+        }
+    }
+
+    fn offline_click(&mut self, op: OfflineOp) {
+        use crate::vigrid::auto_offline::{end_text, unix_now};
+        match op {
+            OfflineOp::Start => {
+                let map = if self.offline_place.1.is_empty() { &self.offline_place.0 } else { &self.offline_place.1 };
+                let end = end_text(self.offline.end(unix_now()));
+                self.confirm = Some(Question {
+                    text: format!("Start Offline Farm? Your game will close. Your character keeps farming at {map} until {end} or until a rule stops it."),
+                    yes: "Yes, start",
+                    no: "Cancel",
+                    then: Then::OfflineStart,
+                });
+            }
+            OfflineOp::Dismiss => self.offline.summary = None,
+            OfflineOp::Vip => self.page = Some(VIP_PAGE),
         }
     }
 
@@ -558,6 +703,11 @@ impl Window {
                     self.tops.remove(&Scroll::Picker);
                 }
             }
+            Some(Focus::HuntSearch) => {
+                let search = &mut self.hunt.search;
+                search.extend(text.chars().filter(|character| !character.is_control()).take(40usize.saturating_sub(search.chars().count())));
+                self.tops.remove(&Scroll::Hunt);
+            }
             None => {}
         }
     }
@@ -576,6 +726,10 @@ impl Window {
                 if let Some(picker) = &mut self.picker {
                     picker.search.pop();
                 }
+            }
+            Some(Focus::HuntSearch) => {
+                self.hunt.search.pop();
+                self.tops.remove(&Scroll::Hunt);
             }
             None => {}
         }
@@ -932,6 +1086,7 @@ impl Window {
             Hit::Answer(yes) => {
                 match (yes, self.confirm.as_ref().map(|ask| ask.then)) {
                     (true, Some(Then::Set(field, value, index))) => self.set(field, value, index, io),
+                    (true, Some(Then::OfflineStart)) => self.offline.start(io),
                     (true, Some(Then::SellNow)) => {
                         if !self.sell_now.waiting() {
                             self.sell_now.start(self.session.model.sold_seq, io.now());
@@ -999,6 +1154,8 @@ impl Window {
                     self.set(op.field, op.value, 0, io);
                 }
             }
+            Hit::Hunt(op) => self.hunt_click(op, io),
+            Hit::Offline(op) => self.offline_click(op),
             Hit::Scroll(..) | Hit::Window => {}
         }
     }
@@ -1053,6 +1210,29 @@ impl Window {
         *first = (*first as i32 + rows).clamp(0, max as i32) as usize;
     }
 
+    /// A press at `cursor`: whether it took hold of a scroll bar.
+    pub fn press_bar(&mut self, cursor: [f32; 2], font: &Font, state: State) -> bool {
+        let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) else { return false };
+        self.held_bar = HeldBar::press(&self.parts(font, state, local), local);
+        self.drag_bar(cursor, font, state);
+        self.held_bar.is_some()
+    }
+
+    /// The pointer moved: a held bar's rows follow it.
+    pub fn drag_bar(&mut self, cursor: [f32; 2], font: &Font, state: State) {
+        let Some(held) = self.held_bar.filter(|_| self.frame.open && !self.frame.minimized) else { return };
+        let [x, y] = self.frame.position;
+        let rows = held.rows(&self.parts(font, state, held.at), cursor[1] - y);
+        if rows != 0 {
+            self.wheel([x + held.at[0], y + held.at[1]], rows, font, state);
+        }
+    }
+
+    /// Lets the bar go: whether one was held.
+    pub fn drop_bar(&mut self) -> bool {
+        self.held_bar.take().is_some()
+    }
+
     /// The icons the window shows now (GRF paths), so they're loaded before it's drawn.
     pub fn icon_paths(&self, font: &Font, items: &HashMap<u32, ItemInfo>, state: State) -> Vec<String> {
         if !self.frame.open || self.frame.minimized {
@@ -1082,7 +1262,11 @@ impl Window {
             [c[0], c[1], 11.0, 11.0]
         };
         let mut targets = vec![("vigrid_auto_close".to_owned(), [x0 + close[0], y0 + close[1], close[2], close[3]])];
-        for part in self.parts(font, state, [-1.0; 2]) {
+        let parts = self.parts(font, state, [-1.0; 2]);
+        for (n, [x, y, w, h]) in thumbs(&parts).into_iter().enumerate() {
+            targets.push((format!("vigrid_auto_bar_{n}"), [x0 + x as f32, y0 + y as f32, w as f32, h as f32]));
+        }
+        for part in parts {
             if let Some(name) = part.hit.and_then(Hit::name) {
                 let [x, y, w, h] = part.rect;
                 targets.push((name, [x0 + x as f32, y0 + y as f32, w as f32, h as f32]));
@@ -1181,6 +1365,22 @@ pub fn state(window: &Window) -> serde_json::Value {
         "profile_edit": format!("{:?}", window.profiles.edit),
         "profiles": (1..=5).map(|slot| window.profiles.slot(slot)).map(|slot| if slot.used { slot.name } else { String::new() }).collect::<Vec<_>>(),
         "kv": session.model.kv,
+        "hunt": {
+            "status": format!("{:?}", window.hunt.status),
+            "button": window.hunt.button(),
+            "blocked": window.hunt.blocked(),
+            "message": [&window.hunt.msg, &window.hunt.tick_msg],
+            "search": window.hunt.search,
+            "ticked": window.hunt.ticked(),
+            "rows": window.hunt.rows.len(),
+            "unnamed": window.hunt.rows.iter().filter(|row| row.place == row.map).map(|row| &row.map).collect::<Vec<_>>(),
+        },
+        "offline": {
+            "status": format!("{:?}", window.offline.status),
+            "can_start": window.offline.can_start(),
+            "message": window.offline.msg,
+            "summary": window.offline.summary.as_ref().map(crate::vigrid::auto_offline::summary_line),
+        },
         "log": window.log.entries().iter().map(|entry| format!("{} {}|{}", entry.when, entry.text, entry.mob)).collect::<Vec<_>>(),
     })
 }
@@ -1239,6 +1439,37 @@ mod tests {
         window.focus = Some(Focus::Search);
         window.close();
         assert!(window.confirm.is_none() && window.picker.is_none() && !window.typing());
+    }
+
+    #[test]
+    fn the_offline_lines_stay_out_of_autos_settings() {
+        struct Sent(u16);
+        impl Io for Sent {
+            fn send(&mut self, _: &str) -> Option<u16> {
+                self.0 += 1;
+                Some(self.0)
+            }
+            fn now(&self) -> u64 {
+                1000
+            }
+        }
+        let (mut window, mut io) = (Window::default(), Sent(100));
+        let mut hear = |window: &mut Window, req_id, line: &str| {
+            window.heard(&crate::vigrid::Reply { req_id, lines: vec![line.into()] }, &mut io);
+        };
+        // All in one tick, as a login brings them: the new session empties the Log, then the summary's line comes.
+        hear(&mut window, 0, "[vgauto] hello ok");
+        hear(&mut window, 0, "[vgauto] offline_summary secs=60 kills=1 zeny=5 bought=0 spent=0 deaths=0 reason=login");
+        hear(&mut window, 1, "[vgauto] running=0 mapok=1");
+        // A late answer nobody waits for any more.
+        hear(&mut window, 2, "[vgauto] offline vip=1 sellstore=1 mapok=0 map=prontera x=1 y=1 filter=1 full=0 buyset=0 hours=24");
+        window.tick(true, &mut io);
+        assert!(window.offline.summary.is_some());
+        assert_eq!(window.session.get("mapok", -1, 0), 1);
+        assert_eq!(window.log.entries()[0].text, "Offline Farm: 0h 01m, 1 kill, +5 zeny, 0 deaths. Stopped: you logged in.");
+        // The next hello is another session's.
+        window.heard(&crate::vigrid::Reply { req_id: 0, lines: vec!["[vgauto] hello ok".into()] }, &mut io);
+        assert!(window.offline.summary.is_none());
     }
 
     #[test]

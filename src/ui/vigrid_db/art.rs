@@ -415,10 +415,15 @@ fn listed(tables: &NaviTables) -> HashMap<(String, [u16; 2]), Figure> {
     warps.chain(npcs).filter(|(_, figure)| *figure != Figure::Unknown).collect()
 }
 
+/// A map's name for players: the game's own, else the navigation's.
+pub fn map_title(tables: &NaviTables, map_names: &HashMap<String, String>, map: &str) -> Option<String> {
+    map_names.get(&navigation::map_key(map)).or_else(|| tables.maps.get(&navigation::navi_map(tables, map))).cloned()
+}
+
 pub fn place(tables: &NaviTables, map_names: &HashMap<String, String>, grf: &Grf, map: &str) -> Place {
     let own = navigation::navi_map(tables, map);
     let known = tables.maps.contains_key(&own);
-    let name = map_names.get(&navigation::map_key(map)).or_else(|| tables.maps.get(&own)).cloned().unwrap_or_default();
+    let name = map_title(tables, map_names, map).unwrap_or_default();
     // The ground file's own size, which the overview is drawn by; the tables' when there's none.
     let ground = grf.read(&format!("data\\{}.gat", navigation::map_key(map))).ok();
     let bounds = ground.as_ref().and_then(|bytes| bounds(&Floor::of(&Gat::parse(bytes).ok()?)));

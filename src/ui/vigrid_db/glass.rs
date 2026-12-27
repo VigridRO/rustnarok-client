@@ -810,13 +810,11 @@ pub fn labelled(p: &mut Parts<Hit>, rect: [i32; 4], label: &str, icon: DbIcon, [
 
 /// A thin blue scroll bar at `[x, y, height]`: `[top, shown, all]`.
 pub fn bar(p: &mut Parts<Hit>, [x, y, h]: [i32; 3], [top, shown, all]: [usize; 3]) {
-    if all <= shown || shown == 0 {
-        return;
-    }
-    let thumb = (h * shown as i32 / all as i32).max(20).min(h);
-    let at = (h - thumb) * top.min(all - shown) as i32 / (all - shown) as i32;
+    let Some(held) = ScrollBar::new([y, h], [top, shown, all], 20) else { return };
+    let [at, thumb] = held.thumb();
     p.piece([x, y, 3, h], |glass| &glass.tech.grid_line);
-    p.piece([x, y + at, 3, thumb], |glass| &glass.tech.line_cyan);
+    let wide = i32::from(p.grab_bar([x - 3, y, 9, h], held));
+    p.piece([x - wide, at, 3 + 2 * wide, thumb], |glass| &glass.tech.line_cyan);
 }
 
 #[cfg(test)]

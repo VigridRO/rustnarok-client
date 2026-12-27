@@ -1063,6 +1063,9 @@ impl App {
                 let state = vigrid_auto::bridge_state(game.vigrid.as_ref());
                 if let Some(hit) = game.vigrid_auto.hit(cursor, &self.font, state) {
                     game.vigrid_auto.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
+                    if let Some(page) = game.vigrid_auto.take_page() {
+                        open_page(game, page);
+                    }
                 }
             }
             // The queue window: a battleground picked, applying, cancelling.
@@ -2385,6 +2388,8 @@ impl App {
             game.storage.resize_to(self.cursor);
             game.storage.drag_thumbs(self.cursor[1]);
             game.vigrid_gacha.bar_to(self.cursor);
+            game.vigrid_db.drag_bar(self.cursor, &self.font);
+            game.vigrid_auto.drag_bar(self.cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref()));
             game.party_window.resize_to(self.cursor);
             for category in &mut game.storage.categories {
                 category.resize_to(self.cursor);
@@ -3506,6 +3511,8 @@ impl App {
                     | game.inventory.stop_resize()
                     | game.cart.stop_resize()
                     | game.cart.drop_thumb()
+                    | game.vigrid_db.drop_bar()
+                    | game.vigrid_auto.drop_bar()
                     | game.storage.stop_resize()
                     | game.storage.drop_thumbs()
                     | game.party_window.stop_resize()
@@ -3740,6 +3747,17 @@ impl App {
                 if framed.grabbed(top, cursor) {
                     framed.frame.start_drag(cursor);
                 }
+            }
+        }
+        // Their scroll bars.
+        if let Scene::Game(game) = &mut self.scene {
+            let held = match top {
+                Some(Esc(W::VigridDb)) => game.vigrid_db.press_bar(cursor, &self.font),
+                Some(Esc(W::VigridAuto)) => game.vigrid_auto.press_bar(cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref())),
+                _ => false,
+            };
+            if held {
+                return;
             }
         }
         // Vigrid Database & Auto: support dragging from either classic 17 px title bar or Glass 36 px TechWindow header.
