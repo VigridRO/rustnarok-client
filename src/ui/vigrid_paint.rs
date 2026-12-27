@@ -206,6 +206,79 @@ pub enum Look {
     Ghost(crate::glass::DbIcon),
     /// A bar filled to this share.
     Bar(f32, crate::glass::Tint),
+    /// Where a press takes hold of a scroll bar. It draws nothing.
+    Scroll(ScrollBar),
+}
+
+/// A scroll bar as it's drawn: its track's top and height, its thumb's top and height (window px), the first row it
+/// shows and the last that can be first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollBar {
+    track: [i32; 2],
+    thumb: [i32; 2],
+    top: usize,
+    max: usize,
+}
+
+impl ScrollBar {
+    /// `None` when everything shows. The thumb is `least` px tall at least.
+    pub fn new([y, h]: [i32; 2], [top, shown, all]: [usize; 3], least: i32) -> Option<Self> {
+        if shown == 0 || all <= shown {
+            return None;
+        }
+        let max = all - shown;
+        let top = top.min(max);
+        let tall = ((i64::from(h) * shown as i64 / all as i64) as i32).max(least).min(h);
+        let at = (i64::from(h - tall) * top as i64 / max as i64) as i32;
+        Some(Self { track: [y, h], thumb: [y + at, tall], top, max })
+    }
+
+    pub fn thumb(&self) -> [i32; 2] {
+        self.thumb
+    }
+}
+
+/// A scroll bar held by the mouse, by its look when it was pressed: a page's thumb changes its size with what shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeldBar {
+    /// A point of the bar (window px): it's found by it again, and what it scrolls is what the wheel scrolls there.
+    pub at: [f32; 2],
+    bar: ScrollBar,
+    /// From the thumb's top to the pointer.
+    grip: f32,
+}
+
+impl HeldBar {
+    /// The bar on top at `local` (window px). Off its thumb, the thumb's middle comes to the pointer.
+    pub fn press<H>(parts: &[Part<H>], local: [f32; 2]) -> Option<Self> {
+        let (rect, bar) = bar_at(parts, local)?;
+        let [top, tall] = bar.thumb.map(|v| v as f32);
+        let on_thumb = local[1] >= top && local[1] < top + tall;
+        Some(Self { at: [rect[0] as f32 + rect[2] as f32 / 2.0, local[1]], bar, grip: if on_thumb { local[1] - top } else { tall / 2.0 } })
+    }
+
+    /// How many rows to scroll so that the thumb follows a pointer at `y` (window px).
+    pub fn rows<H>(&self, parts: &[Part<H>], y: f32) -> i32 {
+        let Some((_, now)) = bar_at(parts, self.at) else { return 0 };
+        let ([from, h], room) = (self.bar.track, self.bar.track[1] - self.bar.thumb[1]);
+        if room <= 0 || h <= 0 {
+            return 0;
+        }
+        let share = ((y - self.grip - from as f32) / room as f32).clamp(0.0, 1.0);
+        (share * now.max as f32).round() as i32 - now.top as i32
+    }
+}
+
+/// The scroll bar under `local`, if nothing to click is over it.
+fn bar_at<H>(parts: &[Part<H>], local: [f32; 2]) -> Option<([i32; 4], ScrollBar)> {
+    let part = parts.iter().rev().find(|part| (part.hit.is_some() || matches!(part.look, Some(Look::Scroll(_)))) && inside(part.rect, local))?;
+    if let Some(Look::Scroll(bar)) = part.look { Some((part.rect, bar)) } else { None }
+}
+
+/// Where to press the scroll bars' thumbs (window px), for the test driver.
+pub fn thumbs<H>(parts: &[Part<H>]) -> Vec<[i32; 4]> {
+    let thumb = |part: &Part<H>| if let Some(Look::Scroll(bar)) = part.look { Some([part.rect[0], bar.thumb[0], part.rect[2], bar.thumb[1]]) } else { None };
+    parts.iter().filter_map(thumb).collect()
 }
 
 /// One piece of a window: what it draws, where (window px), and what a click there does.
@@ -433,24 +506,27 @@ impl<'a, H: Copy> Parts<'a, H> {
         }
     }
 
+    /// Makes `rect` the place to take hold of `bar`: whether the pointer is there.
+    pub fn grab_bar(&mut self, rect: [i32; 4], bar: ScrollBar) -> bool {
+        self.look(rect, Look::Scroll(bar));
+        self.hovered(rect)
+    }
+
     /// A scroll bar `bar` wide at `[x, y, h]`: `shown` of `total` from `top`.
     #[allow(clippy::too_many_arguments)]
     pub fn scroll_bar(&mut self, x: i32, y: i32, bar: i32, h: i32, top: usize, shown: usize, total: usize) {
-        if total <= shown || total == 0 {
-            return;
-        }
-        let thumb = ((h as f32 * shown as f32 / total as f32) as i32).max(16).min(h);
-        let room = (h - thumb).max(0);
-        let max_top = total - shown;
-        let at = (room as f32 * top.min(max_top) as f32 / max_top.max(1) as f32) as i32;
+        let Some(held) = ScrollBar::new([y, h], [top, shown, total], 16) else { return };
+        let [at, thumb] = held.thumb();
         if self.glass {
             let cx = x + (bar - 3).max(0) / 2;
             self.look([cx, y, 3, h], Look::GlassScrollTrack);
-            self.look([cx, y + at, 3, thumb], Look::GlassScrollThumb);
+            let wide = i32::from(self.grab_bar([cx - 3, y, 9, h], held));
+            self.look([cx - wide, at, 3 + 2 * wide, thumb], Look::GlassScrollThumb);
             return;
         }
         self.fill(x, y, bar, h, STRIP);
-        self.fill(x + 2, y + at, bar - 4, thumb, BORDER);
+        self.fill(x + 2, at, bar - 4, thumb, BORDER);
+        self.grab_bar([x, y, bar, h], held);
     }
 }
 
@@ -661,6 +737,7 @@ fn paint_themed<'a, H>(
                 }
                 None
             }
+            Some(Look::Scroll(_)) => None,
             Some(Look::GlassScrollTrack) => {
                 if let Some(glass) = glass {
                     layer.sprites.push((&glass.tech.rule_line, at, [w, h]));
@@ -723,6 +800,30 @@ fn paint_themed<'a, H>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_scroll_bar_follows_the_pointer() {
+        // 100 rows, 10 of them shown, on a track 200 px tall from 50: a thumb of 20 px, and 180 px to move it in.
+        let part = |top| {
+            let look = Look::Scroll(ScrollBar::new([50, 200], [top, 10, 100], 16).unwrap());
+            vec![Part::<u8> { rect: [300, 50, 9, 200], look: Some(look), hit: None, tip: None }]
+        };
+        let held = HeldBar::press(&part(0), [304.0, 55.0]).unwrap();
+        assert_eq!(held.rows(&part(0), 55.0), 0, "a press on the thumb moves nothing");
+        assert_eq!(held.rows(&part(0), 145.0), 45);
+        assert_eq!(held.rows(&part(45), 145.0), 0);
+        assert_eq!(held.rows(&part(45), 900.0), 45, "past the end stops at the last row");
+        assert_eq!(held.rows(&part(45), -900.0), -45);
+        // Off the thumb, its middle comes to the pointer.
+        let held = HeldBar::press(&part(0), [304.0, 150.0]).unwrap();
+        assert_eq!(held.rows(&part(0), 150.0), 45);
+        // Beside it, and under something to click.
+        assert_eq!(HeldBar::press(&part(0), [298.0, 55.0]), None);
+        let mut covered = part(0);
+        covered.push(Part { rect: [0, 0, 400, 400], look: None, hit: Some(1), tip: None });
+        assert_eq!(HeldBar::press(&covered, [304.0, 55.0]), None);
+        assert_eq!(ScrollBar::new([50, 200], [0, 10, 10], 16), None);
+    }
 
     #[test]
     fn off_the_vigrid_skin_the_windows_keep_caravans_colours() {

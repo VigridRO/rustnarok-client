@@ -5,6 +5,9 @@
 //! ponytail: Caravan's switches, segments and buttons are rounded with gradients and shadows; here they're flat boxes
 //! in its colours, the band's diamonds are squares and its dotted row lines are solid.
 
+mod hunt;
+mod offline;
+
 use rustnarok_client::text::Font;
 
 use super::*;
@@ -39,7 +42,6 @@ const TEXT_MIN: i32 = 80;
 const TEXT_GAP: i32 = 14;
 const SMALL_BUTTON_H: i32 = 20;
 const BAND_OUT: i32 = 6;
-const COMING: &str = "Coming in the next update";
 
 const PACE: [&str; 5] = ["Very Fast", "Fast", "Normal", "Slow", "Very Slow"];
 const PACE_VALUES: [i32; 5] = [0, 1, 2, 3, 4];
@@ -386,36 +388,118 @@ pub(super) struct Line {
 
 /// A bordered box of `visible` lines `line_h` high at `[x, y]`, `w` wide, scrolled by `w.tops[scroll]`.
 #[allow(clippy::too_many_arguments)]
-fn list_body(
+fn list_body(p: &mut Parts<Hit>, w: &Window, at: [i32; 3], scroll: Scroll, visible: usize, line_h: i32, lines: &[Line], placeholder: &str, on: bool) {
+    list_frame(p, w, at, scroll, [visible as i32, line_h], lines.len(), placeholder, |p, i, rect| list_line(p, &lines[i], rect, on));
+}
+
+/// The box of a list of `count` lines, with `line` drawing each one shown.
+#[allow(clippy::too_many_arguments)]
+fn list_frame(
     p: &mut Parts<Hit>,
     w: &Window,
     [x, y, row_w]: [i32; 3],
     scroll: Scroll,
-    visible: usize,
-    line_h: i32,
-    lines: &[Line],
+    [visible, line_h]: [i32; 2],
+    count: usize,
     placeholder: &str,
-    on: bool,
+    line: impl Fn(&mut Parts<Hit>, usize, [i32; 4]),
 ) {
-    let h = visible as i32 * line_h + 4;
+    let h = visible * line_h + 4;
+    let visible = visible as usize;
     if crate::window::glass() {
         p.glass_card([x, y, row_w, h], false);
     } else {
         p.framed([x, y, row_w, h], PANEL, BORDER);
     }
-    let max = lines.len().saturating_sub(visible);
+    let max = count.saturating_sub(visible);
     let top = w.tops.get(&scroll).copied().unwrap_or(0).min(max);
     p.hit([x, y, row_w, h], Hit::Scroll(scroll, max as u16), None);
-    if lines.is_empty() {
+    if count == 0 {
         let text = p.fit(placeholder, row_w - 16);
         p.text(x + 8, y + 2 + (line_h - SMALL_H) / 2 + 1, &text, HINT);
     }
-    let line_w = row_w - lay::SCROLL_W - 4;
-    for (i, line) in lines.iter().skip(top).take(visible).enumerate() {
-        list_line(p, line, [x + 1, y + 2 + i as i32 * line_h, line_w, line_h], on);
+    for (i, at) in (top..count).take(visible).enumerate() {
+        line(p, at, [x + 1, y + 2 + i as i32 * line_h, row_w - lay::SCROLL_W - 4, line_h]);
     }
     if max > 0 {
-        p.scroll_bar(x + row_w - lay::SCROLL_W - 1, y + 1, lay::SCROLL_W - 2, h - 2, top, visible, lines.len());
+        p.scroll_bar(x + row_w - lay::SCROLL_W - 1, y + 1, lay::SCROLL_W - 2, h - 2, top, visible, count);
+    }
+}
+
+/// A list line's check box at `[x, y]`.
+fn check_box(p: &mut Parts<Hit>, [x, y]: [i32; 2], ticked: bool, hovered: bool, live: bool) {
+    let rect = [x, y, CHECK, CHECK];
+    if crate::window::glass() {
+        p.glass_button(rect, ticked, false, hovered, live);
+    } else if ticked {
+        p.fill(x, y, CHECK, CHECK, if live { ACCENT } else { DISABLED });
+    } else {
+        p.framed(rect, if hovered { BUTTON_HOVER } else { PANEL }, BORDER);
+    }
+    if ticked {
+        tick(p, x + 4, y + 5);
+    }
+}
+
+/// A box that takes typing, `hint` in it while it's empty.
+fn search_box(p: &mut Parts<Hit>, rect: [i32; 4], typed: &str, focused: bool, hint: &str, hit: Hit) {
+    if crate::window::glass() {
+        p.glass_input(rect, focused);
+    } else {
+        p.framed(rect, STRIP, if focused { ACCENT } else { BORDER });
+    }
+    let (text, rgb) = match (typed.is_empty(), focused) {
+        (true, false) => (hint.to_owned(), HINT),
+        (true, true) => ("|".to_owned(), HINT),
+        (false, _) => (format!("{typed}{}", if focused { "|" } else { "" }), TEXT),
+    };
+    let text = p.fit(&text, rect[2] - 12);
+    p.text(rect[0] + 6, rect[1] + (rect[3] - SMALL_H) / 2 + 1, &text, rgb);
+    p.hit(rect, hit, None);
+}
+
+/// A filled button: the tab's main action, or the chosen one of a few; greyed without a hit.
+fn action(p: &mut Parts<Hit>, rect: [i32; 4], label: &str, danger: bool, hit: Option<Hit>) {
+    if crate::window::glass() {
+        return glass_action_button(p, rect, label, !danger, danger, hit);
+    }
+    let fill = match (hit.is_some(), danger) {
+        (false, _) => DISABLED,
+        (true, true) => DANGER,
+        (true, false) if p.hovered(rect) => ACCENT_HIGH,
+        (true, false) => ACCENT,
+    };
+    p.framed(rect, fill, fill);
+    p.centred(rect, label, WHITE, true);
+    if let Some(hit) = hit {
+        p.hit(rect, hit, None);
+    }
+}
+
+/// A mark's side.
+const MARK: i32 = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mark {
+    Tick,
+    Cross,
+    Dash,
+}
+
+/// A filled box with its corners cut, and what it says in it.
+fn mark(p: &mut Parts<Hit>, [x, y]: [i32; 2], rgb: u32, what: Mark) {
+    for cut in 0..3 {
+        p.fill(x + 2 - cut, y + cut, MARK - 2 * (2 - cut), MARK - 2 * cut, rgb);
+    }
+    match what {
+        Mark::Tick => tick(p, x + 3, y + 4),
+        Mark::Cross => {
+            for i in 0..7 {
+                p.fill(x + 4 + i, y + 4 + i, 2, 2, WHITE);
+                p.fill(x + 10 - i, y + 4 + i, 2, 2, WHITE);
+            }
+        }
+        Mark::Dash => p.fill(x + 4, y + 7, 8, 2, WHITE),
     }
 }
 
@@ -435,18 +519,8 @@ fn list_line(p: &mut Parts<Hit>, line: &Line, [x, y, w, h]: [i32; 4], connected:
         at += PICK_ICON + 6;
     }
     if let Some((ticked, hit)) = line.check {
-        let rect = [at, y + (h - CHECK) / 2, CHECK, CHECK];
-        if crate::window::glass() {
-            p.glass_button(rect, ticked, false, live && p.hovered(rect), live);
-            if ticked {
-                tick(p, rect[0] + 4, rect[1] + 5);
-            }
-        } else if ticked {
-            p.fill(rect[0], rect[1], CHECK, CHECK, if live { ACCENT } else { DISABLED });
-            tick(p, rect[0] + 4, rect[1] + 5);
-        } else {
-            p.framed(rect, if live && p.hovered(rect) { BUTTON_HOVER } else { PANEL }, BORDER);
-        }
+        let hovered = live && p.hovered([at, y + (h - CHECK) / 2, CHECK, CHECK]);
+        check_box(p, [at, y + (h - CHECK) / 2], ticked, hovered, live);
         if live {
             p.hit([x, y, w, h], hit, None);
         }
@@ -496,7 +570,8 @@ pub(super) fn rows<'a>(w: &'a Window, font: &'a Font) -> Vec<Row<'a>> {
         4 => items(&kit),
         5 => loot(&kit),
         6 => sell(&kit),
-        _ => vec![kit.hint(COMING)],
+        7 => hunt::rows(&kit),
+        _ => offline::rows(&kit),
     }
 }
 
@@ -1581,19 +1656,7 @@ pub(super) fn picker(p: &mut Parts<Hit>, w: &Window, picker: &Picker) {
     let mut at = y + PICKER_TITLE_H + lay::PAD_Y;
     if view.search {
         let rect = [x + PAD_X, at, PICKER_W, lay::BUTTON_H];
-        let focused = w.focus == Some(Focus::Search);
-        if is_glass {
-            p.glass_input(rect, focused);
-        } else {
-            p.framed(rect, STRIP, if focused { ACCENT } else { BORDER });
-        }
-        let (text, rgb) = match (picker.search.is_empty(), focused) {
-            (true, false) => ("Search".to_owned(), HINT),
-            (true, true) => ("|".to_owned(), HINT),
-            (false, _) => (format!("{}{}", picker.search, if focused { "|" } else { "" }), TEXT),
-        };
-        p.text(rect[0] + 6, at + (lay::BUTTON_H - SMALL_H) / 2 + 1, &text, rgb);
-        p.hit(rect, Hit::PickerSearch, None);
+        search_box(p, rect, &picker.search, w.focus == Some(Focus::Search), "Search", Hit::PickerSearch);
         at += search_h;
     }
     // Text tabs: the chosen one bold in the accent, underlined.

@@ -22,8 +22,10 @@ use std::time::{Duration, Instant};
 
 use rustnarok_client::net::MapTicket;
 
+pub mod auto_hunt;
 pub mod auto_layout;
 pub mod auto_model;
+pub mod auto_offline;
 pub mod auto_session;
 pub mod db_atlas;
 pub mod db_client;
@@ -143,9 +145,9 @@ impl ReplyReader {
     }
 }
 
-/// Lines that carry no state of their own: rows, echoes and the offline farm's lines, whose `mapok` is another map's
+/// Lines that carry no state of their own: rows, echoes, MVP Hunt's and the offline farm's lines, whose `mapok` is another map's
 /// (Caravan's `is_not_state_line`, plus the `list` rows it routes elsewhere, and the Database's lines and warps).
-const NOT_STATE: [&str; 10] = ["bag ", "ok ", "lv ", "sold ", "offline", "profile ", "warp ", "list ", "db ", "warpnpc "];
+const NOT_STATE: [&str; 11] = ["bag ", "ok ", "lv ", "sold ", "offline", "mvp", "profile ", "warp ", "list ", "db ", "warpnpc "];
 
 /// The `key=int` words of `[vgauto] ...` state lines; other words are skipped, the last duplicate wins. A key is
 /// letters, digits, `_` and `.` (`skillslot.3`).

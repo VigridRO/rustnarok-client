@@ -2,8 +2,8 @@
 //! parsers, the parts the Auto window uses): what a reply means, folding replies into the model, and what each tab
 //! shows from it. No clock, no socket: `auto_session` drives it.
 //!
-//! ponytail: the Offline, MVP Hunt and Gacha parts of `ui_model` aren't here: Caravan's Auto window shows Offline and
-//! MVP Hunt as "Coming in the next update", and the Gacha is another window.
+//! ponytail: the Offline and MVP Hunt parts of `ui_model` are in `auto_offline` and `auto_hunt`; the Gacha is another
+//! window.
 
 use std::collections::{BTreeMap, BTreeSet};
 

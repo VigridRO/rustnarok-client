@@ -327,6 +327,8 @@ fn first_letter(name: &str) -> String {
 
 pub struct Window {
     pub frame: Frame,
+    /// The scroll bar the mouse holds.
+    held_bar: Option<HeldBar>,
     /// The server side: searches, pages, history, actions.
     pub client: Client,
     /// A box has the keys: the search box, or (1, 2) one of the monsters' levels, whose text the first key replaces.
@@ -393,6 +395,7 @@ impl Default for Window {
     fn default() -> Self {
         Self {
             frame: Frame::new([22.0, 34.0], glass::WIDTH),
+            held_bar: None,
             client: Client::default(),
             typing: false,
             boxed: 0,
@@ -831,7 +834,35 @@ impl Window {
 
     /// The wheel over the window: the list or the page under the pointer scrolls (a row, or three of the page's).
     pub fn wheel(&mut self, cursor: [f32; 2], rows: i32, font: &Font) {
-        let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) else { return };
+        if let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) {
+            self.scroll(local, [rows, rows * 3], font);
+        }
+    }
+
+    /// A press at `cursor`: whether it took hold of a scroll bar.
+    pub fn press_bar(&mut self, cursor: [f32; 2], font: &Font) -> bool {
+        let Some(local) = self.local_pos(cursor).filter(|_| !self.frame.minimized) else { return false };
+        self.held_bar = HeldBar::press(&self.parts(font, now_ms(), local), local);
+        self.drag_bar(cursor, font);
+        self.held_bar.is_some()
+    }
+
+    /// The pointer moved: a held bar's rows follow it.
+    pub fn drag_bar(&mut self, cursor: [f32; 2], font: &Font) {
+        let Some(held) = self.held_bar.filter(|_| self.frame.open && !self.frame.minimized) else { return };
+        let rows = held.rows(&self.parts(font, now_ms(), held.at), cursor[1] - self.frame.position[1]);
+        if rows != 0 {
+            self.scroll(held.at, [rows; 2], font);
+        }
+    }
+
+    /// Lets the bar go: whether one was held.
+    pub fn drop_bar(&mut self) -> bool {
+        self.held_bar.take().is_some()
+    }
+
+    /// Scrolls what is at `local` (window px): by `rows`, or by `page_rows` for a row's page.
+    fn scroll(&mut self, local: [f32; 2], [rows, page_rows]: [i32; 2], font: &Font) {
         let mut on_list = local[0] < glass::SPLIT;
         let moved = |top: usize, by: i32, max: usize| (top as i32 + by).clamp(0, max as i32) as usize;
         if !self.finding && self.section == Section::Home {
@@ -894,7 +925,7 @@ impl Window {
             self.list_top = (view.top + rows).clamp(0, view.max_top);
         } else if !self.rows.is_empty() {
             let max = db_page_view::scroll_max(&self.rows, glass::PAGE_H);
-            self.client.set_page_top(moved(self.client.page_top(), rows * 3, max));
+            self.client.set_page_top(moved(self.client.page_top(), page_rows, max));
         }
     }
 
@@ -1365,7 +1396,11 @@ impl Window {
         let [x0, y0] = self.frame.position;
         let [_, close] = crate::glass::book_buttons(glass::WIDTH);
         let mut targets = vec![("vigrid_db_close".to_owned(), [x0 + close[0], y0 + close[1], close[2], close[3]])];
-        for part in self.parts(font, now_ms(), [-1.0; 2]) {
+        let parts = self.parts(font, now_ms(), [-1.0; 2]);
+        for (n, [x, y, w, h]) in thumbs(&parts).into_iter().enumerate() {
+            targets.push((format!("vigrid_db_bar_{n}"), [x0 + x as f32, y0 + y as f32, w as f32, h as f32]));
+        }
+        for part in parts {
             if let Some(name) = part.hit.and_then(Hit::name) {
                 let [x, y, w, h] = part.rect;
                 targets.push((name, [x0 + x as f32, y0 + y as f32, w as f32, h as f32]));

@@ -2203,18 +2203,18 @@ fn skin_image(name: &str) -> Option<RgbaImage> {
     Some(image::open(crate::game_settings::skin_folder(crate::window::GLASS_SKIN).join(name)).ok()?.into_rgba8())
 }
 
-/// The names of the skin's own loading pictures: `loading*.jpg` in its folder.
-fn loading_pictures() -> Vec<String> {
+/// The names of the skin's own pictures of one kind, in order: `<kind>*.jpg` in its folder.
+fn skin_pictures(kind: &str) -> Vec<String> {
     let folder = crate::game_settings::skin_folder(crate::window::GLASS_SKIN);
     let names = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let mut names: Vec<String> = names.filter(|name| name.starts_with("loading") && name.ends_with(".jpg")).collect();
+    let mut names: Vec<String> = names.filter(|name| name.starts_with(kind) && name.ends_with(".jpg")).collect();
     names.sort();
     names
 }
 
 /// One of the skin's own loading pictures, by `seed`.
 pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
-    let names = loading_pictures();
+    let names = skin_pictures("loading");
     let name = names.get(seed % names.len().max(1))?;
     Some(gpu.picture(&skin_image(name)?))
 }

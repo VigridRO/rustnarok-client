@@ -4876,6 +4876,8 @@ impl App {
             MapEvent::Entered { .. } | MapEvent::ServerTime(..) | MapEvent::ServerMove { .. } => unreachable!("handled above"),
             // The old map server's connection, closed by the move.
             MapEvent::Disconnected(_) if std::mem::take(&mut game.leaving_server) => {}
+            // Offline Farm took the character over: the server lets this connection go once it has said so.
+            MapEvent::Disconnected(_) if game.farms_offline() => self.quitting = true,
             MapEvent::Disconnected(error) => {
                 crate::log_line(&format!("map connection dropped: {error}"));
                 self.message(self.messages.get(DISCONNECTED_MESSAGE).cloned().unwrap_or_default(), Scene::Login);

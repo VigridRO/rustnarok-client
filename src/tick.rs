@@ -75,6 +75,9 @@ impl App {
         db.sync(me, &self.map_names, &mut io);
         db.client.tick(db.frame.open, &mut io);
         game.vigrid_auto.tick(ready, &mut io);
+        game.vigrid_auto.name_maps(|map| vigrid_db::art::map_title(&self.navi_tables, &self.map_names, map));
+        // Offline Farm has the character: the game's own connection is gone.
+        self.quitting |= game.vigrid_auto.offline.closing.is_some();
         if db.frame.open {
             db.gallery.dress(game.player.look.as_ref());
             db.gallery.list(&self.navi_tables);

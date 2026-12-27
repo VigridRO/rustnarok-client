@@ -15,26 +15,26 @@ use crate::window::{self, Chrome, TitleHit};
 use crate::{Layer, contains, inventory, offset};
 
 pub const WIDTH: f32 = 860.0;
-pub const HEIGHT: f32 = 520.0;
+pub const HEIGHT: f32 = 612.0;
 const HEADER: f32 = 34.0;
 const SPLIT: f32 = 606.0;
 const TITLE_BUTTONS: [[f32; 4]; 2] = [[WIDTH - 45.0, 9.0, 15.0, 15.0], [WIDTH - 25.0, 9.0, 15.0, 15.0]];
 
 // The goods' side.
 const BANNER: [f32; 2] = [18.0, 46.0];
-const TABS: [f32; 2] = [18.0, 154.0];
+const TABS: [f32; 2] = [18.0, 246.0];
 const TAB: [f32; 2] = [60.0, 28.0];
 const TAB_STEP: f32 = 64.0;
-const GOODS: [f32; 2] = [18.0, 192.0];
+const GOODS: [f32; 2] = [18.0, 284.0];
 const GOOD_STEP: [f32; 2] = [194.0, 94.0];
 /// In a card: its picture's box and its button.
 const SHOWCASE: [f32; 2] = [9.0, 10.0];
 const BUY_ONE: [f32; 4] = [83.0, 58.0, 92.0, 20.0];
-const SEARCH: [f32; 4] = [18.0, 476.0, 184.0, 28.0];
-const LENS: [f32; 4] = [18.0, 476.0, 28.0, 28.0];
+const SEARCH: [f32; 4] = [18.0, 568.0, 184.0, 28.0];
+const LENS: [f32; 4] = [18.0, 568.0, 28.0, 28.0];
 /// First, previous, next, last.
-const ARROWS: [[f32; 4]; 4] = [[226.0, 479.0, 22.0, 22.0], [250.0, 479.0, 22.0, 22.0], [336.0, 479.0, 22.0, 22.0], [360.0, 479.0, 22.0, 22.0]];
-const REFRESH: [f32; 4] = [498.0, 476.0, 92.0, 28.0];
+const ARROWS: [[f32; 4]; 4] = [[226.0, 571.0, 22.0, 22.0], [250.0, 571.0, 22.0, 22.0], [336.0, 571.0, 22.0, 22.0], [360.0, 571.0, 22.0, 22.0]];
+const REFRESH: [f32; 4] = [498.0, 568.0, 92.0, 28.0];
 
 // The list's side.
 const LIST: f32 = 622.0;
@@ -42,16 +42,16 @@ const LIST_W: f32 = CASH_LINE[0];
 const WALLET: [f32; 4] = [LIST, 70.0, LIST_W, 52.0];
 const CHARGE: [f32; 4] = [LIST + LIST_W - 90.0, 83.0, 80.0, 26.0];
 const LINES: f32 = 130.0;
-const LINE_STEP: f32 = 52.0;
-pub const CART_ROWS: usize = 5;
-const LINES_H: f32 = LINE_STEP * CART_ROWS as f32 - 4.0;
+const LINE_STEP: f32 = 60.0;
+pub const CART_ROWS: usize = 6;
+const LINES_H: f32 = LINE_STEP * CART_ROWS as f32 - 12.0;
 const BAR: [f32; 4] = [LIST + LIST_W + 4.0, LINES, 4.0, LINES_H];
 /// In a line: fewer, more, and off the list.
 const LESS: [f32; 4] = [50.0, 26.0, 16.0, 16.0];
 const MORE: [f32; 4] = [90.0, 26.0, 16.0, 16.0];
 const REMOVE: [f32; 4] = [LIST_W - 20.0, 3.0, 16.0, 16.0];
-const POINTS: [f32; 4] = [LIST, 394.0, LIST_W, 62.0];
-const BUY: [f32; 4] = [LIST, 466.0, LIST_W, 38.0];
+const POINTS: [f32; 4] = [LIST, 486.0, LIST_W, 62.0];
+const BUY: [f32; 4] = [LIST, 558.0, LIST_W, 38.0];
 
 const TITLE: &str = "VIGRID CASH SHOP";
 /// The banner's title, in pixels.
@@ -69,6 +69,20 @@ const TAGLINES: [&str; 9] = [
     "Enhance & Refine Supplies",
     "Special Discounts",
 ];
+/// How long one of the skin's own banners stays, and how long it takes to go, in seconds.
+const BANNER_STAY: f32 = 8.0;
+const BANNER_GO: f32 = 0.6;
+
+/// Which of `count` banners shows `seconds` after the shop opened, and how far it's gone, 0 to 1.
+fn banner_turn(seconds: f32, count: usize) -> (usize, f32) {
+    if count < 2 {
+        return (0, 0.0);
+    }
+    let turn = BANNER_STAY + BANNER_GO;
+    let part = ((seconds % turn - BANNER_STAY) / BANNER_GO).clamp(0.0, 1.0);
+    ((seconds / turn) as usize % count, part * part * (3.0 - 2.0 * part))
+}
+
 /// The sides a good's picture is made at: on its card and on the list.
 const PICTURES: [u32; 2] = [58, 34];
 
@@ -338,20 +352,35 @@ impl<'a> Pen<'a, '_> {
         }
     }
 
+    /// The skin's own pictures have their title in them; the one drawn here gets its words.
     fn banner(&self, layer: &mut Layer<'a>) {
+        let [w, h] = CASH_BANNER;
+        let own = &self.glass.cash.own_banners;
+        if !own.is_empty() {
+            let (at, gone) = banner_turn(crate::control::now().saturating_duration_since(self.shop.opened).as_secs_f32(), own.len());
+            if gone == 0.0 {
+                return self.put(layer, &own[at], BANNER);
+            }
+            // It goes out on the left, the next one after it.
+            let [x, y] = self.at(BANNER);
+            layer.clipped(Some([x, y, w, h]));
+            self.put(layer, &own[at], [BANNER[0] - w * gone, BANNER[1]]);
+            self.put(layer, &own[(at + 1) % own.len()], [BANNER[0] + w * (1.0 - gone), BANNER[1]]);
+            layer.clipped(None);
+            return;
+        }
         self.put(layer, &self.glass.cash.banner, BANNER);
-        let [w, _] = CASH_BANNER;
         let badge = "SPECIAL OFFER";
         let across = self.font.ui_bold_width(badge).ceil() + 24.0;
-        let area = [BANNER[0] + ((w - across) * 0.5).floor(), BANNER[1] + 11.0, across, 19.0];
+        let area = [BANNER[0] + ((w - across) * 0.5).floor(), BANNER[1] + 57.0, across, 19.0];
         self.glass.item_card.pill([0xF6, 0xCE, 0x72]).draw(layer, self.at([area[0], area[1]]), [area[2], area[3]]);
         self.label(layer, badge, area, GOLD_TEXT, true);
         match self.images.get(&title_key(self.font)).and_then(Option::as_ref) {
-            Some(title) => self.put(layer, title, [BANNER[0] + ((w - title.size[0]) * 0.5).floor(), BANNER[1] + 34.0]),
-            None => self.label(layer, TITLE, [BANNER[0], BANNER[1] + 34.0, w, 30.0], GOLD_TEXT, true),
+            Some(title) => self.put(layer, title, [BANNER[0] + ((w - title.size[0]) * 0.5).floor(), BANNER[1] + 80.0]),
+            None => self.label(layer, TITLE, [BANNER[0], BANNER[1] + 80.0, w, 30.0], GOLD_TEXT, true),
         }
         let words = if self.shop.found.is_some() { "Search Results" } else { TAGLINES[self.shop.selected_tab.min(TAGLINES.len() - 1)] };
-        self.label(layer, words, [BANNER[0], BANNER[1] + 68.0, w, 16.0], [0xD6, 0xD0, 0xF0], false);
+        self.label(layer, words, [BANNER[0], BANNER[1] + 114.0, w, 16.0], [0xD6, 0xD0, 0xF0], false);
     }
 
     fn tabs(&self, layer: &mut Layer<'a>, tooltip: &mut Layer<'a>) {
@@ -566,6 +595,14 @@ mod tests {
             [Silver, Violet, Crimson, Crimson]
         });
         assert_eq!(tier("Shd Hood"), CashTier::Silver, "whole words only");
+    }
+
+    #[test]
+    fn banners_take_turns() {
+        assert_eq!(banner_turn(100.0, 1), (0, 0.0), "one stays");
+        assert_eq!([0.0, 7.9, 8.7, 17.3].map(|at| banner_turn(at, 2)), [(0, 0.0), (0, 0.0), (1, 0.0), (0, 0.0)]);
+        let (at, gone) = banner_turn(8.3, 2);
+        assert!(at == 0 && (gone - 0.5).abs() < 0.01);
     }
 
     #[test]
