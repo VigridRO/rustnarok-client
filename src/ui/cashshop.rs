@@ -251,6 +251,8 @@ pub struct CashShop {
     pub cart: Vec<(u32, u32, u16, u32)>,
     pub free_to_spend: u32,
     pub frame: Frame,
+    /// When it opened: its banners take turns from then.
+    opened: std::time::Instant,
     pub selected_tab: usize,
     pub page: usize,
     pub cart_scroll: usize,
@@ -288,6 +290,7 @@ impl CashShop {
             cart: Vec::new(),
             free_to_spend: 0,
             frame,
+            opened: crate::control::now(),
             selected_tab: 0,
             page: 0,
             cart_scroll: 0,

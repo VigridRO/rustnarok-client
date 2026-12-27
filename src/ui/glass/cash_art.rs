@@ -3,7 +3,7 @@
 use super::{HD, RgbaImage, Texture, bake_chest, cut_box_sdf, lerp_rgba, over, poly_sdf, rounded_box_sdf, seg_dist, ssaa_image};
 use crate::render::Gpu;
 
-pub const CASH_BANNER: [f32; 2] = [572.0, 98.0];
+pub const CASH_BANNER: [f32; 2] = [572.0, 190.0];
 /// A good's card, the box for its picture, and a line of the list being bought.
 pub const CASH_CARD: [f32; 2] = [184.0, 86.0];
 pub const CASH_SHOWCASE: f32 = 66.0;
@@ -19,6 +19,8 @@ pub enum CashTier {
 
 pub struct CashArt {
     pub banner: Texture,
+    /// The skin's own banners, shown in turn instead: `cashshop*.jpg` in its folder, 572 × 190 in shape.
+    pub own_banners: Vec<Texture>,
     showcases: [Texture; 3],
     /// A place with no good, and a line with nothing to buy.
     pub no_good: Texture,
@@ -36,7 +38,9 @@ impl CashArt {
         let sized = |[w, h]: [f32; 2], ink: &dyn Fn(f32, f32) -> [u8; 4]| tex(ssaa_image(w as u32, h as u32, ink));
         let [w, h] = CHEST.map(|side| side as u32 * HD);
         let chest = image::imageops::resize(&bake_chest(), w, h, image::imageops::FilterType::Triangle);
+        let own = super::skin_pictures("cashshop").into_iter().filter_map(|name| own_banner(&super::skin_image(&name)?)).map(tex);
         Self {
+            own_banners: own.collect(),
             banner: sized(CASH_BANNER, &|px, py| banner(&chest, px, py)),
             showcases: [CashTier::Silver, CashTier::Violet, CashTier::Crimson].map(|tier| sized([CASH_SHOWCASE; 2], &|px, py| showcase(tier, px, py))),
             no_good: sized(CASH_CARD, &|px, py| {
@@ -138,7 +142,7 @@ fn bag(px: f32, py: f32) -> f32 {
 }
 
 const CHEST: [f32; 2] = [82.0, 78.0];
-const CHEST_AT: [f32; 2] = [20.0, 16.0];
+const CHEST_AT: [f32; 2] = [20.0, 108.0];
 
 /// Sparks on the banner: place, size, and whether it's gold (else icy blue).
 const SPARKS: [([f32; 2], f32, bool); 13] = [
@@ -168,6 +172,18 @@ const CRYSTALS: [([f32; 2], f32, f32, f32, bool); 7] = [
     ([527.0, 95.0], 0.2, 38.0, 6.5, true),
 ];
 
+/// The skin's picture at the banner's size, its corners cut as the banner's are.
+fn own_banner(image: &RgbaImage) -> Option<RgbaImage> {
+    let [w, h] = CASH_BANNER;
+    let mut image = super::shrink(image, w as u32, h as u32)?;
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let [px, py] = [x, y].map(|n| (n as f32 + 0.5) / HD as f32);
+        let within = ((0.5 - cut_box_sdf(px, py, w, h, 8.0) * HD as f32).clamp(0.0, 1.0) * 255.0) as u8;
+        pixel[3] = pixel[3].min(within);
+    }
+    Some(image)
+}
+
 fn banner(chest: &RgbaImage, px: f32, py: f32) -> [u8; 4] {
     let [w, h] = CASH_BANNER;
     let d = cut_box_sdf(px, py, w, h, 8.0);
@@ -189,13 +205,15 @@ fn banner(chest: &RgbaImage, px: f32, py: f32) -> [u8; 4] {
         ink = over(ink, part([r, g, b], 0.82 * f32::from(a) / 255.0 * (0.35 + at[0] / 44.0).min(1.0)));
     }
     if px > 440.0 {
+        // The crystals' places are for a banner 98 tall: they stand on its bottom.
+        let py = py - (h - 98.0);
         ink = over(ink, part([0x6C, 0xA8, 0xFF], 0.3 * (1.0 - (px - 517.0).hypot(py - 62.0) / 54.0)));
         for crystal in &CRYSTALS {
             ink = over(ink, facet(crystal, px, py));
         }
     }
     for &([sx, sy], size, gold) in &SPARKS {
-        let (dx, dy) = ((px - sx).abs(), (py - sy).abs());
+        let (dx, dy) = ((px - sx).abs(), (py - (h - 98.0) * 0.5 - sy).abs());
         if dx.max(dy) < size * 1.6 {
             let color = if gold { [0xFF, 0xE4, 0xA4] } else { [0x9C, 0xE4, 0xFF] };
             let star = ((dx / size).sqrt() + (dy / size).sqrt() - 1.0) * size * 0.5;
