@@ -1363,6 +1363,8 @@ struct Game {
     reset_settings: bool,
     shortcuts_window: Option<shortcut_window::ShortcutWindow>,
     world_map: Option<worldmap::WorldMap>,
+    /// The Glass skin's in its place, a window.
+    atlas: Option<Box<world_atlas::Atlas>>,
     /// The quest log and its window.
     quests: Vec<net::Quest>,
     quest_window: quest::QuestWindow,
@@ -3711,12 +3713,34 @@ fn zoom_out_saved() -> bool {
 /// ponytail: said when opening is asked and the map has no overview, and when a warp closes an open window
 /// because the new map has none. A picture that fails to decode counts as none.
 /// The world map opens, or closes when open (its shortcut, and the minimap's View On).
-fn toggle_world_map(game: &mut Game, gpu: Option<&render::Gpu>, grf: &Grf, worlds: &(Vec<rustnarok_client::lua::World>, [[u8; 4]; 2])) {
+fn toggle_world_map(
+    game: &mut Game,
+    gpu: Option<&render::Gpu>,
+    grf: &Grf,
+    worlds: &(Vec<rustnarok_client::lua::World>, [[u8; 4]; 2]),
+    names: &HashMap<String, String>,
+    tables: &rustnarok_client::lua::NaviTables,
+) {
     let map = map_key(&game.map);
-    game.world_map = match (game.world_map.take(), gpu) {
-        (None, Some(gpu)) => worldmap::WorldMap::open(gpu, grf, &worlds.0, worlds.1, &map),
-        _ => None,
-    };
+    let open = game.world_map.take().is_some() | game.atlas.take().is_some();
+    if let Some(gpu) = gpu.filter(|_| !open) {
+        if window::glass() {
+            let head = game.player.look.as_ref().and_then(|look| actor::head_image(grf, look));
+            game.atlas = world_atlas::Atlas::open(gpu, &worlds.0, names, &tables.monsters, head.as_ref(), &map).map(Box::new);
+        } else {
+            game.world_map = worldmap::WorldMap::open(gpu, grf, &worlds.0, worlds.1, &map);
+        }
+    }
+    game.sync_esc();
+}
+
+/// Opens the big minimap on `map`, the player's or another.
+fn show_map_window(game: &mut Game, gpu: &render::Gpu, grf: &Grf, map: &str) {
+    let head = game.player.look.as_ref().and_then(|look| actor::head_image(grf, look));
+    game.minimap_window.set_head(gpu, head.as_ref());
+    let image = minimap::load_map(grf, map);
+    game.minimap_window.open_with(gpu, image.as_ref(), map);
+    game.sync_esc();
 }
 
 /// Opens or closes the big minimap, with the player's head; on a map in the exception table, the OK box of
@@ -5383,6 +5407,7 @@ impl App {
                 None if game.tip_box.as_ref().is_some_and(|window| window.typing) => game.tip_box.as_mut().unwrap().type_text(text),
                 None if game.guide.as_ref().is_some_and(|window| window.typing) => game.guide.as_mut().unwrap().type_text(text),
                 None if game.vigrid_db.typing => game.vigrid_db.type_text(text),
+                None if game.atlas.as_ref().is_some_and(|atlas| atlas.typing) => game.atlas.as_mut().unwrap().type_text(text),
                 None if game.shop.as_ref().is_some_and(|shop| shop.typing) => {
                     let naming = (&self.card_names, &game.char_names);
                     game.shop.as_mut().unwrap().type_text(text, &self.items, naming, &self.messages);

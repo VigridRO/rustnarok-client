@@ -2164,6 +2164,48 @@ pub struct WorldArea {
     pub rect: [f32; 4],
     /// Its region's number: 100 and up for towns and fields, less for dungeons.
     pub region: u32,
+    /// What the table calls it, and the level it gives its monsters ("" for a town).
+    pub name: String,
+    pub level: String,
+}
+
+/// The towns' services for the big minimap.
+const TOWN_INFO: &str = "system\\towninfo.lub";
+
+/// A service in a town: its cell, its kind (0 tools, 1 weapons, 2 armor, 3 smith, 4 guide, 5 inn, 6 Kafra, 7 stylist)
+/// and its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facility {
+    pub cell: [i32; 2],
+    pub kind: u8,
+    pub name: String,
+}
+
+/// The services on `map` (`mapNPCInfoTable`); none when the data has no such table.
+pub fn facilities(grf: &Grf, map: &str) -> Vec<Facility> {
+    let Ok(lua) = new_lua() else { return Vec::new() };
+    // A translation's file asks for a custom one (`io.open`) after its table: no file access here, but the table is there.
+    let _ = exec(&lua, grf, &[TOWN_INFO]);
+    facilities_of(&lua, map)
+}
+
+fn facilities_of(lua: &Lua, map: &str) -> Vec<Facility> {
+    let rows = lua.globals().get::<mlua::Table>("mapNPCInfoTable").and_then(|all| all.get::<mlua::Table>(map));
+    let of = |row: mlua::Table| {
+        let name = row.get::<mlua::LuaString>("name").map(|name| decode(&name)).unwrap_or_default();
+        // Some names of a translation have its quotes in them.
+        let name = name.trim_start_matches("[=[").trim_end_matches("]=]").to_owned();
+        Some(Facility { cell: [row.get("X").ok()?, row.get("Y").ok()?], kind: row.get("TYPE").ok()?, name })
+    };
+    rows.map(|rows| rows.sequence_values::<mlua::Table>().flatten().filter_map(of).collect()).unwrap_or_default()
+}
+
+/// Where a dungeon's way in is on a world map's picture: the dungeon's region number, its mark's box, and its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldGate {
+    pub region: u32,
+    pub rect: [f32; 4],
+    pub name: String,
 }
 
 /// A world map: its name, its picture (under the UI texture folder) and its fields.
@@ -2172,9 +2214,11 @@ pub struct World {
     pub name: String,
     pub image: String,
     pub fields: Vec<WorldArea>,
+    pub gates: Vec<WorldGate>,
 }
 
-/// The world maps (`World_List`, each naming its table of fields: region, map, box, monster and level), and the
+/// The world maps (`World_List`, each naming its table of fields: region, map, box, name and level; and its table of
+/// dungeons' ways in: region, box, name and levels), and the
 /// box colors as red, green, blue and alpha (`worldview_info`): a navigation route's maps (Run), and what's pointed at.
 pub fn worlds(grf: &Grf) -> io::Result<(Vec<World>, [[u8; 4]; 2])> {
     let lua = run(grf, &WORLD_VIEW)?;
@@ -2191,11 +2235,25 @@ pub fn worlds(grf: &Grf) -> io::Result<(Vec<World>, [[u8; 4]; 2])> {
             .filter_map(|field| {
                 let map = decode(&field.get::<mlua::LuaString>(2).ok()?).to_lowercase();
                 let rect = [3, 4, 5, 6].map(|index| field.get::<f32>(index).unwrap_or(0.0));
-                Some(WorldArea { map: map.trim_end_matches(".rsw").to_owned(), rect, region: field.get::<u32>(1).unwrap_or(0) })
+                Some(WorldArea {
+                    map: map.trim_end_matches(".rsw").to_owned(),
+                    rect,
+                    region: field.get::<u32>(1).unwrap_or(0),
+                    name: lua_name(&field, 7),
+                    level: lua_name(&field, 8),
+                })
+            })
+            .collect();
+        let gates = globals.get::<mlua::Table>(text(3)).into_iter().flat_map(|table| table.sequence_values::<mlua::Table>().flatten().collect::<Vec<_>>());
+        let gates = gates
+            .map(|gate| WorldGate {
+                region: gate.get::<u32>(1).unwrap_or(0),
+                rect: [2, 3, 4, 5].map(|index| gate.get::<f32>(index).unwrap_or(0.0)),
+                name: lua_name(&gate, 6),
             })
             .collect();
         let image = entry.get::<mlua::LuaString>(4).map(|text| decode_name(&text)).unwrap_or_default();
-        worlds.push(World { name: text(1), image, fields });
+        worlds.push(World { name: text(1), image, fields, gates });
     }
     let info: mlua::Table = globals.get("worldview_info").map_err(lua_error)?;
     let color = |name: &str| ["ColorR", "ColorG", "ColorB", "Alpha"].map(|part| info.get::<u8>(format!("{name}_{part}")).unwrap_or(0));
@@ -2845,6 +2903,7 @@ fn hotkey_table(lua: &Lua, name: &str, table: u8, user: bool) -> io::Result<Vec<
 
 #[cfg(test)]
 mod tests {
+    use super::{Facility, facilities_of, new_lua};
     #[test]
     fn reads_the_help_lines_in_order() {
         let lines = super::help_table(b"HelpMsgStr = { \"/tip : tips\", \"/h or /help: commands\" }".to_vec()).unwrap();
@@ -3586,6 +3645,17 @@ mod tests {
         assert!(!reforms.contains_key(&0) && reforms.len() == 2);
     }
 
+    #[test]
+    fn reads_a_towns_services() {
+        let lua = new_lua().unwrap();
+        let text = r#"mapNPCInfoTable = { izlude = { { name = [=[Kafra Employee]=], X = 128, Y = 148, TYPE = 6 }, { name = "[=[Smith]=]", X = 1, Y = 2, TYPE = 3 } } }"#;
+        lua.load(text).exec().unwrap();
+        let smith = Facility { cell: [1, 2], kind: 3, name: "Smith".into() };
+        let kafra = Facility { cell: [128, 148], kind: 6, name: "Kafra Employee".into() };
+        assert_eq!(facilities_of(&lua, "izlude"), [kafra, smith]);
+        assert!(facilities_of(&lua, "nowhere").is_empty());
+    }
+
     /// Needs the official data.grf, at `RUSTNAROK_CLIENT_GRF` or `./data.grf`.
     #[test]
     fn reads_the_world_maps() {
@@ -3596,6 +3666,7 @@ mod tests {
         let prontera = midgard.fields.iter().find(|field| field.map == "prontera").unwrap();
         assert_eq!((prontera.rect, prontera.region), ([812.0, 587.0, 870.0, 643.0], 108));
         assert!(midgard.fields.iter().find(|field| field.map == "moc_pryd01").is_some_and(|field| field.region < 100));
+        assert_eq!((prontera.level.as_str(), midgard.gates[17].name.as_str(), midgard.gates[17].rect), ("", "Pyramid", [578.0, 824.0, 598.0, 844.0]));
         assert_eq!(colors, [[85, 85, 255, 102], [149, 15, 15, 70]]);
     }
 

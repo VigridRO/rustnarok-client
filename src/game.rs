@@ -913,7 +913,7 @@ impl Game {
         let hits = [
             // Drawn after every layer.
             (self.slot.is_some() && contains(taming::place(screen()), taming::SIZE, cursor)).then_some(Top::Slot),
-            esc(WorldMap, self.world_map.is_some()),
+            esc(WorldMap, self.world_map.is_some() || self.atlas.as_ref().is_some_and(|atlas| atlas.covers(cursor))),
             esc(Menu, self.menu.as_ref().is_some_and(|menu| menu.hit(cursor).is_some())),
             self.on_npc_window(cursor).then_some(Top::NpcDialog),
             esc(Minimap, self.minimap_window.covers(cursor)),
@@ -3784,6 +3784,7 @@ impl Game {
             || self.guide.as_ref().is_some_and(|window| window.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
+            || self.atlas.as_ref().is_some_and(|atlas| atlas.typing)
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
             || self.talks.typing()
             || self.away_prompt.is_some()
@@ -3870,6 +3871,7 @@ impl Game {
         self.close_rune_tablet();
         self.emotion_list = None;
         self.world_map = None;
+        self.atlas = None;
         self.minimap_window.close();
         self.settings_window = None;
         self.item_window = None;
@@ -4514,7 +4516,7 @@ impl Game {
             own(&mut self.homunculus_window.frame, homunculus::Window::height()).owned(owners[5]),
             own(&mut self.quest_window.frame, quest::size()[1]),
             own(&mut self.quest_window.detail, quest::detail_height()).shown(details),
-            own(&mut self.minimap_window.frame, minimap_window::HEIGHT),
+            own(&mut self.minimap_window.frame, minimap_window::Window::height()),
             own(&mut self.say.frame, say).shown(said),
             own(&mut self.achievement_window.frame, achievement::height()),
             own(&mut self.memorial.frame, memorial),
@@ -4542,6 +4544,10 @@ impl Game {
         }
         if let Some(list) = &mut self.emotion_list {
             frames.push(own(&mut list.frame, emotion_list::size()[1]));
+        }
+        if let Some(atlas) = &mut self.atlas {
+            let height = atlas.height();
+            frames.push(own(&mut atlas.frame, height));
         }
         if let Some(window) = &mut self.macro_window {
             frames.push(title(&mut window.frame, macros::size()[1], Top::Esc(Macros)));
@@ -4875,7 +4881,7 @@ impl Game {
             MailWrite => self.mail.compose.is_some(),
             GameSettings => self.settings_window.is_some(),
             ShortcutSettings => self.shortcuts_window.is_some(),
-            WorldMap => self.world_map.is_some(),
+            WorldMap => self.world_map.is_some() || self.atlas.is_some(),
             Minimap => self.minimap_window.frame.open,
             Quests => self.quest_window.frame.open || self.quest_window.picked.is_some(),
             Menu => self.menu.is_some(),
@@ -5219,7 +5225,7 @@ impl Game {
             MailWrite => self.drop_compose(),
             GameSettings => self.settings_window = None,
             ShortcutSettings => self.shortcuts_window = None,
-            WorldMap => self.world_map = None,
+            WorldMap => (self.world_map, self.atlas) = (None, None),
             Minimap => {
                 if self.minimap_window.naming() {
                     self.minimap_window.cancel_name();
@@ -6206,6 +6212,7 @@ mod tests {
         ("vigrid_quick", 1, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.
         ("whisper", 1, 1),
+        ("world_atlas", 1, 0),
     ];
 
     /// The windows a press reaches without an entry of their own in `top_at`, and why.

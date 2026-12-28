@@ -247,8 +247,8 @@ mod tests {
 
     #[test]
     fn lists_a_routes_fields_and_draws_a_strip() {
-        let field = |map: &str, region: u32| WorldArea { map: map.to_owned(), rect: [0.0, 0.0, 10.0, 10.0], region };
-        let world = |fields: Vec<WorldArea>| World { name: String::new(), image: String::new(), fields };
+        let field = |map: &str, region: u32| WorldArea { map: map.to_owned(), rect: [0.0, 0.0, 10.0, 10.0], region, name: String::new(), level: String::new() };
+        let world = |fields: Vec<WorldArea>| World { name: String::new(), image: String::new(), fields, gates: Vec::new() };
         let worlds =
             [world(vec![field("prt_fild08", 108), field("prontera", 108), field("prt_maze01", 30)]), world(vec![field("prontera", 110), field("rachel", 120)])];
         // Towns and fields only, each once, on the first world that has it; a dungeon or an unknown map leaves no gap.

@@ -36,6 +36,9 @@ impl App {
                 window.typing = false;
             }
             game.vigrid_db.typing = false;
+            if let Some(atlas) = &mut game.atlas {
+                atlas.typing = false;
+            }
             // A number typed in the Auto window is sent when the keys go elsewhere.
             game.vigrid_auto.blur(&mut vigrid_db::BridgeIo(game.vigrid.as_ref()));
             if let Some(trade) = &mut game.trade {
@@ -251,6 +254,27 @@ impl App {
                     game.world_map = None;
                 }
             }
+            Scene::Game(game) if on(Esc(W::WorldMap)) => match game.atlas.as_mut().and_then(|atlas| atlas.click(cursor, &self.font)) {
+                Some(world_atlas::Act::Close) => {
+                    game.atlas = None;
+                    game.sync_esc();
+                }
+                Some(world_atlas::Act::Copy(map)) => set_clipboard(&map),
+                // Only a map the tables know goes into the command.
+                Some(world_atlas::Act::Warp(map)) => {
+                    if let Ok(target) = navigation::target_of(&self.navi_tables, &map, 1, [0, 0], 0) {
+                        game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, false);
+                        game.atlas = None;
+                        game.sync_esc();
+                    }
+                }
+                Some(world_atlas::Act::Minimap(map)) => {
+                    if let Some(gpu) = &self.gpu {
+                        show_map_window(game, gpu, &self.grf, &map);
+                    }
+                }
+                None => {}
+            },
             // The skill window's Apply asks first: OK sends the pending levels; Cancel keeps them pending.
             Scene::Game(game) if on(Esc(W::SkillApplyAsked)) => {
                 let dialog = dialog_position(&assets.message);
@@ -1091,7 +1115,8 @@ impl App {
                 let size = [game.world.gat.width as u32, game.world.gat.height as u32];
                 let quests = game.big_minimap_quests();
                 let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests };
-                match game.minimap_window.hit(cursor, size, &pins) {
+                match game.minimap_window.hit(cursor, &self.font, size, &pins) {
+                    Some(minimap_window::Hit::Copy) => set_clipboard(&game.minimap_window.copy()),
                     // A quest NPC: navigation to its cell on this map.
                     Some(minimap_window::Hit::Quest(cell)) => {
                         let map = navigation::map_key(&game.map);
@@ -1123,7 +1148,7 @@ impl App {
                 // ponytail: #276 draws the navigation route when this is on. The route itself is not drawn here.
                 Some("object") => game.navigation_route = !game.navigation_route,
                 // View On: the world map, open or closed, as its shortcut does.
-                Some("viewon") => toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds),
+                Some("viewon") => toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds, &self.map_names, &self.navi_tables),
                 _ => {}
             },
             // The new-quest icon: the quest window.
@@ -1848,10 +1873,7 @@ impl App {
                                 game.sync_esc();
                             }
                             Some("map") => {
-                                game.world_map = match (game.world_map.take(), &self.gpu) {
-                                    (None, Some(gpu)) => worldmap::WorldMap::open(gpu, &self.grf, &self.worlds.0, self.worlds.1, &map_key(&game.map)),
-                                    _ => None,
-                                };
+                                toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds, &self.map_names, &self.navi_tables);
                             }
                             Some("shop") => {
                                 let _ = game.session.open_cashshop(0);
@@ -2389,6 +2411,10 @@ impl App {
             game.storage.drag_thumbs(self.cursor[1]);
             game.vigrid_gacha.bar_to(self.cursor);
             game.vigrid_db.drag_bar(self.cursor, &self.font);
+            if let Some(atlas) = &mut game.atlas {
+                atlas.drag_bar(self.cursor, &self.font);
+            }
+            game.minimap_window.drag_map(self.cursor);
             game.vigrid_auto.drag_bar(self.cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref()));
             game.party_window.resize_to(self.cursor);
             for category in &mut game.storage.categories {
@@ -3100,6 +3126,10 @@ impl App {
                 .is_some_and(|menu| menu.frame(&game.npc_menu).local(self.cursor, menu.size()[1]).is_some());
             let on_vigrid_db =
                 self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::VigridDb)));
+            let on_minimap =
+                self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::Minimap)));
+            let on_atlas =
+                self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::WorldMap)));
             let on_vigrid_auto =
                 self.assets.as_ref().is_some_and(|assets| game.top_at(self.cursor, assets.message.size) == Some(Top::Esc(escape::WindowId::VigridAuto)));
             let on_settings =
@@ -3129,6 +3159,12 @@ impl App {
                     game.dressroom.as_mut().unwrap().scroll_by(rows, &game.dress_lists)
                 }
                 _ if game.room.as_ref().is_some_and(|room| room.hit(self.cursor).is_some()) => game.room.as_mut().unwrap().scroll_by(rows, &self.font),
+                _ if on_minimap => game.minimap_window.wheel(self.cursor, rows),
+                _ if on_atlas => {
+                    if let Some(atlas) = &mut game.atlas {
+                        atlas.wheel(self.cursor, rows);
+                    }
+                }
                 _ if on_vigrid_db => game.vigrid_db.wheel(self.cursor, rows, &self.font),
                 _ if on_vigrid_auto => {
                     let state = vigrid_auto::bridge_state(game.vigrid.as_ref());
@@ -3512,6 +3548,8 @@ impl App {
                     | game.cart.stop_resize()
                     | game.cart.drop_thumb()
                     | game.vigrid_db.drop_bar()
+                    | game.atlas.as_mut().is_some_and(|atlas| atlas.drop_bar())
+                    | game.minimap_window.drop_map()
                     | game.vigrid_auto.drop_bar()
                     | game.storage.stop_resize()
                     | game.storage.drop_thumbs()
@@ -3753,12 +3791,21 @@ impl App {
         if let Scene::Game(game) = &mut self.scene {
             let held = match top {
                 Some(Esc(W::VigridDb)) => game.vigrid_db.press_bar(cursor, &self.font),
+                Some(Esc(W::WorldMap)) => game.atlas.as_mut().is_some_and(|atlas| atlas.press_bar(cursor, &self.font)),
                 Some(Esc(W::VigridAuto)) => game.vigrid_auto.press_bar(cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref())),
                 _ => false,
             };
             if held {
                 return;
             }
+        }
+        if let Scene::Game(game) = &mut self.scene
+            && top == Some(Esc(W::WorldMap))
+            && let Some(atlas) = &mut game.atlas
+            && atlas.hit(cursor, &self.font) == Some(world_atlas::Hit::Title)
+        {
+            atlas.frame.start_drag(cursor);
+            return;
         }
         // Vigrid Database & Auto: support dragging from either classic 17 px title bar or Glass 36 px TechWindow header.
         if let Scene::Game(game) = &mut self.scene
@@ -3813,8 +3860,10 @@ impl App {
         {
             let size = [game.world.gat.width as u32, game.world.gat.height as u32];
             let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &[] };
-            if game.minimap_window.hit(cursor, size, &pins) == Some(minimap_window::Hit::Title(TitleHit::Title)) {
-                game.minimap_window.frame.start_drag(cursor);
+            match game.minimap_window.hit(cursor, &self.font, size, &pins) {
+                Some(minimap_window::Hit::Title(TitleHit::Title)) => game.minimap_window.frame.start_drag(cursor),
+                Some(minimap_window::Hit::Window) => game.minimap_window.press_map(cursor),
+                _ => {}
             }
             game.press_esc(top);
             return;
@@ -4499,6 +4548,11 @@ impl App {
             game.chat_said(said, &self.messages);
             return;
         }
+        // The World Atlas's search box, then the window.
+        if let Some(atlas) = game.atlas.as_mut().filter(|atlas| atlas.typing) {
+            atlas.escape();
+            return;
+        }
         game.sync_esc();
         let view = escape::EscView {
             // The always-on line is not this. An open battle-mode line is the first Esc.
@@ -4629,7 +4683,7 @@ impl App {
                 game.raise(Panel::Cart);
             }
             shortcuts::Action::Cart => {}
-            shortcuts::Action::WorldMap => toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds),
+            shortcuts::Action::WorldMap => toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds, &self.map_names, &self.navi_tables),
             shortcuts::Action::Inventory => {
                 game.inventory.frame.toggle();
                 game.raise(Panel::Inventory);
@@ -5281,6 +5335,15 @@ impl App {
                 Key::Named(NamedKey::Backspace) => game.vigrid_auto.backspace(),
                 _ => game.vigrid_auto.type_text(event.text.as_deref().unwrap_or_default()),
             },
+            // The World Atlas's search box: it searches as you type, and Enter goes to the first map found.
+            Scene::Game(game) if game.atlas.as_ref().is_some_and(|atlas| atlas.typing) => {
+                let atlas = game.atlas.as_mut().unwrap();
+                match key {
+                    Key::Named(NamedKey::Enter) => atlas.enter(),
+                    Key::Named(NamedKey::Backspace) => atlas.backspace(),
+                    _ => atlas.type_text(event.text.as_deref().unwrap_or_default()),
+                }
+            }
             Scene::Game(game) if game.vigrid_db.typing => match key {
                 Key::Named(NamedKey::Enter | NamedKey::Escape) => game.vigrid_db.typing = false,
                 Key::Named(NamedKey::Backspace) => game.vigrid_db.backspace(),

@@ -1,6 +1,8 @@
 //! The big minimap: the current map's overview 1:1 on a grey pane, the player's head, party, guild, quest NPCs and the
 //! boss, the Quest / Facility / Guild/Party boxes, and memos the player records.
 
+pub mod glass;
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -65,6 +67,11 @@ pub fn point(cell: [i32; 2], size: [u32; 2]) -> [f32; 2] {
 /// The cell under a point in the window, or none outside the map (the letterbox around a map that isn't square).
 pub fn cell_at(local: [f32; 2], size: [u32; 2]) -> Option<[i32; 2]> {
     let share = [(local[0] - MAP_AT[0]) / MAP_SIDE, (local[1] - MAP_AT[1]) / MAP_SIDE];
+    share_cell(share, size)
+}
+
+/// The cell at a share of the overview (`minimap::share`'s other way), or none outside the map.
+fn share_cell(share: [f32; 2], size: [u32; 2]) -> Option<[i32; 2]> {
     if share.iter().any(|value| !(0.0..1.0).contains(value)) {
         return None;
     }
@@ -170,6 +177,10 @@ pub enum Hit {
     Store,
     Field,
     Window,
+    /// The Glass skin's: the map's name to copy, closer or farther, and the marks shown or not.
+    Copy,
+    Zoom(bool),
+    Marks,
 }
 
 /// What the window shows besides the picture and the memos.
@@ -204,6 +215,8 @@ pub struct Window {
     party: Option<Texture>,
     guild: Option<Texture>,
     quests: HashMap<(u16, u16), Texture>,
+    /// The Glass skin's look at the map (`glass`).
+    view: Option<glass::View>,
 }
 
 impl Window {
@@ -231,7 +244,13 @@ impl Window {
             party: image(format!("{UI}minimap\\party.bmp")),
             guild: image(format!("{UI}minimap\\guild.bmp")),
             quests,
+            view: None,
         }
+    }
+
+    /// The map it shows.
+    pub fn map(&self) -> &str {
+        &self.map
     }
 
     pub fn naming(&self) -> bool {
@@ -239,7 +258,14 @@ impl Window {
     }
 
     pub fn covers(&self, cursor: [f32; 2]) -> bool {
+        if window::glass() {
+            return self.covers_glass(cursor);
+        }
         self.frame.open && self.frame.local(cursor, HEIGHT).is_some()
+    }
+
+    pub fn height() -> f32 {
+        if window::glass() { glass::size()[1] } else { HEIGHT }
     }
 
     /// The player's head as drawn on the map.
@@ -350,7 +376,10 @@ impl Window {
         boxes
     }
 
-    pub fn hit(&self, cursor: [f32; 2], map_size: [u32; 2], pins: &Pins) -> Option<Hit> {
+    pub fn hit(&self, cursor: [f32; 2], font: &Font, map_size: [u32; 2], pins: &Pins) -> Option<Hit> {
+        if window::glass() {
+            return self.hit_glass(cursor, font, pins);
+        }
         let local = self.frame.local(cursor, HEIGHT)?;
         if let Some(title) = self.frame.title_hit(local) {
             return Some(Hit::Title(title));
@@ -415,7 +444,9 @@ impl Window {
             Hit::Store => {
                 self.store();
             }
-            Hit::Quest(_) | Hit::Field | Hit::Window => {}
+            Hit::Zoom(closer) => self.zoom(closer),
+            Hit::Marks => self.turn_marks(),
+            Hit::Quest(_) | Hit::Field | Hit::Window | Hit::Copy => {}
         }
     }
 

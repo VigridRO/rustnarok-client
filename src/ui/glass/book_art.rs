@@ -204,13 +204,30 @@ impl BookArt {
     }
 
     /// The window: its body, its header with the winged sword, and its two buttons. The header's words come on top.
-    pub fn draw_frame<'a>(&'a self, layer: &mut Layer<'a>, glass: &'a Assets, corner: [f32; 2], [w, h]: [f32; 2], minimized: bool, cursor: [f32; 2]) {
+    pub fn draw_frame<'a>(&'a self, layer: &mut Layer<'a>, glass: &'a Assets, corner: [f32; 2], size: [f32; 2], minimized: bool, cursor: [f32; 2]) {
+        self.draw_window(layer, glass, corner, size, minimized, cursor, true);
+    }
+
+    /// The same, with the gold banner behind the title or without.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_window<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        glass: &'a Assets,
+        corner: [f32; 2],
+        [w, h]: [f32; 2],
+        minimized: bool,
+        cursor: [f32; 2],
+        banner: bool,
+    ) {
         glass.tech.panel.draw(layer, offset(corner, [0.0, 8.0]), [w, h - 8.0]);
         layer.sprites.push((&glass.tech.header_tint, offset(corner, [8.0, 10.0]), [w - 16.0, 34.0]));
         if !minimized {
             layer.sprites.push((&glass.tech.rule_line, offset(corner, [10.0, BOOK_HEADER_H - 1.0]), [w - 20.0, 1.0]));
         }
-        layer.sprites.push((&self.ribbon, offset(corner, [-6.0, 0.0]), BOOK_RIBBON));
+        if banner {
+            layer.sprites.push((&self.ribbon, offset(corner, [-6.0, 0.0]), BOOK_RIBBON));
+        }
         layer.sprites.push((&self.logo, offset(corner, [10.0, 1.0]), LOGO));
         for (n, [x, y, w, h]) in book_buttons(w).into_iter().enumerate() {
             let place = offset(corner, [x, y]);

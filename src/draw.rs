@@ -3970,6 +3970,19 @@ impl App {
             let picked = game.navi_window.as_ref().and_then(navi_window::Window::picked).map(|place| place.map.as_str()).or(target);
             world_map.draw(&mut world_layer, &assets.chrome, font, &worlds.0, map_names, &map_key(&game.map), pointer.0, target, picked);
         }
+        let mut atlas_layer = world_atlas::layer();
+        if let Some(atlas) = &mut game.atlas {
+            let route = game.navigation.as_ref().map(navigation::Active::route_maps).unwrap_or_default();
+            atlas.prepare(gpu, grf, font, &map_key(&game.map), &route);
+        }
+        if let Some(atlas) = &game.atlas {
+            atlas.draw(&mut atlas_layer, &assets.glass, font, pointer.0);
+            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::WorldMap))
+                && let Some(text) = atlas.tip_at(pointer.0, font)
+            {
+                window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+            }
+        }
         game.dialog_links = dialog_links;
         let mut minimap_layer = Layer::of(Top::Esc(W::Minimap));
         let mut minimap_tooltip = Layer::over();
@@ -3981,7 +3994,17 @@ impl App {
             let party_cells: Vec<[i32; 2]> = dots.iter().map(|(cell, _)| *cell).collect();
             let quests = game.big_minimap_quests();
             let pins = minimap_window::Pins { player: game.player.cell, party: &party_cells, guild: &guild, boss, quests: &quests };
-            game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
+            if window::glass() {
+                game.minimap_window.prepare(gpu, grf, font, map_names, &self.navi_tables, (&map, size, game.player.cell));
+                game.minimap_window.draw_glass(&mut minimap_layer, &assets.glass, font, &pins, pointer.0, naming_caret);
+                if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Minimap))
+                    && let Some(text) = game.minimap_window.tip_glass(font, &pins, pointer.0)
+                {
+                    window::tooltip(&mut minimap_tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+                }
+            } else {
+                game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
+            }
         }
         // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin; fainter for a warp on the map.
         let mut fade_layer = Layer::over();
@@ -3999,7 +4022,19 @@ impl App {
             }
         }
         // Bottom to top. `Game::top_at` lists the windows in this order, top first: presses and clicks go by it.
-        layers.extend([catalog_layer, shop_layer, navi_layer, minimap_layer, overlay, menu_layer, tooltip, minimap_tooltip, world_layer, fade_layer]);
+        layers.extend([
+            catalog_layer,
+            shop_layer,
+            navi_layer,
+            atlas_layer,
+            minimap_layer,
+            overlay,
+            menu_layer,
+            tooltip,
+            minimap_tooltip,
+            world_layer,
+            fade_layer,
+        ]);
         let mut composed = compose(gpu, font, layers);
         order_windows(&mut composed, &mut game.front);
         // What F11 hid isn't drawn; one that closed since is forgotten, to show when it opens again.

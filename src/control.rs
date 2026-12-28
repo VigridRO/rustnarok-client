@@ -1767,11 +1767,16 @@ fn game_state(app: &App, game: &Game) -> Value {
             let quests = game.big_minimap_quests();
             let pins = crate::minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests };
             let size = [game.world.gat.width as u32, game.world.gat.height as u32];
-            game.minimap_window.button_boxes(size, &pins).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area}))
+            let glass = crate::window::glass().then(|| game.minimap_window.targets_glass(&app.font, &pins));
+            glass
+                .unwrap_or_else(|| game.minimap_window.button_boxes(size, &pins))
+                .into_iter()
+                .map(|(name, area)| json!({"kind": "button", "name": name, "box": area}))
         })
         .chain(game.hotkeys.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.level_ups.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_quick.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
+        .chain(game.atlas.iter().flat_map(|atlas| atlas.targets(&app.font)).map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_db.targets(&app.font).into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(game.vigrid_gacha.button_boxes().into_iter().map(|(name, area)| json!({"kind": "button", "name": name, "box": area})))
         .chain(
@@ -2646,8 +2651,10 @@ fn game_state(app: &App, game: &Game) -> Value {
     });
     // The big minimap and the memos recorded on this map.
     state["world_map"] = json!(game.world_map.as_ref().map(|world_map| json!({"route": world_map.route_shown()})));
+    state["atlas"] = json!(game.atlas.as_ref().map(|atlas| atlas.state()));
     state["minimap_window"] = json!({
         "open": game.minimap_window.frame.open,
+        "map": game.minimap_window.map(),
         "x": game.minimap_window.frame.position[0],
         "y": game.minimap_window.frame.position[1],
         "memos": game.minimap_window.memos.iter().map(|memo| json!({"x": memo.cell[0], "y": memo.cell[1], "name": memo.name})).collect::<Vec<_>>(),
@@ -2806,6 +2813,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("minimap", Fair),
         ("minimap_window", Fair),
         ("world_map", Fair),
+        ("atlas", Fair),
         ("monster_info", Fair),
         ("mvp_sprites", Test),
         ("name_tags", Test),

@@ -12,6 +12,8 @@
 //! scrolls); the search boxes have no caret movement or selection (typing and Backspace only).
 
 pub mod art;
+pub(crate) use art::{overview, title, title_height, title_width};
+
 mod atlas;
 mod bestiary;
 mod farming;

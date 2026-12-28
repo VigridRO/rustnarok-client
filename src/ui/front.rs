@@ -23,9 +23,11 @@ pub fn place(top: Top) -> Place {
     match top {
         Top::Slot | Top::GuildReason | Top::TradeAsked | Top::BookingAsked => Place::Over,
         Top::Esc(
-            WorldMap | Menu | Notice | PartyAsked | SaveAsked | MemorialAsked | PackageAsked | SkillApplyAsked | Amount | PartyInvite | AdoptAsked | QueueAsked
+            Menu | Notice | PartyAsked | SaveAsked | MemorialAsked | PackageAsked | SkillApplyAsked | Amount | PartyInvite | AdoptAsked | QueueAsked
             | FriendAsked | DismissAsked | HomunculusAsked | LeaderAsked | BindAsked | ExpansionAsked | PetAsked | GuildInvite | GuildAsked | CashShopBuy,
         ) => Place::Over,
+        // The whole screen; in Glass a window.
+        Top::Esc(WorldMap) if !crate::window::glass() => Place::Over,
         Top::SmallMinimap | Top::QuestIcon | Top::LevelUp | Top::RouletteIcon | Top::GoldPc | Top::CashShopButton => Place::Under,
         Top::Esc(MailWrite | MailRead) => Place::Window(Top::Esc(Mailbox)),
         Top::Esc(PartyCreate | PartyInviteName) => Place::Window(Top::Esc(PartySetup)),

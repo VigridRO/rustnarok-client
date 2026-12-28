@@ -451,6 +451,7 @@ impl App {
                     reset_settings: false,
                     shortcuts_window: None,
                     world_map: None,
+                    atlas: None,
                     quests: Vec::new(),
                     quest_window: {
                         let mut window = quest::QuestWindow::load();
