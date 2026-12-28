@@ -9,6 +9,8 @@ use crate::world::{MeshVertex, Vector};
 
 pub const LEAVING: u32 = 304;
 pub const ARRIVING: u32 = 344;
+/// A logout (EF_EXIT2): it leaves as a teleport does, but without the winged sword.
+pub const LOGOUT: u32 = 314;
 
 /// The skin's pictures (`glass::warp_picture`).
 const RUNE: &str = "warp/rune_circle.png";
@@ -48,7 +50,7 @@ const WHITE: [f32; 3] = [1.0; 3];
 const ICE: [f32; 3] = [0.5, 0.88, 1.0];
 
 pub fn is_warp(effect: u32) -> bool {
-    matches!(effect, LEAVING | ARRIVING)
+    matches!(effect, LEAVING | ARRIVING | LOGOUT)
 }
 
 /// A picture facing the camera: where it is, its top left corner from there and its size in sprite pixels, its turn in
@@ -135,7 +137,7 @@ fn ribbon(age: f32, at: Vector) -> Vec<MeshVertex> {
 
 /// The circles on the ground at a tick, laid over its slopes: `ground` gives the height at a point.
 pub fn circle_meshes(effect: u32, age: f32, at: Vector, ground: impl Fn(f32, f32) -> f32) -> Vec<(&'static str, Vec<MeshVertex>)> {
-    let shown = circles(effect == LEAVING, age).into_iter().filter(|(.., [_, _, alpha])| *alpha > 0.0);
+    let shown = circles(effect != ARRIVING, age).into_iter().filter(|(.., [_, _, alpha])| *alpha > 0.0);
     let laid = shown.map(|(picture, rim, [radius, turn, alpha])| {
         let half = radius / rim;
         let (sin, cos) = turn.to_radians().sin_cos();
@@ -158,13 +160,13 @@ pub fn circle_meshes(effect: u32, age: f32, at: Vector, ground: impl Fn(f32, f32
 
 /// The other triangles at a tick round the feet `at`, by picture: the leaver's ribbon.
 pub fn meshes(effect: u32, age: f32, at: Vector) -> Vec<(&'static str, Vec<MeshVertex>)> {
-    let strip = if effect == LEAVING { ribbon(age, at) } else { Vec::new() };
+    let strip = if effect != ARRIVING { ribbon(age, at) } else { Vec::new() };
     if strip.is_empty() { Vec::new() } else { vec![(RIBBON, strip)] }
 }
 
 /// The pictures facing the camera at a tick, farthest back first.
 pub fn faces(effect: u32, age: f32, at: Vector) -> Vec<Face> {
-    let leaving = effect == LEAVING;
+    let leaving = effect != ARRIVING;
     let mut faces = Vec::new();
     // The pillar, behind the rest, drawing in as it goes: a leaver's shoots up, an arrival's is there at once.
     let (light, up, strength) = if leaving {
@@ -217,8 +219,8 @@ pub fn faces(effect: u32, age: f32, at: Vector) -> Vec<Face> {
     spray(&[SPARKLE], 12, 2.0, 2.0, 26.0, &|each, life, _| {
         ([8.0 - 2.0 * life, 0.5 + 12.0 * life], 11.0 + (each % 3) as f32 * 4.0, 0.0, if each % 4 == 3 { ICE } else { GOLD }, swell(life))
     });
-    // Ascend: the winged sword over the head, and feathers swaying up round it.
-    spray(&[EMBLEM], 1, ASCEND + 2.0, 0.0, 34.0, &|_, life, _| {
+    // Ascend: a teleport's winged sword over the head, and feathers swaying up round it.
+    spray(&[EMBLEM], usize::from(effect == LEAVING), ASCEND + 2.0, 0.0, 34.0, &|_, life, _| {
         ([0.0, 17.0 + 6.0 * ease_out(life)], 48.0 + 6.0 * life, 0.0, WHITE, part(life, 0.0, 0.2) * (1.0 - part(life, 0.7, 1.0)))
     });
     spray(&FEATHERS, 6, ASCEND, 3.0, 40.0, &|each, life, _| {
@@ -255,7 +257,7 @@ mod tests {
 
     #[test]
     fn a_warp_is_over_in_time() {
-        for (effect, ticks) in [(LEAVING, 90.0), (ARRIVING, 100.0)] {
+        for (effect, ticks) in [(LEAVING, 90.0), (LOGOUT, 90.0), (ARRIVING, 100.0)] {
             assert!(!circle_meshes(effect, 30.0, [0.0; 3], |_, _| 0.0).is_empty() && !faces(effect, 12.0, [0.0; 3]).is_empty());
             assert!(
                 circle_meshes(effect, ticks, [0.0; 3], |_, _| 0.0).is_empty()
@@ -263,7 +265,15 @@ mod tests {
                     && faces(effect, ticks, [0.0; 3]).is_empty()
             );
         }
-        assert!(!is_warp(314));
+        assert!(!is_warp(312));
+    }
+
+    #[test]
+    fn a_logout_has_no_sword() {
+        let pictures = |effect: u32| faces(effect, 30.0, [0.0; 3]).iter().map(|face| face.picture).collect::<Vec<_>>();
+        let without: Vec<_> = pictures(LEAVING).into_iter().filter(|picture| *picture != EMBLEM).collect();
+        assert!(pictures(LEAVING).contains(&EMBLEM));
+        assert_eq!(pictures(LOGOUT), without);
     }
 
     #[test]
