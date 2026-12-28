@@ -1,6 +1,7 @@
 //! Drawing a frame: the loading screen, the scenes before the map, and the game's world and windows.
 
 use super::*;
+use crate::prims::skill_art;
 
 /// The blind overlay's quads, or none while the player isn't blind. Textures that failed to load are left out.
 fn blind_cover<'a>(textures: &'a [Option<Texture>; 2], feet: world::Vector, alpha: f32, showing: bool) -> Vec<world::CoverQuad<'a>> {
@@ -4184,10 +4185,20 @@ impl App {
         };
         game.effects.advance_world(gpu, grf, &self.effect_table, now, &scene, &fx_seen);
         // The Sight option (bit 0x1) keeps a flame circling its unit.
-        let sights: Vec<_> = std::iter::once((None, game.player.hide_option & 1 != 0))
-            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor.hide_option & 1 != 0)))
+        let sights: Vec<_> = std::iter::once((None, game.player.hide_option & actor::OPTION_SIGHT != 0))
+            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor.hide_option & actor::OPTION_SIGHT != 0)))
             .collect();
-        game.effects.watch_sight(grf, sights, now);
+        // In the Glass look with the skin's pictures it is the skin's own, for as long as the option is on.
+        let own_sight = sights.iter().any(|&(_, on)| on) && game.effects.own_look(gpu, skill_art::Look::Sight);
+        game.effects.watch_sight(grf, if own_sight { Vec::new() } else { sights }, now);
+        // So does the Ruwach option (rathena's OPTION_RUWACH) its light.
+        let lights: Vec<_> = std::iter::once((None, &game.player))
+            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor)))
+            .filter_map(|(unit, actor)| Some((unit, actor.hide_option, feet_of_unit(unit)?)))
+            .collect();
+        for (look, option) in [(skill_art::Look::Sight, actor::OPTION_SIGHT), (skill_art::Look::Ruwach, actor::OPTION_RUWACH)] {
+            game.effects.watch_light(gpu, &self.effect_table, look, lights.iter().map(|&(unit, options, at)| (unit, options & option != 0, at)), now);
+        }
         game.effects.rises = rises;
         game.effects.facings = facings;
         game.effects.aim_arrows(now, feet_of_unit);

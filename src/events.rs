@@ -1,7 +1,7 @@
 //! What the servers send: the login, char and map servers' events, entering and changing maps.
 
 use super::*;
-use crate::prims::warp_rune;
+use crate::prims::{skill_art, warp_rune};
 
 impl App {
     pub(crate) fn net_event(&mut self, event: NetEvent) {
@@ -3940,6 +3940,8 @@ impl App {
                 let bow = caster.is_some_and(|caster| caster.holds_bow(look_tables));
                 let scale = actor::attack_scale(act.source_speed, bow);
                 let gap = Duration::from_millis(skill_motions::hit_gap_ms(skill));
+                // Ruwach's own look has its burst: the usual one on the caster stays out of it.
+                let own_ruwach = skill == skill_art::RUWACH_SKILL && gpu.is_some_and(|gpu| game.effects.own_look(gpu, skill_art::Look::Found));
                 // A splash's other targets (Fire Ball's): the caster isn't touched again; one hit, no hit effects,
                 // landing with the main target's.
                 let splash = matches!(act.kind, 5 | 14) && !effects::SPLASH_FULL.contains(&skill);
@@ -4006,6 +4008,10 @@ impl App {
                         let hits = net::Act { hits: if splash { 1 } else { act.hits }, ..act };
                         game.battle_lines(&hits, &self.messages);
                         game.show_hit(&hits, Some(hit_ms), gap, if splash { HitFrom::Splash } else { HitFrom::Skill });
+                        // Whoever Ruwach hits is what it found.
+                        if own_ruwach {
+                            game.effects.mark(skill_art::Look::Found, (act.target != game.account_id).then_some(act.target), Instant::now());
+                        }
                     }
                     // Hit by hit, as each lands: the skill's hit effects on the target; the second only with the first
                     // hit. A skill the table lacks: what comes at the target first (a bolt's arrows), then what shows
@@ -4035,7 +4041,7 @@ impl App {
                 // As the packet comes: the caster's effect (not for a splash's other targets), and the skill's own (on
                 // the caster or the target).
                 if let Some(gpu) = gpu {
-                    if let Some(effect) = table.caster(skill).filter(|_| !splash) {
+                    if let Some(effect) = table.caster(skill).filter(|_| !splash && !own_ruwach) {
                         game.play_effect(gpu, grf, table, effect, act.source);
                         // A cast aura blooms on the caster again with the damage (Jupitel Thunder, Earth Spike).
                         if effects::is_cast_aura(effect) {
@@ -4453,6 +4459,12 @@ impl App {
             MapEvent::OptionChange { id, option, body, health } => {
                 let me = game.player.cell;
                 let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
+                // Whoever comes out of hiding this near a Sight is what it found: the server sends no hit for it.
+                // ponytail: one who comes out there by themselves looks the same to the client.
+                let found = actor
+                    .as_ref()
+                    .filter(|actor| actor.hide_option & actor::UNSEEN_OPTIONS != 0 && option & actor::UNSEEN_OPTIONS == 0)
+                    .map(|actor| actor.cell);
                 if let Some(actor) = actor {
                     actor.cloaked = option & actor::UNSEEN_OPTIONS != 0;
                     actor.hide_option = option;
@@ -4465,6 +4477,16 @@ impl App {
                     }
                     actor.body_state = body;
                     actor.health_state = health;
+                }
+                let mut lit = std::iter::once((game.account_id, &game.player)).chain(game.units.iter().map(|(&id, actor)| (id, actor)));
+                if let Some(at) = found
+                    && lit.any(|(holder, actor)| {
+                        let far = actor.cell[0].abs_diff(at[0]).max(actor.cell[1].abs_diff(at[1]));
+                        holder != id && actor.hide_option & actor::OPTION_SIGHT != 0 && far <= skill_art::SIGHT_REACH
+                    })
+                    && gpu.is_some_and(|gpu| game.effects.own_look(gpu, skill_art::Look::Seen))
+                {
+                    game.effects.mark(skill_art::Look::Seen, (id != game.account_id).then_some(id), Instant::now());
                 }
                 if id == game.account_id {
                     game.note_blind(control::now());

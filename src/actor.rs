@@ -366,6 +366,10 @@ pub const OPTION_HIDE: u32 = 0x2;
 pub const OPTION_CLOAK: u32 = 0x4;
 pub const OPTION_INVISIBLE: u32 = 0x40;
 pub const OPTION_CHASEWALK: u32 = 0x4000;
+/// Sight is on: its flame circles the unit (rathena's OPTION_SIGHT).
+pub const OPTION_SIGHT: u32 = 0x1;
+/// Ruwach is on: its light circles the unit (rathena's OPTION_RUWACH).
+pub const OPTION_RUWACH: u32 = 0x2000;
 /// rathena OPTION_ORCISH: the head is the orc face.
 pub const OPTION_ORCISH: u32 = 0x800;
 const HIDDEN_OPTIONS: u32 = UNSEEN_OPTIONS | OPTION_INVISIBLE;

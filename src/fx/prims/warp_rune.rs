@@ -70,17 +70,17 @@ pub struct Face {
 type Look = ([f32; 2], f32, f32, [f32; 3], f32);
 
 /// How far `age` is from tick `from` to tick `to`, 0 to 1.
-fn part(age: f32, from: f32, to: f32) -> f32 {
+pub fn part(age: f32, from: f32, to: f32) -> f32 {
     ((age - from) / (to - from)).clamp(0.0, 1.0)
 }
 
 /// Fast at first, then settling.
-fn ease_out(t: f32) -> f32 {
+pub fn ease_out(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
 }
 
 /// 0 at both ends of a life, 1 in its middle.
-fn swell(life: f32) -> f32 {
+pub fn swell(life: f32) -> f32 {
     (life * std::f32::consts::PI).sin().max(0.0)
 }
 
@@ -135,27 +135,30 @@ fn ribbon(age: f32, at: Vector) -> Vec<MeshVertex> {
     strip
 }
 
+/// A picture lying on the ground round `at`, over its slopes (`ground` gives the height at a point): its rim's radius, its
+/// turn in degrees and its alpha; `rim` is how far inside its square the picture's rim lies.
+pub fn circle_sheet([radius, turn, alpha]: [f32; 3], rim: f32, at: Vector, ground: &impl Fn(f32, f32) -> f32) -> Vec<MeshVertex> {
+    let half = radius / rim;
+    let (sin, cos) = turn.to_radians().sin_cos();
+    // The picture's top is north, or its runes would read as in a mirror.
+    let corner = |column: usize, row: usize| {
+        let [u, v] = [column, row].map(|step| step as f32 / CIRCLE_TILES as f32);
+        let (x, z) = (half * (2.0 * u - 1.0), half * (2.0 * v - 1.0));
+        let (x, z) = (at[0] + x * cos - z * sin, at[2] + x * sin + z * cos);
+        MeshVertex { position: [x, ground(x, z) + RISE, z], uv: [u, 1.0 - v], tint: [1.0, 1.0, 1.0, alpha] }
+    };
+    let tiles = (0..CIRCLE_TILES * CIRCLE_TILES).flat_map(|tile| {
+        let (column, row) = (tile % CIRCLE_TILES, tile / CIRCLE_TILES);
+        let [a, b, c, d] = [corner(column, row), corner(column + 1, row), corner(column + 1, row + 1), corner(column, row + 1)];
+        [a, b, c, a, c, d]
+    });
+    tiles.collect()
+}
+
 /// The circles on the ground at a tick, laid over its slopes: `ground` gives the height at a point.
 pub fn circle_meshes(effect: u32, age: f32, at: Vector, ground: impl Fn(f32, f32) -> f32) -> Vec<(&'static str, Vec<MeshVertex>)> {
     let shown = circles(effect != ARRIVING, age).into_iter().filter(|(.., [_, _, alpha])| *alpha > 0.0);
-    let laid = shown.map(|(picture, rim, [radius, turn, alpha])| {
-        let half = radius / rim;
-        let (sin, cos) = turn.to_radians().sin_cos();
-        // The picture's top is north, or its runes would read as in a mirror.
-        let corner = |column: usize, row: usize| {
-            let [u, v] = [column, row].map(|step| step as f32 / CIRCLE_TILES as f32);
-            let (x, z) = (half * (2.0 * u - 1.0), half * (2.0 * v - 1.0));
-            let (x, z) = (at[0] + x * cos - z * sin, at[2] + x * sin + z * cos);
-            MeshVertex { position: [x, ground(x, z) + RISE, z], uv: [u, 1.0 - v], tint: [1.0, 1.0, 1.0, alpha] }
-        };
-        let tiles = (0..CIRCLE_TILES * CIRCLE_TILES).flat_map(|tile| {
-            let (column, row) = (tile % CIRCLE_TILES, tile / CIRCLE_TILES);
-            let [a, b, c, d] = [corner(column, row), corner(column + 1, row), corner(column + 1, row + 1), corner(column, row + 1)];
-            [a, b, c, a, c, d]
-        });
-        (picture, tiles.collect())
-    });
-    laid.collect()
+    shown.map(|(picture, rim, circle)| (picture, circle_sheet(circle, rim, at, &ground))).collect()
 }
 
 /// The other triangles at a tick round the feet `at`, by picture: the leaver's ribbon.

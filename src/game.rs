@@ -2,6 +2,7 @@
 //! items and trades, companions, and opening and closing windows.
 
 use super::*;
+use crate::prims::skill_art;
 
 /// Whether a unit blocks a click on the cell it's drawn on: not while walking, not while hiding (option 0x2), never a
 /// warp or an NPC of job 111 or 139 (job 104 does). A dead one blocks until its fade ends: it stays in the units till then.
@@ -5981,6 +5982,18 @@ impl Game {
                 let attacker = if act.source == me { Some(&self.player) } else { self.units.get(&act.source) };
                 let red = attacker.is_none_or(|actor| !(actor::is_monster_job(actor.job) || actor::is_npc_job(actor.job)));
                 let over = (act.source != me).then_some(act.source);
+                // A blow from near at whoever stands in a Safety Wall: the wall stopped it.
+                // ponytail: a plain miss there looks the same to the client, so it shows the block too.
+                let cells = (attacker.map(|actor| actor.cell), hit.map(|actor| actor.cell));
+                if let (Some(from), Some(to)) = cells
+                    && self.skill_units.values().any(|&(kind, cell, _)| kind == skill_art::WALL_UNIT && cell.map(i32::from) == to)
+                    && from[0].abs_diff(to[0]).max(from[1].abs_diff(to[1])) <= skill_art::WALL_REACH
+                {
+                    // Which side of the target the attacker is on, on the screen.
+                    let [east, north] = [0, 1].map(|n| (from[n] - to[n]) as f32);
+                    let right = east * self.camera.yaw.cos() - north * self.camera.yaw.sin() >= 0.0;
+                    self.effects.mark(skill_art::Look::Block { right }, target, lands);
+                }
                 for miss in 0..miss_count(self.show_miss, from, act.kind, act.hits) {
                     self.damages.push(Damage {
                         target: over,
