@@ -1,6 +1,7 @@
 //! Drawing a frame: the loading screen, the scenes before the map, and the game's world and windows.
 
 use super::*;
+use crate::prims::skill_art;
 
 /// The blind overlay's quads, or none while the player isn't blind. Textures that failed to load are left out.
 fn blind_cover<'a>(textures: &'a [Option<Texture>; 2], feet: world::Vector, alpha: f32, showing: bool) -> Vec<world::CoverQuad<'a>> {
@@ -2134,6 +2135,12 @@ impl App {
             }
         }
         let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font, look_tables: &self.look_tables };
+        // The monsters on the Auto window's Target tab.
+        for id in game.vigrid_auto.faces_wanted() {
+            if let Some(made) = game.vigrid_db.gallery.ready(&vigrid_db::art::Picture::Mob(id), vigrid_auto::FACE) {
+                game.vigrid_auto.faces.insert(id, made);
+            }
+        }
         game.vigrid_db.gallery.make(&source, icons);
         if let Some(shop) = game.cashshop.as_ref().filter(|_| is_glass) {
             cashshop::make_pictures(shop, items, &self.font, icons, (gpu, grf));
@@ -2737,6 +2744,7 @@ impl App {
                     under,
                     &cooling,
                     &self.keybinds,
+                    |id| game.knows_skill(id),
                 ),
                 Panel::Skills => game.skill_window.draw(
                     &mut layer,
@@ -3970,6 +3978,19 @@ impl App {
             let picked = game.navi_window.as_ref().and_then(navi_window::Window::picked).map(|place| place.map.as_str()).or(target);
             world_map.draw(&mut world_layer, &assets.chrome, font, &worlds.0, map_names, &map_key(&game.map), pointer.0, target, picked);
         }
+        let mut atlas_layer = world_atlas::layer();
+        if let Some(atlas) = &mut game.atlas {
+            let route = game.navigation.as_ref().map(navigation::Active::route_maps).unwrap_or_default();
+            atlas.prepare(gpu, grf, font, &map_key(&game.map), &route);
+        }
+        if let Some(atlas) = &game.atlas {
+            atlas.draw(&mut atlas_layer, &assets.glass, font, pointer.0);
+            if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::WorldMap))
+                && let Some(text) = atlas.tip_at(pointer.0, font)
+            {
+                window::tooltip(&mut tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+            }
+        }
         game.dialog_links = dialog_links;
         let mut minimap_layer = Layer::of(Top::Esc(W::Minimap));
         let mut minimap_tooltip = Layer::over();
@@ -3980,8 +4001,25 @@ impl App {
             let naming_caret = (now.saturating_duration_since(game.entered).as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
             let party_cells: Vec<[i32; 2]> = dots.iter().map(|(cell, _)| *cell).collect();
             let quests = game.big_minimap_quests();
-            let pins = minimap_window::Pins { player: game.player.cell, party: &party_cells, guild: &guild, boss, quests: &quests };
-            game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
+            let pins = minimap_window::Pins {
+                player: game.player.cell,
+                party: &party_cells,
+                guild: &guild,
+                boss,
+                quests: &quests,
+                route: game.auto_route.as_ref().map_or(&[], auto_route::Route::left),
+            };
+            if window::glass() {
+                game.minimap_window.prepare(gpu, grf, font, map_names, &self.navi_tables, (&map, size, game.player.cell));
+                game.minimap_window.draw_glass(&mut minimap_layer, &assets.glass, font, &pins, pointer.0, naming_caret);
+                if game.top_at(pointer.0, assets.message.size) == Some(Top::Esc(W::Minimap))
+                    && let Some(text) = game.minimap_window.tip_glass(font, &pins, pointer.0)
+                {
+                    window::tooltip(&mut minimap_tooltip, &assets.chrome, font, &text, offset(pointer.0, [0.0, -20.0]), [255; 3]);
+                }
+            } else {
+                game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
+            }
         }
         // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin; fainter for a warp on the map.
         let mut fade_layer = Layer::over();
@@ -3999,7 +4037,19 @@ impl App {
             }
         }
         // Bottom to top. `Game::top_at` lists the windows in this order, top first: presses and clicks go by it.
-        layers.extend([catalog_layer, shop_layer, navi_layer, minimap_layer, overlay, menu_layer, tooltip, minimap_tooltip, world_layer, fade_layer]);
+        layers.extend([
+            catalog_layer,
+            shop_layer,
+            navi_layer,
+            atlas_layer,
+            minimap_layer,
+            overlay,
+            menu_layer,
+            tooltip,
+            minimap_tooltip,
+            world_layer,
+            fade_layer,
+        ]);
         let mut composed = compose(gpu, font, layers);
         order_windows(&mut composed, &mut game.front);
         // What F11 hid isn't drawn; one that closed since is forgotten, to show when it opens again.
@@ -4149,10 +4199,20 @@ impl App {
         };
         game.effects.advance_world(gpu, grf, &self.effect_table, now, &scene, &fx_seen);
         // The Sight option (bit 0x1) keeps a flame circling its unit.
-        let sights: Vec<_> = std::iter::once((None, game.player.hide_option & 1 != 0))
-            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor.hide_option & 1 != 0)))
+        let sights: Vec<_> = std::iter::once((None, game.player.hide_option & actor::OPTION_SIGHT != 0))
+            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor.hide_option & actor::OPTION_SIGHT != 0)))
             .collect();
-        game.effects.watch_sight(grf, sights, now);
+        // In the Glass look with the skin's pictures it is the skin's own, for as long as the option is on.
+        let own_sight = sights.iter().any(|&(_, on)| on) && game.effects.own_look(gpu, skill_art::Look::Sight);
+        game.effects.watch_sight(grf, if own_sight { Vec::new() } else { sights }, now);
+        // So does the Ruwach option (rathena's OPTION_RUWACH) its light.
+        let lights: Vec<_> = std::iter::once((None, &game.player))
+            .chain(game.units.iter().map(|(&id, actor)| (Some(id), actor)))
+            .filter_map(|(unit, actor)| Some((unit, actor.hide_option, feet_of_unit(unit)?)))
+            .collect();
+        for (look, option) in [(skill_art::Look::Sight, actor::OPTION_SIGHT), (skill_art::Look::Ruwach, actor::OPTION_RUWACH)] {
+            game.effects.watch_light(gpu, &self.effect_table, look, lights.iter().map(|&(unit, options, at)| (unit, options & option != 0, at)), now);
+        }
         game.effects.rises = rises;
         game.effects.facings = facings;
         game.effects.aim_arrows(now, feet_of_unit);

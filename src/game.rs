@@ -2,6 +2,7 @@
 //! items and trades, companions, and opening and closing windows.
 
 use super::*;
+use crate::prims::skill_art;
 
 /// Whether a unit blocks a click on the cell it's drawn on: not while walking, not while hiding (option 0x2), never a
 /// warp or an NPC of job 111 or 139 (job 104 does). A dead one blocks until its fade ends: it stays in the units till then.
@@ -591,6 +592,8 @@ impl Game {
     /// drawn on. A goal ends the pending pickup or skill; while the player is busy (`Actor::busy`) it's stored and
     /// goes out when that ends, otherwise it's sent by `send_walk`. Whether a walk was sent.
     pub(crate) fn walk_toward(&mut self, cell: [i32; 2], now: Instant) -> bool {
+        // It takes over from a walk picked on the big minimap or along a navigation.
+        self.stop_auto_walk();
         // A click on the ground: the navigation window goes small when its "Minimize" box says so.
         if let Some(window) = &mut self.navi_window {
             window.ground_clicked();
@@ -604,6 +607,91 @@ impl Game {
         let Some(goal) = world::walk_goal(cell, from, free, reachable) else { return false };
         let busy = self.player.busy(clock);
         self.stored_walk.click(goal, busy, &mut self.pending).is_some_and(|goal| self.send_walk(goal, now))
+    }
+
+    /// Where the warps on this map are: the tables' and the portals in sight.
+    fn warps_here(&self, tables: &lua::NaviTables) -> Vec<[i32; 2]> {
+        let map = navigation::navi_map(tables, &self.map);
+        let known = tables.links.iter().filter(|link| link.kind == 200 && link.map == map).map(|link| link.cell.map(i32::from));
+        known.chain(self.units.values().filter(|unit| unit.job == WARP_JOB).map(|unit| unit.cell)).collect()
+    }
+
+    /// Whatever the player does themselves ends the walk by itself; the navigation goes on showing the way.
+    pub(crate) fn stop_auto_walk(&mut self) {
+        self.auto_route = None;
+        if let Some(active) = &mut self.navigation {
+            active.on_foot = false;
+        }
+    }
+
+    /// `navigate`, and the player walks the way there by itself, over all its maps. Somebody on the way who sends them on
+    /// has to be talked to: it walks up to them, and goes on from where they send the player.
+    pub(crate) fn navigate_on_foot(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf, target: navigation::Target, services: u8) {
+        self.stop_auto_walk();
+        self.navigate(tables, messages, grf, Ok(target), services);
+        if let Some(active) = &mut self.navigation {
+            active.on_foot = true;
+        }
+    }
+
+    /// Walks to a cell of this map picked on the big minimap, to `within` cells of it, however far it is.
+    pub(crate) fn route_to(&mut self, tables: &lua::NaviTables, to: [i32; 2], within: i32) {
+        self.auto_route = None;
+        if self.player.dead {
+            return;
+        }
+        if self.player.sitting {
+            return self.chat_line("Navigation >: Stand up first.".into(), CHAT_NAVIGATION);
+        }
+        match auto_route::way(&self.world.gat, &self.warps_here(tables), self.player.cell, to, within) {
+            Some(path) => {
+                // An attack, a pickup or a skill under way gives way to it, as to a click on the ground.
+                (self.attack, self.pending, self.targeting) = (None, None, None);
+                self.auto_route = Some(auto_route::Route::new(self.map.clone(), to, within, path));
+            }
+            None => self.chat_line("Navigation >: There is no way to walk there.".into(), CHAT_NAVIGATION),
+        }
+    }
+
+    /// The walk to a place picked on the big minimap, each frame. Anything else the player does ends it.
+    pub(crate) fn route_step(&mut self, tables: &lua::NaviTables, now: Instant) {
+        let loading = self.player.loaded_at.is_some_and(|at| now.saturating_duration_since(at).as_millis() < 500);
+        if !loading && let Some(next) = self.navigation.as_mut().and_then(|active| active.walk_next(&self.map)) {
+            // Onto a portal, or up to somebody.
+            let map = navigation::navi_map(tables, &self.map);
+            let portal = tables.links.iter().any(|link| link.kind == 200 && link.map == map && link.cell == next);
+            self.route_to(tables, next.map(i32::from), if portal { 0 } else { 2 });
+        }
+        let Some(mut route) = self.auto_route.take() else { return };
+        if self.attack.is_some() || self.pending.is_some() || self.player.dead || self.player.sitting {
+            return self.stop_auto_walk();
+        }
+        if self.dialog.is_some() || self.store_open() || route.map != self.map {
+            return;
+        }
+        let clock = control::now();
+        if !self.player.busy(clock) {
+            let (gat, cell) = (&self.world.gat, self.player.cell);
+            match route.step(cell, self.player.moving(), whole_ms(now), |to| auto_route::taken(gat, cell, to)) {
+                auto_route::Step::Wait => {}
+                auto_route::Step::Walk(cell, end) => {
+                    if self.send_walk(cell, now) {
+                        route.asked(end, whole_ms(now));
+                    }
+                }
+                auto_route::Step::Arrived => return,
+                auto_route::Step::Astray => {
+                    let again = route.again + 1;
+                    let way = auto_route::way(&self.world.gat, &self.warps_here(tables), self.player.cell, route.to, route.within);
+                    let Some(path) = way.filter(|_| again <= 5) else {
+                        return self.chat_line("Navigation >: The way there is blocked.".into(), CHAT_NAVIGATION);
+                    };
+                    route = auto_route::Route::new(route.map, route.to, route.within, path);
+                    route.again = again;
+                }
+            }
+        }
+        self.auto_route = Some(route);
     }
 
     /// Sends CZ_REQUEST_MOVE to `goal` when more than MOVE_GAP_MS whole milliseconds passed since the last one; sooner
@@ -693,6 +781,18 @@ impl Game {
         };
         let pickable = |id: u32| u16::try_from(id).ok().and_then(|id| self.skill_info.get(&id)).is_some_and(|info| info.separate_level);
         self.hotkeys.follow_learnt(learnt, pickable);
+    }
+
+    /// Whether the character, its homunculus, its mercenary or its guild has this skill now.
+    pub(crate) fn knows_skill(&self, id: u32) -> bool {
+        let guild = self.guild.iter().flat_map(|guild| &guild.skills);
+        let mut all = self.skills.iter().chain(&self.homunculus_skills).chain(&self.mercenary_skills).chain(guild);
+        all.any(|skill| u32::from(skill.id) == id && skill.level > 0)
+    }
+
+    /// What a hotkey slot shows and uses (`Hotkeys::key`).
+    pub(crate) fn hotkey(&self, slot: usize) -> Option<net::Hotkey> {
+        self.hotkeys.key(slot, |id| self.knows_skill(id))
     }
 
     pub(crate) fn store_open(&self) -> bool {
@@ -913,7 +1013,7 @@ impl Game {
         let hits = [
             // Drawn after every layer.
             (self.slot.is_some() && contains(taming::place(screen()), taming::SIZE, cursor)).then_some(Top::Slot),
-            esc(WorldMap, self.world_map.is_some()),
+            esc(WorldMap, self.world_map.is_some() || self.atlas.as_ref().is_some_and(|atlas| atlas.covers(cursor))),
             esc(Menu, self.menu.as_ref().is_some_and(|menu| menu.hit(cursor).is_some())),
             self.on_npc_window(cursor).then_some(Top::NpcDialog),
             esc(Minimap, self.minimap_window.covers(cursor)),
@@ -1201,6 +1301,7 @@ impl Game {
         let [mode_0, mode_1] = self.party_window.grip_rows();
         places += &format!("{PARTY_SIZE} {mode_0} {mode_1} 0\n");
         places += &minimap_window::checks_line(self.minimap_window.checks);
+        places += &format!("{} {} 0 0\n", minimap_window::NPCS_LINE, u8::from(self.minimap_window.npcs));
         if let Some(sizes) = self.shop.as_ref().and_then(shop::Shop::sizes) {
             self.shop_sizes = sizes;
         }
@@ -1307,6 +1408,9 @@ impl Game {
         }
         if let Some(&checks) = saved.get(minimap_window::CHECKS_LINE) {
             self.minimap_window.checks = minimap_window::checks_from(checks);
+        }
+        if let Some(&([npcs, _], _)) = saved.get(minimap_window::NPCS_LINE) {
+            self.minimap_window.npcs = npcs != 0.0;
         }
         if let Some(&([mode_0, mode_1], _)) = saved.get(PARTY_SIZE) {
             self.party_window.set_grip_rows([mode_0 as usize, mode_1 as usize]);
@@ -2013,6 +2117,10 @@ impl Game {
     pub(crate) fn navigation_loaded(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) {
         let Some(active) = &mut self.navigation else { return };
         active.warping = None;
+        // The walk by itself begins anew from here, on the same map too: its last part led to where the player came from.
+        if active.on_foot {
+            (self.auto_route, active.walked) = (None, None);
+        }
         let Some(active) = &self.navigation else { return };
         let found = self.navigation_report(tables, messages, grf, &active.target, active.services, false);
         for line in found.lines {
@@ -3784,6 +3892,7 @@ impl Game {
             || self.guide.as_ref().is_some_and(|window| window.typing)
             || self.vigrid_db.typing
             || self.vigrid_auto.typing()
+            || self.atlas.as_ref().is_some_and(|atlas| atlas.typing)
             || self.catalog.as_ref().is_some_and(|catalog| catalog.focus.is_some())
             || self.talks.typing()
             || self.away_prompt.is_some()
@@ -3870,6 +3979,7 @@ impl Game {
         self.close_rune_tablet();
         self.emotion_list = None;
         self.world_map = None;
+        self.atlas = None;
         self.minimap_window.close();
         self.settings_window = None;
         self.item_window = None;
@@ -4514,7 +4624,7 @@ impl Game {
             own(&mut self.homunculus_window.frame, homunculus::Window::height()).owned(owners[5]),
             own(&mut self.quest_window.frame, quest::size()[1]),
             own(&mut self.quest_window.detail, quest::detail_height()).shown(details),
-            own(&mut self.minimap_window.frame, minimap_window::HEIGHT),
+            own(&mut self.minimap_window.frame, minimap_window::Window::height()),
             own(&mut self.say.frame, say).shown(said),
             own(&mut self.achievement_window.frame, achievement::height()),
             own(&mut self.memorial.frame, memorial),
@@ -4542,6 +4652,10 @@ impl Game {
         }
         if let Some(list) = &mut self.emotion_list {
             frames.push(own(&mut list.frame, emotion_list::size()[1]));
+        }
+        if let Some(atlas) = &mut self.atlas {
+            let height = atlas.height();
+            frames.push(own(&mut atlas.frame, height));
         }
         if let Some(window) = &mut self.macro_window {
             frames.push(title(&mut window.frame, macros::size()[1], Top::Esc(Macros)));
@@ -4875,7 +4989,7 @@ impl Game {
             MailWrite => self.mail.compose.is_some(),
             GameSettings => self.settings_window.is_some(),
             ShortcutSettings => self.shortcuts_window.is_some(),
-            WorldMap => self.world_map.is_some(),
+            WorldMap => self.world_map.is_some() || self.atlas.is_some(),
             Minimap => self.minimap_window.frame.open,
             Quests => self.quest_window.frame.open || self.quest_window.picked.is_some(),
             Menu => self.menu.is_some(),
@@ -5219,7 +5333,7 @@ impl Game {
             MailWrite => self.drop_compose(),
             GameSettings => self.settings_window = None,
             ShortcutSettings => self.shortcuts_window = None,
-            WorldMap => self.world_map = None,
+            WorldMap => (self.world_map, self.atlas) = (None, None),
             Minimap => {
                 if self.minimap_window.naming() {
                     self.minimap_window.cancel_name();
@@ -5821,10 +5935,11 @@ impl Game {
 
     /// Presses a hotkey slot: uses the item it holds (the first stack of it carried).
     pub(crate) fn press_hotkey(&mut self, slot: usize, messages: &[String]) {
-        if let Some(Some(net::Hotkey { skill: true, id, count })) = self.hotkeys.keys.get(slot).copied() {
+        let key = self.hotkey(slot);
+        if let Some(net::Hotkey { skill: true, id, count }) = key {
             return self.use_skill(id as u16, count.max(1) as u16);
         }
-        if let Some(Some(net::Hotkey { skill: false, id, .. })) = self.hotkeys.keys.get(slot).copied()
+        if let Some(net::Hotkey { skill: false, id, .. }) = key
             && let Some(index) = self.inventory.items.iter().find(|item| item.id == id && item.worn == 0).map(|item| item.index)
         {
             self.use_item(index, messages);
@@ -5975,6 +6090,18 @@ impl Game {
                 let attacker = if act.source == me { Some(&self.player) } else { self.units.get(&act.source) };
                 let red = attacker.is_none_or(|actor| !(actor::is_monster_job(actor.job) || actor::is_npc_job(actor.job)));
                 let over = (act.source != me).then_some(act.source);
+                // A blow from near at whoever stands in a Safety Wall: the wall stopped it.
+                // ponytail: a plain miss there looks the same to the client, so it shows the block too.
+                let cells = (attacker.map(|actor| actor.cell), hit.map(|actor| actor.cell));
+                if let (Some(from), Some(to)) = cells
+                    && self.skill_units.values().any(|&(kind, cell, _)| kind == skill_art::WALL_UNIT && cell.map(i32::from) == to)
+                    && from[0].abs_diff(to[0]).max(from[1].abs_diff(to[1])) <= skill_art::WALL_REACH
+                {
+                    // Which side of the target the attacker is on, on the screen.
+                    let [east, north] = [0, 1].map(|n| (from[n] - to[n]) as f32);
+                    let right = east * self.camera.yaw.cos() - north * self.camera.yaw.sin() >= 0.0;
+                    self.effects.mark(skill_art::Look::Block { right }, target, lands);
+                }
                 for miss in 0..miss_count(self.show_miss, from, act.kind, act.hits) {
                     self.damages.push(Damage {
                         target: over,
@@ -6206,6 +6333,7 @@ mod tests {
         ("vigrid_quick", 1, 0),
         // The 1:1 chat windows move by `Talks::drag_to`.
         ("whisper", 1, 1),
+        ("world_atlas", 1, 0),
     ];
 
     /// The windows a press reaches without an entry of their own in `top_at`, and why.

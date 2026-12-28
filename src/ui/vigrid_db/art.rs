@@ -769,7 +769,7 @@ fn ring(side: u32, percent: u8) -> RgbaImage {
 }
 
 /// A map's overview on a solid ground, so its empty edges stay and a cell keeps its place.
-fn overview(grf: &Grf, map: &str) -> Option<RgbaImage> {
+pub fn overview(grf: &Grf, map: &str) -> Option<RgbaImage> {
     let image = minimap(grf, map).or_else(|| ground(&Gat::parse(&grf.read(&format!("data\\{map}.gat")).ok()?).ok()?))?;
     let mut whole = RgbaImage::from_pixel(image.width(), image.height(), DEEP);
     image::imageops::overlay(&mut whole, &image, 0, 0);
@@ -802,7 +802,7 @@ pub fn title_width(font: &Font, words: &str, size: i32) -> i32 {
     (font.ui_bold_width(words) * size as f32 / rustnarok_client::text::SIZE).ceil() as i32 + 1
 }
 
-fn title(font: &Font, words: &str, size: i32, rgb: u32) -> RgbaImage {
+pub fn title(font: &Font, words: &str, size: i32, rgb: u32) -> RgbaImage {
     let mut whole = RgbaImage::new(title_width(font, words, size) as u32 * 2, title_height(size) as u32 * 2);
     let [_, r, g, b] = rgb.to_be_bytes();
     for (color, down) in [(glass::SHADOW, 2), ([r, g, b], 0)] {

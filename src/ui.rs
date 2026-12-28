@@ -100,4 +100,5 @@ pub(crate) mod vigrid_paint;
 pub(crate) mod vigrid_quick;
 pub(crate) mod whisper;
 pub(crate) mod window;
+pub(crate) mod world_atlas;
 pub(crate) mod worldmap;

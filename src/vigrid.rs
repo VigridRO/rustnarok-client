@@ -33,6 +33,7 @@ pub mod db_handbook;
 pub mod db_layout;
 pub mod db_model;
 pub mod db_page_view;
+pub mod map_folk;
 pub mod text_wrap;
 
 const HELLO: u16 = 0x0F10;

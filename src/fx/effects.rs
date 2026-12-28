@@ -13,8 +13,8 @@ use rustnarok_client::model::Rsm;
 use crate::actor::{Placed, SpriteSet, Timing};
 use crate::prims::{
     balls, blitz, body, bolts, boomerang, brawl, burst, cells, chi, circle, crowds, dancer, elemental, emblems, first, gaia, ground, guard, holes, huujin,
-    kicks, knight, linker, map_looks, mechanic, monk, notes, painter, petals, portal, sage, shafts, shards, sheet, sight, sniper, snow, songs, soul, souls,
-    spears, sphere, spray, star, stone, tanji, throw, transcend, vortex, walls, warp_rune, waterball, waves, wheels,
+    kicks, knight, linker, map_looks, mechanic, monk, notes, painter, petals, portal, sage, shafts, shards, sheet, sight, skill_art, sniper, snow, songs, soul,
+    souls, spears, sphere, spray, star, stone, tanji, throw, transcend, vortex, walls, warp_rune, waterball, waves, wheels,
 };
 use crate::render::{Gpu, Texture};
 use crate::world::{self, CELL, EffectMesh, EffectQuad, MeshVertex, Vector};
@@ -580,6 +580,14 @@ impl Anchor {
         match self {
             Anchor::Unit(unit) | Anchor::Status(unit, _) => Some(unit),
             _ => None,
+        }
+    }
+
+    /// The place a ground unit stood, without the unit.
+    fn left_behind(self) -> Self {
+        match self {
+            Anchor::Lasting(_, at) => Anchor::At(at),
+            other => other,
         }
     }
 
@@ -2242,6 +2250,30 @@ struct Stapo {
     placed: Vec<Placed>,
 }
 
+/// A skill's look from the skin's pictures: since when and where, and from when on it goes, if it was told to.
+struct Art {
+    look: skill_art::Look,
+    start: Instant,
+    anchor: Anchor,
+    gone: Option<Instant>,
+}
+
+/// The ticks from `start` to `now`.
+fn ticks_since(start: Instant, now: Instant) -> f32 {
+    now.duration_since(start).as_secs_f32() * 1000.0 / HIT_TICK_MS
+}
+
+impl Art {
+    /// How much of it is left: 1, and down to 0 once it goes.
+    fn left(&self, now: Instant) -> f32 {
+        1.0 - self.gone.map_or(0.0, |gone| ticks_since(gone, now) / skill_art::FADE).min(1.0)
+    }
+
+    fn over(&self, now: Instant) -> bool {
+        self.left(now) <= 0.0 || self.look.length().is_some_and(|length| ticks_since(self.start, now) >= length)
+    }
+}
+
 #[derive(Default)]
 pub struct Effects {
     /// Each unit's facing in degrees: set each frame (Preserve's dome starts from it).
@@ -2271,6 +2303,8 @@ pub struct Effects {
     unit_worlds: HashMap<u32, u32>,
     hits: Vec<HitSpark>,
     auras: Vec<Banded>,
+    /// The skills shown as the skin's own (`skill_art`).
+    arts: Vec<Art>,
     /// The game's hand-made effects (Soul Strike's ghosts, Fire Ball's balls, spikes…), the ghost sprite's layers, the
     /// fire ball's frame by frame, and the camera's turn in degrees (fire balls turn with it).
     prims: crate::prims::Prims,
@@ -3511,6 +3545,12 @@ impl Effects {
     #[allow(clippy::too_many_arguments)]
     pub fn heal_object(&mut self, gpu: &Gpu, grf: &Grf, table: &Table, unit: Option<u32>, id: u32, at: Vector, now: Instant) {
         self.play_sounds(table, id, at, now);
+        if let Some(look) = skill_art::Look::of(id)
+            && self.own_look(gpu, look)
+        {
+            self.arts.push(Art { look, start: now, anchor: Anchor::Unit(unit), gone: None });
+            return;
+        }
         self.launch_fx(gpu, grf, &world_fx::Launch::at(id, Some(unit), at));
     }
 
@@ -4296,6 +4336,21 @@ impl Effects {
     /// What effect `id` draws, from `now` on.
     #[allow(clippy::too_many_arguments)]
     fn show(&mut self, gpu: &Gpu, grf: &Grf, table: &Table, id: u32, target: Target, at: Vector, now: Instant) {
+        // The skin's own look of a skill, in the effect's place.
+        if let Some(look) = skill_art::Look::of(id)
+            && self.own_look(gpu, look)
+        {
+            let anchor = match target {
+                Target::Unit(unit) | Target::Status(unit, _) => Anchor::Unit(unit),
+                Target::Ground => Anchor::At(at),
+                Target::Lasting(unit) | Target::Kept(unit) => Anchor::Lasting(unit, at),
+            };
+            // One that lasts has nothing to end it but its ground unit.
+            if look.length().is_some() || matches!(anchor, Anchor::Lasting(..)) {
+                self.arts.push(Art { look, start: now, anchor, gone: None });
+                return;
+            }
+        }
         // Oratio's ring is Detecting's.
         if id == ORATIO {
             return self.show(gpu, grf, table, first::DETECTING, target, at, now);
@@ -6448,9 +6503,15 @@ impl Effects {
         self.animations.retain(|animation| !on(animation.anchor, animation.effect));
         self.status_prims.retain(|prim| !on(prim.anchor, prim.effect));
         self.auras.retain(|aura| !on(aura.anchor, aura.effect));
+        self.arts.retain(|art| !on(art.anchor, art.look.effect()));
     }
 
     pub fn forget(&mut self, unit: u32) {
+        // A Safety Wall goes with a fade; what a unit had goes with it.
+        self.arts.retain(|art| art.anchor.unit() != Some(Some(unit)));
+        for art in self.arts.iter_mut().filter(|art| art.anchor.on(unit)) {
+            (art.gone, art.anchor) = (Some(Instant::now()), art.anchor.left_behind());
+        }
         self.areas.retain(|area| area.id != unit);
         self.unit_starts.retain(|start| start.id != unit);
         self.shafts.retain(|cast| cast.unit != Some(unit));
@@ -6558,10 +6619,53 @@ impl Effects {
             .collect()
     }
 
-    /// The circles of the skin's own warps, laid over the ground (`ground`: the height at a point).
+    /// Whether a skill shows as the skin's own (`skill_art`): in the Glass look, with all its pictures there, and not under
+    /// /mineffect.
+    pub fn own_look(&mut self, gpu: &Gpu, look: skill_art::Look) -> bool {
+        if self.min || !crate::window::glass() {
+            return false;
+        }
+        for name in look.pictures() {
+            self.textures.entry((*name).to_owned()).or_insert_with(|| crate::glass::warp_picture(gpu, name));
+        }
+        look.pictures().iter().all(|name| matches!(self.textures.get(*name), Some(Some(_))))
+    }
+
+    /// Sight's or Ruwach's light (`look`) circles each unit (`None` = the player) for as long as its option is on.
+    pub fn watch_light(&mut self, gpu: &Gpu, table: &Table, look: skill_art::Look, units: impl IntoIterator<Item = (Option<u32>, bool, Vector)>, now: Instant) {
+        self.arts.retain(|art| !art.over(now));
+        for (unit, on, at) in units {
+            let running = |art: &Art| art.look == look && art.gone.is_none() && art.anchor.unit() == Some(unit);
+            match (self.arts.iter().position(running), on) {
+                (Some(n), false) => self.arts[n].gone = Some(now),
+                (None, true) if self.own_look(gpu, look) => {
+                    self.play_sounds(table, look.effect(), at, now);
+                    self.arts.push(Art { look, start: now, anchor: Anchor::Unit(unit), gone: None });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Shows a mark on a unit (`None` = the player) from `start` on: found by Sight or Ruwach, or a blow a Safety Wall stopped.
+    pub fn mark(&mut self, look: skill_art::Look, unit: Option<u32>, start: Instant) {
+        // Its pictures came with the skill itself.
+        if !self.min && look.pictures().iter().all(|name| matches!(self.textures.get(*name), Some(Some(_)))) {
+            self.arts.push(Art { look, start, anchor: Anchor::Unit(unit), gone: None });
+        }
+    }
+
+    /// The skills showing now as the skin's own: the look, its age in ticks, how much of it is left and the feet.
+    fn looks(&self, now: Instant, position_of: &impl Fn(Option<u32>) -> Option<Vector>) -> Vec<(skill_art::Look, f32, f32, Vector)> {
+        let on = self.arts.iter().filter(|art| art.start <= now && !art.over(now) && self.shows(art.look.effect()));
+        on.filter_map(|art| Some((art.look, ticks_since(art.start, now), art.left(now), art.anchor.place(position_of)?))).collect()
+    }
+
+    /// The circles of the skin's own warps and skills, laid over the ground (`ground`: the height at a point).
     pub fn warp_circles(&self, now: Instant, position_of: impl Fn(Option<u32>) -> Option<Vector>, ground: impl Fn(f32, f32) -> f32) -> Vec<EffectMesh<'_>> {
         let circles = self.own_warps(now, &position_of).into_iter().flat_map(|(effect, age, at)| warp_rune::circle_meshes(effect, age, at, &ground));
-        circles.filter_map(|(name, triangles)| Some((self.textures.get(name)?.as_ref()?, triangles, false))).collect()
+        let looks = self.looks(now, &position_of).into_iter().flat_map(|(look, age, left, at)| skill_art::circles(look, age, left, at, &ground));
+        circles.chain(looks).filter_map(|(name, triangles)| Some((self.textures.get(name)?.as_ref()?, triangles, false))).collect()
     }
 
     /// Whether effect `effect`'s parts draw: all of them, or with /effect off the force-drawn ones.
@@ -6983,9 +7087,11 @@ impl Effects {
             let corners = [[-width / 2.0, top], [width / 2.0, top], [width / 2.0, top + height], [-width / 2.0, top + height]].map(corner);
             quads.push((texture, anchor, corners, color, floating.additive, false));
         }
-        // The skin's own warp: what faces the camera.
-        for (effect, age, at) in self.own_warps(now, &position_of) {
-            for face in warp_rune::faces(effect, age, at) {
+        // The skin's own warps and skills: what faces the camera.
+        let warps = self.own_warps(now, &position_of).into_iter().map(|(effect, age, at)| warp_rune::faces(effect, age, at));
+        let looks = self.looks(now, &position_of).into_iter().map(|(look, age, left, at)| skill_art::faces(look, age, left, at));
+        for faces in warps.chain(looks) {
+            for face in faces {
                 let Some(Some(texture)) = self.textures.get(face.picture) else { continue };
                 let corners = QUAD_UV.map(|uv| world::sprite_corner(face.corner, face.size, face.angle, uv).0);
                 let [red, green, blue] = face.colour;

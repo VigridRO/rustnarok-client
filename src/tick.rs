@@ -25,6 +25,8 @@ impl App {
                     db.gallery.forget();
                 } else if push == "[vgauto] db open" {
                     db.open();
+                } else if game.minimap_window.folk.heard(reply.req_id, &reply.lines, vigrid_db::now_ms()) {
+                    continue;
                 } else if db.client.owns(reply.req_id) {
                     db.client.on_reply(reply.req_id, &reply.lines, vigrid_db::now_ms());
                     continue;
@@ -38,6 +40,14 @@ impl App {
         let ready = game.vigrid.as_ref().is_some_and(|bridge| bridge.state() == vigrid::State::Ready);
         let mut io = vigrid_db::BridgeIo(game.vigrid.as_ref());
         db.client.on_bridge_state(ready, &mut io);
+        // The NPCs on the big minimap.
+        let shown = &mut game.minimap_window;
+        let map = shown.map().to_owned();
+        let people = || {
+            let map = navigation::navi_map(&self.navi_tables, &map);
+            self.navi_tables.npcs.iter().filter(|npc| npc.map == map).map(|npc| (npc.name.clone(), npc.cell.map(i32::from))).collect()
+        };
+        shown.folk.tick(shown.frame.open.then_some(&map), people, &mut io);
         let me = || {
             let value = |id: u16| game.status.get(&id).copied().unwrap_or(0);
             // As the Status window reads them: base, then bonus.

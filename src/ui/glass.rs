@@ -7,20 +7,24 @@ use image::{Rgba, RgbaImage};
 use crate::render::{Gpu, Texture};
 use crate::{Layer, offset};
 
+mod atlas_art;
 mod book_art;
 mod book_scene;
 mod cart_art;
 mod cash_art;
+mod chart_art;
 mod db_art;
 mod deal_art;
 mod door_art;
 mod quest_art;
 mod tip_art;
+pub use atlas_art::{ATLAS_BEAD, ATLAS_DOT, ATLAS_PIN, ATLAS_RING, AtlasArt, WAY_MARK, WAY_TURNS, erase_boxes, night_map, way_mark};
 pub use book_art::{
     BOOK_CIRCLE, BOOK_GROVE, BOOK_HALL, BOOK_HEADER_H, BOOK_MARK, BOOK_NIGHT, BOOK_NODE, BOOK_SEAL, BOOK_TAG, BookArt, COMPASS, Tint, book_buttons, radar,
 };
 pub use cart_art::{CART_BAR, CART_GRIP, CART_SLOT, CartArt};
 pub use cash_art::{CASH_BANNER, CASH_CARD, CASH_LINE, CASH_SHOWCASE, CashArt, CashTier};
+pub use chart_art::{CHART, chart};
 pub use db_art::{DB_HERO, DB_PIN, DB_PIN_TIP, DbArt, DbIcon};
 pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use door_art::{DOOR_ICON, DOOR_SWITCH, DoorArt, DoorIcon, LOADS, SERVER_TILE};
@@ -275,6 +279,7 @@ pub struct Assets {
     pub door: DoorArt,
     pub db: DbArt,
     pub book: BookArt,
+    pub atlas: AtlasArt,
     pub cash: CashArt,
     pub log: LogArt,
     /// Cinematic Vigrid Glass loading screen assets (vignette, diamond-chamfered progress bar, animated shimmer, crest).
@@ -391,6 +396,7 @@ impl Assets {
             door: DoorArt::load(gpu),
             db: DbArt::load(gpu),
             book: BookArt::load(gpu),
+            atlas: AtlasArt::load(gpu),
             cash: CashArt::load(gpu),
             log: LogArt::load(gpu),
             loading: LoadingAssets::load(gpu),
@@ -2219,7 +2225,7 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
     Some(gpu.picture(&skin_image(name)?))
 }
 
-/// One of the skin's own pictures of the warp (`prims::warp_rune`), with its own transparency.
+/// One of the skin's own pictures of the warp or a skill (`prims::warp_rune`, `prims::skill_art`), with its own transparency.
 pub fn warp_picture(gpu: &Gpu, name: &str) -> Option<Texture> {
     Some(gpu.texture(&skin_image(name)?, true))
 }

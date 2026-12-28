@@ -41,6 +41,7 @@ pub mod shafts;
 pub mod shards;
 pub mod sheet;
 pub mod sight;
+pub mod skill_art;
 pub mod sniper;
 pub mod snow;
 pub mod songs;

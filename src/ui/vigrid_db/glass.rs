@@ -685,9 +685,9 @@ impl Window {
             p.parts.push(Part { rect, look: None, hit: on.then_some(Hit::Act(i, 0)), tip: tip_of(act) });
             left += rect[2] + 10;
         }
-        let rect = [left, buttons, p.width("Navigate") + 44, 28];
-        labelled(p, rect, "Navigate", DbIcon::Compass, [false, self.place.known]);
-        let tip = if self.place.known { "Show the way there" } else { "The navigation doesn't know this map" };
+        let rect = [left, buttons, p.width("Auto walk") + 44, 28];
+        labelled(p, rect, "Auto walk", DbIcon::Compass, [false, self.place.known]);
+        let tip = if self.place.known { "Walk there by itself" } else { "The navigation doesn't know this map" };
         p.parts.push(Part { rect, look: None, hit: self.place.known.then_some(Hit::Navigate), tip: Some(tip.into()) });
         if let Some(note) = row.acts.iter().map(|act| self.client.act_note(&act.key, now)).find(|note| !note.text.is_empty()) {
             let text = p.fit(&note.text, room);

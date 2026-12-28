@@ -219,6 +219,22 @@ impl<'a> Kit<'a> {
         row
     }
 
+    /// This map's monsters as cards with their pictures, `visible` rows of them; a click ticks one.
+    fn monsters(&self, scroll: Scroll, visible: usize, mobs: Vec<Mob>, placeholder: String) -> Row<'a> {
+        let (w, on) = (self.w, self.on);
+        let mut row = Row::new(visible as i32 * MOB_H + 4, lay::SPACING, move |p, [x, y, row_w, h]| {
+            let visible = ((h - 4) / MOB_H).clamp(1, visible as i32);
+            list_frame(p, w, [x, y, row_w], scroll, [visible, MOB_H], mobs.len().div_ceil(MOBS_ACROSS), &placeholder, |p, line, [x, y, w_line, _]| {
+                let across = w_line / MOBS_ACROSS as i32;
+                for (n, mob) in mobs.iter().skip(line * MOBS_ACROSS).take(MOBS_ACROSS).enumerate() {
+                    mob_card(p, w, mob, [x + n as i32 * across + 2, y + 2, across - 4, MOB_H - 4], on);
+                }
+            });
+        });
+        row.min = 2 * MOB_H + 4;
+        row
+    }
+
     /// A choice that writes `field`: `values[i]` for `names[i]`.
     fn choice(&self, icon: Icon, label: &'static str, field: &'static str, names: &[&str], values: &[i32], hint: &str) -> Row<'a> {
         let now = self.w.session.get(field, -1, 0);
@@ -384,6 +400,56 @@ pub(super) struct Line {
     pub click: Option<Hit>,
     /// The tag's colour (grey if none).
     pub tag_rgb: Option<u32>,
+}
+
+/// A monster of this map: its id, its name, and whether it's ticked.
+struct Mob {
+    id: i32,
+    name: String,
+    ticked: bool,
+}
+
+/// How many cards go side by side, and a row's height.
+const MOBS_ACROSS: usize = 3;
+const MOB_H: i32 = 64;
+
+/// A monster's card: its picture, its name in up to two lines, and its tick.
+fn mob_card(p: &mut Parts<Hit>, w: &Window, mob: &Mob, rect: [i32; 4], live: bool) {
+    let [x, y, width, h] = rect;
+    let hovered = live && p.hovered(rect);
+    if crate::window::glass() {
+        p.plate(rect, if mob.ticked { |glass| &glass.atlas.tints[1] } else { |glass| &glass.book.well });
+        if hovered && !mob.ticked {
+            p.outline(x, y, width, h, ACCENT);
+        }
+    } else {
+        p.framed(rect, if mob.ticked || hovered { BUTTON_HOVER } else { STRIP }, if mob.ticked { ACCENT } else { BORDER });
+    }
+    let side = super::FACE;
+    let face = [x + 5, y + (h - side) / 2, side, side];
+    match u16::try_from(mob.id).ok().and_then(|id| Some((id, *w.faces.get(&id)?))) {
+        Some((id, true)) => p.image(face, crate::vigrid_db::art::Picture::Mob(id).key(side)),
+        // The data has none.
+        Some((_, false)) => p.centred(face, "?", HINT, true),
+        // On its way.
+        None => {}
+    }
+    check_box(p, [x + width - CHECK - 7, y + (h - CHECK) / 2], mob.ticked, hovered, live);
+    let left = x + side + 11;
+    let room = x + width - CHECK - 13 - left;
+    let mut lines = wrap_px(&mob.name, room, &|piece| p.width(piece));
+    if lines.len() > 2 {
+        lines.truncate(1);
+        let rest = mob.name[lines[0].len()..].trim_start().to_owned();
+        lines.push(p.fit(&rest, room));
+    }
+    let top = y + (h - lines.len() as i32 * HINT_LINE) / 2;
+    for (n, line) in lines.iter().enumerate() {
+        p.text(left, top + n as i32 * HINT_LINE, line, if live { TEXT } else { HINT });
+    }
+    if live {
+        p.hit(rect, Hit::Toggle(crate::vigrid::auto_model::list::MAPMOBS, mob.id), None);
+    }
 }
 
 /// A bordered box of `visible` lines `line_h` high at `[x, y]`, `w` wide, scrolled by `w.tops[scroll]`.
@@ -839,34 +905,29 @@ fn target<'a>(k: &Kit<'a>) -> Vec<Row<'a>> {
             "target_mode",
             &["All", "Selected"],
             &[0, 1],
-            "All fights every species the filter allows. Selected fights only the species you tick.",
+            "All fights every species the filter allows. Selected fights only the species you tick below.",
         ),
     ];
 
     // This map's species, ticked when whitelisted.
     rows.push(k.band("Monsters on this map"));
-    if s.get("target_mode", 0, 0) == 0 {
-        rows.push(k.hint("Tick species here, then set Target Monsters to Selected."));
-    }
-    let roster = model
-        .list(list::MAPMOBS)
-        .iter()
-        .map(|row| Line { text: row.name.clone(), check: Some((row.flag != 0, Hit::Toggle(list::MAPMOBS, row.id))), enabled: true, ..Line::default() })
-        .collect();
+    // Always there: the cards mustn't move under the pointer with a tick.
+    rows.push(k.hint("Tick a monster to fight only the ones you tick. Untick them all to fight every monster again."));
+    let roster = model.list(list::MAPMOBS).iter().map(|row| Mob { id: row.id, name: row.name.clone(), ticked: row.flag != 0 }).collect();
     // An absent list is "not read yet", an empty one "no monsters".
     let waiting = if model.lists.contains_key(&list::MAPMOBS) {
         "No monsters spawn on this map.".to_owned()
     } else {
         model.list_wait_text("Reading this map's monsters...")
     };
-    rows.push(k.list(Scroll::List(list::MAPMOBS), 6, roster, waiting));
+    rows.push(k.monsters(Scroll::List(list::MAPMOBS), 3, roster, waiting));
 
     // The whole whitelist, so a species ticked on another map can be removed here.
     rows.push(k.band("Selected species (all maps)"));
     let count = s.get("target_count", 0, 0);
     let targets_pending = model.targets_pending();
     let clear = Ask {
-        text: "Remove every selected species, on every map? With Target Monsters set to Selected, Auto then has nothing to fight.",
+        text: "Remove every selected species, on every map? Target Monsters goes back to All: Auto then fights every species the filter allows.",
         yes: "Clear all",
         no: "Cancel",
         then: Then::Set("target_clear", 0, 0),
