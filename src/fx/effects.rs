@@ -159,7 +159,7 @@ pub enum Who {
 /// The caster effect of the newest jobs' skills: none.
 const NO_CASTER_EFFECT: [std::ops::RangeInclusive<u16>; 3] = [5401..=5507, 6001..=6006, 6525..=6606];
 /// What most damaging skills show on their caster.
-const CASTER_EFFECT: u32 = 16;
+pub const CASTER_EFFECT: u32 = 16;
 
 /// A sound an effect plays (a file under data\wav\ without .wav), `delay_ms` after it starts; `%d` in the
 /// file picks from `random`.
@@ -4323,7 +4323,7 @@ impl Effects {
         self.prims.volleys.push(bolts::Volley::new(unit, fire, hits, now, |n| pick(0, n.saturating_sub(1))));
     }
 
-    fn play_sounds(&mut self, table: &Table, id: u32, at: Vector, now: Instant) {
+    pub fn play_sounds(&mut self, table: &Table, id: u32, at: Vector, now: Instant) {
         for sound in table.sounds.get(&id).into_iter().flatten() {
             let file = match sound.random {
                 Some((from, to)) => sound.file.replace("%d", &pick(from, to).to_string()),

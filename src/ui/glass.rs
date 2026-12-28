@@ -12,6 +12,7 @@ mod book_art;
 mod book_scene;
 mod cart_art;
 mod cash_art;
+pub(crate) mod cast_art;
 mod chart_art;
 mod db_art;
 mod deal_art;
@@ -308,6 +309,9 @@ pub struct Assets {
     /// Luminous ice-cyan cast bar fill and warm gold combo bar fill.
     pub cast_fill: Texture,
     pub combo_fill: Texture,
+    /// The skill cast bar, and the pictures of a cast's own look (none when the skin lacks one).
+    pub cast_bar: cast_art::CastBar,
+    pub cast_fx: Option<crate::cast_fx::Art>,
     /// Status buff bottom progress strip (ice-cyan normal, warm coral-red in final 60s).
     pub buff_bar_ok: Texture,
     pub buff_bar_low: Texture,
@@ -493,6 +497,8 @@ impl Assets {
                 gpu.solid([0xF0, 0x6E, 0x48, 0xFF]),
                 gpu.solid([0xEB, 0x36, 0x48, 0xFF]),
             ],
+            cast_bar: cast_art::CastBar::load(gpu),
+            cast_fx: crate::cast_fx::Art::load(gpu),
             cast_fill: gpu.solid([0x5E, 0xDC, 0xFF, 0xFF]),
             combo_fill: gpu.solid([0xF5, 0xC8, 0x5B, 0xFF]),
             buff_bar_ok: gpu.solid([0x5E, 0xD4, 0xFF, 0xF2]),
@@ -2228,6 +2234,11 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
 /// One of the skin's own pictures of the warp or a skill (`prims::warp_rune`, `prims::skill_art`), with its own transparency.
 pub fn warp_picture(gpu: &Gpu, name: &str) -> Option<Texture> {
     Some(gpu.texture(&skin_image(name)?, true))
+}
+
+/// One of the skin's own pixel pictures (`cast_fx`), its pixels kept at any size.
+pub fn pixel_picture(gpu: &Gpu, name: &str) -> Option<Texture> {
+    Some(gpu.texture(&skin_image(name)?, false))
 }
 
 /// A sharper picture of an item than the game data's, when the skin has one (`items/<id>.png`).

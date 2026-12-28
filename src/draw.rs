@@ -2038,7 +2038,29 @@ impl App {
         let [border, background, ..] = if is_glass { &assets.glass.unit_bars } else { &assets.bars };
         let cast_fill = if is_glass { &assets.glass.cast_fill } else { &assets.cast_fill };
         let combo_fill = if is_glass { &assets.glass.combo_fill } else { &assets.combo_fill };
+        // In the Glass look a skill's cast has a bar of its own (`glass::cast_art`), gold in its fixed part.
+        game.cast_fx.advance(now, |unit| unit.is_none_or(|id| feet_of.contains_key(&id)));
+        if is_glass {
+            for (unit, cast) in game.cast_fx.all().into_iter().filter(|(_, cast)| !cast.instant()) {
+                let Some(top) = unit.map_or(Some(player_feet), |id| feet_of.get(&id).copied()).and_then(|feet| sprite_point(feet, -overhead::CAST_ABOVE))
+                else {
+                    continue;
+                };
+                let phase = cast.phase(now);
+                // Full for a moment once it's released.
+                if phase == cast_fx::Phase::Release && !cast.just_ended(now) {
+                    continue;
+                }
+                let gold = if phase == cast_fx::Phase::Release { 0.0 } else { cast.gold(now) };
+                let shown =
+                    glass::cast_art::Shown { element: cast.element, done: cast.done(now), gold, cut: phase == cast_fx::Phase::Cancel, steady: cast.steady };
+                assets.glass.cast_bar.draw(&mut base.sprites, top, shown);
+            }
+        }
         for (unit, (start, length)) in &game.casts {
+            if is_glass && game.cast_fx.get(*unit).is_some_and(|cast| !cast.instant()) {
+                continue;
+            }
             let feet = match unit {
                 None => player_feet,
                 Some(id) => match feet_of.get(id) {
@@ -2058,7 +2080,8 @@ impl App {
         game.combos.retain(|_, (start, length)| now.duration_since(*start) < *length);
         for (unit, &(start, length)) in &game.combos {
             let Some([x, y]) = head(unit) else { continue };
-            let [left, top] = [x - overhead::CAST_BAR[0] / 2.0, y + overhead::CAST_BAR[1] + 1.0];
+            let bar = if is_glass { glass::cast_art::SIZE[1] } else { overhead::CAST_BAR[1] };
+            let [left, top] = [x - overhead::CAST_BAR[0] / 2.0, y + bar + 1.0];
             base.sprites.push((border, [left, top], overhead::CAST_BAR));
             base.sprites.push((background, [left + 1.0, top + 1.0], [overhead::CAST_BAR[0] - 2.0, overhead::CAST_BAR[1] - 2.0]));
             base.sprites.push((
@@ -4289,6 +4312,24 @@ impl App {
                 }
             }
         }
+        // The casts' own look (`cast_fx`), of those whose caster shows; others' fainter and plainer in a crowd.
+        let mut cast_shapes = cast_fx::Shapes::default();
+        if effects_on && !game.effects.min && is_glass && assets.glass.cast_fx.is_some() && self.graphics.vfx_intensity > 0 {
+            let casts = game.cast_fx.all();
+            for &(unit, cast) in &casts {
+                let Some(feet) = feet_of_unit(unit).filter(|_| !hidden(unit)) else { continue };
+                let cells = f32::hypot(feet[0] - player_feet[0], feet[2] - player_feet[2]) / world::CELL;
+                let guard = if unit.is_none() { Some(cast_fx::FULL) } else { cast_fx::guard(cells, casts.len(), game.units.len(), cast.instant()) };
+                let person = unit.is_none_or(|id| game.units.get(&id).is_some_and(|actor| actor.kind == PLAYER));
+                let Some(guard) = guard.filter(|_| person || !cast.instant()) else { continue };
+                // The staff is on the side the caster faces.
+                let right_hand = game.facing_phi(unit.unwrap_or(game.account_id)).is_none_or(|phi| phi >= 180);
+                let intensity = f32::from(self.graphics.vfx_intensity) / 100.0;
+                let (right, up, calm) = (view.right, view.up, self.graphics.reduce_flash);
+                cast_shapes.add(cast, &cast_fx::Place { feet, right, up, right_hand, person, guard, intensity, calm, ground: &ground_at }, now);
+            }
+        }
+        let cast_meshes = assets.glass.cast_fx.as_ref().map_or_else(Vec::new, |art| cast_shapes.meshes(art));
         // Magic squares under ground casts, for as long as their casts last; flat on the ground, a little over it.
         game.cast_squares.retain(|caster, square| square.alive(now) && game.casts.contains_key(caster));
         if let Some(texture) = &assets.magic_target {
@@ -4406,6 +4447,7 @@ impl App {
             effects: &effect_quads,
             glows: &glows,
             meshes: &effect_meshes,
+            casts: &cast_meshes,
             emitters: &emitter_meshes,
             emitter_looks: &emitter_looks,
             screen: &screen_shapes,
