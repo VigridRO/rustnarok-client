@@ -1622,8 +1622,8 @@ impl App {
                         actor.fade_out(Instant::now(), OUT_OF_SIGHT_FADE_MS);
                         game.unit_hp.remove(&id);
                     }
-                    // A teleport shown as the skin's own: the leaver stands in it until it bursts.
-                    (3, Some(actor))
+                    // A teleport or a logout shown as the skin's own: the leaver stands in it until it bursts.
+                    (2 | 3, Some(actor))
                         if id != game.account_id && actor.kind == PLAYER && actor.hide_option & GM_HIDE == 0 && game.effects.own_warp(warp_rune::LEAVING) =>
                     {
                         let now = Instant::now();
