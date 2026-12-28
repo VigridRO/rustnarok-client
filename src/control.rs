@@ -2294,6 +2294,11 @@ fn game_state(app: &App, game: &Game) -> Value {
         "item_window": game.item_window.as_ref().map(|window| window.shown.item),
         // The magic squares under ground casts: the target cell, the width in cells and where the cell is on the screen.
         "cast_squares": game.cast_squares.values().map(|square| json!({"cell": square.cell, "width": square.width, "point": cell_on_screen(square.cell)})).collect::<Vec<_>>(),
+        // The casts' own look (`cast_fx`): the caster (null: the player), the phase it's in, how much is through and whether hits leave it.
+        "cast_fx": game.cast_fx.all().into_iter().map(|(unit, cast)| {
+            let now = Instant::now();
+            json!({"unit": unit, "phase": cast.phase(now).name(), "done": cast.done(now), "element": cast.element, "steady": cast.steady, "instant": cast.instant()})
+        }).collect::<Vec<_>>(),
         // The red cells casts will hit: the caster's cell in the middle, the cells across and down, and that cell on the screen.
         "skill_areas": game.skill_areas.iter().map(|area| json!({"cell": area.cell, "size": area.size, "point": cell_on_screen(area.cell)})).collect::<Vec<_>>(),
         // How many units show each status mark (the player too).
@@ -2496,6 +2501,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         "start_maximized": app.graphics.start_maximized,
         "fps_ping": app.graphics.fps_ping, "meter": {"fps": app.meter.fps, "ping_ms": app.meter.ping.map(|ping| ping.as_millis() as u64), "frame_ms": app.meter.frame_ms},
         "navi_icons": app.graphics.navi_icons,
+        "vfx_intensity": app.graphics.vfx_intensity, "reduce_flash": app.graphics.reduce_flash,
         "extended_damage": app.graphics.extended_damage, "font": app.graphics.font,
         "font_index": rustnarok_client::text::index_of(rustnarok_client::text::choices(), &app.graphics.font),
         // The skin picked ("" for the basic look) and its row in Basic's list (0 for the basic look), the ones the list
@@ -2712,6 +2718,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("capturing", Fair),
         ("card_view", Fair),
         ("card_window_box", Fair),
+        ("cast_fx", Assist),
         ("cast_squares", Assist),
         ("catalog", Fair),
         ("chat", Fair),

@@ -1304,6 +1304,8 @@ struct Game {
     cart_refusals: [String; 2],
     /// Units casting (None = the player): when it began and how long it takes.
     casts: HashMap<Option<u32>, (Instant, Duration)>,
+    /// The same casts' own look and bar (`cast_fx`), which outlast them a little; the scripts' progress bars aren't in it.
+    cast_fx: cast_fx::Casts,
     /// The last web page an NPC's link opened, under the control socket (which doesn't open it).
     opened_page: Option<String>,
     /// The player's progress bar (a script's `progressbar`).

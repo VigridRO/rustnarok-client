@@ -407,6 +407,7 @@ impl App {
                     quest_npc: None,
                     slot: None,
                     casts: HashMap::new(),
+                    cast_fx: cast_fx::Casts::default(),
                     progress: ProgressBar::default(),
                     opened_page: None,
                     cast_squares: HashMap::new(),
@@ -3840,14 +3841,24 @@ impl App {
             MapEvent::SkillRemoved(id) => game.skills.retain(|skill| skill.id != id),
             MapEvent::Casting { source, target, cell, skill, element, cast_ms } => {
                 crate::autohunt::cast(game, source, target, cell, skill, cast_ms);
+                game.cast_fx.start((source != game.account_id).then_some(source), skill, element, cast_ms, Instant::now());
+                // The skin's own look of a cast (`cast_fx`) takes the place of the usual auras; their sounds stay.
+                let own_cast = crate::window::glass() && !game.effects.min && self.assets.as_ref().is_some_and(|assets| assets.glass.cast_fx.is_some());
                 // A cast with a cast time glows under the caster in its skill's aura: the element's color (EF_BEGINSPELL*),
                 // Bash's burst, a fixed effect or none (`Table::cast_aura`).
                 if cast_ms > 0
                     && let Some(gpu) = gpu
                     && let Some(effect) = table.cast_aura(skill, CAST_AURAS.get(element as usize).copied().unwrap_or(CAST_AURAS[0]))
                 {
-                    game.play_cast_aura(gpu, grf, table, effect, source, cast_ms);
-                    if effects::is_cast_aura(effect) {
+                    // A monster's own aura (a boss's warning) stays; only the common ones by element go.
+                    let person = source == game.account_id || game.units.get(&source).is_some_and(|actor| actor.kind == PLAYER);
+                    let own_cast = own_cast && (person || CAST_AURAS.contains(&effect) || effect == effects::CASTER_EFFECT);
+                    if !own_cast || effect != effects::CASTER_EFFECT {
+                        game.play_cast_aura(gpu, grf, table, effect, source, cast_ms);
+                    } else if let Some(at) = game.feet(source, crate::control::now()) {
+                        game.effects.play_sounds(table, effect, at, Instant::now());
+                    }
+                    if effects::is_cast_aura(effect) && !own_cast {
                         game.effects.play_aura(gpu, grf, (source != game.account_id).then_some(source), effect, cast_ms, Instant::now());
                     }
                 }
@@ -3912,6 +3923,7 @@ impl App {
                 // A monster's skill on the player counts as its hit for the auto hunt, like a normal attack.
                 crate::autohunt::hit(game, &act, Some(skill));
                 game.casts.remove(&(act.source != game.account_id).then_some(act.source));
+                game.cast_fx.release((act.source != game.account_id).then_some(act.source), skill, Instant::now());
                 let me = game.account_id;
                 // Damage from a skill's unit on the ground (Storm Gust, Thunderstorm, Lord of Vermilion, Meteor Storm,
                 // Heaven's Drive): no caster to move, its own hit effect, hits from now.
@@ -4123,6 +4135,7 @@ impl App {
             }
             MapEvent::SkillUsed { skill, amount, target, source, ok } => {
                 game.casts.remove(&(source != game.account_id).then_some(source));
+                game.cast_fx.release((source != game.account_id).then_some(source), skill, Instant::now());
                 let me = game.account_id;
                 let target_cell = if target == me { Some(game.player.cell) } else { game.units.get(&target).map(|actor| actor.cell) };
                 if source != target
@@ -4234,6 +4247,7 @@ impl App {
             }
             MapEvent::GroundSkill { skill, source, level, cell } => {
                 game.casts.remove(&(source != game.account_id).then_some(source));
+                game.cast_fx.release((source != game.account_id).then_some(source), skill, Instant::now());
                 // At the cell or on the caster; a skill the table lacks: its effect at the cell and on the caster.
                 match (table.ground(skill), gpu) {
                     (Some(ground), Some(gpu)) => {
@@ -4342,6 +4356,7 @@ impl App {
                 let caster = (source != game.account_id).then_some(source);
                 game.effects.cut_twilight();
                 game.effects.fourth_job_cast_cancelled(caster);
+                game.cast_fx.cancel(caster, Instant::now());
                 game.casts.remove(&caster);
                 game.cast_squares.remove(&caster);
             }

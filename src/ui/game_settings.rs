@@ -96,13 +96,17 @@ const ROW_TEXT_WIDTH: f32 = 252.0;
 type Worded = (usize, &'static str);
 /// Effects (/effect), the aura shown (/aura2), the mini aura (/aura), the screen shaking (/quake), the extended damage
 /// numbers (the English table lacks their lines, 4164–4166).
-const SWITCHES: [(Worded, Worded); 5] = [
+const SWITCHES: [(Worded, Worded); 6] = [
     ((3172, "Effects"), (37, "")),
     ((4160, "Show aura"), (3162, "")),
     ((4163, "Mini aura"), (710, "")),
     ((2805, "Screen shake"), (3161, "")),
     ((4164, "Extended damage"), (usize::MAX, "Big damage in thousands (K) or millions (M)")),
+    ((usize::MAX, "Reduce flashes"), (usize::MAX, "Casting effects without pulses and bursts of light")),
 ];
+/// The Effect page's row under its switches: how strong the casting effects are, between two arrows.
+const VFX_ROW: usize = SWITCHES.len();
+const VFX_TITLE: &str = "Casting effects";
 /// The Control page's row, laid out as the Effect page's: the game's Quick Slots (TT_QUICK_SLOT_ON_OFF, on at first),
 /// the quick slot window. Its words are ours; the game's come from GameSettings.lub, which this data lacks.
 const CONTROL_ROWS: [(&str, &str); 1] = [("Quick Slots", "The two quick slots in a window of their own")];
@@ -272,6 +276,8 @@ pub enum Hit {
     Font(isize),
     /// The UI size row's left (-1, smaller) or right (1, bigger) arrow.
     Size(isize),
+    /// The casting effects' left (-1, weaker) or right (1, stronger) arrow.
+    Vfx(isize),
     /// The skin's combo box, which opens and shuts its list, and a row of the open list (0 the basic look, then the
     /// skins).
     SkinBox,
@@ -304,6 +310,7 @@ impl Hit {
             Self::HdMode(by) => step("hd", by),
             Self::Font(by) => step("font", by),
             Self::Size(by) => step("ui_size", by),
+            Self::Vfx(by) => step("vfx", by),
             Self::SkinBox => "skin_box".into(),
             Self::Skin(row) => format!("skin:{row}"),
             Self::Auto => "settings_auto_open".into(),
@@ -432,7 +439,12 @@ impl GameSettings {
                     ]);
                 }
             }
-            EFFECT | CONTROL => controls.extend((0..row_count(self.tab)).map(|row| (Hit::Switch(row), glass_row(self.tab, row)))),
+            EFFECT | CONTROL => {
+                controls.extend((0..row_count(self.tab)).map(|row| (Hit::Switch(row), glass_row(self.tab, row))));
+                if self.tab == EFFECT {
+                    controls.extend([-1, 1].map(Hit::Vfx).into_iter().zip(glass_arrows(glass_row(EFFECT, VFX_ROW))));
+                }
+            }
             GRAPHICS => {
                 controls.extend([-1, 1].map(Hit::HdMode).into_iter().zip(glass_arrows(GLASS_HD_ROW)));
                 controls.extend([true, false].map(Hit::Screen).into_iter().zip(GLASS_SCREENS));
@@ -538,6 +550,10 @@ impl GameSettings {
             }
             EFFECT | CONTROL => {
                 let row = ((y - 1.0) / ROW).floor();
+                if self.tab == EFFECT && row == VFX_ROW as f32 {
+                    let arrow = [(FONT_LESS, -1), (FONT_MORE, 1)].into_iter().find(|&(left, _)| (left..left + ARROW).contains(&x));
+                    return Some(arrow.map_or(Hit::Window, |(_, by)| Hit::Vfx(by)));
+                }
                 if (0.0..row_count(self.tab) as f32).contains(&row) && x < ROW_TITLE { Hit::Switch(row as usize) } else { Hit::Window }
             }
             GRAPHICS if (SCREEN_TOP..SCREEN_TOP + 32.0).contains(&y) => {
@@ -696,6 +712,10 @@ impl GameSettings {
                 graphics.font = text::stepped(text::choices(), &graphics.font, by).to_owned();
                 Some(Action::Graphics)
             }
+            Hit::Vfx(by) => {
+                graphics.vfx_intensity = options::vfx_stepped(graphics.vfx_intensity, by);
+                Some(Action::Graphics)
+            }
             // Picking a size turns the UI scale on: off, no size shows.
             Hit::Size(by) => {
                 graphics.ui_size = options::ui_size_stepped(graphics.ui_size, by);
@@ -771,6 +791,10 @@ impl GameSettings {
                     (0..row_count(self.tab))
                         .map(|row| (format!("switch:{row}"), place([SWITCH[0], PAGE_TOP + row_top(self.tab, row) + SWITCH[1]], [20.0, 15.0]))),
                 );
+                if self.tab == EFFECT {
+                    let top = PAGE_TOP + row_top(EFFECT, VFX_ROW) + 5.0;
+                    boxes.extend([("vfx_less", FONT_LESS), ("vfx_more", FONT_MORE)].map(|(name, x)| (name.to_owned(), place([x, top], [ARROW, ARROW]))));
+                }
             }
             // The rows shown: the switches (`switch:<row>`, by their row in the page, scrolled or not), the UI size's
             // and the font's arrows; and the scroll bar's `settings_scroll_up`, `_down` and `_thumb`.
@@ -893,6 +917,15 @@ impl GameSettings {
                     layer.sprites.push((check, page([SWITCH[0], top + SWITCH[1] + 2.0]), check.size));
                     layer.texts.push((window::fit(font, title, ROW_TEXT - ROW_TITLE - 4.0), page([ROW_TITLE, top + 6.0]), black));
                     layer.texts.push((window::fit(font, text, width), page([ROW_TEXT, top + 6.0]), black));
+                }
+                if self.tab == EFFECT {
+                    let top = row_top(EFFECT, VFX_ROW);
+                    layer.texts.push((VFX_TITLE.to_owned(), page([ROW_TITLE, top + 6.0]), black));
+                    let [less, more] = &options.arrows;
+                    layer.sprites.push((less, page([FONT_LESS, top + 5.0]), less.size));
+                    layer.sprites.push((more, page([FONT_MORE, top + 5.0]), more.size));
+                    let (value, room) = (options::vfx_label(graphics.vfx_intensity), FONT_MORE - FONT_LESS - ARROW);
+                    layer.texts.push((value.to_owned(), page([FONT_LESS + ARROW + ((room - font.width(value)) / 2.0).floor(), top + 6.0]), black));
                 }
                 if self.tab == EXTRAS {
                     // The UI size (the 4:3 screen the interface is as large as on) and the font's name, each centred
@@ -1029,7 +1062,10 @@ impl GameSettings {
             }
             EFFECT | CONTROL => {
                 let (icon, words) = if self.tab == EFFECT { (CardIcon::Sparkle, "EFFECTS") } else { (CardIcon::Keyboard, "CONTROLS") };
-                card(layer, glass_rows_card(rows.len()), icon, words);
+                card(layer, glass_rows_card(rows.len() + usize::from(self.tab == EFFECT)), icon, words);
+                if self.tab == EFFECT {
+                    value_row(layer, glass_row(EFFECT, VFX_ROW), VFX_TITLE, options::vfx_label(graphics.vfx_intensity));
+                }
             }
             GRAPHICS => {
                 card(layer, GLASS_HD_CARD, CardIcon::Sparkle, "GRAPHICS");
@@ -1066,9 +1102,9 @@ impl GameSettings {
                     }
                 }
                 Hit::Auto => draw_hex_button(layer, glass, font, corner, "OPEN", HexLook::Gold, true, hovered),
-                Hit::Less(_) | Hit::More(_) | Hit::HdMode(_) | Hit::Size(_) | Hit::Font(_) => {
+                Hit::Less(_) | Hit::More(_) | Hit::HdMode(_) | Hit::Size(_) | Hit::Font(_) | Hit::Vfx(_) => {
                     glass.tech.btn_secondary[usize::from(hovered)].draw(layer, corner, extent);
-                    let arrow = &art.arrows[usize::from(matches!(control, Hit::More(_) | Hit::HdMode(1) | Hit::Size(1) | Hit::Font(1)))];
+                    let arrow = &art.arrows[usize::from(matches!(control, Hit::More(_) | Hit::HdMode(1) | Hit::Size(1) | Hit::Font(1) | Hit::Vfx(1)))];
                     layer.sprites.push((arrow, middle(corner, extent, arrow.size), arrow.size));
                 }
                 Hit::Track(row, _) => {
@@ -1330,14 +1366,15 @@ fn row_count(tab: usize) -> usize {
 }
 
 /// Whether an Effect page switch is on: effects shown, the aura shown, the mini aura, the screen shaking, the extended
-/// damage numbers.
+/// damage numbers, fewer flashes.
 pub fn switch_on(graphics: &GraphicsSettings, row: usize) -> bool {
     match row {
         0 => graphics.effects_on,
         1 => !graphics.aura_off,
         2 => !graphics.aura,
         3 => graphics.quake,
-        _ => graphics.extended_damage,
+        4 => graphics.extended_damage,
+        _ => graphics.reduce_flash,
     }
 }
 
@@ -1384,7 +1421,8 @@ fn set_switch(graphics: &mut GraphicsSettings, row: usize, on: bool) {
         1 => graphics.aura_off = !on,
         2 => graphics.aura = !on,
         3 => graphics.quake = on,
-        _ => graphics.extended_damage = on,
+        4 => graphics.extended_damage = on,
+        _ => graphics.reduce_flash = on,
     }
 }
 
@@ -1452,6 +1490,14 @@ mod tests {
         assert!(switch_on(&graphics, 4));
         window.click(Hit::Switch(4), &mut sound, &mut graphics);
         assert!(!graphics.extended_damage);
+        // Fewer flashes start off; under them the casting effects step down from full and stop there.
+        window.click(Hit::Switch(5), &mut sound, &mut graphics);
+        assert!(graphics.reduce_flash && switch_on(&graphics, 5));
+        let row = PAGE_TOP + 1.0 + VFX_ROW as f32 * ROW + 8.0;
+        assert_eq!((window.hit(at([FONT_LESS + 3.0, row])), window.hit(at([FONT_MORE + 3.0, row]))), (Some(Hit::Vfx(-1)), Some(Hit::Vfx(1))));
+        assert_eq!(window.hit(at([12.0, row])), Some(Hit::Window), "no switch on that row");
+        window.click(Hit::Vfx(-1), &mut sound, &mut graphics);
+        assert_eq!((graphics.vfx_intensity, options::vfx_label(graphics.vfx_intensity)), (70, "Medium"));
         // Apply does nothing but on the Graphics page, where it sets the screen mode picked.
         assert_eq!(window.click(Hit::Apply, &mut sound, &mut graphics), None);
         window.click(Hit::Tab(GRAPHICS), &mut sound, &mut graphics);

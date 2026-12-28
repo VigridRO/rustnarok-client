@@ -29,6 +29,19 @@ pub fn hd_mode_stepped(mode: u8, by: isize) -> u8 {
     (isize::from(mode.min(2)) + by).rem_euclid(HD_MODES.len() as isize) as u8
 }
 
+/// How strong the casting effects are (`cast_fx`), in percent, and what the settings call it.
+pub const VFX_LEVELS: [(u8, &str); 4] = [(0, "Off"), (40, "Low"), (70, "Medium"), (100, "Full")];
+
+/// The casting effects' next level down or up from `level`, stopping at the ends.
+pub fn vfx_stepped(level: u8, by: isize) -> u8 {
+    let at = VFX_LEVELS.iter().position(|&(each, _)| each >= level).unwrap_or(VFX_LEVELS.len() - 1);
+    VFX_LEVELS[at.saturating_add_signed(by).min(VFX_LEVELS.len() - 1)].0
+}
+
+pub fn vfx_label(level: u8) -> &'static str {
+    VFX_LEVELS.iter().find(|&&(each, _)| each == level).map_or("", |&(_, label)| label)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphicsSettings {
     pub effects_on: bool,
@@ -83,6 +96,9 @@ pub struct GraphicsSettings {
     /// The Equipment window's Damage tab: how damage numbers look (`actor::DAMAGE_LOOKS`), and which way they fly.
     pub damage_look: u8,
     pub damage_side: u8,
+    /// Vigrid's casting effects: how strong (`VFX_LEVELS`), and without pulses and bursts of light.
+    pub vfx_intensity: u8,
+    pub reduce_flash: bool,
 }
 
 impl Default for GraphicsSettings {
@@ -118,6 +134,8 @@ impl Default for GraphicsSettings {
             hd_mode: 2,
             damage_look: 0,
             damage_side: 0,
+            vfx_intensity: 100,
+            reduce_flash: false,
         }
     }
 }
@@ -180,6 +198,8 @@ impl GraphicsSettings {
             start_maximized: words.next().is_some_and(|value| value != "0"),
             damage_look: words.next().and_then(|look| look.parse().ok()).filter(|look| (0..4).contains(look)).unwrap_or(0),
             damage_side: words.next().and_then(|side| side.parse().ok()).filter(|side| (0..4).contains(side)).unwrap_or(0),
+            vfx_intensity: words.next().and_then(|level| level.parse().ok()).filter(|level| VFX_LEVELS.iter().any(|(each, _)| each == level)).unwrap_or(100),
+            reduce_flash: words.next().is_some_and(|value| value != "0"),
             font: Some(font.trim()).filter(|font| !font.is_empty()).unwrap_or(DEFAULT_FONT).to_owned(),
             skin: skin_line.map_or_else(|| crate::window::GLASS_SKIN.to_owned(), |skin| skin.trim_end_matches('\r').to_owned()),
             hd_mode: hd.trim().parse::<u8>().ok().filter(|&m| m < HD_MODES.len() as u8).unwrap_or(2),
@@ -214,7 +234,7 @@ impl GraphicsSettings {
             + " "
             + &self.navi_icons.to_string()
             + &[self.fps_ping, self.wasd_walk, self.wheel_target, self.target_ring, self.start_maximized].map(|on| if on { " 1" } else { " 0" }).concat()
-            + &format!(" {} {}", self.damage_look, self.damage_side)
+            + &format!(" {} {} {} {}", self.damage_look, self.damage_side, self.vfx_intensity, u8::from(self.reduce_flash))
             + "\n"
             + &self.font
             + "\n"
@@ -291,6 +311,8 @@ mod tests {
             hd_mode: 1,
             damage_look: 2,
             damage_side: 3,
+            vfx_intensity: 40,
+            reduce_flash: true,
         };
         settings.save_to(&path);
         assert_eq!(GraphicsSettings::load_from(&path), settings);
@@ -323,6 +345,10 @@ mod tests {
             GraphicsSettings::load_from(&path),
             GraphicsSettings { navi_icons: 5, fps_ping: true, wheel_target: true, target_ring: true, ..GraphicsSettings::default() }
         );
+        // The casting effects are full in a file from before them, or with a level that isn't one.
+        std::fs::write(&path, "1 1 0 1 0 0 1 1 0 0 0 0 0 1 1 0 0 0 768 1 0 0 0 0 0 0 0 55 1\nTahoma").unwrap();
+        assert_eq!(GraphicsSettings::load_from(&path), GraphicsSettings { reduce_flash: true, ..GraphicsSettings::default() });
+        assert_eq!([(100, 1), (100, -1), (40, -1), (0, -1)].map(|(level, by)| vfx_stepped(level, by)), [100, 70, 0, 0]);
         // Start maximized follows them, off in a file from before it.
         std::fs::write(&path, "1 1 0 1 0 0 1 1 0 0 0 0 0 1 1 0 0 0 768 1 0 0 0 0 1\nTahoma").unwrap();
         assert_eq!(GraphicsSettings::load_from(&path), GraphicsSettings { start_maximized: true, ..GraphicsSettings::default() });

@@ -20,7 +20,7 @@ use crate::render::{Gpu, ScratchBuffer, Texture, WorldPass};
 pub const CELL: f32 = 5.0;
 // Camera and sprite scale as tuned against the official client (vFov 15, zoom 125 = 62.5 cells).
 /// World units per sprite pixel (about 35 sprite pixels per cell).
-const SPRITE_SCALE: f32 = CELL / 35.0;
+pub const SPRITE_SCALE: f32 = CELL / 35.0;
 /// The logical screen's height in pixels (`screen()` in main.rs): the field of view is vertical, so a screen pixel is
 /// this fraction of the view's height at any aspect.
 pub const SCREEN_HEIGHT: f32 = 768.0;
@@ -290,6 +290,7 @@ struct GroundVertex {
 
 const SPRITE_ATTRIBUTES: [wgpu::VertexAttribute; 6] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x2, 3 => Float32x4, 4 => Float32x2, 5 => Float32x3];
+const CAST_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x4];
 const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4];
 
 #[repr(C)]
@@ -627,6 +628,50 @@ fn mesh_vertex(position: vec3<f32>, uv: vec2<f32>, tint: vec4<f32>) -> MeshOutpu
     return vec4(apply_fog(color.rgb, in.fog), color.a);
 }
 
+// A cast's own look: pixel pictures added on, unfogged. `look` is `CastVertex::look`.
+struct CastOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) tint: vec4<f32>,
+                    @location(2) @interpolate(flat) look: vec4<f32> };
+
+@vertex fn cast_vs(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) tint: vec4<f32>,
+                   @location(3) look: vec4<f32>) -> CastOutput {
+    var out: CastOutput;
+    out.position = globals.view_projection * vec4(position, 1.0);
+    out.position.z = max(out.position.z - look.z * out.position.w, 0.0);
+    out.uv = uv;
+    out.tint = tint;
+    out.look = look;
+    return out;
+}
+
+@fragment fn cast_fs(in: CastOutput) -> @location(0) vec4<f32> {
+    // Four samples to a screen pixel: seen at a slant, a ring's letters would break up with one.
+    let across = dpdx(in.uv) * 0.25;
+    let down = dpdy(in.uv) * 0.25;
+    let texel = (textureSample(image, image_sampler, in.uv - across - down) + textureSample(image, image_sampler, in.uv + across - down)
+        + textureSample(image, image_sampler, in.uv - across + down) + textureSample(image, image_sampler, in.uv + across + down)) * 0.25;
+    let size = vec2<f32>(textureDimensions(image, 0));
+    let pixel = floor(in.uv * size);
+    if (in.look.x < -1.5) {
+        // The shade: dark navy, softer in steps toward the rim.
+        let far = length((pixel + 0.5) / size - 0.5) * 2.0;
+        let dark = floor(smoothstep(1.0, 0.72, far) * 6.0 + 0.5) / 6.0 * in.tint.a;
+        return vec4(vec3(0.003, 0.006, 0.016) * dark, dark);
+    }
+    var bright = texel.a;
+    if (in.look.x >= 0.0) {
+        // The track: its marks, and the arc clockwise from the top as far as the cast has come, brightest at its head.
+        let from_middle = (pixel + 0.5) / size - 0.5;
+        let turn = fract(atan2(from_middle.x, -from_middle.y) / 6.2831853 + 1.0);
+        let filled = step(turn, in.look.x);
+        let head = filled * smoothstep(in.look.x - 0.06, in.look.x, turn);
+        bright = max(texel.r * 0.7, texel.g * filled * (0.75 + 0.5 * head));
+    }
+    let noise = fract(sin(dot(pixel, vec2(12.9898, 78.233))) * 43758.547);
+    if (noise < in.look.w || bright < 1.0 / 255.0) { discard; }
+    let white = in.look.y * smoothstep(0.6, 1.0, bright);
+    return vec4((in.tint.rgb * bright + vec3(white)) * in.tint.a, 0.0);
+}
+
 // A map emitter's particles: nothing where the alpha comes to nothing, whatever the blend.
 @fragment fn mesh_test_fs(in: MeshOutput) -> @location(0) vec4<f32> {
     let color = textureSample(image, image_sampler, in.uv) * in.tint;
@@ -762,6 +807,20 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     pub tint: [f32; 4],
 }
+
+/// A corner of a cast's own look (`cast_fx`): added on, its brightness its texture's alpha.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CastVertex {
+    pub position: [f32; 3],
+    pub uv: [f32; 2],
+    pub tint: [f32; 4],
+    /// How much of the progress arc is filled (-1: a picture without one, -2: the dark shade under the circle), how white the brightest pixels are, how far
+    /// it's drawn toward the camera (in depth), and how many of its pixels have crumbled away.
+    pub look: [f32; 4],
+}
+
+pub type CastMesh<'a> = (&'a Texture, Vec<CastVertex>);
 
 /// tint_c = 1 − (1 − L_c)(1 − ambient_c). Sprites, water, effects, the background and the fog do not use it.
 pub fn scene_tint(l: [f32; 3], ambient: [f32; 3]) -> [f32; 3] {
@@ -932,6 +991,8 @@ pub struct World {
     cover_pipeline: wgpu::RenderPipeline,
     mesh_pipelines: [wgpu::RenderPipeline; 2],
     top_mesh_pipelines: [wgpu::RenderPipeline; 2],
+    /// The casts' own look: added on as it comes (one and one), but for the shade under it, which has alpha.
+    cast_pipeline: wgpu::RenderPipeline,
     /// The world objects' lists (`world_fx::List`): opaque; the floor's, blended and added; with the sprites, solid and
     /// soft. Their translucent list uses the blended mesh pipeline.
     fx_opaque_pipeline: wgpu::RenderPipeline,
@@ -940,8 +1001,8 @@ pub struct World {
     /// Workaround for Mesa D3D12 OpenGL ES `glClearDepthf(1.0)` bug: resets depth to 1.0 with a single triangle.
     clear_depth_pipeline: Option<wgpu::RenderPipeline>,
     depth: RefCell<Option<([u32; 2], wgpu::TextureView)>>,
-    /// Reusable dynamic vertex buffers (effects, screen, cover, glows, meshes, numbers, sprites) — avoids per-frame GPU allocs.
-    scratch: [ScratchBuffer; 7],
+    /// Reusable dynamic vertex buffers (effects, screen, cover, glows, meshes, numbers, sprites, casts) — avoids per-frame GPU allocs.
+    scratch: [ScratchBuffer; 8],
 }
 
 impl World {
@@ -1200,6 +1261,11 @@ impl World {
             pipeline_compared("mesh", "mesh_fs", mesh_buffer_layout(), Some(wgpu::BlendState::ALPHA_BLENDING), false, wgpu::CompareFunction::Always),
             pipeline_compared("mesh", "mesh_fs", mesh_buffer_layout(), Some(additive), false, wgpu::CompareFunction::Always),
         ];
+        let added =
+            wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha, operation: wgpu::BlendOperation::Add };
+        let cast_layout =
+            wgpu::VertexBufferLayout { array_stride: size_of::<CastVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &CAST_ATTRIBUTES };
+        let cast_pipeline = pipeline("cast", "cast_fs", cast_layout, Some(wgpu::BlendState { color: added, alpha: added }), false);
         let fx_opaque_pipeline = pipeline("mesh", "mesh_cut_fs", mesh_buffer_layout(), None, true);
         let fx_floor_pipelines = [
             pipeline("mesh_add", "mesh_fs", mesh_buffer_layout(), Some(wgpu::BlendState::ALPHA_BLENDING), false),
@@ -1308,6 +1374,7 @@ impl World {
             cover_pipeline,
             mesh_pipelines,
             top_mesh_pipelines,
+            cast_pipeline,
             fx_opaque_pipeline,
             fx_floor_pipelines,
             fx_sprite_pipelines,
@@ -1764,6 +1831,8 @@ pub struct WorldFrame<'a> {
     pub effects: &'a [EffectQuad<'a>],
     pub glows: &'a [Glow<'a>],
     pub meshes: &'a [EffectMesh<'a>],
+    /// The casts' own look, after the meshes.
+    pub casts: &'a [CastMesh<'a>],
     /// The map emitters' particles, drawn before the meshes, and the place of each one's look in the world's.
     pub emitters: &'a [EffectMesh<'a>],
     pub emitter_looks: &'a [usize],
@@ -1922,6 +1991,8 @@ impl WorldPass for WorldFrame<'_> {
             .flat_map(|(texture, vertices, _)| vertices.iter().map(|&vertex| MeshVertex { uv: texture.uv(vertex.uv), ..vertex }))
             .collect();
         let mesh_buffer = world.scratch[4].upload(gpu, "effect shapes", bytemuck::cast_slice(&mesh_vertices));
+        let cast_vertices: Vec<CastVertex> = self.casts.iter().flat_map(|(_, vertices)| vertices.iter().copied()).collect();
+        let cast_buffer = world.scratch[7].upload(gpu, "casts", bytemuck::cast_slice(&cast_vertices));
         let number_planes: Vec<[f32; 3]> =
             self.numbers.iter().map(|&(_, feet, .., layer)| plane(layer, view.depth_of(feet), view.pitch, view.distance)).collect();
         let number_vertices: Vec<SpriteVertex> = self
@@ -2080,6 +2151,17 @@ impl WorldPass for WorldFrame<'_> {
                 first += vertices.len() as u32;
             }
             draw_meshes(&mut pass, self.meshes, mesh_starts[4], |additive| &world.mesh_pipelines[usize::from(additive)]);
+        }
+        if let Some(buffer) = &cast_buffer {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.set_pipeline(&world.cast_pipeline);
+            let mut first = 0u32;
+            for (texture, vertices) in self.casts {
+                let next = first + vertices.len() as u32;
+                pass.set_bind_group(1, texture.bind_group(), &[]);
+                pass.draw(first..next, 0..1);
+                first = next;
+            }
         }
         if let Some(buffer) = &effect_buffer {
             pass.set_vertex_buffer(0, buffer.slice(..));
