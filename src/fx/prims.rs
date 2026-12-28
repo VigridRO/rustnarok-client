@@ -57,6 +57,7 @@ pub mod throw;
 pub mod transcend;
 pub mod vortex;
 pub mod walls;
+pub mod warp_rune;
 pub mod waterball;
 pub mod waves;
 pub mod wheels;

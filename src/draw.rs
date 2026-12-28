@@ -1551,14 +1551,16 @@ impl App {
                 quest_shown.push((head_marks::quest_anchor(*feet), sprite.frame_at(gpu, action, 0, Timing::Loop(elapsed))));
             }
         }
-        // The MVP sprite plays once over the winner, where emotions hang, following them.
+        // The MVP sprite plays once over the winner, following them. Its ACT places it from the feet (its banner is 141
+        // px up), unlike an emotion's, which is drawn round the point over the head.
         let mut mvp_shown = Vec::new();
         if let Some(sprite) = &mut game.mvp_sprite {
-            let length = sprite.index_ms(0).unwrap_or(emotion::SHOWN_MS);
-            game.mvps.retain(|_, start| head_marks::playing(now.duration_since(*start), length));
+            let elapsed = |start: &Instant| now.saturating_duration_since(*start).as_secs_f32() * 1000.0;
+            game.mvps.retain(|_, start| head_marks::mvp_alpha(elapsed(start)).is_some());
             for (unit, start) in &game.mvps {
                 let Some(feet) = unit.map_or(Some(player_feet), |id| feet_of.get(&id).copied()) else { continue };
-                mvp_shown.push((feet, sprite.frame_at(gpu, 0, 0, Timing::Loop(now.duration_since(*start).as_secs_f32() * 1000.0))));
+                let Some(alpha) = head_marks::mvp_alpha(elapsed(start)) else { continue };
+                mvp_shown.push((feet, alpha, sprite.frame_at(gpu, 0, 0, Timing::Loop(elapsed(start)))));
             }
         }
         // Status marks: stun stars, sleep, curse and silence's "..." over heads, the ice block at a frozen unit's feet.
@@ -1600,10 +1602,11 @@ impl App {
             }));
         }
         if let Some(sprite) = &game.mvp_sprite {
-            billboards.extend(mvp_shown.into_iter().flat_map(|(feet, placements)| {
-                let anchor = head_marks::anchor(feet, head_marks::ANCHOR);
-                placements.into_iter().enumerate().map(move |(layer, (key, position, size, angle))| {
-                    (sprite.texture(key), anchor, position, size, [1.0; 4], angle, DepthLayer { nudge: IN_FRONT + layer as f32, ..DepthLayer::default() })
+            billboards.extend(mvp_shown.into_iter().flat_map(|(feet, alpha, placements)| {
+                // Layer 0 is the banner; the rest is its confetti, which isn't drawn (Vigrid's choice).
+                placements.into_iter().take(1).map(move |(key, [x, y], size, angle)| {
+                    let at = [x, y - head_marks::MVP_LIFT];
+                    (sprite.texture(key), feet, at, size, [1.0, 1.0, 1.0, alpha], angle, DepthLayer { nudge: IN_FRONT, ..DepthLayer::default() })
                 })
             }));
         }
@@ -3980,14 +3983,14 @@ impl App {
             let pins = minimap_window::Pins { player: game.player.cell, party: &party_cells, guild: &guild, boss, quests: &quests };
             game.minimap_window.draw(&mut minimap_layer, &mut minimap_tooltip, &assets.chrome, font, messages, &title, size, &pins, pointer, naming_caret);
         }
-        // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin.
+        // Smooth 0.28 s arrival fade-out right after a map finishes loading in Glass skin; fainter for a warp on the map.
         let mut fade_layer = Layer::over();
         if self.graphics.skin == "Glass"
-            && let Some(started) = self.map_fade
+            && let Some((started, strength)) = self.map_fade
         {
             let t = (now.saturating_duration_since(started).as_secs_f32() / 0.28).clamp(0.0, 1.0);
             if t < 1.0 {
-                let opacity = (1.0 - t) * (1.0 - t);
+                let opacity = strength * (1.0 - t) * (1.0 - t);
                 fade_layer.faded = 1.0 - opacity;
                 fade_layer.sprites.push((&assets.glass.loading.fade, [0.0, 0.0], screen()));
                 gpu.window.request_redraw();
@@ -4160,6 +4163,8 @@ impl App {
         let ground = &game.world.gat;
         game.effects.settle_hits(now, feet_of_unit, |x, z| -ground.height_at([x / world::CELL, z / world::CELL]));
         let (mut effect_quads, mut effect_meshes) = (game.effects.quads(now, feet_of_unit), game.effects.meshes(now, feet_of_unit));
+        // Under what rises from them.
+        effect_meshes.splice(0..0, game.effects.warp_circles(now, feet_of_unit, |x, z| -ground.height_at([x / world::CELL, z / world::CELL])));
         if effects_on {
             effect_quads.extend(game.weather.spark_quads(&assets.weather, now));
         }

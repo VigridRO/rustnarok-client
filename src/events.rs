@@ -1,6 +1,7 @@
 //! What the servers send: the login, char and map servers' events, entering and changing maps.
 
 use super::*;
+use crate::prims::warp_rune;
 
 impl App {
     pub(crate) fn net_event(&mut self, event: NetEvent) {
@@ -1621,6 +1622,18 @@ impl App {
                         actor.fade_out(Instant::now(), OUT_OF_SIGHT_FADE_MS);
                         game.unit_hp.remove(&id);
                     }
+                    // A teleport shown as the skin's own: the leaver stands in it until it bursts.
+                    (3, Some(actor))
+                        if id != game.account_id && actor.kind == PLAYER && actor.hide_option & GM_HIDE == 0 && game.effects.own_warp(warp_rune::LEAVING) =>
+                    {
+                        let now = Instant::now();
+                        actor.stop_drawn(actor.cell, false, control::now());
+                        actor.vanish = Some(reason);
+                        let ticks = |count: f32| count * effects::HIT_TICK_MS;
+                        actor.fade_out(now + Duration::from_secs_f32(ticks(warp_rune::VANISH) / 1000.0), ticks(warp_rune::DISSOLVE));
+                        game.unit_hp.remove(&id);
+                        game.name_tags.remove(&id);
+                    }
                     _ => {
                         game.units.remove(&id);
                         game.unit_hp.remove(&id);
@@ -1789,6 +1802,15 @@ impl App {
                     game.unit_names = names::NameQueue::default();
                     let _ = game.session.loaded(tick);
                     game.player.loaded_at = Some(Instant::now());
+                    // What others see of an arrival, for our own too: the server never sends us our own entry. A hidden
+                    // character arrives without a word.
+                    // ponytail: our choice; the real client's own view of it isn't pinned down.
+                    self.map_fade = Some((Instant::now(), WARP_FADE));
+                    if game.player.hide_option & (GM_HIDE | actor::UNSEEN_OPTIONS) == 0
+                        && let Some(gpu) = gpu
+                    {
+                        game.play_effect(gpu, grf, table, EF_ENTRY2, game.account_id);
+                    }
                 } else {
                     game.map_notice = None;
                     self.show_loading(LoadTarget::Change { map, position });

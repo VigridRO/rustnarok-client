@@ -2219,6 +2219,11 @@ pub fn loading_picture(gpu: &Gpu, seed: usize) -> Option<Texture> {
     Some(gpu.picture(&skin_image(name)?))
 }
 
+/// One of the skin's own pictures of the warp (`prims::warp_rune`), with its own transparency.
+pub fn warp_picture(gpu: &Gpu, name: &str) -> Option<Texture> {
+    Some(gpu.texture(&skin_image(name)?, true))
+}
+
 /// A sharper picture of an item than the game data's, when the skin has one (`items/<id>.png`).
 pub fn item_art(id: u32) -> Option<RgbaImage> {
     skin_image(&format!("items/{id}.png"))

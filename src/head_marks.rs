@@ -92,9 +92,29 @@ pub fn playing(elapsed: std::time::Duration, length_ms: f32) -> bool {
     elapsed.as_secs_f32() * 1000.0 < length_ms
 }
 
+/// How many pixels over its ACT's own place the MVP sprite is drawn, so that the skill name called over the head leaves
+/// the banner's letters readable.
+// ponytail: our choice, not the ACT's.
+pub const MVP_LIFT: f32 = 36.0;
+
+/// The alpha of the MVP sprite's banner `elapsed_ms` after it started; None when it's over.
+// ponytail: the ACT holds its last frame for 19 s. Here the banner goes after 6 s; how long the real client shows it
+// isn't known.
+pub fn mvp_alpha(elapsed_ms: f32) -> Option<f32> {
+    /// The banner starts to fade, and how long that takes.
+    const FADES: f32 = 6000.0;
+    const FADE: f32 = 500.0;
+    (elapsed_ms < FADES + FADE).then(|| 1.0 - ((elapsed_ms - FADES) / FADE).clamp(0.0, 1.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mvp_banner_fades() {
+        assert_eq!([0.0, 6000.0, 6250.0, 6500.0].map(mvp_alpha), [Some(1.0), Some(1.0), Some(0.5), None]);
+    }
 
     #[test]
     fn picks_the_quest_marks_action() {

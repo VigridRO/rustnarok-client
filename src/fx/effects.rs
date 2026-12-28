@@ -14,7 +14,7 @@ use crate::actor::{Placed, SpriteSet, Timing};
 use crate::prims::{
     balls, blitz, body, bolts, boomerang, brawl, burst, cells, chi, circle, crowds, dancer, elemental, emblems, first, gaia, ground, guard, holes, huujin,
     kicks, knight, linker, map_looks, mechanic, monk, notes, painter, petals, portal, sage, shafts, shards, sheet, sight, sniper, snow, songs, soul, souls,
-    spears, sphere, spray, star, stone, tanji, throw, transcend, vortex, walls, waterball, waves, wheels,
+    spears, sphere, spray, star, stone, tanji, throw, transcend, vortex, walls, warp_rune, waterball, waves, wheels,
 };
 use crate::render::{Gpu, Texture};
 use crate::world::{self, CELL, EffectMesh, EffectQuad, MeshVertex, Vector};
@@ -1252,7 +1252,7 @@ fn sparks_shown(min: bool, dark: bool) -> bool {
     dark || !min
 }
 
-const HIT_TICK_MS: f32 = 16.0;
+pub const HIT_TICK_MS: f32 = 16.0;
 const HIT_TICKS: u32 = 50;
 const RING_TICKS: u32 = 10;
 const RING_TEXTURE: &str = "data\\texture\\effect\\ring_blue.tga";
@@ -1578,10 +1578,11 @@ pub fn is_banded(effect: u32) -> bool {
     )
 }
 
-/// How long a band effect lasts, in ticks: Heal and the arrival 100, the teleport and logout 200, Aura Blade's bloom 60.
+/// How long a band effect lasts, in ticks: Heal and the arrival 100, the teleport 90, the logout 200, Aura Blade's bloom 60.
 fn banded_ticks(effect: u32) -> u32 {
     match effect {
-        304 | 314 => 200,
+        304 => 90,
+        314 => 200,
         367 => 60,
         // Safety Wall stands until its skill unit goes.
         315 => u32::MAX / 4,
@@ -1872,11 +1873,33 @@ fn full_height(_band: usize, height: f32, _age: u32, _s: usize) -> f32 {
     height
 }
 
-/// The teleport's columns at a tick.
+/// The logout's columns at a tick.
 // ponytail: they stand still and fade out over the last 40 ticks.
 fn teleport_bands(ticks: u32, age: u32) -> [Band; 4] {
     let left = ticks.saturating_sub(age).min(40) as f32 / 40.0;
     TELEPORT_BANDS.map(|[radius, height, lean, turn, alpha]| Band { arc: 360.0, turn, radius, lean, height, alpha: alpha * left })
+}
+
+/// The teleport's columns at a tick: they shoot up in the first 14 ticks, turn against one another, then draw in to a
+/// thread while they fade from tick 45 on.
+// ponytail: our own motion, shorter and fainter than the file's still columns, which wash out to white on light ground.
+fn leaving_bands(ticks: u32, age: u32) -> [Band; 4] {
+    const SPIN: [f32; 4] = [6.0, -4.5, 3.0, -2.0];
+    let age = age as f32;
+    let up = 1.0 - (1.0 - (age / 14.0).min(1.0)).powi(3);
+    let out = ((age - 45.0) / (ticks as f32 - 45.0)).clamp(0.0, 1.0);
+    let mut bands = TELEPORT_BANDS.map(|[radius, height, lean, turn, alpha]| Band {
+        arc: 360.0,
+        turn,
+        radius: radius * (1.0 - 0.8 * out * out),
+        lean,
+        height: height * up,
+        alpha: alpha * 0.6 * (age / 6.0).min(1.0) * (1.0 - out),
+    });
+    for (band, spin) in bands.iter_mut().zip(SPIN) {
+        band.turn = (band.turn + spin * age).rem_euclid(360.0);
+    }
+    bands
 }
 
 /// The arrival's bands at a tick.
@@ -1968,7 +1991,7 @@ impl Banded {
                 let wall = |turn: f32, radius: f32| Band { arc: 360.0, turn, radius, lean: 90.0, height, alpha: wall_alpha(b, 29) };
                 return shaped(&[wall(self.turns[0], radius), wall(self.turns[1], radius + 0.2)], rim_height);
             }
-            304 => return shaped(&teleport_bands(self.ticks, age), full_height),
+            304 => return shaped(&leaving_bands(self.ticks, age), full_height),
             // ponytail: the logout stands as the teleport's columns, with the fade.
             314 => return shaped(&teleport_bands(self.ticks, age).map(|band| Band { alpha: band_fade(age), ..band }), rising_height),
             344 => return shaped(&arrival_bands(age), rising_height),
@@ -5202,6 +5225,11 @@ impl Effects {
             for path in [format!("data\\texture\\effect\\{}.tga", aura_look(id).0), SPARKLE_TEXTURE.to_owned()] {
                 self.textures.entry(path.clone()).or_insert_with(|| gpu.try_load_texture(grf, &path, true).ok());
             }
+            if warp_rune::is_warp(id) && crate::window::glass() {
+                for name in warp_rune::PICTURES {
+                    self.textures.entry(name.to_owned()).or_insert_with(|| crate::glass::warp_picture(gpu, name));
+                }
+            }
             let healing = matches!(id, 312 | 313 | 325);
             let whole = |n: u32| pick(0, n - 1) as f32;
             // Safety Wall's three walls take a turn each; the undead heal's two take a turn, a height, a radius and a turn.
@@ -6518,6 +6546,24 @@ impl Effects {
         self.prims.songs.shakes(unit, now) || self.prims.brawl.shaking(unit, now)
     }
 
+    /// Whether a warp's effect shows as the skin's own (`warp_rune`): in the Glass look, with all its pictures there.
+    pub fn own_warp(&self, effect: u32) -> bool {
+        warp_rune::is_warp(effect) && crate::window::glass() && warp_rune::PICTURES.iter().all(|name| matches!(self.textures.get(*name), Some(Some(_))))
+    }
+
+    /// The warps showing now as the skin's own: the effect, its age in ticks and the feet.
+    fn own_warps(&self, now: Instant, position_of: &impl Fn(Option<u32>) -> Option<Vector>) -> Vec<(u32, f32, Vector)> {
+        let on = self.auras.iter().filter(|aura| aura.start <= now && self.shows(aura.effect) && self.own_warp(aura.effect));
+        on.filter_map(|aura| Some((aura.effect, now.duration_since(aura.start).as_secs_f32() * 1000.0 / HIT_TICK_MS, aura.anchor.place(position_of)?)))
+            .collect()
+    }
+
+    /// The circles of the skin's own warps, laid over the ground (`ground`: the height at a point).
+    pub fn warp_circles(&self, now: Instant, position_of: impl Fn(Option<u32>) -> Option<Vector>, ground: impl Fn(f32, f32) -> f32) -> Vec<EffectMesh<'_>> {
+        let circles = self.own_warps(now, &position_of).into_iter().flat_map(|(effect, age, at)| warp_rune::circle_meshes(effect, age, at, &ground));
+        circles.filter_map(|(name, triangles)| Some((self.textures.get(name)?.as_ref()?, triangles, false))).collect()
+    }
+
     /// Whether effect `effect`'s parts draw: all of them, or with /effect off the force-drawn ones.
     fn shows(&self, effect: u32) -> bool {
         !self.only_forced || force_drawn(effect)
@@ -6605,7 +6651,13 @@ impl Effects {
             Some((texture, hit.ring(hit.tick(now), at), false))
         });
         let min = self.min;
-        let auras = self.auras.iter().filter(|aura| aura.start <= now && self.shows(aura.effect)).flat_map(|aura| {
+        let warps: Vec<EffectMesh<'_>> = self
+            .own_warps(now, &position_of)
+            .into_iter()
+            .flat_map(|(effect, age, at)| warp_rune::meshes(effect, age, at))
+            .filter_map(|(name, triangles)| Some((self.textures.get(name)?.as_ref()?, triangles, false)))
+            .collect();
+        let auras = self.auras.iter().filter(|aura| aura.start <= now && self.shows(aura.effect) && !self.own_warp(aura.effect)).flat_map(|aura| {
             let age = (now.duration_since(aura.start).as_secs_f32() * 1000.0 / HIT_TICK_MS) as u32;
             let (_, _, additive) = aura_look(aura.effect);
             let at = aura.anchor.place(&position_of);
@@ -6717,6 +6769,7 @@ impl Effects {
         });
         // The effects made in code are none of them force-drawn.
         let prims = spikes
+            .chain(warps)
             .chain(bolt_meshes)
             .chain(blitz_meshes)
             .chain(sphere_meshes)
@@ -6929,6 +6982,15 @@ impl Effects {
             let top = if floating.ray { -height } else { -height / 2.0 };
             let corners = [[-width / 2.0, top], [width / 2.0, top], [width / 2.0, top + height], [-width / 2.0, top + height]].map(corner);
             quads.push((texture, anchor, corners, color, floating.additive, false));
+        }
+        // The skin's own warp: what faces the camera.
+        for (effect, age, at) in self.own_warps(now, &position_of) {
+            for face in warp_rune::faces(effect, age, at) {
+                let Some(Some(texture)) = self.textures.get(face.picture) else { continue };
+                let corners = QUAD_UV.map(|uv| world::sprite_corner(face.corner, face.size, face.angle, uv).0);
+                let [red, green, blue] = face.colour;
+                quads.push((texture, face.at, corners, [red, green, blue, face.alpha], face.picture == warp_rune::BEAM, false));
+            }
         }
         // Heal's sparkles rising and fading.
         if let Some(Some(texture)) = self.textures.get(SPARKLE_TEXTURE) {
@@ -8648,12 +8710,17 @@ mod tests {
         let columns = teleport_bands(200, 0).map(|band| [band.radius, band.height, band.lean, band.turn, band.alpha]);
         assert_eq!(columns, TELEPORT_BANDS);
         assert_eq!(teleport_bands(200, 199)[0].alpha, 100.0 / 40.0);
+        // The teleport's shoot up, stand full, then draw in and are gone at the end.
+        assert!(leaving_bands(90, 0).iter().all(|band| band.height == 0.0 && band.alpha == 0.0));
+        let [standing, last] = [45, 90].map(|age| leaving_bands(90, age)[0]);
+        assert!((standing.radius, standing.height) == (1.5, 100.0) && (standing.alpha - 60.0).abs() < 1e-3);
+        assert!(last.alpha == 0.0 && (last.radius - 0.3).abs() < 1e-5);
         let arrival = arrival_bands(15).map(|band| [band.radius, band.height, band.lean, band.alpha]);
         assert_eq!(arrival, [[3.7, 30.0, 90.0, 75.0], [3.4, 30.0, 90.0, 75.0], [3.6, 4.0, 10.0, 75.0], [3.7, 4.0, 5.0, 75.0]]);
         // Their textures, colours and blends; how long they last.
         assert_eq!(aura_look(312), ("alpha_down", [0x8C, 0xD2, 0x8C], true));
         assert!([304, 314, 344].iter().all(|&effect| aura_look(effect).1 == [0x64, 0x64, 0xFF] && aura_look(effect).2));
-        assert_eq!([banded_ticks(312), banded_ticks(344), banded_ticks(304), banded_ticks(314)], [100, 100, 200, 200]);
+        assert_eq!([banded_ticks(312), banded_ticks(344), banded_ticks(304), banded_ticks(314)], [100, 100, 90, 200]);
         assert!(is_banded(325) && is_banded(12) && !is_banded(316));
     }
 
