@@ -1,5 +1,5 @@
 //! The World Atlas's pictures, drawn here: the round pins, the light round the chosen one, the cards' rims, and the
-//! world pictures of the data made ready for it (their boxes' lines taken out, cut into cards).
+//! world pictures of the data made ready for it (their boxes' lines taken out).
 
 use super::{HD, NineSlice, RgbaImage, Texture, cut_box_sdf, lerp_rgba, over, poly_sdf, seg_dist, slice_nine, ssaa_image};
 use crate::render::Gpu;
@@ -9,6 +9,11 @@ use image::Rgba;
 pub const ATLAS_PIN: f32 = 36.0;
 pub const ATLAS_DOT: f32 = 20.0;
 pub const ATLAS_RING: f32 = 64.0;
+/// A field's dot, its dark rim included.
+pub const ATLAS_BEAD: f32 = 10.0;
+/// The side of a dash or an arrow of a line across a world, and the turns it's drawn at: sprites don't turn.
+pub const WAY_MARK: f32 = 14.0;
+pub const WAY_TURNS: u32 = 24;
 /// How far a card's corners are cut.
 const CUT: f32 = 10.0;
 
@@ -16,13 +21,18 @@ pub struct AtlasArt {
     /// Town, field and dungeon.
     pub pins: [Texture; 3],
     pub dots: [Texture; 3],
+    pub bead: Texture,
+    /// The dark ground of a name.
+    pub tag: NineSlice,
     /// The ring at the steps of its pulse, faintest last.
     pub rings: [Texture; 6],
     /// A card's rim, and the chosen one's: nothing inside them.
     pub rims: [NineSlice; 2],
-    /// A step of a route, a tab's arrow down, and a Poring.
+    /// A step of the navigation's route and one of the ways that are always there, the arrows down and up, and a Poring.
     pub step: Texture,
+    pub ship: Texture,
     pub down: Texture,
+    pub up: Texture,
     pub poring: Texture,
     /// The minimap's toggles that are on: gold, blue and green.
     pub tints: [NineSlice; 3],
@@ -37,16 +47,35 @@ impl AtlasArt {
         Self {
             pins: pins(ATLAS_PIN, false),
             dots: pins(ATLAS_DOT, true),
+            bead: tex(ssaa_image(ATLAS_BEAD as u32, ATLAS_BEAD as u32, |x, y| {
+                let far = (x - ATLAS_BEAD * 0.5).hypot(y - ATLAS_BEAD * 0.5);
+                let light = ink([0xC4, 0xFF, 0xDC], 0.8 * (1.6 - (x - 4.3).hypot(y - 4.1)));
+                over(over(ink([0x03, 0x12, 0x10], 0.85 * (4.5 - far)), ink([0x3C, 0xC0, 0x7C], 3.3 - far)), light)
+            })),
+            tag: NineSlice {
+                cap: 8.0,
+                parts: slice_nine(
+                    gpu,
+                    &ssaa_image(24, 24, |x, y| {
+                        let far = |at: f32| ((at - 12.0).abs() - 5.0).max(0.0);
+                        let d = far(x).hypot(far(y)) - 6.6;
+                        over(ink([0x05, 0x0E, 0x1C], 0.66 * (0.5 - d).clamp(0.0, 1.0)), ink([0x8C, 0xA8, 0xC8], 0.22 * (1.0 - (d + 0.4).abs())))
+                    }),
+                    8,
+                ),
+            },
             rings: std::array::from_fn(|step| tex(ssaa_image(ATLAS_RING as u32, ATLAS_RING as u32, |x, y| ring(x, y, 1.0 - step as f32 / 6.0)))),
             rims: [false, true].map(|chosen| NineSlice { cap: 16.0, parts: slice_nine(gpu, &ssaa_image(48, 48, |x, y| rim(x, y, chosen)), 16) }),
             step: tex(ssaa_image(8, 8, |x, y| {
                 let far = (x - 4.0).hypot(y - 4.0);
                 over(ink([0x06, 0x12, 0x24], 0.7 * (3.9 - far)), ink([0x8C, 0xE4, 0xFF], 2.8 - far))
             })),
-            down: tex(ssaa_image(10, 10, |x, y| {
-                let far = seg_dist(x, y, [2.0, 3.6], [5.0, 6.6]).min(seg_dist(x, y, [8.0, 3.6], [5.0, 6.6]));
-                ink([0xD8, 0xEC, 0xFF], 1.3 - far)
+            ship: tex(ssaa_image(8, 8, |x, y| {
+                let far = (x - 4.0).hypot(y - 4.0);
+                over(ink([0x06, 0x12, 0x24], 0.55 * (3.2 - far)), ink([0xF2, 0xDC, 0x9C], 2.1 - far))
             })),
+            down: tex(ssaa_image(10, 10, arrow)),
+            up: tex(ssaa_image(10, 10, |x, y| arrow(x, 10.0 - y))),
             poring: tex(ssaa_image(18, 18, poring)),
             tints: [([0xF0, 0xC4, 0x68], [0x5C, 0x44, 0x1A]), ([0x6C, 0xC4, 0xFA], [0x16, 0x40, 0x68]), ([0x68, 0xE0, 0x9C], [0x14, 0x4C, 0x34])].map(
                 |(rim, ground)| {
@@ -102,6 +131,24 @@ fn pin(px: f32, py: f32, side: f32, kind: usize, small: bool) -> [u8; 4] {
     let amount = 0.5 - glyph(x / unit, y / unit, kind, small) * unit;
     out = over(out, ink([0x04, 0x0A, 0x14], 0.5 * (amount + 0.8).min(1.0)));
     over(out, ink([0xFF, 0xF8, 0xE6], amount))
+}
+
+/// A dash (`head`: an arrow's head) of a line across a world, turned `turn` of `WAY_TURNS`: soft gold, or a ship's icy
+/// blue.
+pub fn way_mark(turn: u32, head: bool, sea: bool) -> RgbaImage {
+    let (sin, cos) = (turn as f32 * std::f32::consts::TAU / WAY_TURNS as f32).sin_cos();
+    let color = if sea { [0x9C, 0xDC, 0xFF] } else { [0xF4, 0xDA, 0x94] };
+    ssaa_image(WAY_MARK as u32, WAY_MARK as u32, |px, py| {
+        let (dx, dy) = (px - WAY_MARK * 0.5, py - WAY_MARK * 0.5);
+        let (x, y) = (dx * cos + dy * sin, dy * cos - dx * sin);
+        let far = if head { poly_sdf(x, y, &[[4.6, 0.0], [-3.2, -3.4], [-1.6, 0.0], [-3.2, 3.4]]) } else { seg_dist(x, y, [-2.4, 0.0], [2.4, 0.0]) - 0.7 };
+        over(ink([0x04, 0x0C, 0x1A], 0.45 * (1.6 - far)), ink(color, 0.85 * (0.5 - far).clamp(0.0, 1.0)))
+    })
+}
+
+fn arrow(x: f32, y: f32) -> [u8; 4] {
+    let far = seg_dist(x, y, [2.0, 3.6], [5.0, 6.6]).min(seg_dist(x, y, [8.0, 3.6], [5.0, 6.6]));
+    ink([0xD8, 0xEC, 0xFF], 1.3 - far)
 }
 
 fn cut([r, g, b, _]: [u8; 4], amount: f32) -> [u8; 4] {
@@ -245,19 +292,6 @@ fn erase_line(image: &mut RgbaImage, upright: bool, at: f32, [from, to]: [f32; 2
             image.put_pixel(x, y, Rgba(lerp_rgba(a, b, (off - first + 1) as f32 / (last - first + 2) as f32)));
         }
     }
-}
-
-/// One card of a world's picture: `from` cut out of it, its corners cut and its edges dark; `scale` is how many of its
-/// pixels one of the screen takes.
-pub fn atlas_card(image: &RgbaImage, [left, top, w, h]: [u32; 4], scale: f32) -> RgbaImage {
-    const NIGHT: [u8; 4] = [0x05, 0x0C, 0x1A, 0xFF];
-    RgbaImage::from_fn(w, h, |x, y| {
-        let d = cut_box_sdf(x as f32 + 0.5, y as f32 + 0.5, w as f32, h as f32, CUT * scale) / scale;
-        let edge = (1.0 + d / 54.0).clamp(0.0, 1.0);
-        let mut pixel = lerp_rgba(image.get_pixel(left + x, top + y).0, NIGHT, 0.08 + 0.72 * edge * edge);
-        pixel[3] = (255.0 * (0.5 - d * scale).clamp(0.0, 1.0)) as u8;
-        Rgba(pixel)
-    })
 }
 
 /// A map's overview in the skin's night: dimmed and a little greyer, its flat blue water turned to deep teal.

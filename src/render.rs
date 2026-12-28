@@ -53,7 +53,25 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: v
         let mixed = mix(mix(vec4(a.rgb * a.a, a.a), vec4(b.rgb * b.a, b.a), part.x), mix(vec4(c.rgb * c.a, c.a), vec4(d.rgb * d.a, d.a), part.x), part.y);
         color = vec4(mixed.rgb / max(mixed.a, 1e-5), mixed.a);
     }
+    if in.crisp < -0.5 {
+        return vec4(night(color), in.alpha);
+    }
     return vec4(color.rgb, color.a * in.alpha);
+}
+
+// The World Atlas's Midgard by night: its land muted to slate olive and bronze, its sea to indigo, a cyan light along the
+// coasts. Alpha, from a half up, is what's there: land 0, open sea 0.8, up to 1 at a coast. Worked out in the picture's own
+// (sRGB) values.
+fn night(picture: vec4<f32>) -> vec3<f32> {
+    let color = pow(picture.rgb, vec3(1.0 / 2.2));
+    let tone = clamp(picture.a * 2.0 - 1.0, 0.0, 1.0);
+    let light = dot(color, vec3(0.3, 0.59, 0.11));
+    let muted = mix(vec3(light), color, 0.66) * vec3(0.76, 0.78, 0.80);
+    let land = muted * (1.0 - 0.30 * smoothstep(0.35, 0.8, light)) + vec3(0.0, 0.012, 0.028);
+    let sea = vec3(0.020, 0.055, 0.115) + light * vec3(0.05, 0.16, 0.24);
+    let coast = max(tone - 0.8, 0.0) / 0.2;
+    let night = mix(land, sea, min(tone / 0.8, 1.0)) + coast * vec3(0.04, 0.20, 0.25);
+    return pow(clamp(night, vec3(0.0), vec3(1.0)), vec3(2.2));
 }
 ";
 
@@ -81,6 +99,8 @@ pub struct Texture {
     rect: [f32; 4],
     /// Made for the nearest sampler: the UI's shader keeps its pixels even at any scale.
     crisp: bool,
+    /// Drawn with the shader's night grade (`graded`).
+    graded: bool,
     /// Its place on an atlas page, given back when the last copy goes.
     _slot: Option<Rc<Slot>>,
 }
@@ -88,6 +108,11 @@ pub struct Texture {
 impl Texture {
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
+    }
+
+    /// The World Atlas's Midgard (`glass::chart`): the UI's shader grades it by its alpha.
+    pub fn graded(self) -> Self {
+        Self { graded: true, ..self }
     }
 
     /// The texture coordinates of the point `[u, v]` (0 to 1 across the image) in the GPU texture it's bound with.
@@ -575,7 +600,14 @@ impl Gpu {
         });
         let canvas = Canvas {
             texture,
-            picture: Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: true, _slot: None },
+            picture: Texture {
+                bind_group,
+                size: [image.width() as f32, image.height() as f32],
+                rect: [0.0, 0.0, 1.0, 1.0],
+                crisp: true,
+                graded: false,
+                _slot: None,
+            },
         };
         self.canvas(Some(canvas), image)
     }
@@ -611,6 +643,7 @@ impl Gpu {
             size: [image.width() as f32, image.height() as f32],
             rect: [0.0, 0.0, 1.0, 1.0],
             crisp: std::ptr::eq(sampler, &self.pixel_sampler),
+            graded: false,
             _slot: None,
         }
     }
@@ -652,7 +685,7 @@ impl Gpu {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         });
-        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: false, _slot: None }
+        Texture { bind_group, size: [image.width() as f32, image.height() as f32], rect: [0.0, 0.0, 1.0, 1.0], crisp: false, graded: false, _slot: None }
     }
 
     /// A full-screen picture, often drawn far smaller than it is: its smaller copies keep fine lines from flickering.
@@ -696,6 +729,7 @@ impl Gpu {
             size: [width, height],
             rect: [(x + 1) as f32 / side, (y + 1) as f32 / side, width / side, height / side],
             crisp: true,
+            graded: false,
             _slot: Some(Rc::new(Slot { page, id: allocation.id })),
         }
     }
@@ -870,7 +904,7 @@ impl Gpu {
                 pixel: [snap(x + dx * w), snap(y + dy * h)],
                 uv: texture.uv([dx, dy]),
                 alpha,
-                crisp: f32::from(u8::from(texture.crisp)),
+                crisp: if texture.graded { -1.0 } else { f32::from(u8::from(texture.crisp)) },
             };
             vertices.extend_from_slice(&[corner(0., 0.), corner(1., 0.), corner(0., 1.), corner(0., 1.), corner(1., 0.), corner(1., 1.)]);
         }

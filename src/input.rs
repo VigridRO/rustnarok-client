@@ -2413,6 +2413,7 @@ impl App {
             game.vigrid_db.drag_bar(self.cursor, &self.font);
             if let Some(atlas) = &mut game.atlas {
                 atlas.drag_bar(self.cursor, &self.font);
+                atlas.drag_chart(self.cursor);
             }
             game.minimap_window.drag_map(self.cursor);
             game.vigrid_auto.drag_bar(self.cursor, &self.font, vigrid_auto::bridge_state(game.vigrid.as_ref()));
@@ -3548,7 +3549,7 @@ impl App {
                     | game.cart.stop_resize()
                     | game.cart.drop_thumb()
                     | game.vigrid_db.drop_bar()
-                    | game.atlas.as_mut().is_some_and(|atlas| atlas.drop_bar())
+                    | game.atlas.as_mut().is_some_and(|atlas| atlas.drop_bar() | atlas.drop_chart())
                     | game.minimap_window.drop_map()
                     | game.vigrid_auto.drop_bar()
                     | game.storage.stop_resize()
@@ -3802,9 +3803,12 @@ impl App {
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::WorldMap))
             && let Some(atlas) = &mut game.atlas
-            && atlas.hit(cursor, &self.font) == Some(world_atlas::Hit::Title)
         {
-            atlas.frame.start_drag(cursor);
+            if atlas.hit(cursor, &self.font) == Some(world_atlas::Hit::Title) {
+                atlas.frame.start_drag(cursor);
+            } else {
+                atlas.press_chart(cursor, &self.font);
+            }
             return;
         }
         // Vigrid Database & Auto: support dragging from either classic 17 px title bar or Glass 36 px TechWindow header.

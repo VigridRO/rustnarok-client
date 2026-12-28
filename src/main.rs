@@ -3726,7 +3726,7 @@ fn toggle_world_map(
     if let Some(gpu) = gpu.filter(|_| !open) {
         if window::glass() {
             let head = game.player.look.as_ref().and_then(|look| actor::head_image(grf, look));
-            game.atlas = world_atlas::Atlas::open(gpu, &worlds.0, names, &tables.monsters, head.as_ref(), &map).map(Box::new);
+            game.atlas = world_atlas::Atlas::open(gpu, &worlds.0, names, tables, head.as_ref(), &map).map(Box::new);
         } else {
             game.world_map = worldmap::WorldMap::open(gpu, grf, &worlds.0, worlds.1, &map);
         }
