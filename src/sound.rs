@@ -329,13 +329,20 @@ pub fn music_table(grf: &Grf) -> HashMap<String, String> {
         .collect()
 }
 
-/// Where a music file named in mp3nametable.txt (`bgm\08.mp3`) is: `RUSTNAROK_CLIENT_BGM` (a folder) or `BGM` beside the client.
+/// Where a music file named in mp3nametable.txt (`bgm\08.mp3`) is: `RUSTNAROK_CLIENT_BGM` (a folder), `BGM` beside the client,
+/// or else `BGM` in the folder of the game's files.
 pub fn music_path(file: &str) -> PathBuf {
-    let folder = std::env::var("RUSTNAROK_CLIENT_BGM").unwrap_or_else(|_| "BGM".into());
+    let folder = music_folder(std::env::var_os("RUSTNAROK_CLIENT_BGM").map(PathBuf::from), Path::new("BGM").is_dir(), &crate::game_settings::client_folder());
     let name = file.rsplit(['\\', '/']).next().unwrap_or(file);
     // Scripts may leave the extension off (rathena's playBGM "99").
     let name = if name.contains('.') { name.to_owned() } else { format!("{name}.mp3") };
-    Path::new(&folder).join(name)
+    folder.join(name)
+}
+
+/// The music's folder: the one named, else the one beside the client if it's there, else the one in the folder of the
+/// game's files.
+fn music_folder(named: Option<PathBuf>, beside: bool, client: &Path) -> PathBuf {
+    named.unwrap_or_else(|| if beside { "BGM".into() } else { client.join("BGM") })
 }
 
 #[cfg(test)]
@@ -364,6 +371,14 @@ mod tests {
         let name = |file: &str| music_path(file).file_name().map(|name| name.to_string_lossy().into_owned());
         assert_eq!(name("bgm\\01.mp3").as_deref(), Some("01.mp3"));
         assert_eq!(name("99").as_deref(), Some("99.mp3"));
+    }
+
+    #[test]
+    fn finds_the_music_in_the_game_folder() {
+        let game = Path::new("game");
+        assert_eq!(music_folder(Some("songs".into()), true, game), Path::new("songs"));
+        assert_eq!(music_folder(None, true, game), Path::new("BGM"));
+        assert_eq!(music_folder(None, false, game), game.join("BGM"));
     }
 
     #[test]
