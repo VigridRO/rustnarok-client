@@ -574,6 +574,8 @@ fn arrival(spawned: bool, known: bool, own: bool, kind: u8, option: u32) -> Arri
 const GM_HIDE: u32 = 0x40;
 /// The blue rings and the portal sound of a player arriving (EF_ENTRY2).
 const EF_ENTRY2: u32 = 344;
+/// How dark the fade of a warp on the same map starts: a soft blink, since Fly Wings come one after another.
+const WARP_FADE: f32 = 0.6;
 /// Where a unit that comes back while fading out leaves its fading copy: under its ID with the top bit set (no ID the
 /// server gives has it).
 const LEFT_BEHIND: u32 = 0x8000_0000;
@@ -980,6 +982,7 @@ fn name_color(kind: u8, job: u16, level: u16, ours: bool, own_level: i64) -> [u8
 /// camera looking at its `feet` at once (no glide across the map).
 fn after_warp(player: &mut Actor, camera: &mut Camera, feet: world::Vector, position: [u16; 2], entered_facing: u8) {
     player.stop_at(position.map(i32::from));
+    player.drop_blur();
     camera.target = feet;
     player.sitting = false;
     player.set_direction(entered_facing);
@@ -5044,8 +5047,9 @@ struct App {
     /// The client's loading pictures, and the loading screen while it's up.
     loading_images: Vec<String>,
     loading: Option<Loading>,
-    /// Smooth arrival fade-out right after a map finishes loading (`Glass` skin).
-    map_fade: Option<Instant>,
+    /// Smooth arrival fade-out right after a map finishes loading or a warp on the map, and how dark it starts (`Glass`
+    /// skin).
+    map_fade: Option<(Instant, f32)>,
     font: Font,
     proxy: EventLoopProxy<NetEvent>,
     /// The GPU being opened on a thread of its own from the start (`render::start`), until the window opens.
@@ -5853,7 +5857,7 @@ impl ApplicationHandler<NetEvent> for App {
                 let map = game.map.clone();
                 self.play_music(Some(&map));
                 if self.graphics.skin == "Glass" {
-                    self.map_fade = Some(Instant::now());
+                    self.map_fade = Some((Instant::now(), 1.0));
                 }
             }
             if let Some(gpu) = &self.gpu {

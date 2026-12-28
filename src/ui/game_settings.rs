@@ -1244,17 +1244,21 @@ fn outlined<'a>(layer: &mut Layer<'a>, corner: [f32; 2], size: [f32; 2], edge: &
     layer.sprites.push((fill, [corner[0] + 1.0, corner[1] + 1.0], [size[0] - 2.0, size[1] - 2.0]));
 }
 
-/// The client folder's `Skin` folder, beside `RUSTNAROK_CLIENT_DATA` (or `RUSTNAROK_CLIENT_GRF`'s folder): each
-/// directory in it is a skin.
-fn skins_root() -> PathBuf {
-    let base = std::env::var("RUSTNAROK_CLIENT_DATA")
+/// The client folder with the game's files: `RUSTNAROK_CLIENT_DATA`, or the folder `RUSTNAROK_CLIENT_GRF` is in.
+pub fn client_folder() -> PathBuf {
+    std::env::var("RUSTNAROK_CLIENT_DATA")
         .ok()
         .filter(|root| !root.is_empty() && root != "none")
         .map(PathBuf::from)
         .or_else(|| {
             std::env::var("RUSTNAROK_CLIENT_GRF").ok().filter(|path| !path.is_empty()).and_then(|path| Path::new(&path).parent().map(Path::to_path_buf))
         })
-        .unwrap_or_else(|| PathBuf::from("."));
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The client folder's `Skin` folder: each directory in it is a skin.
+fn skins_root() -> PathBuf {
+    let base = client_folder();
     let upper = base.join("Skin");
     if upper.is_dir() {
         upper

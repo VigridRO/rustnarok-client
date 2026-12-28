@@ -3433,6 +3433,12 @@ impl Actor {
         self.passed.clear();
     }
 
+    /// A warp leaves the copies trailing behind the unit (Snap's and the rest) at the place it left: they go.
+    pub fn drop_blur(&mut self) {
+        self.snap_left = 0;
+        self.ghosts.clear();
+    }
+
     /// ZC_STOPMOVE: `stop` becomes its cell and its walk ends. Drawn on the stop cell, or with no path from the drawn
     /// cell to it (`path`), it stands where it's drawn; else it goes to the stop cell's centre at once, showing its walk
     /// for that frame. It faces as it was either way.
