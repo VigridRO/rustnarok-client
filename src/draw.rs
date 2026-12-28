@@ -2135,6 +2135,12 @@ impl App {
             }
         }
         let source = vigrid_db::art::Source { gpu, grf, items, job_names: &self.job_names, font: &self.font, look_tables: &self.look_tables };
+        // The monsters on the Auto window's Target tab.
+        for id in game.vigrid_auto.faces_wanted() {
+            if let Some(made) = game.vigrid_db.gallery.ready(&vigrid_db::art::Picture::Mob(id), vigrid_auto::FACE) {
+                game.vigrid_auto.faces.insert(id, made);
+            }
+        }
         game.vigrid_db.gallery.make(&source, icons);
         if let Some(shop) = game.cashshop.as_ref().filter(|_| is_glass) {
             cashshop::make_pictures(shop, items, &self.font, icons, (gpu, grf));

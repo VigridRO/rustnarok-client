@@ -230,6 +230,10 @@ const ASK_WRAP: i32 = 340;
 const ASK_W: i32 = ASK_WRAP + 2 * PAD_X;
 const ASK_TITLE_H: i32 = 20;
 
+/// The Target tab, and the side of a monster's picture on it.
+const TARGET_TAB: usize = 1;
+pub const FACE: i32 = 52;
+
 /// What a click in the window does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hit {
@@ -408,6 +412,8 @@ pub struct Window {
     pub tab: usize,
     /// Each tab's first row shown.
     first: [usize; 9],
+    /// The monsters whose picture is there to draw, and whether the data has one.
+    pub faces: HashMap<u16, bool>,
     /// Each box's first line shown.
     tops: HashMap<Scroll, usize>,
     /// The question asked, if any: it takes every click in the window until answered.
@@ -443,6 +449,7 @@ impl Default for Window {
             learned: LearnedAsks::default(),
             tab: 0,
             first: [0; 9],
+            faces: HashMap::new(),
             tops: HashMap::new(),
             confirm: None,
             store_list: false,
@@ -677,6 +684,30 @@ impl Window {
 
     fn set(&mut self, field: &str, value: i32, index: i32, io: &mut dyn Io) {
         self.session.set(field, value, index, io);
+        if field == "target_clear" {
+            let left = if index == 0 { 0 } else { self.session.get("target_count", 0, 0) - 1 };
+            self.targets_left(left, false, io);
+        }
+    }
+
+    /// The target list has `left` species now, after a tick (`added`) or a removal. A tick means "only these", so Target
+    /// Monsters goes to Selected with it; with the last one gone it's All again, or Auto would find nothing to fight.
+    fn targets_left(&mut self, left: i32, added: bool, io: &mut dyn Io) {
+        // Counted here as well: the next click may come before the re-read.
+        if let Some(count) = self.session.model.kv.get_mut("target_count") {
+            *count = left.max(0);
+        }
+        let mode = if added { 1 } else { 0 };
+        if (added || left <= 0) && self.session.get("target_mode", 0, 0) != mode {
+            self.session.set("target_mode", mode, 0, io);
+        }
+    }
+
+    /// The monsters of this map's list, for their pictures (`faces`); none while it isn't shown.
+    pub fn faces_wanted(&self) -> Vec<u16> {
+        use crate::vigrid::auto_model::list;
+        let shown = self.frame.open && !self.frame.minimized && self.tab == TARGET_TAB;
+        self.session.model.list(list::MAPMOBS).iter().filter(|_| shown).filter_map(|row| u16::try_from(row.id).ok()).collect()
     }
 
     /// How many species are on the target list, and whether Auto fights only those; as last read.
@@ -1067,6 +1098,9 @@ impl Window {
                 // The tick shows at once; the re-read confirms it.
                 self.session.toggle_list_flag(kind, id);
                 self.set("target_toggle", id, 0, io);
+                let added = self.session.model.list(kind).iter().any(|row| row.id == id && row.flag != 0);
+                let left = self.session.get("target_count", 0, 0) + if added { 1 } else { -1 };
+                self.targets_left(left, added, io);
             }
             Hit::Remove(field, slot, lock) => {
                 self.set(field, 0, slot, io);
@@ -1470,6 +1504,46 @@ mod tests {
         // The next hello is another session's.
         window.heard(&crate::vigrid::Reply { req_id: 0, lines: vec!["[vgauto] hello ok".into()] }, &mut io);
         assert!(window.offline.summary.is_none());
+    }
+
+    #[test]
+    fn a_tick_means_only_these_and_none_means_all() {
+        struct Sent(Vec<String>);
+        impl Io for Sent {
+            fn send(&mut self, text: &str) -> Option<u16> {
+                self.0.push(text.to_owned());
+                Some(self.0.len() as u16 + 100)
+            }
+            fn now(&self) -> u64 {
+                1000
+            }
+        }
+        use crate::vigrid::auto_model::{Row, list};
+        let (mut window, mut io) = (Window::default(), Sent(vec![]));
+        for (req_id, line) in [(0, "[vgauto] hello ok"), (1, "[vgauto] running=0 mapok=1 target_mode=0 target_count=0")] {
+            window.heard(&crate::vigrid::Reply { req_id, lines: vec![line.into()] }, &mut io);
+        }
+        window.tick(true, &mut io);
+        window.session.model.lists.insert(list::MAPMOBS, vec![Row::new(1002, "Poring", 0), Row::new(1113, "Drops", 0)]);
+        let mut does = |window: &mut Window, hit| {
+            io.0.clear();
+            window.click(hit, &mut io);
+            io.0.iter().filter(|text| text.starts_with("set ")).cloned().collect::<Vec<_>>()
+        };
+        let [poring, drops] = [1002, 1113].map(|id| Hit::Toggle(list::MAPMOBS, id));
+        assert_eq!(does(&mut window, poring), ["set target_toggle 1002", "set target_mode 1"]);
+        assert_eq!(does(&mut window, drops), ["set target_toggle 1113"]);
+        assert_eq!(does(&mut window, poring), ["set target_toggle 1002"]);
+        assert_eq!(does(&mut window, drops), ["set target_toggle 1113", "set target_mode 0"]);
+        // All, picked with some ticked, stays till the next tick.
+        does(&mut window, poring);
+        does(&mut window, drops);
+        assert_eq!(does(&mut window, Hit::Set("target_mode", 0, 0)), ["set target_mode 0"]);
+        assert_eq!(does(&mut window, poring), ["set target_toggle 1002"]);
+        assert_eq!(does(&mut window, poring), ["set target_toggle 1002", "set target_mode 1"]);
+        // One removed, then all.
+        assert_eq!(does(&mut window, Hit::Remove("target_clear", 2, 0)), ["set target_clear 0 2"]);
+        assert_eq!(does(&mut window, Hit::Set("target_clear", 0, 0)), ["set target_clear 0", "set target_mode 0"]);
     }
 
     #[test]
