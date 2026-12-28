@@ -2870,8 +2870,7 @@ impl App {
             if state == ElementState::Pressed
                 && game.window_at(self.cursor) == Some(Panel::Hotkeys)
                 && let Some(hotkeys::Hit::Slot(slot)) = game.hotkeys.hit(self.cursor)
-                && let Some(key) =
-                    game.hotkeys.keys.get(slot).copied().flatten().filter(|key| key.skill && game.skills.iter().any(|skill| u32::from(skill.id) == key.id))
+                && let Some(key) = game.hotkey(slot).filter(|key| key.skill && game.skills.iter().any(|skill| u32::from(skill.id) == key.id))
                 && let Some((bar_y, row)) = game.hotkeys.slot_place(slot)
             {
                 let id = key.id as u16;
@@ -4302,7 +4301,7 @@ impl App {
                 game.dragging = Some((Dragged::Item(index), cursor, false));
             }
             if let (Panel::Hotkeys, Some(hotkeys::Hit::Slot(slot))) = (id, game.hotkeys.hit(cursor))
-                && game.hotkeys.keys.get(slot).is_some_and(Option::is_some)
+                && game.hotkey(slot).is_some()
             {
                 game.dragging = Some((Dragged::Hotkey(slot), cursor, false));
             }

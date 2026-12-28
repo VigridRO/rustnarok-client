@@ -333,13 +333,20 @@ impl Hotkeys {
         }
     }
 
+    /// What a slot shows and uses. A skill the character doesn't have (`knows`: the job changed, the skills were reset)
+    /// leaves its slot empty; the server still keeps it there, so it's back once learnt again.
+    pub fn key(&self, slot: usize, knows: impl Fn(u32) -> bool) -> Option<Hotkey> {
+        self.keys.get(slot).copied().flatten().filter(|key| !key.skill || knows(key.id))
+    }
+
     /// After a skill list or update: every skill whose level can't be picked goes to the level learnt now, on both
     /// bars and the quick slots, as the game does (only on the client; the server keeps the old level). A pickable one
-    /// keeps its slot's level.
+    /// keeps its slot's level, but never over the one learnt.
     pub fn follow_learnt(&mut self, learnt: impl Fn(u32) -> Option<u16>, pickable: impl Fn(u32) -> bool) {
         for key in self.keys.iter_mut().chain(self.other.iter_mut()).flatten() {
-            if let Some(level) = learnt(key.id).filter(|&level| key.skill && level > 0 && !pickable(key.id)) {
-                key.count = i16::try_from(level).unwrap_or(i16::MAX);
+            if let Some(level) = learnt(key.id).filter(|&level| key.skill && level > 0) {
+                let level = i16::try_from(level).unwrap_or(i16::MAX);
+                key.count = if pickable(key.id) { key.count.min(level) } else { level };
             }
         }
     }
@@ -395,6 +402,7 @@ impl Hotkeys {
         cursor: [f32; 2],
         cooling: &crate::skills::Cooling<'a>,
         keys: &crate::shortcuts::Shortcuts,
+        knows: impl Fn(u32) -> bool,
     ) {
         let is_glass = crate::window::glass();
         let tech = &glass.tech;
@@ -480,7 +488,7 @@ impl Hotkeys {
         // The quick window is drawn over the bar, so its slots go last.
         // ponytail: one layer for both; where they overlap, the bar's icons and numbers show through the quick window.
         for (index, corner, hover, tip_corner, keyed) in bar_slots.chain(quick_slots).collect::<Vec<_>>() {
-            let key = self.keys.get(index).and_then(|key| *key);
+            let key = self.key(index, &knows);
             let pressed = keyed.then(|| keys.hotbar_key(bar, index).unwrap_or_default());
             // The slot under the pointer: a box under its icon, and its tooltip.
             let pointed = if is_glass {
@@ -818,8 +826,23 @@ mod tests {
         // Double Strafe follows everywhere; Heal keeps its level; the potion is untouched; skill 6, not learnt, keeps its own.
         assert_eq!(bar.keys[..4], [key(true, 46, 7), key(true, 28, 4), key(false, 501, 0), key(true, 6, 2)]);
         assert_eq!(bar.keys[37], key(true, 46, 7));
+        // Heal learnt again only to 2: its slot can't stay over that.
+        bar.follow_learnt(|id| (id == 28).then_some(2), |id| id == 28);
+        assert_eq!(bar.keys[1], key(true, 28, 2));
         bar.switch();
         assert_eq!(bar.keys[0], key(true, 46, 7));
+    }
+
+    #[test]
+    fn a_skill_the_character_doesnt_have_leaves_its_slot_empty() {
+        let key = |skill: bool, id: u32| Some(Hotkey { skill, id, count: 1 });
+        let mut bar = Hotkeys::default();
+        // A Dragon Knight's skill and a mage's (Cold Bolt), and an item with the first one's number.
+        bar.set_tab(0, 0, vec![key(true, 6001), key(true, 14), key(false, 6001)]);
+        let shown = |bar: &Hotkeys, known: &[u32]| [0, 1, 2, 3].map(|slot| bar.key(slot, |id| known.contains(&id)));
+        assert_eq!(shown(&bar, &[14]), [None, key(true, 14), key(false, 6001), None]);
+        // Learnt again, it's back.
+        assert_eq!(shown(&bar, &[14, 6001])[0], key(true, 6001));
     }
 
     #[test]

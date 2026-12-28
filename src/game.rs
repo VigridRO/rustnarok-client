@@ -696,6 +696,18 @@ impl Game {
         self.hotkeys.follow_learnt(learnt, pickable);
     }
 
+    /// Whether the character, its homunculus, its mercenary or its guild has this skill now.
+    pub(crate) fn knows_skill(&self, id: u32) -> bool {
+        let guild = self.guild.iter().flat_map(|guild| &guild.skills);
+        let mut all = self.skills.iter().chain(&self.homunculus_skills).chain(&self.mercenary_skills).chain(guild);
+        all.any(|skill| u32::from(skill.id) == id && skill.level > 0)
+    }
+
+    /// What a hotkey slot shows and uses (`Hotkeys::key`).
+    pub(crate) fn hotkey(&self, slot: usize) -> Option<net::Hotkey> {
+        self.hotkeys.key(slot, |id| self.knows_skill(id))
+    }
+
     pub(crate) fn store_open(&self) -> bool {
         self.my_shop.is_some() || self.my_buying_store.is_some()
     }
@@ -5828,10 +5840,11 @@ impl Game {
 
     /// Presses a hotkey slot: uses the item it holds (the first stack of it carried).
     pub(crate) fn press_hotkey(&mut self, slot: usize, messages: &[String]) {
-        if let Some(Some(net::Hotkey { skill: true, id, count })) = self.hotkeys.keys.get(slot).copied() {
+        let key = self.hotkey(slot);
+        if let Some(net::Hotkey { skill: true, id, count }) = key {
             return self.use_skill(id as u16, count.max(1) as u16);
         }
-        if let Some(Some(net::Hotkey { skill: false, id, .. })) = self.hotkeys.keys.get(slot).copied()
+        if let Some(net::Hotkey { skill: false, id, .. }) = key
             && let Some(index) = self.inventory.items.iter().find(|item| item.id == id && item.worn == 0).map(|item| item.index)
         {
             self.use_item(index, messages);

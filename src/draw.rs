@@ -2738,6 +2738,7 @@ impl App {
                     under,
                     &cooling,
                     &self.keybinds,
+                    |id| game.knows_skill(id),
                 ),
                 Panel::Skills => game.skill_window.draw(
                     &mut layer,
