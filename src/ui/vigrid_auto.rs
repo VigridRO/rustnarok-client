@@ -412,6 +412,8 @@ pub struct Window {
     pub tab: usize,
     /// Each tab's first row shown.
     first: [usize; 9],
+    /// The monsters just ticked whose kind the server was asked for (`db mob`): the request and the monster.
+    kinds_asked: Vec<(u16, i32)>,
     /// The monsters whose picture is there to draw, and whether the data has one.
     pub faces: HashMap<u16, bool>,
     /// Each box's first line shown.
@@ -449,6 +451,7 @@ impl Default for Window {
             learned: LearnedAsks::default(),
             tab: 0,
             first: [0; 9],
+            kinds_asked: Vec::new(),
             faces: HashMap::new(),
             tops: HashMap::new(),
             confirm: None,
@@ -518,7 +521,10 @@ impl Window {
         // Another tab's state: the `mapok` of an offline line isn't Auto's.
         let apart =
             |line: &String| ["offline", "mvphunt ", "mvprow "].iter().any(|head| line.strip_prefix("[vgauto] ").is_some_and(|rest| rest.starts_with(head)));
-        if self.profiles.owns(reply.req_id) {
+        if let Some(at) = self.kinds_asked.iter().position(|&(request, _)| request == reply.req_id) {
+            let (_, id) = self.kinds_asked.remove(at);
+            self.ask_filter(id, &reply.lines);
+        } else if self.profiles.owns(reply.req_id) {
             self.profiles.on_reply(reply, &mut self.session, &mut self.log, io);
         } else if self.offline.owns(reply.req_id) {
             self.offline.on_reply(reply.req_id, &reply.lines);
@@ -540,6 +546,7 @@ impl Window {
         if self.session.epoch() != self.epoch {
             self.epoch = self.session.epoch();
             self.locks.clear();
+            self.kinds_asked.clear();
             self.learned.reset();
             self.focus = None;
             self.confirm = None;
@@ -701,6 +708,30 @@ impl Window {
         if (added || left <= 0) && self.session.get("target_mode", 0, 0) != mode {
             self.session.set("target_mode", mode, 0, io);
         }
+    }
+
+    /// What kind of monster `id` is came in (`lines`): when it's ticked and the Monster filter leaves that kind out, asks
+    /// whether to let it in.
+    fn ask_filter(&mut self, id: i32, lines: &[String]) {
+        use crate::vigrid::auto_model::list;
+        use crate::vigrid::db_model::{field, parse_page};
+        let page = parse_page(lines);
+        let (filter, kind) = match field(&page.head, 11) {
+            "mvp" => ("filter_mvp", "an MVP, and MVP / Bosses"),
+            "boss" => ("filter_mini", "a mini-boss, and Mini-Bosses"),
+            "normal" => ("filter_normal", "a normal monster, and Normal Monsters"),
+            _ => return,
+        };
+        let ticked = self.session.model.list(list::MAPMOBS).iter().any(|row| row.id == id && row.flag != 0);
+        if page.kind != "mob" || !ticked || !self.frame.open || self.confirm.is_some() || self.session.get(filter, 1, 0) != 0 {
+            return;
+        }
+        self.confirm = Some(Question {
+            text: format!("{} is {kind} is OFF in the Monster filter, so Auto won't fight it. Turn it on?", field(&page.head, 1)),
+            yes: "Turn it on",
+            no: "Leave it off",
+            then: Then::Set(filter, 1, 0),
+        });
     }
 
     /// The monsters of this map's list, for their pictures (`faces`); none while it isn't shown.
@@ -1101,6 +1132,11 @@ impl Window {
                 let added = self.session.model.list(kind).iter().any(|row| row.id == id && row.flag != 0);
                 let left = self.session.get("target_count", 0, 0) + if added { 1 } else { -1 };
                 self.targets_left(left, added, io);
+                // One the Monster filter leaves out would never be fought: its kind says so when it comes.
+                let all = ["filter_normal", "filter_mini", "filter_mvp"].iter().all(|field| self.session.get(field, 1, 0) != 0);
+                if added && !all && self.session.connected() {
+                    self.kinds_asked.extend(io.send(&crate::vigrid::db_model::req_mob(id)).map(|request| (request, id)));
+                }
             }
             Hit::Remove(field, slot, lock) => {
                 self.set(field, 0, slot, io);
@@ -1541,9 +1577,48 @@ mod tests {
         assert_eq!(does(&mut window, Hit::Set("target_mode", 0, 0)), ["set target_mode 0"]);
         assert_eq!(does(&mut window, poring), ["set target_toggle 1002"]);
         assert_eq!(does(&mut window, poring), ["set target_toggle 1002", "set target_mode 1"]);
+        // Ticking one asks its kind only when the filter leaves some out; here it isn't known to.
+        assert!(window.kinds_asked.is_empty());
         // One removed, then all.
         assert_eq!(does(&mut window, Hit::Remove("target_clear", 2, 0)), ["set target_clear 0 2"]);
         assert_eq!(does(&mut window, Hit::Set("target_clear", 0, 0)), ["set target_clear 0", "set target_mode 0"]);
+    }
+
+    #[test]
+    fn ticking_what_the_filter_leaves_out_asks_to_let_it_in() {
+        struct Sent(Vec<String>);
+        impl Io for Sent {
+            fn send(&mut self, text: &str) -> Option<u16> {
+                self.0.push(text.to_owned());
+                Some(self.0.len() as u16 + 100)
+            }
+            fn now(&self) -> u64 {
+                1000
+            }
+        }
+        use crate::vigrid::auto_model::{Row, list};
+        let (mut window, mut io) = (Window::default(), Sent(vec![]));
+        window.open();
+        for (req_id, line) in [(0, "[vgauto] hello ok"), (1, "[vgauto] running=0 target_mode=0 target_count=0 filter_normal=1 filter_mini=0 filter_mvp=0")] {
+            window.heard(&crate::vigrid::Reply { req_id, lines: vec![line.into()] }, &mut io);
+        }
+        window.tick(true, &mut io);
+        window.session.model.lists.insert(list::MAPMOBS, vec![Row::new(1059, "Mistress", 0), Row::new(1113, "Drops", 0)]);
+        let mut tick = |window: &mut Window, id: i32, kind: &str| {
+            window.click(Hit::Toggle(list::MAPMOBS, id), &mut io);
+            if let Some(&(req_id, _)) = window.kinds_asked.first() {
+                assert!(io.0.contains(&format!("db mob {id}")));
+                let line = format!("[vgauto] db mob {id}|Mistress|78|1|1|1|1|1|Insect|Wind 4|Small|{kind}");
+                window.heard(&crate::vigrid::Reply { req_id, lines: vec![line] }, &mut io);
+            }
+            window.confirm.take()
+        };
+        assert_eq!(tick(&mut window, 1113, "normal"), None);
+        let ask = tick(&mut window, 1059, "mvp").unwrap();
+        assert!(ask.text.starts_with("Mistress is an MVP") && ask.then == Then::Set("filter_mvp", 1, 0));
+        // Taking the tick off asks nothing.
+        assert_eq!(tick(&mut window, 1059, "mvp"), None);
+        assert_eq!(tick(&mut window, 1059, "boss").unwrap().then, Then::Set("filter_mini", 1, 0));
     }
 
     #[test]
