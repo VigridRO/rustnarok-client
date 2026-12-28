@@ -59,6 +59,7 @@ use ui::*;
 mod actor;
 mod addon;
 mod ambient;
+mod auto_route;
 mod autohunt;
 mod battle_mode;
 mod battleground;
@@ -1216,6 +1217,8 @@ struct Game {
     walk_held: bool,
     last_walk_try: Option<u64>,
     stored_walk: StoredWalk,
+    /// The walk to a place picked on the big minimap.
+    auto_route: Option<auto_route::Route>,
     /// The client's skill table: names, levels to pick, ranges by level.
     skill_info: HashMap<u16, SkillInfo>,
     /// Big monsters: the jobs standing on a radius of r cells (`lua::location_radii`).
@@ -5919,6 +5922,7 @@ impl ApplicationHandler<NetEvent> for App {
                 let now = Instant::now();
                 game.attack_step(now);
                 game.pending_step(now);
+                game.route_step(&self.navi_tables, now);
                 game.queued_dialog_press(now);
                 // The walk cell goes with a change of the player's own motion.
                 let action = game.player.animation(control::now()).0;

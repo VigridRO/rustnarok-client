@@ -11,6 +11,7 @@ use rustnarok_client::grf::Grf;
 use rustnarok_client::text::Font;
 
 use crate::render::{Gpu, Texture};
+use crate::vigrid::map_folk::Folk;
 use crate::window::{self, Chrome, Frame, TitleHit};
 use crate::{Layer, UI, contains, offset, screen};
 
@@ -92,6 +93,8 @@ pub fn load_exceptions(grf: &Grf) -> HashSet<String> {
 
 /// The three boxes as kept with the window places: "minimap_checks <quest> <facility> <guild/party>", 1 on.
 pub const CHECKS_LINE: &str = "minimap_checks";
+/// The Glass skin's fourth box, NPC, on a line of its own: "minimap_npcs <on> 0 0".
+pub const NPCS_LINE: &str = "minimap_npcs";
 
 pub fn checks_line(checks: [bool; 3]) -> String {
     format!("{CHECKS_LINE} {} {} {}\n", u8::from(checks[0]), u8::from(checks[1]), u8::from(checks[2]))
@@ -170,10 +173,14 @@ pub enum Hit {
     Title(TitleHit),
     /// A box: 0 Quest, 1 Facility, 2 Guild/Party.
     Check(usize),
+    /// The Glass skin's fourth box: the NPCs.
+    Npcs,
     Record,
     /// A quest NPC's mark: a click navigates to its cell.
     Quest([i32; 2]),
     Map([i32; 2]),
+    /// A place on the map the player is on: a click walks there.
+    Go([i32; 2]),
     Store,
     Field,
     Window,
@@ -191,6 +198,8 @@ pub struct Pins<'b> {
     pub boss: Option<[i32; 2]>,
     /// Quest NPCs (0x0446 with a colour): cell, effect and colour.
     pub quests: &'b [([i32; 2], u16, u16)],
+    /// The cells still to walk to a place picked here.
+    pub route: &'b [[i32; 2]],
 }
 
 pub struct Window {
@@ -198,6 +207,9 @@ pub struct Window {
     /// Quest, Facility and Guild/Party: all on at first. ponytail: Facility only keeps its flag; this data has no
     /// town facility icons.
     pub checks: [bool; 3],
+    /// The NPCs show, and who they are (the Glass skin's).
+    pub npcs: bool,
+    pub folk: Folk,
     /// A click on the map will start a memo.
     pub recording: bool,
     draft: Option<[i32; 2]>,
@@ -229,6 +241,8 @@ impl Window {
         Self {
             frame: Frame::new(default_position(), WIDTH),
             checks: [true; 3],
+            npcs: true,
+            folk: Folk::default(),
             recording: false,
             draft: None,
             draft_name: String::new(),
@@ -415,6 +429,9 @@ impl Window {
             {
                 return Some(Hit::Quest(cell));
             }
+            if let Some(cell) = cell_at(local, map_size) {
+                return Some(Hit::Go(cell));
+            }
         }
         Some(Hit::Window)
     }
@@ -430,6 +447,7 @@ impl Window {
                 }
             }
             Hit::Check(index) => self.checks[index] = !self.checks[index],
+            Hit::Npcs => self.npcs = !self.npcs,
             Hit::Record => {
                 self.recording = !self.recording;
                 if self.recording {
@@ -446,7 +464,7 @@ impl Window {
             }
             Hit::Zoom(closer) => self.zoom(closer),
             Hit::Marks => self.turn_marks(),
-            Hit::Quest(_) | Hit::Field | Hit::Window | Hit::Copy => {}
+            Hit::Quest(_) | Hit::Go(_) | Hit::Field | Hit::Window | Hit::Copy => {}
         }
     }
 

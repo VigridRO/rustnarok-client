@@ -168,7 +168,10 @@ impl Window {
             if let Some(cell) = share_cell(share_at(pointer, middle, zoom), view.size).filter(|_| inside(stage, pointer)) {
                 p.hit(stage, Hit::Map(cell), None);
             }
-        } else if view.marks {
+        } else if let Some(cell) = share_cell(share_at(pointer, middle, zoom), view.size).filter(|_| view.home && inside(stage, pointer)) {
+            p.hit(stage, Hit::Go(cell), None);
+        }
+        if view.marks && !self.recording && self.draft.is_none() {
             self.marks(&mut p, view, pins, middle, zoom);
         }
         let place = |cell: [i32; 2]| placed(share(cell, view.size), middle, zoom).map(|side| side as i32);
@@ -179,6 +182,13 @@ impl Window {
             if inside(stage, [x as f32, y as f32]) {
                 p.db_icon([x - 8, y - 14, 16, 16], DbIcon::Pin);
                 p.text(x + 10, y - 12, name, SECTION_TITLE);
+            }
+        }
+        // Where the walk under way ends.
+        if let Some(&end) = pins.route.last().filter(|_| view.home) {
+            let [x, y] = place(end);
+            if inside(stage, [x as f32, y as f32]) {
+                p.db_icon([x - 9, y - 17, 18, 18], DbIcon::Pin);
             }
         }
         if view.home {
@@ -221,12 +231,27 @@ impl Window {
     fn marks(&self, p: &mut Parts<Hit>, view: &View, pins: &Pins, middle: [f32; 2], zoom: f32) {
         let stage = stage();
         let place = |cell: [i32; 2]| Some(placed(share(cell, view.size), middle, zoom)).filter(|&at| inside(stage, at)).map(|at| at.map(|side| side as i32));
+        // The NPCs, but for those a service's mark stands for already; the one nearest to the pointer is the one it's on.
+        if self.npcs {
+            let served = |cell: [i32; 2]| self.checks[1] && view.services.iter().any(|own| (0..2).all(|n| (own.cell[n] - cell[n]).abs() <= 1));
+            let seen = self.folk.people.iter().filter(|(_, cell)| !served(*cell));
+            let mut seen: Vec<_> = seen.filter_map(|(name, cell)| Some((name, *cell, place(*cell)?))).collect();
+            let away = |[x, y]: [i32; 2]| (x as f32 - p.pointer[0]).hypot(y as f32 - p.pointer[1]) as i32;
+            seen.sort_by_key(|&(_, cell, at)| (std::cmp::Reverse(away(at)), cell));
+            let last = seen.len().saturating_sub(1);
+            for (n, (name, cell, [x, y])) in seen.into_iter().enumerate() {
+                let rect = [x - 6, y - 6, 12, 12];
+                let side = if n == last && p.hovered(rect) { 15 } else { 9 };
+                p.piece([x - side / 2, y - side / 2, side, side], |glass| &glass.db.diamond);
+                p.hit(rect, if view.home { Hit::Quest(cell) } else { Hit::Window }, Some(name.clone()));
+            }
+        }
         for (cell, to) in &view.ways {
             if let Some([x, y]) = place(*cell) {
                 let rect = [x - 11, y - 11, 22, 22];
                 let grown = i32::from(p.hovered(rect)) * 3;
                 p.piece([x - 11 - grown, y - 11 - grown, 22 + 2 * grown, 22 + 2 * grown], |glass| &glass.book.portal);
-                p.hit(rect, Hit::Window, Some(format!("To {to}")));
+                p.hit(rect, if view.home { Hit::Go(*cell) } else { Hit::Window }, Some(format!("To {to}")));
             }
         }
         if self.checks[1] {
@@ -251,7 +276,7 @@ impl Window {
     /// Over the map: what the marks are, and the zoom and the eye.
     fn controls(&self, p: &mut Parts<Hit>, view: &View, [sx, sy, side, _]: [i32; 4]) {
         let y = sy + side - 38;
-        let words = [("Portal", view.marks), ("You", view.home)];
+        let words = [("Portal", view.marks), ("NPC", view.marks && self.npcs), ("You", view.home)];
         let wide = words.iter().filter(|word| word.1).map(|(word, _)| p.width(word) + 30).sum::<i32>() + 8;
         if wide > 8 {
             p.plate([sx + 10, y, wide, 28], |glass| &glass.book.frost[0]);
@@ -259,6 +284,8 @@ impl Window {
             for (word, _) in words.iter().filter(|word| word.1) {
                 if *word == "Portal" {
                     p.piece([x, y + 6, 16, 16], |glass| &glass.book.portal);
+                } else if *word == "NPC" {
+                    p.piece([x + 4, y + 9, 9, 9], |glass| &glass.db.diamond);
                 } else {
                     p.piece([x + 3, y + 8, 12, 12], |glass| &glass.db.dot);
                 }
@@ -348,6 +375,11 @@ impl Window {
             p.hit(rect, Hit::Check(n), Some(format!("{} on the map", if on { "Shown" } else { "Hidden" })));
             x += rect[2] + 6;
         }
+        let rect = [x, y, p.width("NPC") + 34, 28];
+        p.plate(rect, if self.npcs { |glass| &glass.atlas.tints[0] } else { |glass| &glass.book.well });
+        p.piece([x + 11, y + 10, 9, 9], |glass| &glass.db.diamond);
+        p.text(x + 25, y + 8, "NPC", if self.npcs || p.hovered(rect) { TEXT } else { HINT });
+        p.hit(rect, Hit::Npcs, Some(format!("{} on the map", if self.npcs { "Shown" } else { "Hidden" })));
         p.glass_button(memorize, true, false, p.hovered(memorize) || self.recording, true);
         let words = if self.recording { "Click the map" } else { "Memorize" };
         let wide = p.bold_width(words);
@@ -446,6 +478,21 @@ impl Window {
             if let Some(Some(map)) = view.images.get("map") {
                 layer.sprites.push((map, offset(at, placed([0.0, 0.0], middle, zoom)), [side * zoom, side * zoom]));
             }
+            // The way still to walk, a dot every few pixels.
+            if view.home {
+                let mut last = [f32::MIN; 2];
+                for &cell in pins.route {
+                    let at = offset(at, placed(share(cell, view.size), middle, zoom));
+                    if (at[0] - last[0]).hypot(at[1] - last[1]) >= 8.0 {
+                        let square = |side: f32| [(at[0] - side / 2.0).round(), (at[1] - side / 2.0).round()];
+                        if let Some(rim) = view.colors.get(&ACCENT) {
+                            layer.sprites.push((rim, square(6.0), [6.0; 2]));
+                        }
+                        layer.sprites.push((&glass.dot_ice, square(4.0), [4.0; 2]));
+                        last = at;
+                    }
+                }
+            }
             if view.marks && view.home {
                 let mut mark = |icon: &'a Texture, cell: [i32; 2], size: [f32; 2]| {
                     let [x, y] = offset(at, placed(share(cell, view.size), middle, zoom));
@@ -500,6 +547,7 @@ impl Window {
         let name = |part: &Part<Hit>| {
             Some(match part.hit? {
                 Hit::Check(n) => ["minimap_check_quest", "minimap_check_facility", "minimap_check_party"][n].to_owned(),
+                Hit::Npcs => "minimap_check_npcs".into(),
                 Hit::Record => "minimap_record".into(),
                 Hit::Store => "minimap_store".into(),
                 Hit::Copy => "minimap_copy".into(),

@@ -636,11 +636,25 @@ pub struct Active {
     /// The map an `@warp` was asked to and not answered yet, and the maps the server wouldn't warp to.
     pub warping: Option<String>,
     pub barred: HashSet<String>,
+    /// The player walks it by itself; and the map and the cell the walk was begun for last.
+    pub on_foot: bool,
+    pub walked: Option<(String, [u16; 2])>,
 }
 
 impl Active {
     pub fn new(target: Target, services: u8) -> Self {
-        Self { target, services, trail: Vec::new(), trail_for: None, next_for: None, steps: Vec::new(), warping: None, barred: HashSet::new() }
+        Self {
+            target,
+            services,
+            trail: Vec::new(),
+            trail_for: None,
+            next_for: None,
+            steps: Vec::new(),
+            warping: None,
+            barred: HashSet::new(),
+            on_foot: false,
+            walked: None,
+        }
     }
 
     /// The cell `report` found to head for on `here` and the route from there: kept until the next map's report.
@@ -657,6 +671,16 @@ impl Active {
     /// Where it heads on `here` (None on a map no report was made for).
     pub fn next_cell(&self, here: &str) -> Option<[u16; 2]> {
         self.next_for.as_ref().filter(|(map, _)| *map == map_key(here)).and_then(|(_, next)| *next)
+    }
+
+    /// The next walk to begin on `here` when it's walked by itself: once for each cell the way heads for.
+    pub fn walk_next(&mut self, here: &str) -> Option<[u16; 2]> {
+        let next = self.next_cell(here).filter(|_| self.on_foot)?;
+        let key = Some((map_key(here), next));
+        (self.walked != key).then(|| {
+            self.walked = key;
+            next
+        })
     }
 
     /// Makes the trail (with `path`, the cells walked from one cell to another) when the map or the cell headed for
@@ -683,6 +707,17 @@ impl Active {
 mod tests {
     use super::*;
     use rustnarok_client::lua::{NaviMonster, NaviNpc};
+
+    #[test]
+    fn walks_each_part_of_the_way_once() {
+        let mut active = Active::new(Target { map: "b".into(), cell: Some([9, 9]), monster: None, name: String::new() }, 0);
+        active.head_for("a.gat", Some([5, 5]), vec![]);
+        assert_eq!(active.walk_next("a"), None);
+        active.on_foot = true;
+        assert_eq!((active.walk_next("a.gat"), active.walk_next("a.gat"), active.walk_next("b.gat")), (Some([5, 5]), None, None));
+        active.head_for("b.gat", Some([9, 9]), vec![]);
+        assert_eq!((active.walk_next("b.gat"), active.walk_next("b.gat")), (Some([9, 9]), None));
+    }
 
     /// A way with an id of its own (its cell's numbers), arriving on (1, 1).
     fn link(map: &str, kind: u32, cell: [u16; 2], to: &str) -> NaviLink {

@@ -1765,7 +1765,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         )
         .chain({
             let quests = game.big_minimap_quests();
-            let pins = crate::minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests };
+            let pins = crate::minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests, route: &[] };
             let size = [game.world.gat.width as u32, game.world.gat.height as u32];
             let glass = crate::window::glass().then(|| game.minimap_window.targets_glass(&app.font, &pins));
             glass
@@ -1922,6 +1922,7 @@ fn game_state(app: &App, game: &Game) -> Value {
             }),
             // The last cell a mouse walk went to, and how many have gone out.
             "walk_goal": game.walk_goal,
+            "auto_route": game.auto_route.as_ref().map(|route| json!({"to": route.to, "end": route.path.last(), "left": route.left().len()})),
             // Skill levels put in the skill window but not sent, in the order they'd go.
             "skill_pending": game.skill_window.pending(),
             "skill_list": game.skill_window.simple(),

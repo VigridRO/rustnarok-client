@@ -794,6 +794,7 @@ impl App {
                     walk_held: false,
                     last_walk_try: None,
                     stored_walk: StoredWalk::default(),
+                    auto_route: None,
                     skill_info: self.skill_info.clone(),
                     location_radii: self.location_radii.clone(),
                     press_mark: None,

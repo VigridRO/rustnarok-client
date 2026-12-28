@@ -1,5 +1,5 @@
 //! The Glass look's quest details: at the left the quest's banner, what it says, what to do and what it gives; at the
-//! right its NPC on a stage; under them the tracker's tick, NAVIGATE and CLOSE.
+//! right its NPC on a stage; under them the tracker's tick, AUTO WALK and CLOSE.
 
 use rustnarok_client::lua::NaviTables;
 
@@ -30,7 +30,7 @@ const RIGHT: f32 = 392.0;
 const STAGE: [f32; 2] = [RIGHT, 66.0];
 const PLATE: [f32; 4] = [RIGHT, 344.0, QUEST_STAGE[0], 44.0];
 const TRACK: [f32; 4] = [LEFT, 398.0, 224.0, 26.0];
-const NAVIGATE: [f32; 4] = [372.0, 398.0, 104.0, 26.0];
+const NAVIGATE: [f32; 4] = [358.0, 398.0, 118.0, 26.0];
 pub const CLOSE: [f32; 4] = [484.0, 398.0, 80.0, 26.0];
 /// The room a figure has on the stage, over its feet; one is drawn at most twice its size.
 const FIGURE: [f32; 2] = [164.0, 196.0];
@@ -709,7 +709,7 @@ impl QuestWindow {
         }
         if step.place.is_some() {
             let [x, y, w, h] = NAVIGATE;
-            icon_button(layer, glass, font, at([x, y]), [w, h], "NAVIGATE", &glass.quest.compass, true, hit == Some(Hit::DetailNavigate));
+            icon_button(layer, glass, font, at([x, y]), [w, h], "AUTO WALK", &glass.quest.compass, true, hit == Some(Hit::DetailNavigate));
         }
         let [x, y, w, h] = CLOSE;
         glass::draw_label_button(layer, glass, font, at([x, y]), [w, h], "CLOSE", false, true, contains(at([x, y]), [w, h], pointer));

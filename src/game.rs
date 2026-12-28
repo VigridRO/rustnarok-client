@@ -592,6 +592,8 @@ impl Game {
     /// drawn on. A goal ends the pending pickup or skill; while the player is busy (`Actor::busy`) it's stored and
     /// goes out when that ends, otherwise it's sent by `send_walk`. Whether a walk was sent.
     pub(crate) fn walk_toward(&mut self, cell: [i32; 2], now: Instant) -> bool {
+        // It takes over from a walk picked on the big minimap or along a navigation.
+        self.stop_auto_walk();
         // A click on the ground: the navigation window goes small when its "Minimize" box says so.
         if let Some(window) = &mut self.navi_window {
             window.ground_clicked();
@@ -605,6 +607,91 @@ impl Game {
         let Some(goal) = world::walk_goal(cell, from, free, reachable) else { return false };
         let busy = self.player.busy(clock);
         self.stored_walk.click(goal, busy, &mut self.pending).is_some_and(|goal| self.send_walk(goal, now))
+    }
+
+    /// Where the warps on this map are: the tables' and the portals in sight.
+    fn warps_here(&self, tables: &lua::NaviTables) -> Vec<[i32; 2]> {
+        let map = navigation::navi_map(tables, &self.map);
+        let known = tables.links.iter().filter(|link| link.kind == 200 && link.map == map).map(|link| link.cell.map(i32::from));
+        known.chain(self.units.values().filter(|unit| unit.job == WARP_JOB).map(|unit| unit.cell)).collect()
+    }
+
+    /// Whatever the player does themselves ends the walk by itself; the navigation goes on showing the way.
+    pub(crate) fn stop_auto_walk(&mut self) {
+        self.auto_route = None;
+        if let Some(active) = &mut self.navigation {
+            active.on_foot = false;
+        }
+    }
+
+    /// `navigate`, and the player walks the way there by itself, over all its maps. Somebody on the way who sends them on
+    /// has to be talked to: it walks up to them, and goes on from where they send the player.
+    pub(crate) fn navigate_on_foot(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf, target: navigation::Target, services: u8) {
+        self.stop_auto_walk();
+        self.navigate(tables, messages, grf, Ok(target), services);
+        if let Some(active) = &mut self.navigation {
+            active.on_foot = true;
+        }
+    }
+
+    /// Walks to a cell of this map picked on the big minimap, to `within` cells of it, however far it is.
+    pub(crate) fn route_to(&mut self, tables: &lua::NaviTables, to: [i32; 2], within: i32) {
+        self.auto_route = None;
+        if self.player.dead {
+            return;
+        }
+        if self.player.sitting {
+            return self.chat_line("Navigation >: Stand up first.".into(), CHAT_NAVIGATION);
+        }
+        match auto_route::way(&self.world.gat, &self.warps_here(tables), self.player.cell, to, within) {
+            Some(path) => {
+                // An attack, a pickup or a skill under way gives way to it, as to a click on the ground.
+                (self.attack, self.pending, self.targeting) = (None, None, None);
+                self.auto_route = Some(auto_route::Route::new(self.map.clone(), to, within, path));
+            }
+            None => self.chat_line("Navigation >: There is no way to walk there.".into(), CHAT_NAVIGATION),
+        }
+    }
+
+    /// The walk to a place picked on the big minimap, each frame. Anything else the player does ends it.
+    pub(crate) fn route_step(&mut self, tables: &lua::NaviTables, now: Instant) {
+        let loading = self.player.loaded_at.is_some_and(|at| now.saturating_duration_since(at).as_millis() < 500);
+        if !loading && let Some(next) = self.navigation.as_mut().and_then(|active| active.walk_next(&self.map)) {
+            // Onto a portal, or up to somebody.
+            let map = navigation::navi_map(tables, &self.map);
+            let portal = tables.links.iter().any(|link| link.kind == 200 && link.map == map && link.cell == next);
+            self.route_to(tables, next.map(i32::from), if portal { 0 } else { 2 });
+        }
+        let Some(mut route) = self.auto_route.take() else { return };
+        if self.attack.is_some() || self.pending.is_some() || self.player.dead || self.player.sitting {
+            return self.stop_auto_walk();
+        }
+        if self.dialog.is_some() || self.store_open() || route.map != self.map {
+            return;
+        }
+        let clock = control::now();
+        if !self.player.busy(clock) {
+            let (gat, cell) = (&self.world.gat, self.player.cell);
+            match route.step(cell, self.player.moving(), whole_ms(now), |to| auto_route::taken(gat, cell, to)) {
+                auto_route::Step::Wait => {}
+                auto_route::Step::Walk(cell, end) => {
+                    if self.send_walk(cell, now) {
+                        route.asked(end, whole_ms(now));
+                    }
+                }
+                auto_route::Step::Arrived => return,
+                auto_route::Step::Astray => {
+                    let again = route.again + 1;
+                    let way = auto_route::way(&self.world.gat, &self.warps_here(tables), self.player.cell, route.to, route.within);
+                    let Some(path) = way.filter(|_| again <= 5) else {
+                        return self.chat_line("Navigation >: The way there is blocked.".into(), CHAT_NAVIGATION);
+                    };
+                    route = auto_route::Route::new(route.map, route.to, route.within, path);
+                    route.again = again;
+                }
+            }
+        }
+        self.auto_route = Some(route);
     }
 
     /// Sends CZ_REQUEST_MOVE to `goal` when more than MOVE_GAP_MS whole milliseconds passed since the last one; sooner
@@ -1214,6 +1301,7 @@ impl Game {
         let [mode_0, mode_1] = self.party_window.grip_rows();
         places += &format!("{PARTY_SIZE} {mode_0} {mode_1} 0\n");
         places += &minimap_window::checks_line(self.minimap_window.checks);
+        places += &format!("{} {} 0 0\n", minimap_window::NPCS_LINE, u8::from(self.minimap_window.npcs));
         if let Some(sizes) = self.shop.as_ref().and_then(shop::Shop::sizes) {
             self.shop_sizes = sizes;
         }
@@ -1320,6 +1408,9 @@ impl Game {
         }
         if let Some(&checks) = saved.get(minimap_window::CHECKS_LINE) {
             self.minimap_window.checks = minimap_window::checks_from(checks);
+        }
+        if let Some(&([npcs, _], _)) = saved.get(minimap_window::NPCS_LINE) {
+            self.minimap_window.npcs = npcs != 0.0;
         }
         if let Some(&([mode_0, mode_1], _)) = saved.get(PARTY_SIZE) {
             self.party_window.set_grip_rows([mode_0 as usize, mode_1 as usize]);
@@ -2026,6 +2117,10 @@ impl Game {
     pub(crate) fn navigation_loaded(&mut self, tables: &lua::NaviTables, messages: &[String], grf: &Grf) {
         let Some(active) = &mut self.navigation else { return };
         active.warping = None;
+        // The walk by itself begins anew from here, on the same map too: its last part led to where the player came from.
+        if active.on_foot {
+            (self.auto_route, active.walked) = (None, None);
+        }
         let Some(active) = &self.navigation else { return };
         let found = self.navigation_report(tables, messages, grf, &active.target, active.services, false);
         for line in found.lines {

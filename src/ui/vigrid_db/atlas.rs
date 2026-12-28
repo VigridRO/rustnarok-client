@@ -435,8 +435,8 @@ impl Window {
             p.plate(NAVIGATE, |glass| &glass.book.pills[0]);
         }
         p.db_icon([NAVIGATE[0] + 16, DOCK_Y + 8, 16, 16], DbIcon::Compass);
-        p.bold(NAVIGATE[0] + 39, DOCK_Y + 11, "NAVIGATE", if known { WHITE } else { DIMMED });
-        let tip = if known { "Show the way there" } else { "The navigation doesn't know this map" };
+        p.bold(NAVIGATE[0] + 39, DOCK_Y + 11, "AUTO WALK", if known { WHITE } else { DIMMED });
+        let tip = if known { "Walk there by itself" } else { "The navigation doesn't know this map" };
         p.parts.push(Part { rect: NAVIGATE, look: None, hit: known.then_some(Hit::Navigate), tip: Some(tip.into()) });
 
         if !act.enabled {

@@ -458,7 +458,7 @@ impl App {
                     let _ = game.session.claim_achievement(id);
                 }
             }
-            // The quest details' NPC picture and GO: the way to it, as a <NAVI> link of theirs. NAVIGATE leads there on foot.
+            // The quest details' NPC picture and GO: the way to it, as a <NAVI> link of theirs. AUTO WALK walks there by itself.
             Scene::Game(game)
                 if on(Esc(W::Quests))
                     && matches!(
@@ -478,7 +478,7 @@ impl App {
                     let cell = (cell != [0, 0]).then(|| cell.map(|value| value.clamp(0, i32::from(u16::MAX)) as u16));
                     let target = navigation::Target { cell, monster: None, name, map };
                     if on_foot {
-                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                        game.navigate_on_foot(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES);
                     } else if navigation::warps_to(&self.navi_tables, &target) {
                         game.navigate_by_warp(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES, true);
                     } else {
@@ -1075,7 +1075,7 @@ impl App {
                         vigrid_db::Hit::Navigate => {
                             if let Some((map, cell, name)) = game.vigrid_db.goal() {
                                 let target = navigation::Target { cell, monster: None, name, map };
-                                game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                                game.navigate_on_foot(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES);
                             }
                         }
                         hit => game.vigrid_db.click(hit, &mut vigrid_db::BridgeIo(game.vigrid.as_ref())),
@@ -1114,7 +1114,7 @@ impl App {
             Scene::Game(game) if on(Esc(W::Minimap)) => {
                 let size = [game.world.gat.width as u32, game.world.gat.height as u32];
                 let quests = game.big_minimap_quests();
-                let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests };
+                let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &quests, route: &[] };
                 match game.minimap_window.hit(cursor, &self.font, size, &pins) {
                     Some(minimap_window::Hit::Copy) => set_clipboard(&game.minimap_window.copy()),
                     // A quest NPC: navigation to its cell on this map.
@@ -1122,7 +1122,16 @@ impl App {
                         let map = navigation::map_key(&game.map);
                         let name = self.navi_tables.maps.get(&map).cloned().unwrap_or_else(|| map.clone());
                         let target = navigation::Target { cell: Some(cell.map(|value| value as u16)), monster: None, name, map };
-                        game.navigate(&self.navi_tables, &self.messages, &self.grf, Ok(target), NAVI_SERVICES);
+                        if self.navi_tables.maps.contains_key(&navigation::navi_map(&self.navi_tables, &target.map)) {
+                            game.navigate_on_foot(&self.navi_tables, &self.messages, &self.grf, target, NAVI_SERVICES);
+                        } else {
+                            game.route_to(&self.navi_tables, cell, 2);
+                        }
+                    }
+                    Some(minimap_window::Hit::Go(cell)) if game.minimap_window.map() == map_key(&game.map) => {
+                        // The way it was walking gives way to this place.
+                        game.stop_auto_walk();
+                        game.route_to(&self.navi_tables, cell, 0);
                     }
                     Some(hit) => {
                         game.minimap_window.click(hit);
@@ -3862,10 +3871,10 @@ impl App {
             && top == Some(Esc(W::Minimap))
         {
             let size = [game.world.gat.width as u32, game.world.gat.height as u32];
-            let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &[] };
+            let pins = minimap_window::Pins { player: game.player.cell, party: &[], guild: &[], boss: None, quests: &[], route: &[] };
             match game.minimap_window.hit(cursor, &self.font, size, &pins) {
                 Some(minimap_window::Hit::Title(TitleHit::Title)) => game.minimap_window.frame.start_drag(cursor),
-                Some(minimap_window::Hit::Window) => game.minimap_window.press_map(cursor),
+                Some(minimap_window::Hit::Window | minimap_window::Hit::Go(_)) => game.minimap_window.press_map(cursor),
                 _ => {}
             }
             game.press_esc(top);

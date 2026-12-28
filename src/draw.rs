@@ -3995,7 +3995,14 @@ impl App {
             let naming_caret = (now.saturating_duration_since(game.entered).as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
             let party_cells: Vec<[i32; 2]> = dots.iter().map(|(cell, _)| *cell).collect();
             let quests = game.big_minimap_quests();
-            let pins = minimap_window::Pins { player: game.player.cell, party: &party_cells, guild: &guild, boss, quests: &quests };
+            let pins = minimap_window::Pins {
+                player: game.player.cell,
+                party: &party_cells,
+                guild: &guild,
+                boss,
+                quests: &quests,
+                route: game.auto_route.as_ref().map_or(&[], auto_route::Route::left),
+            };
             if window::glass() {
                 game.minimap_window.prepare(gpu, grf, font, map_names, &self.navi_tables, (&map, size, game.player.cell));
                 game.minimap_window.draw_glass(&mut minimap_layer, &assets.glass, font, &pins, pointer.0, naming_caret);
