@@ -248,6 +248,14 @@ impl PinPad {
         }
     }
 
+    /// The sentences over the pad. The warning about wrong tries is for a PIN that exists: a new one needs its room.
+    fn sentences(&self) -> &'static [usize] {
+        match self.prompt_message() {
+            ENTER_MESSAGE => &[ENTER_MESSAGE, MOUSE_HINT_MESSAGE, LOCKOUT_WARNING_MESSAGE],
+            _ => &[RECOMMEND_MESSAGE, MOUSE_HINT_MESSAGE],
+        }
+    }
+
     /// Presses a button on the pad.
     pub fn press(&mut self, button: PinButton) -> PinAction {
         match button {
@@ -351,6 +359,11 @@ impl PinPad {
         offset(Self::origin(), local)
     }
 
+    /// The glass panel's corner and size, round what the pad holds (the GRF's picture is a good deal wider).
+    fn glass_frame() -> ([f32; 2], [f32; 2]) {
+        (Self::at([-8.0, -18.0]), [SIZE[0] + 16.0, SIZE[1] + 26.0])
+    }
+
     fn digit_place(index: u8) -> [f32; 2] {
         let col = f32::from(index % 4);
         let row = f32::from(index / 4);
@@ -399,16 +412,19 @@ impl PinPad {
         let look = |hovered: bool| usize::from(hovered) + usize::from(hovered && down);
         let hit = self.hit(cursor);
         let corner = Self::origin();
+        // Its own window, so that the names on the cards behind it don't show through.
+        let layer = layer.window();
 
         if let Some(glass) = glass {
-            let w = assets.background.size[0].max(SIZE[0]);
-            let h = assets.background.size[1].max(SIZE[1]);
+            let (frame, size) = Self::glass_frame();
+            layer.sprites.push((&glass.tech.dark_veil, [0.0; 2], screen()));
+            glass.draw_solid(layer, offset(frame, [0.0, 8.0]), [size[0], size[1] - 8.0]);
             let title = message(TITLE_MESSAGE);
             let heading = if title.is_empty() { "PIN CODE" } else { title };
-            glass.tech.draw_panel_frame(layer, [corner[0] - 8.0, corner[1] - 18.0], [w + 16.0, h + 26.0], heading, font.width(heading));
+            glass.tech.draw_panel_frame(layer, frame, size, heading, font.width(heading));
             let mut row = 0usize;
-            for id in [self.prompt_message(), MOUSE_HINT_MESSAGE, LOCKOUT_WARNING_MESSAGE] {
-                for line in window::wrap(font, message(id), PROMPT_AREA.1, 2) {
+            for &id in self.sentences() {
+                for line in window::wrap(font, message(id), PROMPT_AREA.1, 3) {
                     if !line.is_empty() && row < 5 {
                         crate::glass::shadowed(layer, line, Self::at([PROMPT_AREA.0[0], PROMPT_AREA.0[1] + row as f32 * LINE_STEP]), crate::glass::TEXT, false);
                         row += 1;
@@ -437,7 +453,7 @@ impl PinPad {
             let tab = self.table();
             for index in 0..10u8 {
                 let shown_digit = tab[usize::from(index)];
-                let size = assets.digits[0][0].size;
+                let size = DIGIT_SIZE;
                 let at = Self::digit_place(index);
                 let hov = hit == Some(PinButton::Digit(index));
                 let bg = if hov { &glass.button_hover } else { &glass.button };
@@ -452,9 +468,9 @@ impl PinPad {
                 let pos = [at[0] + ((size[0] - font.label_width(label, primary)) * 0.5).floor(), at[1] + ((size[1] - font.line_height()) * 0.5).floor()];
                 crate::glass::shadowed(layer, label.to_owned(), pos, if primary { [0xFF; 3] } else { crate::glass::TEXT }, primary);
             };
-            draw_btn(layer, Self::clear_place(), assets.clear[0].size, "CLR", false, hit == Some(PinButton::Clear));
-            draw_btn(layer, Self::at(OK_BUTTON), assets.ok[0].size, "OK", true, hit == Some(PinButton::Ok));
-            draw_btn(layer, Self::at(CANCEL_BUTTON), assets.cancel[0].size, "Cancel", false, hit == Some(PinButton::Cancel));
+            draw_btn(layer, Self::clear_place(), CLEAR_SIZE, "CLR", false, hit == Some(PinButton::Clear));
+            draw_btn(layer, Self::at(OK_BUTTON), ACTION_SIZE, "OK", true, hit == Some(PinButton::Ok));
+            draw_btn(layer, Self::at(CANCEL_BUTTON), ACTION_SIZE, "Cancel", false, hit == Some(PinButton::Cancel));
             return;
         }
 
@@ -464,8 +480,8 @@ impl PinPad {
         frame.draw_bare_title(layer, chrome, message(TITLE_MESSAGE), cursor);
 
         let mut row = 0usize;
-        for id in [self.prompt_message(), MOUSE_HINT_MESSAGE, LOCKOUT_WARNING_MESSAGE] {
-            for line in window::wrap(font, message(id), PROMPT_AREA.1, 2) {
+        for &id in self.sentences() {
+            for line in window::wrap(font, message(id), PROMPT_AREA.1, 3) {
                 if !line.is_empty() && row < 5 {
                     layer.texts.push((line, Self::at([PROMPT_AREA.0[0], PROMPT_AREA.0[1] + row as f32 * LINE_STEP]), TEXT_COLOR));
                     row += 1;
@@ -522,6 +538,24 @@ mod tests {
         }
         for good in ["1357", "2468", "0192"] {
             assert!(pincode_allowed(good), "{good} should be allowed");
+        }
+    }
+
+    #[test]
+    fn the_glass_buttons_stay_apart_and_inside_the_panel() {
+        let (corner, size) = PinPad::glass_frame();
+        let mut boxes: Vec<_> = (0..10).map(|index| (PinPad::digit_place(index), DIGIT_SIZE)).collect();
+        boxes.push((PinPad::clear_place(), CLEAR_SIZE));
+        boxes.extend([INPUT_BOX, CHANGE_BUTTON].map(|(at, size)| (PinPad::at(at), size)));
+        boxes.extend([OK_BUTTON, CANCEL_BUTTON].map(|at| (PinPad::at(at), ACTION_SIZE)));
+        for (index, (at, extent)) in boxes.iter().enumerate() {
+            for axis in 0..2 {
+                assert!(at[axis] >= corner[axis] && at[axis] + extent[axis] <= corner[axis] + size[axis], "box {index} leaves the panel");
+            }
+            for (other, (to, room)) in boxes.iter().enumerate().skip(index + 1) {
+                let apart = (0..2).any(|axis| at[axis] + extent[axis] <= to[axis] || to[axis] + room[axis] <= at[axis]);
+                assert!(apart, "boxes {index} and {other} overlap");
+            }
         }
     }
 
