@@ -18,11 +18,14 @@ pub enum DealIcon {
     Mail,
     Block,
     Camera,
+    Account,
+    Mute,
+    Kick,
 }
 
-const ICONS: [DealIcon; 12] = {
+const ICONS: [DealIcon; 15] = {
     use DealIcon::*;
-    [Equipment, Deal, PartyInvite, Adopt, GuildInvite, Ally, Antagonist, Talk, Friend, Mail, Block, Camera]
+    [Equipment, Deal, PartyInvite, Adopt, GuildInvite, Ally, Antagonist, Talk, Friend, Mail, Block, Camera, Account, Mute, Kick]
 };
 
 pub struct DealArt {
@@ -76,7 +79,7 @@ fn part([r, g, b]: [u8; 3], amount: f32) -> [u8; 4] {
 }
 
 fn bake_icon(icon: DealIcon) -> RgbaImage {
-    let color = if icon == DealIcon::Antagonist { [0xFF, 0x92, 0x74] } else { [0xA4, 0xCC, 0xEE] };
+    let color = if matches!(icon, DealIcon::Antagonist | DealIcon::Kick) { [0xFF, 0x92, 0x74] } else { [0xA4, 0xCC, 0xEE] };
     ssaa_image(16, 16, |px, py| part(color, 0.5 - distance(icon, px, py)))
 }
 
@@ -126,6 +129,19 @@ fn distance(icon: DealIcon, px: f32, py: f32) -> f32 {
         DealIcon::Friend => person(6.2).max(-(disc(12.2, 11.0, 4.2))).min(heart(12.2, 9.8)),
         DealIcon::Mail => frame(1.4, 3.0, 13.2, 10.0, 1.2).min(line(&[[2.4, 4.4], [8.0, 9.0], [13.6, 4.4]])),
         DealIcon::Block => ring(8.0, 8.0, 6.2).min(line(&[[3.8, 12.2], [12.2, 3.8]])),
+        // A card with a face and two lines.
+        DealIcon::Account => {
+            frame(1.2, 3.0, 13.6, 10.0, 1.4).min(disc(5.4, 8.0, 1.8)).min(line(&[[9.0, 6.6], [12.4, 6.6]])).min(line(&[[9.0, 9.4], [12.4, 9.4]]))
+        }
+        // A speech bubble struck through.
+        DealIcon::Mute => {
+            let bubble = frame(1.4, 2.2, 13.2, 9.6, 2.6).min(line(&[[4.4, 11.4], [4.4, 14.4], [7.6, 11.6]]));
+            bubble.max(-(seg_dist(px, py, [3.0, 14.0], [13.4, 1.4]) - 1.6)).min(line(&[[3.0, 14.0], [13.4, 1.4]]))
+        }
+        // Out of a door.
+        DealIcon::Kick => {
+            line(&[[8.6, 2.0], [2.6, 2.0], [2.6, 14.0], [8.6, 14.0]]).min(line(&[[6.4, 8.0], [14.0, 8.0]])).min(line(&[[11.0, 5.0], [14.0, 8.0], [11.0, 11.0]]))
+        }
         DealIcon::Camera => {
             let body = rounded_box_sdf(px - 1.2, py - 4.4, 13.6, 9.0, [1.6; 4]).min(poly_sdf(px, py, &[[5.0, 5.0], [6.2, 2.4], [9.8, 2.4], [11.0, 5.0]]));
             body.max(-(ring(8.0, 8.9, 2.9)))

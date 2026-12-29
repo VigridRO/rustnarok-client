@@ -773,7 +773,7 @@ impl App {
         if let Some(room) = &mut game.dressroom
             && room.changed
         {
-            game.dress_figure = SpriteSet::player(grf, &room.look(&character_look(&game.me), &game.dress_lists), &self.look_tables);
+            game.dress_figure = SpriteSet::player(grf, &room.look(&character_look(&game.me, game.account_id), &game.dress_lists), &self.look_tables);
             room.changed = false;
         }
         let preview_ms = now.saturating_duration_since(game.entered).as_secs_f32() * 1000.0;

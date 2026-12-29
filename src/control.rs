@@ -2115,7 +2115,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         "top_rank_auras": game.units.iter().filter(|(id, _)| game.top_ten.contains(id)).map(|(_, actor)| actor.name.clone())
             .chain(game.top_ten.contains(&game.account_id).then(|| game.me.name.clone())).collect::<Vec<_>>(),
         "dressroom": game.dressroom.as_ref().map(|room| {
-            let look = room.look(&crate::character_look(&game.me), &game.dress_lists);
+            let look = room.look(&crate::character_look(&game.me, game.account_id), &game.dress_lists);
             json!({"hair": look.hair, "hair_color": look.hair_color, "clothes_color": look.clothes_color, "tab": room.tab, "direction": room.direction})
         }),
         "head_emblems": game.head_emblems.iter().map(|(name, guild, area)| json!({"name": name, "guild": guild, "box": area})).collect::<Vec<_>>(),

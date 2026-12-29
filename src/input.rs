@@ -705,6 +705,15 @@ impl App {
                         game.chat_line(whisper::CODE_COPIED.to_owned(), whisper::CODE_COPIED_COLOR);
                     }
                 }
+                // Muting and throwing out ask first.
+                Some(Choice::Gm(command, id)) => {
+                    let name = game.units.get(&id).map(|actor| actor.name.clone()).unwrap_or_default();
+                    if command.asks(&name).is_some() {
+                        game.question_box = Some(BoxQuestion::Gm(command, id, name));
+                    } else {
+                        game.gm_command(command, id);
+                    }
+                }
                 Some(Choice::Invite(id)) => {
                     if let Some(actor) = game.units.get(&id) {
                         game.invite_to_party(&actor.name.clone(), &self.messages);
@@ -2982,6 +2991,7 @@ impl App {
                             adoptable: married && game.party.as_ref().is_some_and(in_party),
                             blocked: them.is_some_and(|actor| game.blocked.contains(&actor.name)),
                             character: them.map(|actor| actor.character).filter(|&character| character != 0),
+                            gm: rustnarok_client::clientinfo::is_gm(game.account_id),
                         };
                         player_choices(id, ties, fill)
                     }

@@ -376,6 +376,10 @@ const TRADE_HEAVY: usize = 73;
 /// "Request a deal with %s".
 /// "Request a deal with (%s)".
 const TRADE_CHOICE: usize = 391;
+/// "Received positive / negative manner point from %s.", and "A manner point has been successfully aligned."
+const MANNER_GOOD: usize = 387;
+const MANNER_BAD: usize = 388;
+const MANNER_SET: usize = 854;
 /// "Trade : ", the deal window's caption.
 const TRADE_CAPTION: usize = 206;
 /// "Please finish the task in progress (NPC conversation, ...) and try again.", in white.
@@ -2211,8 +2215,10 @@ fn earned_titles(achievements: &HashMap<u32, net::Achievement>, info: &HashMap<u
     titles.into_iter().map(|title| (title, names.get(&title).cloned().unwrap_or_else(|| title.to_string()))).collect()
 }
 
-fn character_look(character: &Character) -> Look {
+/// A character of `account`.
+fn character_look(character: &Character, account: u32) -> Look {
     Look {
+        gm: rustnarok_client::clientinfo::is_gm(account),
         job: character.job,
         sex: character.sex,
         hair: character.hair,
@@ -2232,6 +2238,7 @@ fn character_look(character: &Character) -> Look {
 
 fn unit_look(unit: &net::Unit) -> Look {
     Look {
+        gm: unit.kind == PLAYER && rustnarok_client::clientinfo::is_gm(unit.id),
         job: unit.job,
         sex: unit.sex,
         hair: unit.hair,
@@ -2545,9 +2552,48 @@ enum Choice {
     MercenaryStandBy,
     /// Copy their character's code (C-Code) to the clipboard.
     CopyCode(u32),
+    /// A game master's command on them.
+    Gm(GmCommand, u32),
     /// The front 1:1 window's menu: save its log, or ask its partner to be friends.
     TalkSave,
     TalkFriend,
+}
+
+/// What a game master can do from a player's menu. The server decides whether they may.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum GmCommand {
+    Mute,
+    Unmute,
+    /// Their account, characters and last login, in the chat (`@accinfo`).
+    // ponytail: the game's entry asks for the account's name (CZ_REQ_ACCOUNTNAME), which rathena answers with nothing.
+    Account,
+    Kick,
+}
+
+/// How long the menu mutes for, in minutes.
+const GM_MUTE: u16 = 10;
+
+impl GmCommand {
+    /// In the menu's order, the harshest last.
+    const ALL: [Self; 4] = [Self::Account, Self::Mute, Self::Unmute, Self::Kick];
+
+    fn label(self) -> String {
+        match self {
+            Self::Mute => format!("Mute ({GM_MUTE} min)"),
+            Self::Unmute => "Unmute".to_owned(),
+            Self::Account => "Account Info".to_owned(),
+            Self::Kick => "Force to Quit".to_owned(),
+        }
+    }
+
+    /// The question before it's done, for the ones that hurt.
+    fn asks(self, name: &str) -> Option<String> {
+        match self {
+            Self::Mute => Some(format!("Mute {name} for {GM_MUTE} minutes?")),
+            Self::Kick => Some(format!("Force {name} to quit the game?")),
+            Self::Unmute | Self::Account => None,
+        }
+    }
 }
 
 /// Whom a still right-click opens the menu for.
@@ -2601,11 +2647,14 @@ struct PlayerTies {
     blocked: bool,
     /// Their character ID, for the C-Code line.
     character: Option<u32>,
+    /// We're a game master.
+    gm: bool,
 }
 
 /// A player's menu in the game's order, each entry when it applies, None for a line between groups. `label` gives a
 /// message with their name in it.
-// ponytail: the report entry and its line are left out (the server needs report support); so are the GM-only entries.
+// ponytail: the report entry and its line are left out (the server needs report support). The GM's entries
+// are the ones rathena answers, in our own order.
 fn player_choices(id: u32, ties: PlayerTies, label: impl Fn(usize) -> String) -> Vec<menu::Entry<Choice>> {
     let entry = |message, choice| Some((label(message), choice));
     let mut choices = Vec::new();
@@ -2628,7 +2677,12 @@ fn player_choices(id: u32, ties: PlayerTies, label: impl Fn(usize) -> String) ->
     if !ties.friend {
         choices.push(entry(FRIEND_CHOICE, Choice::Befriend(id)));
     }
-    choices.extend([entry(MAIL_CHOICE, Choice::Mail(id)), None, entry(if ties.blocked { UNBLOCK_CHOICE } else { BLOCK_CHOICE }, Choice::Block(id))]);
+    choices.push(entry(MAIL_CHOICE, Choice::Mail(id)));
+    if ties.gm {
+        choices.push(None);
+        choices.extend(GmCommand::ALL.map(|command| Some((command.label(), Choice::Gm(command, id)))));
+    }
+    choices.extend([None, entry(if ties.blocked { UNBLOCK_CHOICE } else { BLOCK_CHOICE }, Choice::Block(id))]);
     if let Some(character) = ties.character {
         choices.extend([None, Some((format!("[C-Code] : {}", trade::c_code(character)), Choice::CopyCode(character)))]);
     }
@@ -2653,6 +2707,12 @@ fn player_card(choices: Vec<menu::Entry<Choice>>, blocked: bool) -> Vec<menu::Ca
             Choice::Whisper(_) => ("SOCIAL", DealIcon::Talk, "Open 1:1 Chat"),
             Choice::Befriend(_) => ("SOCIAL", DealIcon::Friend, "Register as a Friend"),
             Choice::Mail(_) => ("SOCIAL", DealIcon::Mail, "Send a Mail"),
+            Choice::Gm(command, _) => match command {
+                GmCommand::Account => ("GM", DealIcon::Account, "Account Info"),
+                GmCommand::Mute => ("GM", DealIcon::Mute, "Mute 10 Minutes"),
+                GmCommand::Unmute => ("GM", DealIcon::Talk, "Unmute"),
+                GmCommand::Kick => ("GM", DealIcon::Kick, "Force to Quit"),
+            },
             Choice::Block(_) => {
                 rows.extend([menu::CardRow::Line, menu::CardRow::Switch { icon: DealIcon::Block, text: "Block Chat", label, choice, on: blocked }]);
                 continue;
@@ -2864,6 +2924,8 @@ enum BoxQuestion {
     Enchant,
     /// Grade enchanting's Start with no blessing: go on anyway? (3823).
     GradeStart,
+    /// A game master's command on this player (account, name).
+    Gm(GmCommand, u32, String),
 }
 
 impl BoxQuestion {
@@ -2877,7 +2939,7 @@ impl BoxQuestion {
             Self::LastRow => party::IN_THE_LAST_ROW,
             Self::Notice(message) => *message,
             Self::GuildLeader { .. } => GUILD_LEADER_ASKS,
-            Self::Said(_) => 0,
+            Self::Said(_) | Self::Gm(..) => 0,
             Self::FreeGoods => vend::FREE_ASKS,
             Self::ResetSettings => game_settings::RESET_ASKS,
             Self::RebindKey(_) => shortcut_window::ASKS_REBIND,
@@ -2895,6 +2957,7 @@ impl BoxQuestion {
         match self {
             Self::GuildLeader { name, .. } => rustnarok_client::messages::fill(template, &[name, name]),
             Self::Said(words) => words.clone(),
+            Self::Gm(command, _, name) => command.asks(name).unwrap_or_default(),
             Self::RebindKey(name) => rustnarok_client::messages::fill(template, &[name]),
             _ => template.to_owned(),
         }
@@ -6199,12 +6262,13 @@ fn append_crash(path: &std::path::Path, text: &str, cap: u64) {
     }
 }
 
-/// The connection's langtype (RUSTNAROK_CLIENT_LANGTYPE overrides it) picks the code page of chat, names and the data's
-/// own words; its PACKETVER (RUSTNAROK_CLIENT_PACKETVER overrides it) the packets.
+/// Takes the connection's game masters, and its langtype (RUSTNAROK_CLIENT_LANGTYPE overrides it), which picks the code
+/// page of chat, names and the data's own words; its PACKETVER (RUSTNAROK_CLIENT_PACKETVER overrides it) the packets.
 fn set_langtype(connection: Option<&rustnarok_client::clientinfo::Connection>) {
     net::set_packetver(connection.map_or(0, |connection| connection.packetver));
     let langtype = std::env::var("RUSTNAROK_CLIENT_LANGTYPE").ok().and_then(|langtype| langtype.parse().ok());
     let langtype = langtype.unwrap_or_else(|| connection.map_or(0, |connection| connection.langtype));
+    rustnarok_client::clientinfo::set_gms(connection.map_or(&[], |connection| &connection.gms));
     net::set_codepage(rustnarok_client::clientinfo::codepage(langtype));
     net::set_langtype(langtype);
 }
@@ -8325,6 +8389,7 @@ mod tests {
             adoptable: true,
             blocked: true,
             character: None,
+            gm: false,
         };
         assert_eq!(labels(all), ["1360", "391", "392", "887", "382", "-", "399", "403", "-", "360", "2808", "-", "3819"]);
         // Hiding or cloaked: no equipment and no deal, so the menu starts with a line.
@@ -8344,6 +8409,12 @@ mod tests {
         let whole = ["[PLAYER]", "1360", "391", "392", "887", "-", "[GUILD]", "382", "399", "403", "-", "[SOCIAL]", "360", "2808", "-", "3819 true"];
         assert_eq!(shown(all), whole);
         assert_eq!(shown(PlayerTies { hidden: true, ..PlayerTies::default() })[0], "[SOCIAL]");
+        // A game master's own, under their heading, before Block Chat.
+        let gm = PlayerTies { gm: true, ..stranger };
+        let commands = ["Account Info", "Mute (10 min)", "Unmute", "Force to Quit"];
+        assert_eq!(labels(gm)[6..], [&["-"][..], &commands, &["-", "3820", "-", "[C-Code] : 813-330"]].concat());
+        assert_eq!(shown(gm)[8..], [&["-", "[GM]"][..], &commands, &["-", "3820 false", "[C-Code] : 813-330"]].concat());
+        assert_eq!(GmCommand::ALL.map(|command| command.asks("Bob").is_some()), [false, true, false, true], "only what hurts asks first");
         // The pet's status comes first, all five always; the homunculus has three entries.
         assert_eq!(PET_CHOICES.map(|(label, _)| label), [596, 592, 593, 595, 594]);
         assert_eq!(HOMUNCULUS_CHOICES.map(|(label, _)| label), [1112, 1113, 1114]);

@@ -48,7 +48,8 @@ impl App {
             NetEvent::Char(CharEvent::Disconnected(_)) if self.char_session.is_none() => {}
             NetEvent::Char(_) if self.char_session.is_none() => {}
             NetEvent::Char(CharEvent::Characters { slots, characters }) => {
-                let figures = characters.iter().map(|character| SpriteSet::player(&self.grf, &character_look(character), &self.look_tables)).collect();
+                let account = self.account.as_ref().map_or(0, |account| account.account_id);
+                let figures = characters.iter().map(|character| SpriteSet::player(&self.grf, &character_look(character, account), &self.look_tables)).collect();
                 let mut select = char_select::Select::new(characters, figures, usize::from(slots));
                 // A list sent again (after a deletion) keeps the cursor and PIN verification where they were.
                 if let Scene::CharSelect(previous) = self.scene.base() {
@@ -147,7 +148,8 @@ impl App {
             NetEvent::Char(CharEvent::Made(character)) => {
                 self.settle();
                 if let Scene::CharMake(_, mut select) = std::mem::replace(&mut self.scene, Scene::Login) {
-                    let figure = SpriteSet::player(&self.grf, &character_look(&character), &self.look_tables);
+                    let account = self.account.as_ref().map_or(0, |account| account.account_id);
+                    let figure = SpriteSet::player(&self.grf, &character_look(&character, account), &self.look_tables);
                     select.add(character, figure);
                     self.scene = Scene::CharSelect(select);
                 }
@@ -290,7 +292,7 @@ impl App {
             Ok(world) => {
                 let sky = sky::for_map(&self.grf, &map, &world, position);
                 let _ = session.loaded(tick);
-                let look = character_look(&me);
+                let look = character_look(&me, account.account_id);
                 let dress_lists = lua::dress_lists(&self.grf, me.sex);
                 let sprites = SpriteSet::player(&self.grf, &look, &self.look_tables);
                 // The character list's speed until the map server sends one.
@@ -4704,6 +4706,15 @@ impl App {
                 game.chat_line(line, CHAT_WHITE);
                 game.partner = None;
             }
+            // A GM's mute or unmute went through; ours was given by them.
+            MapEvent::MannerSet(0) => game.chat_line(self.messages.get(MANNER_SET).cloned().unwrap_or_default(), CHAT_ITEM),
+            MapEvent::MannerSet(_) => {}
+            MapEvent::MannerGiven { bad, name } => {
+                let line = self.messages.get(if bad { MANNER_BAD } else { MANNER_GOOD }).map_or("", String::as_str);
+                game.chat_line(rustnarok_client::messages::fill(line, &[&name]), if bad { CHAT_ERROR } else { CHAT_ITEM });
+            }
+            MapEvent::PlayerDisconnected(true) => {}
+            MapEvent::PlayerDisconnected(false) => game.chat_line("That player couldn't be disconnected.".to_owned(), CHAT_ERROR),
             MapEvent::AdoptAsked { parent, partner, name } => game.adopt_asked = Some((parent, partner, name, false)),
             MapEvent::SkillMessage(id) => {
                 if let Some(id) = skill_message(id) {

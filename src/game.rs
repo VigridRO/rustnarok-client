@@ -338,7 +338,7 @@ impl Game {
     // more.
     /// Opens the dress room on the player's own look.
     pub(crate) fn open_dressroom(&mut self) {
-        self.dressroom = Some(dressroom::Room::new(&character_look(&self.me), &self.dress_lists));
+        self.dressroom = Some(dressroom::Room::new(&character_look(&self.me, self.account_id), &self.dress_lists));
     }
 
     /// A click in the store search window.
@@ -1689,6 +1689,7 @@ impl Game {
         }
         match asked {
             BoxQuestion::Leave => self.leave_checked(messages),
+            BoxQuestion::Gm(command, id, _) => self.gm_command(command, id),
             BoxQuestion::Disband => self.leave_party(),
             BoxQuestion::Expel(account, name) => {
                 let _ = self.session.expel_from_party(account, &name);
@@ -3019,6 +3020,17 @@ impl Game {
             Some(chat::Said::Notice(id)) => self.question_box = Some(BoxQuestion::Notice(id)),
             None => {}
         }
+    }
+
+    /// A game master's command on a player, from their menu.
+    pub(crate) fn gm_command(&mut self, command: GmCommand, id: u32) {
+        let _ = match command {
+            GmCommand::Mute => self.session.give_manner(id, false, GM_MUTE),
+            // More than any mute has left: it ends at once.
+            GmCommand::Unmute => self.session.give_manner(id, true, u16::MAX),
+            GmCommand::Account => self.session.chat(&self.me.name, &format!("@accinfo {id}")),
+            GmCommand::Kick => self.session.disconnect_player(id),
+        };
     }
 
     pub(crate) fn send_chat(&mut self, party: bool, guild: bool, messages: &[String], graphics: &mut options::GraphicsSettings) -> Option<usize> {

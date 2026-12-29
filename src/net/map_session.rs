@@ -1047,6 +1047,16 @@ impl MapSession {
         self.stream.write_all(&encode_memorial_command(command))
     }
 
+    /// As a GM: throws a player out of the game.
+    pub fn disconnect_player(&mut self, account: u32) -> io::Result<()> {
+        self.stream.write_all(&encode_disconnect(account))
+    }
+
+    /// As a GM: `minutes` more of a chat block, or (`good`) as many less.
+    pub fn give_manner(&mut self, account: u32, good: bool, minutes: u16) -> io::Result<()> {
+        self.stream.write_all(&encode_manner(account, good, minutes))
+    }
+
     /// Asks a party member (account) to be adopted by the player and their partner.
     pub fn ask_adoption(&mut self, account: u32) -> io::Result<()> {
         self.stream.write_all(&encode_adopt_request(account))
