@@ -283,7 +283,8 @@ files live.
 ## 🏰 Server
 
 As the official client does, it reads the server list from `data/clientinfo.xml` (else `sclientinfo.xml`) in the
-data folder. Only a loose file counts, never the copy inside data.grf. With several connections, a list to pick from
+data folder. Without a loose file it takes the one in an archive the server adds beside data.grf (listed in `DATA.INI`),
+never the copy inside data.grf. With several connections, a list to pick from
 comes before the login window, and each connection's `<version>` and `<loading>` pictures are used. Without the file
 it logs into `127.0.0.1:6900`; `RUSTNAROK_CLIENT_SERVER=host:port` overrides both. To join a server on another
 machine, put its address in clientinfo.xml; the server must announce an address the player can reach.

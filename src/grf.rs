@@ -84,6 +84,8 @@ pub fn content_key(bytes: &[u8]) -> String {
 pub struct Grf {
     /// The archive files, the first winning where two have a file, and whether each one's data is encrypted.
     archives: Vec<(Mutex<File>, bool)>,
+    /// Which of them is the game's own data.grf, if one is: the others are a server's.
+    official: Option<u16>,
     files: Files,
     /// Loose files read before the archive (the client's data folder), by client path.
     overlay: HashMap<String, PathBuf>,
@@ -111,8 +113,15 @@ impl Grf {
     }
 
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let mut grf =
-            Self { archives: Vec::new(), files: Files::default(), overlay: HashMap::new(), decrypt: None, skin: Default::default(), aliases: HashMap::new() };
+        let mut grf = Self {
+            archives: Vec::new(),
+            official: None,
+            files: Files::default(),
+            overlay: HashMap::new(),
+            decrypt: None,
+            skin: Default::default(),
+            aliases: HashMap::new(),
+        };
         grf.add_archive(path.as_ref())?;
         grf.files.settle();
         grf.load_aliases();
@@ -133,8 +142,15 @@ impl Grf {
             .collect();
         listed.sort();
         let folder = ini.parent().unwrap_or(Path::new("."));
-        let mut grf =
-            Self { archives: Vec::new(), files: Files::default(), overlay: HashMap::new(), decrypt, skin: Default::default(), aliases: HashMap::new() };
+        let mut grf = Self {
+            archives: Vec::new(),
+            official: None,
+            files: Files::default(),
+            overlay: HashMap::new(),
+            decrypt,
+            skin: Default::default(),
+            aliases: HashMap::new(),
+        };
         for (_, name) in listed {
             if let Err(error) = grf.add_archive(&folder.join(&name)) {
                 eprintln!("{name}: {error}");
@@ -208,6 +224,9 @@ impl Grf {
             self.files.names.truncate(names_before);
             self.files.entries.truncate(entries_before);
             return Err(error);
+        }
+        if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("data.grf")) {
+            self.official = Some(archive);
         }
         self.archives.push((Mutex::new(file), encrypted));
         Ok(())
@@ -288,6 +307,14 @@ impl Grf {
         std::fs::read(file)
     }
 
+    /// Reads a file from the archives a server adds beside the game's own data.grf, never data.grf's copy.
+    pub fn read_server_archive(&self, path: &str) -> io::Result<Vec<u8>> {
+        match self.files.get(&normalize(path)) {
+            Some(entry) if Some(entry.archive) != self.official => self.read_entry(entry),
+            _ => Err(io::Error::new(io::ErrorKind::NotFound, path.to_owned())),
+        }
+    }
+
     /// Whether a file is there (in the archive or the data folder), by its client path.
     pub fn contains(&self, path: &str) -> bool {
         let path = self.real_path(path);
@@ -300,8 +327,10 @@ impl Grf {
         if let Some(file) = self.skin.1.get(&real).or_else(|| self.overlay.get(&real)) {
             return std::fs::read(file);
         }
-        let entry = self.files.get(&real).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.to_owned()))?;
+        self.read_entry(self.files.get(&real).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.to_owned()))?)
+    }
 
+    fn read_entry(&self, entry: &Entry) -> io::Result<Vec<u8>> {
         let (file, encrypted) = &self.archives[usize::from(entry.archive)];
         let mut data = vec![0; entry.aligned_size as usize];
         {
@@ -475,6 +504,26 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(grf.read("data\\both.txt").unwrap(), b"from a");
         assert_eq!(grf.read("data\\only_b.txt").unwrap(), b"only b");
+    }
+
+    /// The server list: a loose file first, then the server's archive, never data.grf's own.
+    #[test]
+    fn the_server_list_comes_from_the_players_or_the_servers_files() {
+        let folder = folder("clientinfo");
+        let list = |address: &str| format!("<connection><address>{address}</address></connection>").into_bytes();
+        write(&folder, "server.grf", 0x200, &[plain("data\\clientinfo.xml", &list("server.test"))]);
+        write(&folder, "data.grf", 0x200, &[plain("data\\clientinfo.xml", &list("official.test")), plain("data\\sclientinfo.xml", &list("official.test"))]);
+        std::fs::write(folder.join("DATA.INI"), "[Data]\n0=server.grf\n1=data.grf\n").unwrap();
+        let addresses = |grf: &super::Grf| crate::clientinfo::load(grf).into_iter().map(|connection| connection.address).collect::<Vec<_>>();
+        let mut grf = super::Grf::open_data_ini(&folder.join("DATA.INI"), None).unwrap();
+        let archived = addresses(&grf);
+        std::fs::create_dir_all(folder.join("data")).unwrap();
+        std::fs::write(folder.join("data").join("sclientinfo.xml"), list("loose.test")).unwrap();
+        grf.add_overlay(&folder);
+        let loose = addresses(&grf);
+        let official = addresses(&super::Grf::open(folder.join("data.grf")).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((archived, loose, official), (vec!["server.test".to_owned()], vec!["loose.test".to_owned()], vec![]));
     }
 
     /// An archive marked encrypted opens only with a decryption, which undoes the entries that don't inflate as
