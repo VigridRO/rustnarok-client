@@ -312,6 +312,13 @@ Test accounts live in that server's database; their passwords never go in this r
 outside it with `username:`/`password:` lines (`username2:`/`password2:` and so on for more), which the dev tools
 read.
 
+### Launchers
+
+A launcher can log the player in with a one-time token: `rustnarok-client -t:<token> <username>`. The client sends it
+in `CA_SSO_LOGIN_REQ` (`0x0825`) as soon as it opens and goes on to character select, or to the server list when there
+are several servers. The token is sent once; after that the login window works as usual. With several connections the first one is used. Beside a `DATA.INI` the client
+opens the archives it lists, so a launcher needs to set no environment variables.
+
 ### Packet versions
 
 A server is built for one client date, its PACKETVER, and the client has to speak the same one. The official client

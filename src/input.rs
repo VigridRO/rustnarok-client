@@ -80,7 +80,7 @@ impl App {
                     Some(LoginPart::Start) => self.submit_login(),
                     // The close X keeps the Save ID choice, then asks before quitting.
                     Some(LoginPart::Exit) => {
-                        if std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none() {
+                        if !self.launcher_login && std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none() {
                             remember_id(self.save_id.then_some(self.fields[0].as_str()));
                         }
                         self.ask(QUIT_MESSAGE, Then::Quit);

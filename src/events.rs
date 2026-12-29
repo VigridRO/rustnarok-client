@@ -10,21 +10,26 @@ impl App {
             // An answer after Cancel or the time limit.
             NetEvent::Login(_) if !matches!(self.scene, Scene::Waiting(Wait::Login, _)) => {}
             NetEvent::Login(Ok(accepted)) => {
-                // Dev runs (RUSTNAROK_CLIENT_LOGIN) leave the saved ID alone.
-                if std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none() {
+                // Dev runs (RUSTNAROK_CLIENT_LOGIN) and the launcher's logins leave the saved ID alone.
+                if !self.launcher_login && std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none() {
                     remember_id(self.save_id.then_some(self.fields[0].as_str()));
                 }
                 let selected = servers::clamped_row(saved_server(), accepted.char_servers.len());
                 let scroll = servers::keep_visible(selected, 0);
                 self.server_clicks = window::Clicks::default();
                 self.server_list_opened = Instant::now();
+                // The launcher's login goes straight on when there's one server: past the list's time limit its token is
+                // spent, and the player would be left at the login window.
+                let straight_on = self.launcher_login && accepted.char_servers.len() == 1;
                 self.scene = Scene::ServerSelect { accepted, selected, scroll };
-                if std::env::var_os("RUSTNAROK_CLIENT_AUTOSTART").is_some() {
+                if straight_on || std::env::var_os("RUSTNAROK_CLIENT_AUTOSTART").is_some() {
                     self.enter_char_server();
                 }
             }
             NetEvent::Login(Err(error)) => {
                 let (text, back) = match &error {
+                    // Code 1, a wrong password's, is also a token used before or too old, and no char server up.
+                    LoginError::Refused(1, _) if self.launcher_login => (Some(TICKET_REFUSED.to_owned()), Scene::Login),
                     LoginError::Refused(code, date) => {
                         (login_refusal_text(*code, date, &self.messages), if login_refusal_quits(*code) { Scene::Quit } else { Scene::Login })
                     }
