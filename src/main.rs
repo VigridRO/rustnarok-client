@@ -52,9 +52,13 @@
 
 // The control socket's game state is one json! literal deeper than the macro's default limit.
 #![recursion_limit = "512"]
+// No console window beside the game (quiet.rs has what that takes).
+#![windows_subsystem = "windows"]
 
 // Windows live in src/ui/ and map effects in src/fx/; the globs keep their paths `crate::<module>`.
 mod fx;
+#[cfg(windows)]
+mod quiet;
 mod ui;
 use fx::*;
 use ui::*;
@@ -6204,6 +6208,10 @@ fn set_langtype(connection: Option<&rustnarok_client::clientinfo::Connection>) {
 
 fn main() {
     std::sync::LazyLock::force(&START);
+    #[cfg(windows)]
+    if let Some(path) = settings_path("client.log") {
+        quiet::log_to(&path);
+    }
     // Every panic, also a caught one (a packet skipped), goes to crash.log in the settings folder with its backtrace:
     // a bundled app's stderr goes nowhere. Over 1 MB it moves to crash.log.old, so a stream of unreadable packets
     // can't fill the disk.
@@ -6242,7 +6250,11 @@ fn main() {
         true => Grf::open_data_ini(std::path::Path::new(&grf_path), None),
         false => Grf::open(&grf_path),
     };
-    let mut grf = grf.unwrap_or_else(|error| panic!("{grf_path}: {error}"));
+    let mut grf = grf.unwrap_or_else(|error| {
+        #[cfg(windows)]
+        quiet::tell(&format!("The game's files can't be opened. Put the client in the game's folder, beside DATA.INI or data.grf.\n\n{grf_path}: {error}"));
+        panic!("{grf_path}: {error}")
+    });
     // Like the official client, loose files in the data folder (a translation, iRO's System) go before the archive: the
     // folder data.grf (or DATA.INI) is in, unless RUSTNAROK_CLIENT_DATA names another.
     let beside = std::path::Path::new(&grf_path).parent().filter(|folder| !folder.as_os_str().is_empty());
