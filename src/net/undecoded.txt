@@ -194,7 +194,6 @@
 0x01A7 client
 0x01A8 unsent
 0x01A9 client
-0x01AB todo: a unit's manner (mute) state (clif_changemanner)
 0x01AE client
 0x01AF client
 0x01B1 todo: a script's showdigit counter (clif_showdigit)

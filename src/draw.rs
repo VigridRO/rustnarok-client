@@ -1271,6 +1271,16 @@ impl App {
             // A swinging head and gear (a player's only) run round their circles.
             let spinning = glow.filter(|(flags, _)| flags & actor::GLOW_SWING != 0).map(|(flags, _)| flags >> actor::PARAM_SHIFT);
             let swing = spinning.filter(|_| is_player);
+            // A chat block's sign sits on the head as drawn, whatever it wears and whether it sits or rides.
+            if owner_actor.is_some_and(|actor| actor.muted) {
+                let image = |&(_, position, size, _): &actor::Placed| (position, size);
+                let hair = placements.iter().find(|(key, ..)| sprites.is_hair(*key)).map(image);
+                let head = placements.iter().filter(|(key, ..)| !sprites.manhole_ghost(*key)).map(image);
+                if let Some(place) = hair.map(|hair| head_marks::over_head(hair, head, assets.muted.size)) {
+                    let layer = DepthLayer { nudge: IN_FRONT, flat, ..DepthLayer::default() };
+                    billboards.push((&assets.muted, *feet, place, assets.muted.size, [1.0; 4], 0.0, layer));
+                }
+            }
             for (index, &(key, position, size, angle)) in placements.iter().enumerate() {
                 // The swing turns every layer once round (a monster's too).
                 let angle = spinning.map_or(angle, actor::swing_spin);
@@ -1564,15 +1574,18 @@ impl App {
                 mvp_shown.push((feet, alpha, sprite.frame_at(gpu, 0, 0, Timing::Loop(elapsed(start)))));
             }
         }
-        // Status marks: stun stars, sleep, curse and silence's "..." over heads, the ice block at a frozen unit's feet.
+        // Status marks: stun stars, sleep, curse, silence's "..." and a chat block's sign over heads, the ice block at a
+        // frozen unit's feet.
         let looped = now.duration_since(game.entered).as_secs_f32() * 1000.0;
         let mut marked = Vec::new();
-        let states = std::iter::once((player_feet, game.player.body_state, game.player.health_state))
-            .chain(game.units.iter().filter_map(|(id, actor)| feet_of.get(id).map(|&feet| (feet, actor.body_state, actor.health_state))));
-        for (feet, body, health) in states {
-            for mark in head_marks::marks(body, health) {
+        let states = std::iter::once((player_feet, game.player.body_state, game.player.health_state, game.player.muted))
+            .chain(game.units.iter().filter_map(|(id, actor)| feet_of.get(id).map(|&feet| (feet, actor.body_state, actor.health_state, actor.muted))));
+        for (feet, body, health, muted) in states {
+            for mark in head_marks::marks(body, health, muted) {
                 let anchor = head_marks::anchor(feet, mark.height());
                 match mark.sprite() {
+                    // Drawn with its owner above, on the head itself.
+                    None if mark == head_marks::Mark::Muted => {}
                     Some(name) => {
                         if let Some(sprite) = game.mark_sprites.get_mut(name) {
                             marked.push((Some(name), anchor, sprite.frame_at(gpu, 0, 0, Timing::Loop(looped))));

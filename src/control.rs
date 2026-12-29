@@ -1391,7 +1391,7 @@ fn game_state(app: &App, game: &Game) -> Value {
             // How opaque it's drawn, 0 to 255 (fading in after a spawn, out when leaving).
             unit["alpha"] = (actor.alpha(now()) * 255.0).round().into();
             unit["tint"] = json!(crate::actor::status_tint(actor.body_state, actor.health_state));
-            unit["marks"] = json!(crate::head_marks::marks(actor.body_state, actor.health_state).iter().map(|mark| format!("{mark:?}")).collect::<Vec<_>>());
+            unit["marks"] = json!(crate::head_marks::marks(actor.body_state, actor.health_state, actor.muted).iter().map(|mark| format!("{mark:?}")).collect::<Vec<_>>());
             unit
         })
         .collect();
@@ -2302,7 +2302,7 @@ fn game_state(app: &App, game: &Game) -> Value {
         // The red cells casts will hit: the caster's cell in the middle, the cells across and down, and that cell on the screen.
         "skill_areas": game.skill_areas.iter().map(|area| json!({"cell": area.cell, "size": area.size, "point": cell_on_screen(area.cell)})).collect::<Vec<_>>(),
         // How many units show each status mark (the player too).
-        "marks": std::iter::once(&game.player).chain(game.units.values()).flat_map(|actor| crate::head_marks::marks(actor.body_state, actor.health_state)).fold(
+        "marks": std::iter::once(&game.player).chain(game.units.values()).flat_map(|actor| crate::head_marks::marks(actor.body_state, actor.health_state, actor.muted)).fold(
             serde_json::Map::new(),
             |mut counts, mark| {
                 let count = counts.get(&format!("{mark:?}")).and_then(serde_json::Value::as_u64).unwrap_or(0);

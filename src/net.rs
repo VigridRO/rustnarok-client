@@ -1261,6 +1261,7 @@ const ZC_SKILLMSG: u16 = 0x0215;
 const CZ_DISCONNECT_CHARACTER: u16 = 0x00CC;
 const ZC_ACK_DISCONNECT_CHARACTER: u16 = 0x00CD;
 const CZ_REQ_GIVE_MANNER_POINT: u16 = 0x0149;
+const ZC_PAR_CHANGE_USER: u16 = 0x01AB;
 const ZC_ACK_GIVE_MANNER_POINT: u16 = 0x014A;
 const ZC_NOTIFY_MANNER_POINT_GIVEN: u16 = 0x014B;
 const CZ_REQ_JOIN_BABY: u16 = 0x01F9;
@@ -1797,6 +1798,8 @@ const EQUIP_ITEM_SIZE: usize = 68;
 /// Status IDs in ZC_PAR_CHANGE (rathena's SP_*).
 /// Milliseconds a cell (rathena's SP_SPEED).
 pub const STATUS_SPEED: u16 = 0;
+/// Under 0, the minutes left of a chat block.
+pub const STATUS_MANNER: u16 = 4;
 pub const STATUS_HP: u16 = 5;
 pub const STATUS_MAX_HP: u16 = 6;
 pub const STATUS_SP: u16 = 7;
@@ -1903,6 +1906,8 @@ pub struct Unit {
     pub body_state: u16,
     /// rathena's opt2 (OPT2_*): poison, curse, and the rest.
     pub health_state: u16,
+    /// Kept from chatting (its honor, rathena's manner, is under 0).
+    pub muted: bool,
     /// Option bits (rathena's OPTION_*: mounts, outfits, hiding, ...).
     pub option: u32,
     /// 2nd outfit, the u16 just before the name: 1 or an outfit job id.
@@ -3641,6 +3646,7 @@ fn decode_unit(packet: &[u8], layout: &UnitLayout, position: ([u16; 2], u8)) -> 
         // GUID and GEmblemVer follow the robe.
         guild: u32_at(packet, layout.robe + 2),
         emblem: u32::from(u16_at(layout.robe + 6)),
+        muted: (u16_at(layout.robe + 8) as i16) < 0,
         // maxHP and HP follow the level and the font; -1 when not told.
         hp: Some([u32_at(packet, layout.level + 8) as i32, u32_at(packet, layout.level + 4) as i32]).filter(|[hp, max]| *hp >= 0 && *max > 0),
         size: [packet[layout.size], packet[layout.size + 1]],

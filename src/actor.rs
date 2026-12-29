@@ -967,6 +967,11 @@ impl SpriteSet {
         }
     }
 
+    /// Whether an image is the hair (or the orc's face in its place).
+    pub fn is_hair(&self, key: ImageKey) -> bool {
+        self.layers.get(key.0).is_some_and(|layer| layer.part == Part::Head)
+    }
+
     pub fn part_group(&self, key: ImageKey) -> PartGroup {
         match self.layers.get(key.0).map(|layer| layer.part) {
             Some(Part::Weapon | Part::WeaponGlow) => PartGroup::Weapon,
@@ -2497,6 +2502,8 @@ pub struct Actor {
     /// rathena's opt1 and opt2: the body and health state that colour the sprite.
     pub body_state: u16,
     pub health_state: u16,
+    /// Kept from chatting (a negative manner).
+    pub muted: bool,
     /// The pushcart it pulls.
     pub cart: Option<Cart>,
     /// The server's option word (rathena OPTION_*), falcon and warg included.
@@ -2906,6 +2913,7 @@ impl Actor {
             pick_size: [0, 0],
             body_state: 0,
             health_state: 0,
+            muted: false,
             cart: None,
             option: 0,
             falcon: None,
