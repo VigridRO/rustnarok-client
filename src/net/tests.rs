@@ -512,7 +512,11 @@ fn decodes_guild_pages() {
     stand[53..55].copy_from_slice(&3u16.to_le_bytes());
     let Some(MapEvent::Unit(unit)) = decode_map_packet(&stand) else { panic!() };
     assert_eq!((unit.guild, unit.emblem, unit.character), (7, 3, 150_011));
-    assert_eq!((unit.body_state, unit.health_state), (2, 2));
+    assert_eq!((unit.body_state, unit.health_state, unit.muted), (2, 2, false));
+    // Its honor is the manner: under 0 is a chat block.
+    stand[55..57].copy_from_slice(&(-10i16).to_le_bytes());
+    assert!(matches!(decode_map_packet(&stand), Some(MapEvent::Unit(unit)) if unit.muted && unit.emblem == 3));
+    stand[55..57].fill(0);
     assert_eq!(unit.hp, None);
     // Its state byte; a stand entry isn't a spawn, a new entry is and has no state byte.
     stand[68] = 1;
@@ -2401,6 +2405,11 @@ fn speaks_a_game_masters_commands() {
     }
     assert!(matches!(decode_map_packet(&[0xCD, 0x00, 0]), Some(MapEvent::PlayerDisconnected(false))));
     assert!(matches!(decode_map_packet(&[0x4A, 0x01, 5, 0, 0, 0]), Some(MapEvent::MannerSet(5))));
+    // clif_changemanner: the account, SP_MANNER and the manner; no other parameter is sent.
+    let manner = |value: i32| [&[0xAB, 0x01, 0x81, 0x84, 0x1E, 0x00, 4, 0][..], &value.to_le_bytes()].concat();
+    assert_eq!(packet_length(ZC_PAR_CHANGE_USER), Some(12));
+    assert!(matches!(decode_map_packet(&manner(-10)), Some(MapEvent::Muted { id: 2_000_001, muted: true })));
+    assert!(matches!(decode_map_packet(&manner(0)), Some(MapEvent::Muted { muted: false, .. })));
     let mut given = vec![0x4B, 0x01, 1];
     given.extend_from_slice(&name_field("Admin"));
     let Some(MapEvent::MannerGiven { bad: true, name }) = decode_map_packet(&given) else { panic!() };
@@ -3442,8 +3451,9 @@ fn decodes_the_captcha_check() {
 
 #[test]
 fn every_known_packet_is_decoded_or_listed() {
-    // Decoded, but not from a zero-filled sample: the cash shop's list checks its length against its count.
-    let decoded_with_content = [ZC_ACK_SCHEDULER_CASHITEM];
+    // Decoded, but not from a zero-filled sample: the cash shop's list checks its length against its count, and
+    // another player's parameter is only ever their manner.
+    let decoded_with_content = [ZC_ACK_SCHEDULER_CASHITEM, ZC_PAR_CHANGE_USER];
     // Read by the login exchange itself.
     let login = [AC_ACCEPT_LOGIN, AC_REFUSE_LOGIN, SC_NOTIFY_BAN];
     let tables = [include_str!("packet_lengths.txt"), include_str!("packet_lengths_20250402.txt"), include_str!("packet_lengths_extra.txt")];

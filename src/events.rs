@@ -1101,6 +1101,7 @@ impl App {
                 let actor = game.units.entry(unit.id).or_insert_with(|| new_actor(&unit));
                 actor.body_state = unit.body_state;
                 actor.health_state = unit.health_state;
+                actor.muted = unit.muted;
                 actor.level = unit.level;
                 actor.stop_at(unit.position.map(i32::from));
                 actor.set_direction(if !known && unit.kind == MONSTER && turned_round(unit.job) { (unit.direction + 4) % 8 } else { unit.direction });
@@ -1160,6 +1161,7 @@ impl App {
                 actor.pick_size = unit.size;
                 actor.body_state = unit.body_state;
                 actor.health_state = unit.health_state;
+                actor.muted = unit.muted;
                 actor.level = unit.level;
                 let from = unit.position.map(i32::from);
                 actor.guild = unit.guild;
@@ -1953,6 +1955,9 @@ impl App {
             MapEvent::Status { id, value } => {
                 let before = game.status.insert(id, value);
                 game.level_ups.changed(id, before);
+                if id == net::STATUS_MANNER {
+                    game.player.muted = value < 0;
+                }
                 // Our walking speed. ponytail: a walk under way keeps its times; the next one goes at the new speed.
                 if id == net::STATUS_SPEED && value > 0 {
                     game.player.step_ms = value as f32;
@@ -4705,6 +4710,12 @@ impl App {
                 let line = rustnarok_client::messages::fill(self.messages.get(DIVORCED).map_or("", String::as_str), &[&game.me.name, &partner]);
                 game.chat_line(line, CHAT_WHITE);
                 game.partner = None;
+            }
+            MapEvent::Muted { id, muted } => {
+                let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
+                if let Some(actor) = actor {
+                    actor.muted = muted;
+                }
             }
             // A GM's mute or unmute went through; ours was given by them.
             MapEvent::MannerSet(0) => game.chat_line(self.messages.get(MANNER_SET).cloned().unwrap_or_default(), CHAT_ITEM),

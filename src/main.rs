@@ -3392,6 +3392,8 @@ struct Assets {
     link_line: Texture,
     /// The magic square under a ground cast.
     magic_target: Option<Texture>,
+    /// The struck-out bubble over a player kept from chatting: Vigrid's own (`assets/muted.png`, twice its size).
+    muted: Texture,
     /// A skill area's cell (`skill_area`): white, soft-edged, tinted red.
     warning_plane: Option<Texture>,
     /// The ground cursor's square.
@@ -3541,6 +3543,7 @@ impl Assets {
             navi_marker: (1..=4).map(|frame| image(format!("{UI}navigation_interface3\\location{frame}.tga"))).collect(),
             url_line: gpu.solid([links::URL_COLOR[0], links::URL_COLOR[1], links::URL_COLOR[2], 0xFF]),
             link_line: gpu.solid([links::NPC_COLOR[0], links::NPC_COLOR[1], links::NPC_COLOR[2], 0xFF]),
+            muted: gpu.texture_hd(&image::load_from_memory(include_bytes!("../assets/muted.png")).expect("our own picture").into_rgba8(), 2.0),
             magic_target: gpu.try_load_texture(grf, "data\\texture\\effect\\magic_target.tga", false).ok(),
             warning_plane: gpu.try_load_texture(grf, "data\\texture\\warning_plane.tga", false).ok(),
             ground_grid: gpu.try_load_texture(grf, "data\\texture\\grid.tga", false).ok(),

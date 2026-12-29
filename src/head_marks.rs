@@ -21,18 +21,21 @@ pub enum Mark {
     Sleep,
     Curse,
     Silence,
+    /// Kept from chatting by a GM or the spam filter.
+    Muted,
     /// The block of ice a frozen unit sits in.
     Freeze,
 }
 
 impl Mark {
-    /// The sprite under data\sprite\이팩트\, or None for silence (the emotion sprite's "...").
+    /// The sprite under data\sprite\이팩트\, or None for silence (the emotion sprite's "...") and a
+    /// chat block (our own struck-out bubble).
     pub fn sprite(self) -> Option<&'static str> {
         match self {
             Mark::Stun => Some("status-stun"),
             Mark::Sleep => Some("status-sleep"),
             Mark::Curse => Some("status-curse"),
-            Mark::Silence => None,
+            Mark::Silence | Mark::Muted => None,
             Mark::Freeze => Some("얼음땡"),
         }
     }
@@ -47,8 +50,8 @@ impl Mark {
     }
 }
 
-/// The marks for a unit's body state and health bits, the body's first.
-pub fn marks(body: u16, health: u16) -> Vec<Mark> {
+/// The marks for a unit's body state, health bits and chat block, the body's first.
+pub fn marks(body: u16, health: u16, muted: bool) -> Vec<Mark> {
     let mut marks = Vec::new();
     match body {
         OPT1_STUN => marks.push(Mark::Stun),
@@ -62,12 +65,25 @@ pub fn marks(body: u16, health: u16) -> Vec<Mark> {
     if health & OPT2_SILENCE != 0 {
         marks.push(Mark::Silence);
     }
+    if muted {
+        marks.push(Mark::Muted);
+    }
     marks
 }
 
 /// The world point `height` units straight over `feet`.
 pub fn anchor(feet: [f32; 3], height: f32) -> [f32; 3] {
     [feet[0], feet[1] + height, feet[2]]
+}
+
+/// Where a sign of `size` goes over a head: its top-left from the feet, centred on the hair and a little over the
+/// highest of the head's images (hair and what it wears). An image is its top-left and size (a negative width is a
+/// mirrored one).
+pub fn over_head(hair: ([f32; 2], [f32; 2]), head: impl Iterator<Item = ([f32; 2], [f32; 2])>, size: [f32; 2]) -> [f32; 2] {
+    const GAP: f32 = 2.0;
+    let ([x, y], [width, _]) = hair;
+    let top = head.map(|([_, y], _)| y).fold(y, f32::min);
+    [x + (width.abs() - size[0]) / 2.0, top - GAP - size[1]]
 }
 
 /// The emotion sprite's action for an NPC's quest effect (ZC_QUEST_NOTIFY_EFFECT): 0–5 are actions 80–85, 6–10 are
@@ -132,6 +148,14 @@ mod tests {
     }
 
     #[test]
+    fn sits_a_sign_on_the_head() {
+        // Hair 20 wide from -9 under a hat reaching higher: centred on the hair (x 1), 2 px over the hat.
+        let hair = ([-9.0, -80.0], [20.0, 24.0]);
+        assert_eq!(over_head(hair, [([-20.0, -90.0], [44.0, 30.0]), hair].into_iter(), [32.0, 32.0]), [-15.0, -124.0]);
+        assert_eq!(over_head(([-9.0, -80.0], [-20.0, 24.0]), std::iter::empty(), [32.0, 32.0]), [-15.0, -114.0]);
+    }
+
+    #[test]
     fn plays_sprites_over_heads_once() {
         // The MVP sprite hangs 20 units over the winner's feet, for its action's frames × delay × 24 ms.
         assert_eq!(anchor([5.0, 1.0, 7.0], ANCHOR), [5.0, 21.0, 7.0]);
@@ -142,15 +166,17 @@ mod tests {
 
     #[test]
     fn picks_a_mark_per_state() {
-        assert_eq!(marks(0, 0), []);
-        assert_eq!(marks(3, 0), [Mark::Stun]);
-        assert_eq!(marks(4, 0), [Mark::Sleep]);
-        assert_eq!(marks(2, 0), [Mark::Freeze]);
+        assert_eq!(marks(0, 0, false), []);
+        assert_eq!(marks(3, 0, false), [Mark::Stun]);
+        assert_eq!(marks(4, 0, false), [Mark::Sleep]);
+        assert_eq!(marks(2, 0, false), [Mark::Freeze]);
         // Stone, petrifying and burning have no mark (their colour is the tint's).
-        assert_eq!([marks(1, 0), marks(6, 0), marks(7, 0)], [vec![], vec![], vec![]]);
-        assert_eq!(marks(0, 0x0002), [Mark::Curse]);
-        assert_eq!(marks(0, 0x0004), [Mark::Silence]);
-        assert_eq!(marks(3, 0x0006 | 0x0001), [Mark::Stun, Mark::Curse, Mark::Silence]);
+        assert_eq!([marks(1, 0, false), marks(6, 0, false), marks(7, 0, false)], [vec![], vec![], vec![]]);
+        assert_eq!(marks(0, 0x0002, false), [Mark::Curse]);
+        assert_eq!(marks(0, 0x0004, false), [Mark::Silence]);
+        assert_eq!(marks(3, 0x0006 | 0x0001, false), [Mark::Stun, Mark::Curse, Mark::Silence]);
+        // A chat block shows its own sign, silenced or not.
+        assert_eq!((marks(0, 0, true), marks(0, 4, true)), (vec![Mark::Muted], vec![Mark::Silence, Mark::Muted]));
         assert_eq!(
             [Mark::Stun, Mark::Sleep, Mark::Curse, Mark::Silence, Mark::Freeze].map(Mark::sprite),
             [Some("status-stun"), Some("status-sleep"), Some("status-curse"), None, Some("얼음땡")]

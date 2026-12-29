@@ -369,6 +369,7 @@ pub(crate) fn decode_map_packet(packet: &[u8]) -> Option<MapEvent> {
         ZC_COUPLENAME => MapEvent::PartnerName(c_string(&packet[2..26])),
         ZC_DIVORCE => MapEvent::Divorced(c_string(&packet[2..26])),
         ZC_REQ_BABY => MapEvent::AdoptAsked { parent: u32_at(2), partner: u32_at(6), name: c_string(&packet[10..34]) },
+        ZC_PAR_CHANGE_USER if u16_at(6) == STATUS_MANNER => MapEvent::Muted { id: u32_at(2), muted: (u32_at(8) as i32) < 0 },
         ZC_ACK_GIVE_MANNER_POINT => MapEvent::MannerSet(u32_at(2)),
         ZC_NOTIFY_MANNER_POINT_GIVEN => MapEvent::MannerGiven { bad: packet[2] != 0, name: c_string(&packet[3..27]) },
         ZC_ACK_DISCONNECT_CHARACTER => MapEvent::PlayerDisconnected(packet[2] != 0),
