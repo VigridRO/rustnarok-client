@@ -1,5 +1,5 @@
 {
-  "about": "Small minimap rules (issue #537): opaque, a press on its picture or between its buttons doesn't walk; View On opens the world map (which covers the screen, the minimap too), and Ctrl+Tab does nothing while it is open; indoors (prt_in) there is no minimap and Ctrl+Tab does nothing; back in prontera it is there in its old mode.",
+  "about": "Small minimap rules (issue #537): opaque, a press on its picture or between its buttons doesn't walk, and the one on its picture opens the big minimap; View On opens the world map (which covers the screen, the minimap too), and Ctrl+Tab does nothing while it is open; indoors (prt_in) there is no minimap and Ctrl+Tab does nothing; back in prontera it is there in its old mode.",
   "account": "",
   "slot": 0,
   "steps": [
@@ -7,7 +7,10 @@
     {"key": "Ctrl+Tab"}, {"key": "Ctrl+Tab"}, {"wait": 200},
     {"expect": {"state": {"minimap.mode": "opaque", "minimap.shown": true}}},
     {"click": [960, 60]}, {"wait": 800},
+    {"expect": {"windows_open": ["Minimap"], "state": {"minimap_window.open": true}}},
+    {"click_on": {"button": "minimap_mini"}}, {"wait": 400},
     {"click": [920, 150]}, {"wait": 800},
+    {"expect": {"state": {"minimap_window.open": false}}},
     {"expect": {"state": {"player.cell": [156, 180]}}},
     {"click_on": {"button": "minimap_viewon"}}, {"wait": 600},
     {"expect": {"windows_open": ["WorldMap"]}},

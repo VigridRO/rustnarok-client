@@ -1141,7 +1141,7 @@ impl App {
                 }
             }
             // The minimap's bottom row: zoom (kept with the settings), the big map, the route flag.
-            // A click elsewhere on the minimap does nothing.
+            // A click on the picture opens the big map too, and leaves an open one (a double click must not close it).
             Scene::Game(game) if on(Top::SmallMinimap) => match minimap::button_at(cursor).filter(|_| game.minimap_buttons) {
                 Some(button @ ("plus" | "minus")) => {
                     game.minimap_zoom = if button == "plus" { minimap::zoom_in(game.minimap_zoom) } else { minimap::zoom_out(game.minimap_zoom) };
@@ -1158,6 +1158,11 @@ impl App {
                 Some("object") => game.navigation_route = !game.navigation_route,
                 // View On: the world map, open or closed, as its shortcut does.
                 Some("viewon") => toggle_world_map(game, self.gpu.as_ref(), &self.grf, &self.worlds, &self.map_names, &self.navi_tables),
+                _ if minimap::on_map(cursor) && !game.minimap_window.frame.open => {
+                    if let Some(gpu) = &self.gpu {
+                        toggle_big_minimap(game, gpu, &self.grf, &self.minimap_exceptions);
+                    }
+                }
                 _ => {}
             },
             // The new-quest icon: the quest window.
@@ -4961,7 +4966,8 @@ impl App {
             },
             Scene::CharSelect(select) if select.pin_pad.is_some() => {
                 let pad = select.pin_pad.as_mut().unwrap();
-                // ponytail: the official pad is mouse-only (message 1906); also accept digit keys so scenarios can `type` a PIN.
+                // Digits only by the mouse on the shuffled pad (message 1906), so nothing that reads keys gets the PIN; the
+                // test driver may type them.
                 let action = match key {
                     Key::Named(NamedKey::Backspace) => {
                         pad.backspace();
@@ -4973,7 +4979,7 @@ impl App {
                         .text
                         .as_deref()
                         .and_then(|text| text.chars().next())
-                        .filter(char::is_ascii_digit)
+                        .filter(|text| text.is_ascii_digit() && mcp::scripted())
                         .map_or(pin::PinAction::None, |digit| pad.push_digit(digit)),
                 };
                 self.apply_pin_action(action);
