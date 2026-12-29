@@ -5743,6 +5743,9 @@ impl ApplicationHandler<NetEvent> for App {
         let attributes =
             Window::default_attributes().with_title("Vigrid RO").with_window_icon(window_icon()).with_min_inner_size(LogicalSize::new(width, height));
         let attributes = place.apply(attributes, event_loop.available_monitors(), self.graphics.fullscreen);
+        // The title bar's icon is the small one; the taskbar and Alt+Tab ask for the big one.
+        #[cfg(windows)]
+        let attributes = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(attributes, window_icon());
         #[cfg(target_os = "macos")]
         set_dock_icon();
         // Windows shows a window white until something is drawn in it: there it shows once it's black (below).
@@ -6150,14 +6153,14 @@ impl ApplicationHandler<NetEvent> for App {
     }
 }
 
-/// Decodes `assets/icon.png` for the Windows/Linux window & taskbar icon.
+/// Decodes `assets/vigrid.png` for the Windows/Linux window & taskbar icon.
 fn window_icon() -> Option<winit::window::Icon> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let image = image::load_from_memory(include_bytes!("../assets/vigrid.png")).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
-/// The README's logo as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a
+/// The same picture as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a
 /// terminal's "exec" icon instead. The bundled app keeps its icon.icns.
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {
@@ -6166,7 +6169,7 @@ fn set_dock_icon() {
         return;
     }
     let Some(main_thread) = objc2_foundation::MainThreadMarker::new() else { return };
-    let data = objc2_foundation::NSData::with_bytes(include_bytes!("../assets/icon.png"));
+    let data = objc2_foundation::NSData::with_bytes(include_bytes!("../assets/vigrid.png"));
     if let Some(image) = objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data) {
         unsafe { objc2_app_kit::NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image)) };
     }
