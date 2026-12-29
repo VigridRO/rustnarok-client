@@ -634,7 +634,12 @@ pub struct Look {
     pub option: u32,
     /// 2nd outfit: 1, or the outfit's job id (4332–4349). Anything else is the normal body.
     pub body: u16,
+    /// A game master's account: the GM's clothes over whatever the job wears.
+    pub gm: bool,
 }
+
+/// The game master's body and sword. The data has no dyes, .imf or mounts for it.
+const GM_SPRITES: JobSprites = JobSprites { body: "운영자", imf: "운영자", palette: "운영자", weapon: Some(("운영자", "운영자")) };
 
 /// A 2nd-outfit body: the flag 1, or an outfit job id.
 pub fn second_outfit(body: u16) -> bool {
@@ -648,12 +653,11 @@ pub struct BodyFiles {
     pub fallback: Option<(String, String)>,
 }
 
-/// Sprite and dye paths for sprite job `job`. Sex is male when `male` is set. A 2nd outfit uses `costume_1`.
-pub fn body_files(job: u16, male: bool, color: u16, style: u16) -> Option<BodyFiles> {
-    let names = job_sprites(job)?;
+/// Sprite and dye paths for a sprite job's names. Sex is male when `male` is set. A 2nd outfit uses `costume_1`.
+pub fn body_files(names: &JobSprites, doram: bool, male: bool, color: u16, style: u16) -> Option<BodyFiles> {
     let sex = if male { "남" } else { "여" };
-    let race = if is_doram(job) { "도람족" } else { "인간족" };
-    let dye_root = if is_doram(job) { "data\\palette\\도람족\\body" } else { "data\\palette\\몸" };
+    let race = if doram { "도람족" } else { "인간족" };
+    let dye_root = if doram { "data\\palette\\도람족\\body" } else { "data\\palette\\몸" };
     let sprite = format!("data\\sprite\\{race}\\몸통\\{sex}\\{}_{sex}", names.body);
     let dye = format!("{dye_root}\\{}_{sex}_{color}.pal", names.palette);
     if second_outfit(style) {
@@ -976,8 +980,11 @@ impl SpriteSet {
     pub fn player(grf: &Grf, look: &Look, tables: &LookTables) -> Option<Self> {
         let sex = if look.sex == 0 { "여" } else { "남" };
         // Outfits and mounts change the body; the weapons and dyes go by it too.
-        let job = sprite_job(look.job, look.option);
-        let names = job_sprites(job)?;
+        // A GM's clothes hide them all. ponytail: the data has none cut for a Doram, who keeps their own.
+        let gm = look.gm && !is_doram(look.job) && grf.contains(&format!("data\\sprite\\인간족\\몸통\\{sex}\\{}_{sex}.act", GM_SPRITES.body));
+        let job = if gm { look.job } else { sprite_job(look.job, look.option) };
+        let names = if gm { GM_SPRITES } else { job_sprites(job)? };
+        let clothes_color = if gm { 0 } else { look.clothes_color };
         let class = names.body;
         let race = if is_doram(look.job) { "도람족" } else { "인간족" };
         // Doram palettes sit in their own folder.
@@ -989,11 +996,11 @@ impl SpriteSet {
         let dye = |path: String, color: u16| -> Option<Rc<Palette>> { (color > 0).then(|| palette_file(grf, &path))? };
         // ponytail: there is no head sprite 0; rathena allows hair 0, so show the first style.
         let hair = look.hair.max(1);
-        let files = body_files(job, look.sex != 0, look.clothes_color, look.body)?;
-        let costume = load(files.sprite.clone(), dye(files.dye.clone(), look.clothes_color), Part::Body);
+        let files = body_files(&names, is_doram(job), look.sex != 0, clothes_color, look.body)?;
+        let costume = load(files.sprite.clone(), dye(files.dye.clone(), clothes_color), Part::Body);
         let body = match &files.fallback {
             Some((sprite, dye_path)) if chosen_body(look.body, &files.sprite, sprite, costume.is_some()) != files.sprite.as_str() => {
-                load(sprite.clone(), dye(dye_path.clone(), look.clothes_color), Part::Body)
+                load(sprite.clone(), dye(dye_path.clone(), clothes_color), Part::Body)
             }
             _ => costume,
         }?;
@@ -4369,7 +4376,7 @@ mod tests {
         assert!((4351..).zip(druid_line).all(|(job, body)| job_sprites(job).is_some_and(|names| (names.body, names.imf, names.palette) == (body, body, body))));
         assert_eq!([weapon(4354), weapon(4355), weapon(4356), weapon(4360)], [Some(("KARNOS", "KARNOS")), Some(("ALITEA", "ALITEA")), None, None]);
         assert_eq!(
-            body_files(4353, false, 2, 0).map(|files| (files.sprite, files.dye)),
+            body_files(&job_sprites(4353).unwrap(), is_doram(4353), false, 2, 0).map(|files| (files.sprite, files.dye)),
             Some((r"data\sprite\인간족\몸통\여\KARNOS_여".into(), r"data\palette\몸\KARNOS_여_2.pal".into()))
         );
         assert_eq!(job_sprites(4218).map(|names| names.palette), Some("묘족"));
@@ -4388,19 +4395,19 @@ mod tests {
             assert_eq!(names.palette, names.body, "{job}");
         }
         // A mounted Rune Knight and a Ranger on her wolf, in the 2nd outfit and out of it.
-        let knight = body_files(4080, true, 1, 1).unwrap();
+        let knight = body_files(&job_sprites(4080).unwrap(), is_doram(4080), true, 1, 1).unwrap();
         assert_eq!(knight.sprite, r"data\sprite\인간족\몸통\남\costume_1\룬나이트쁘띠_남_1");
         assert_eq!(knight.dye, r"data\palette\몸\costume_1\룬드래곤_남_1_1.pal");
-        let wolf = body_files(4084, false, 2, 4332).unwrap();
+        let wolf = body_files(&job_sprites(4084).unwrap(), is_doram(4084), false, 2, 4332).unwrap();
         assert_eq!(wolf.sprite, r"data\sprite\인간족\몸통\여\costume_1\레인져늑대_여_1");
         assert_eq!(wolf.dye, r"data\palette\몸\costume_1\울프레인저_여_2_1.pal");
-        let plain = body_files(4080, true, 1, 0).unwrap();
+        let plain = body_files(&job_sprites(4080).unwrap(), is_doram(4080), true, 1, 0).unwrap();
         assert_eq!(plain.sprite, r"data\sprite\인간족\몸통\남\룬나이트쁘띠_남");
         assert_eq!(plain.dye, r"data\palette\몸\룬드래곤_남_1.pal");
         assert!(plain.fallback.is_none());
         assert_eq!(knight.fallback.as_ref().map(|(sprite, dye)| (sprite.as_str(), dye.as_str())), Some((plain.sprite.as_str(), plain.dye.as_str())));
         // A Doram's 2nd outfit lives under 도람족.
-        let doram = body_files(4218, true, 3, 4349).unwrap();
+        let doram = body_files(&job_sprites(4218).unwrap(), is_doram(4218), true, 3, 4349).unwrap();
         assert_eq!(doram.sprite, r"data\sprite\도람족\몸통\남\costume_1\summoner_남_1");
         assert_eq!(doram.dye, r"data\palette\도람족\body\costume_1\묘족_남_3_1.pal");
         // Missing costume files fall back to the normal body. The class id itself is the normal body.

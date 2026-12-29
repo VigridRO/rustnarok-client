@@ -391,6 +391,22 @@ pub fn encode_lobby_reply(accept: bool, name: &str) -> Vec<u8> {
     packet
 }
 
+/// CZ_DISCONNECT_CHARACTER: the player to throw out.
+pub fn encode_disconnect(account: u32) -> Vec<u8> {
+    let mut packet = CZ_DISCONNECT_CHARACTER.to_le_bytes().to_vec();
+    packet.extend_from_slice(&account.to_le_bytes());
+    packet
+}
+
+/// CZ_REQ_GIVE_MANNER_POINT: the player, 0 for good points or 1 for bad, and how many (minutes of a chat block).
+pub fn encode_manner(account: u32, good: bool, minutes: u16) -> Vec<u8> {
+    let mut packet = CZ_REQ_GIVE_MANNER_POINT.to_le_bytes().to_vec();
+    packet.extend_from_slice(&account.to_le_bytes());
+    packet.push(u8::from(!good));
+    packet.extend_from_slice(&minutes.to_le_bytes());
+    packet
+}
+
 /// CZ_REQ_JOIN_BABY: the player to adopt.
 pub fn encode_adopt_request(account: u32) -> Vec<u8> {
     let mut packet = CZ_REQ_JOIN_BABY.to_le_bytes().to_vec();
@@ -1242,6 +1258,11 @@ const ZC_REQ_BABY: u16 = 0x01F6;
 const ZC_BABYMSG: u16 = 0x0216;
 /// A skill's message to its target (Gospel's effects on party members): message id.L (6 bytes).
 const ZC_SKILLMSG: u16 = 0x0215;
+const CZ_DISCONNECT_CHARACTER: u16 = 0x00CC;
+const ZC_ACK_DISCONNECT_CHARACTER: u16 = 0x00CD;
+const CZ_REQ_GIVE_MANNER_POINT: u16 = 0x0149;
+const ZC_ACK_GIVE_MANNER_POINT: u16 = 0x014A;
+const ZC_NOTIFY_MANNER_POINT_GIVEN: u16 = 0x014B;
 const CZ_REQ_JOIN_BABY: u16 = 0x01F9;
 const CZ_JOIN_BABY: u16 = 0x01F7;
 const ZC_BATTLEFIELD_NOTIFY_HP2: u16 = 0x0A0E;

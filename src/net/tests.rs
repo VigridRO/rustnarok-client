@@ -2391,6 +2391,23 @@ fn decodes_server_move() {
 }
 
 #[test]
+fn speaks_a_game_masters_commands() {
+    // clif_parse_GMKick and clif_parse_GMReqNoChat: type 0 lifts a chat block, 1 gives one.
+    assert_eq!(encode_disconnect(2_000_001), [0xCC, 0x00, 0x81, 0x84, 0x1E, 0x00]);
+    assert_eq!(encode_manner(2_000_001, false, 10), [0x49, 0x01, 0x81, 0x84, 0x1E, 0x00, 1, 10, 0]);
+    assert_eq!(encode_manner(2_000_001, true, u16::MAX)[6..], [0, 0xFF, 0xFF]);
+    for (header, length) in [(ZC_ACK_DISCONNECT_CHARACTER, 3), (ZC_ACK_GIVE_MANNER_POINT, 6), (ZC_NOTIFY_MANNER_POINT_GIVEN, 27)] {
+        assert_eq!(packet_length(header), Some(length));
+    }
+    assert!(matches!(decode_map_packet(&[0xCD, 0x00, 0]), Some(MapEvent::PlayerDisconnected(false))));
+    assert!(matches!(decode_map_packet(&[0x4A, 0x01, 5, 0, 0, 0]), Some(MapEvent::MannerSet(5))));
+    let mut given = vec![0x4B, 0x01, 1];
+    given.extend_from_slice(&name_field("Admin"));
+    let Some(MapEvent::MannerGiven { bad: true, name }) = decode_map_packet(&given) else { panic!() };
+    assert_eq!(name, "Admin");
+}
+
+#[test]
 fn decodes_mail() {
     // The list as clif_Mail_refreshinbox writes it: length, a byte, then per mail its box, ID, read, flags,
     // sender, seconds left, title length and title.

@@ -1,7 +1,22 @@
 //! The client's server list, clientinfo.xml (sclientinfo.xml for test-server clients): for each connection its name,
 //! login server, client version and loading pictures.
 
+use std::sync::RwLock;
+
 use crate::grf::Grf;
+
+/// The game masters of the connection in use (`Connection::gms`).
+static GMS: RwLock<Vec<u32>> = RwLock::new(Vec::new());
+
+pub fn set_gms(accounts: &[u32]) {
+    *GMS.write().unwrap() = accounts.to_vec();
+}
+
+/// Whether the server list names this account as a game master's: it wears the GM's clothes and gets the GM entries of
+/// a player's menu. What a GM may do is the server's to say.
+pub fn is_gm(account: u32) -> bool {
+    GMS.read().unwrap().contains(&account)
+}
 
 /// The server list: the data folder's loose clientinfo.xml or sclientinfo.xml, else the one in an archive the server adds
 /// (vigrid.grf). Never data.grf's copy (official data carries one for its own servers), so the client only goes where the
@@ -26,6 +41,8 @@ pub struct Connection {
     pub packetver: u32,
     /// Loading pictures, by file name in the UI texture folder.
     pub loading: Vec<String>,
+    /// The game masters' accounts (`<aid>`'s `<admin>` lines).
+    pub gms: Vec<u32>,
 }
 
 impl Connection {
@@ -50,6 +67,7 @@ pub fn parse(bytes: &[u8]) -> Vec<Connection> {
         .filter_map(|connection| {
             let field = |name: &str| elements(connection, name).next().map(|value| value.trim().to_owned());
             let loading = elements(connection, "loading").flat_map(|list| elements(list, "image")).map(|image| image.trim().to_owned());
+            let gms = elements(connection, "aid").flat_map(|list| elements(list, "admin")).filter_map(|account| account.trim().parse().ok());
             Some(Connection {
                 display: field("display").unwrap_or_default(),
                 address: field("address").filter(|address| !address.is_empty())?,
@@ -58,6 +76,7 @@ pub fn parse(bytes: &[u8]) -> Vec<Connection> {
                 langtype: field("langtype").and_then(|langtype| langtype.parse().ok()).unwrap_or(0),
                 packetver: field("packetver").and_then(|version| version.parse().ok()).unwrap_or(0),
                 loading: loading.filter(|image| !image.is_empty()).collect(),
+                gms: gms.collect(),
             })
         })
         .collect()
@@ -109,7 +128,8 @@ mod tests {
         file.extend_from_slice(&encoding_rs::EUC_KR.encode("로컬").0);
         file.extend_from_slice(
             b"</display>\n  <address> 127.0.0.1 </address>\n  <port>6900</port>\n  <version>55</version>\n\
-            <loading>\n<image>loading00.jpg</image>\n<image>loading01.jpg</image>\n</loading>\n</connection>\n\
+            <loading>\n<image>loading00.jpg</image>\n<image>loading01.jpg</image>\n</loading>\n\
+            <aid>\n<admin>2000000</admin>\n<admin> 2000111 </admin>\n<admin>x</admin>\n</aid>\n</connection>\n\
             <!--\n<connection><display>Old</display><address>10.0.0.1</address></connection>\n-->\n\
             <connection><display>Test</display><address>example.test</address><langtype>5</langtype><packetver>20250402</packetver></connection>\n\
             <connection><display>Broken</display></connection>\n</clientinfo>\n",
@@ -119,6 +139,7 @@ mod tests {
         assert_eq!(connections[0].display, "로컬");
         assert_eq!((connections[0].server().as_str(), connections[0].version), ("127.0.0.1:6900", 55));
         assert_eq!(connections[0].loading, ["loading00.jpg", "loading01.jpg"]);
+        assert_eq!((connections[0].gms.as_slice(), connections[1].gms.as_slice()), (&[2_000_000, 2_000_111][..], &[][..]));
         assert_eq!((connections[1].server().as_str(), connections[1].version), ("example.test:6900", 0));
         assert_eq!((connections[0].langtype, connections[1].langtype), (0, 5));
         assert_eq!((connections[0].packetver, connections[1].packetver), (0, 20250402));

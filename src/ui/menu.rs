@@ -269,7 +269,7 @@ impl<T: Copy + PartialEq> Menu<T> {
                     let icon_image = glass.deal.icon(*icon);
                     layer.sprites.push((icon_image, [x + 6.0, y + ((h - 16.0) * 0.5).floor()], icon_image.size));
                     let color = match icon {
-                        DealIcon::Antagonist => WARM,
+                        DealIcon::Antagonist | DealIcon::Kick => WARM,
                         _ => TEXT,
                     };
                     shadowed(layer, (*text).to_owned(), [x + 30.0, words], color, false);

@@ -74,7 +74,6 @@
 0x00C8 client
 0x00C9 client
 0x00CC client
-0x00CD unasked: a GM kick's answer
 0x00CE client
 0x00CF client
 0x00D0 client
@@ -144,8 +143,6 @@
 0x0145 unsent
 0x0146 client
 0x0149 client
-0x014A todo: manner messages: a GM's mute, a good point given (clif_manner_message)
-0x014B todo: a player muted or unmuted by a GM (clif_GM_silence)
 0x014D client
 0x014F client
 0x0150 unsent

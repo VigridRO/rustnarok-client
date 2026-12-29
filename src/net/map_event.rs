@@ -482,6 +482,15 @@ pub enum MapEvent {
     },
     /// Asking to adopt, refused (ZC_BABYMSG): 0 a child already, 1 under level 70, 2 the one asked is married.
     AdoptRefused(u32),
+    /// A manner point's result: 0 given, else why a chat block or a point came (3 to 5) or didn't.
+    MannerSet(u32),
+    /// This GM muted us (`bad`) or lifted it.
+    MannerGiven {
+        bad: bool,
+        name: String,
+    },
+    /// Whether a player we asked to throw out was.
+    PlayerDisconnected(bool),
     /// ZC_SKILLMSG: a skill's message to its target, by the packet's message id (`skill_message`).
     SkillMessage(u32),
     /// A teammate's HP on a battleground (ZC_BATTLEFIELD_NOTIFY_HP2).
