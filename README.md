@@ -210,15 +210,15 @@ and `rustnarok-client-<version>-windows-x86_64.zip`. They hold no game data: you
 3. **The first start.** The builds aren't signed, so each system asks for a step:
    - **macOS**: in Terminal, in that folder, run `xattr -dr com.apple.quarantine Ragnarok.app`, then open the app.
      Without it, macOS may call the app damaged, or run it from a temporary copy that can't see data.grf.
-   - **Windows**: on "Windows protected your PC", More info, then Run anyway. A console window opens beside the
-     game; closing it closes the game.
+   - **Windows**: on "Windows protected your PC", More info, then Run anyway.
    - **Linux**: start it from that folder (`cd` there, then `./rustnarok-client`). It needs ALSA (`libasound2`),
      fontconfig (`fc-match`) with a Korean font for Hangul, and Vulkan or OpenGL drivers.
 4. **The server** comes from `data/clientinfo.xml`; see [Server](#-server). Without that file the client logs into
    `127.0.0.1:6900`, a server on the same computer.
 
 If it closes as soon as it starts, data.grf is usually missing from its folder, or it comes from another version of the
-game. Settings and `crash.log`, where every crash is written, are in the settings folder:
+game. Settings and `crash.log`, where every crash is written, are in the settings folder.
+On Windows so is `client.log`, what the client printed (the last run's is `client.log.old`):
 
 | OS | Settings and `crash.log` |
 |---|---|
@@ -226,7 +226,7 @@ game. Settings and `crash.log`, where every crash is written, are in the setting
 | Windows | `%APPDATA%\rustnarok-client` |
 | Linux | `~/.config/rustnarok-client` (or under `$XDG_CONFIG_HOME`) |
 
-A bug report helps most with your OS, the release you downloaded, and that `crash.log`.
+A bug report helps most with your OS, the release you downloaded, and that `crash.log` (on Windows `client.log` too).
 
 ## 🚀 Quick start
 

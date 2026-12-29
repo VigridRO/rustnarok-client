@@ -50,7 +50,11 @@ pub(crate) fn start(data: &Path, proxy: EventLoopProxy<NetEvent>) {
     if !program.is_file() {
         return;
     }
-    let mut child = match Command::new(&program).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
+    let mut command = Command::new(&program);
+    // CREATE_NO_WINDOW: the client has no console to share, so the add-on would open its own.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(error) => {
             eprintln!("add-on {}: {error}", program.display());

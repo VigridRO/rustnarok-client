@@ -52,9 +52,13 @@
 
 // The control socket's game state is one json! literal deeper than the macro's default limit.
 #![recursion_limit = "512"]
+// No console window beside the game (quiet.rs has what that takes).
+#![windows_subsystem = "windows"]
 
 // Windows live in src/ui/ and map effects in src/fx/; the globs keep their paths `crate::<module>`.
 mod fx;
+#[cfg(windows)]
+mod quiet;
 mod ui;
 use fx::*;
 use ui::*;
@@ -5739,6 +5743,9 @@ impl ApplicationHandler<NetEvent> for App {
         let attributes =
             Window::default_attributes().with_title("Vigrid RO").with_window_icon(window_icon()).with_min_inner_size(LogicalSize::new(width, height));
         let attributes = place.apply(attributes, event_loop.available_monitors(), self.graphics.fullscreen);
+        // The title bar's icon is the small one; the taskbar and Alt+Tab ask for the big one.
+        #[cfg(windows)]
+        let attributes = winit::platform::windows::WindowAttributesExtWindows::with_taskbar_icon(attributes, window_icon());
         #[cfg(target_os = "macos")]
         set_dock_icon();
         // Windows shows a window white until something is drawn in it: there it shows once it's black (below).
@@ -6146,14 +6153,14 @@ impl ApplicationHandler<NetEvent> for App {
     }
 }
 
-/// Decodes `assets/icon.png` for the Windows/Linux window & taskbar icon.
+/// Decodes `assets/vigrid.png` for the Windows/Linux window & taskbar icon.
 fn window_icon() -> Option<winit::window::Icon> {
-    let image = image::load_from_memory(include_bytes!("../assets/icon.png")).ok()?.into_rgba8();
+    let image = image::load_from_memory(include_bytes!("../assets/vigrid.png")).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
 }
 
-/// The README's logo as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a
+/// The same picture as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a
 /// terminal's "exec" icon instead. The bundled app keeps its icon.icns.
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {
@@ -6162,7 +6169,7 @@ fn set_dock_icon() {
         return;
     }
     let Some(main_thread) = objc2_foundation::MainThreadMarker::new() else { return };
-    let data = objc2_foundation::NSData::with_bytes(include_bytes!("../assets/icon.png"));
+    let data = objc2_foundation::NSData::with_bytes(include_bytes!("../assets/vigrid.png"));
     if let Some(image) = objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data) {
         unsafe { objc2_app_kit::NSApplication::sharedApplication(main_thread).setApplicationIconImage(Some(&image)) };
     }
@@ -6204,6 +6211,10 @@ fn set_langtype(connection: Option<&rustnarok_client::clientinfo::Connection>) {
 
 fn main() {
     std::sync::LazyLock::force(&START);
+    #[cfg(windows)]
+    if let Some(path) = settings_path("client.log") {
+        quiet::log_to(&path);
+    }
     // Every panic, also a caught one (a packet skipped), goes to crash.log in the settings folder with its backtrace:
     // a bundled app's stderr goes nowhere. Over 1 MB it moves to crash.log.old, so a stream of unreadable packets
     // can't fill the disk.
@@ -6242,7 +6253,11 @@ fn main() {
         true => Grf::open_data_ini(std::path::Path::new(&grf_path), None),
         false => Grf::open(&grf_path),
     };
-    let mut grf = grf.unwrap_or_else(|error| panic!("{grf_path}: {error}"));
+    let mut grf = grf.unwrap_or_else(|error| {
+        #[cfg(windows)]
+        quiet::tell(&format!("The game's files can't be opened. Put the client in the game's folder, beside DATA.INI or data.grf.\n\n{grf_path}: {error}"));
+        panic!("{grf_path}: {error}")
+    });
     // Like the official client, loose files in the data folder (a translation, iRO's System) go before the archive: the
     // folder data.grf (or DATA.INI) is in, unless RUSTNAROK_CLIENT_DATA names another.
     let beside = std::path::Path::new(&grf_path).parent().filter(|folder| !folder.as_os_str().is_empty());

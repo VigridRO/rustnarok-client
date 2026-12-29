@@ -224,6 +224,11 @@ pub fn covers(cursor: [f32; 2]) -> bool {
     contains([x, y], [w, h], cursor)
 }
 
+/// The picture itself, above the bottom row: a click on it opens the big minimap.
+pub fn on_map(cursor: [f32; 2]) -> bool {
+    covers(cursor) && cursor[1] < ROW
+}
+
 /// Whether the minimap is there at all: not on an indoor map, not hidden.
 pub fn shown(view: View, indoor: bool) -> bool {
     !indoor && view != View::Hidden
@@ -505,6 +510,13 @@ pub fn draw<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_picture_opens_the_big_map_and_the_bottom_row_does_not() {
+        let [x, y, w, h] = window_box();
+        assert!(on_map([x + 1.0, y + 1.0]) && on_map([x + w / 2.0, ROW - 1.0]));
+        assert!(!on_map([x - 1.0, y + 1.0]) && !on_map([x + w / 2.0, ROW]) && !on_map([x + w / 2.0, y + h - 1.0]));
+    }
 
     #[test]
     fn turns_around() {
