@@ -53,6 +53,7 @@ pub fn set_packetver(version: u32) {
 }
 
 const CA_LOGIN: u16 = 0x0064;
+const CA_SSO_LOGIN_REQ: u16 = 0x0825;
 const AC_ACCEPT_LOGIN: u16 = 0x0AC4;
 const AC_REFUSE_LOGIN: u16 = 0x083E;
 const SC_NOTIFY_BAN: u16 = 0x0081;
@@ -107,15 +108,24 @@ impl From<io::Error> for LoginError {
 /// `check_client_version` is on). A reply too short to read fails the login instead of panicking, which would leave the
 /// login window waiting forever.
 pub fn login(address: &str, version: u32, username: &str, password: &str) -> Result<LoginAccepted, LoginError> {
-    std::panic::catch_unwind(|| request_login(address, version, username, password))
+    answered_login(address, &encode_login(version, username, password))
+}
+
+/// Logs in with a launcher's one-time token in place of a password, as `login` does otherwise.
+pub fn login_with_token(address: &str, version: u32, username: &str, token: &str) -> Result<LoginAccepted, LoginError> {
+    answered_login(address, &encode_token_login(version, username, token))
+}
+
+fn answered_login(address: &str, request: &[u8]) -> Result<LoginAccepted, LoginError> {
+    std::panic::catch_unwind(|| request_login(address, request))
         .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::InvalidData, "unreadable login reply").into()))
 }
 
-fn request_login(address: &str, version: u32, username: &str, password: &str) -> Result<LoginAccepted, LoginError> {
+fn request_login(address: &str, request: &[u8]) -> Result<LoginAccepted, LoginError> {
     let mut stream = TcpStream::connect(address)?;
     // The client gives up after 15 s itself (`Wait::Login`).
     stream.set_read_timeout(Some(Duration::from_secs(20)))?;
-    stream.write_all(&encode_login(version, username, password))?;
+    stream.write_all(request)?;
 
     let mut header = [0u8; 2];
     stream.read_exact(&mut header)?;
@@ -148,6 +158,21 @@ fn encode_login(version: u32, username: &str, password: &str) -> Vec<u8> {
         packet.extend_from_slice(&bytes);
     }
     packet.push(0); // client type
+    packet
+}
+
+/// CA_SSO_LOGIN_REQ: the token runs from the fixed part to the packet's end. The password, MAC and IP fields stay empty:
+/// rathena reads none of them.
+fn encode_token_login(version: u32, username: &str, token: &str) -> Vec<u8> {
+    const FIXED: usize = 92;
+    let mut packet = Vec::with_capacity(FIXED + token.len());
+    packet.extend_from_slice(&CA_SSO_LOGIN_REQ.to_le_bytes());
+    packet.extend_from_slice(&((FIXED + token.len()) as u16).to_le_bytes());
+    packet.extend_from_slice(&version.to_le_bytes());
+    packet.push(0); // client type
+    packet.extend_from_slice(&username.as_bytes()[..username.len().min(NAME_LENGTH - 1)]);
+    packet.resize(FIXED, 0);
+    packet.extend_from_slice(token.as_bytes());
     packet
 }
 

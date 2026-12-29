@@ -3,10 +3,13 @@
 
 use crate::grf::Grf;
 
-/// The server list in the data folder: its loose clientinfo.xml, else sclientinfo.xml. Never the archive's copy
-/// (official data carries one for its own servers), so the client only goes where the player's files say.
+/// The server list: the data folder's loose clientinfo.xml or sclientinfo.xml, else the one in an archive the server adds
+/// (vigrid.grf). Never data.grf's copy (official data carries one for its own servers), so the client only goes where the
+/// player's or the server's files say.
 pub fn load(grf: &Grf) -> Vec<Connection> {
-    ["data\\clientinfo.xml", "data\\sclientinfo.xml"].iter().find_map(|path| grf.read_loose(path).ok()).map(|bytes| parse(&bytes)).unwrap_or_default()
+    let names = ["data\\clientinfo.xml", "data\\sclientinfo.xml"];
+    let loose = names.iter().find_map(|path| grf.read_loose(path).ok());
+    loose.or_else(|| names.iter().find_map(|path| grf.read_server_archive(path).ok())).map(|bytes| parse(&bytes)).unwrap_or_default()
 }
 
 /// One `<connection>` of the list.

@@ -283,7 +283,8 @@ files live.
 ## 🏰 Server
 
 As the official client does, it reads the server list from `data/clientinfo.xml` (else `sclientinfo.xml`) in the
-data folder. Only a loose file counts, never the copy inside data.grf. With several connections, a list to pick from
+data folder. Without a loose file it takes the one in an archive the server adds beside data.grf (listed in `DATA.INI`),
+never the copy inside data.grf. With several connections, a list to pick from
 comes before the login window, and each connection's `<version>` and `<loading>` pictures are used. Without the file
 it logs into `127.0.0.1:6900`; `RUSTNAROK_CLIENT_SERVER=host:port` overrides both. To join a server on another
 machine, put its address in clientinfo.xml; the server must announce an address the player can reach.
@@ -311,6 +312,13 @@ fork with those settings and a setup guide for macOS: [kindraywind/rathena](http
 Test accounts live in that server's database; their passwords never go in this repository. Keep them in a file
 outside it with `username:`/`password:` lines (`username2:`/`password2:` and so on for more), which the dev tools
 read.
+
+### Launchers
+
+A launcher can log the player in with a one-time token: `rustnarok-client -t:<token> <username>`. The client sends it
+in `CA_SSO_LOGIN_REQ` (`0x0825`) as soon as it opens and goes on to character select, or to the server list when there
+are several servers. The token is sent once; after that the login window works as usual. With several connections the first one is used. Beside a `DATA.INI` the client
+opens the archives it lists, so a launcher needs to set no environment variables.
 
 ### Packet versions
 

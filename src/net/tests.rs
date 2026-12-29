@@ -37,6 +37,21 @@ fn encodes_login_request() {
     assert_eq!(packet[30 + 23], 0);
 }
 
+/// PACKET_CA_SSO_LOGIN_REQ (packets.hpp): the name at 9, the token from 92 to the end, no NUL after it.
+#[test]
+fn encodes_token_login_request() {
+    let token = "AbCdEfGhIjKlMnOpQrStUvWxYz012-_9";
+    let packet = encode_token_login(55, "tester", token);
+    assert_eq!(packet.len(), 92 + 32);
+    assert_eq!(&packet[..4], &[0x25, 0x08, 124, 0]);
+    assert_eq!(&packet[4..9], &[55, 0, 0, 0, 0]);
+    assert_eq!(&packet[9..16], b"tester\0");
+    assert!(packet[15..92].iter().all(|&byte| byte == 0), "password, MAC and IP stay empty");
+    assert_eq!(&packet[92..], token.as_bytes());
+    // A name too long for its field keeps the NUL.
+    assert_eq!(encode_token_login(0, &"a".repeat(40), token)[9 + 23], 0);
+}
+
 #[test]
 fn asks_and_answers_through_booking_posts() {
     assert_eq!(encode_pair(CZ_PARTY_REQ_MASTER_TO_JOIN, 150004, 2000001), [0xE6, 0x0A, 0xF4, 0x49, 2, 0, 0x81, 0x84, 0x1E, 0]);

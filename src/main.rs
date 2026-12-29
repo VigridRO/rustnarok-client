@@ -2,7 +2,9 @@
 //!
 //! README.md says what it does so far and how to set it up.
 //!
-//! Dev switches: `RUSTNAROK_CLIENT_GRF` (data.grf path, or a client folder's DATA.INI), `RUSTNAROK_CLIENT_SERVER` (login server, over the data folder's
+//! A launcher logs the player in with `-t:<token> <username>` on the command line (launch.rs).
+//!
+//! Dev switches: `RUSTNAROK_CLIENT_GRF` (data.grf path, or a client folder's DATA.INI; else DATA.INI or data.grf beside the client), `RUSTNAROK_CLIENT_SERVER` (login server, over the data folder's
 //! clientinfo.xml and the default 127.0.0.1:6900),
 //! `RUSTNAROK_CLIENT_LOGIN=user:password` (fill in and submit on start), `RUSTNAROK_CLIENT_AUTOSTART=<slot>` (then pick the saved
 //! server, or the first, and play that slot; any other value stops at character select), `RUSTNAROK_CLIENT_PIN=<4 digits>` (enter that PIN when
@@ -4786,6 +4788,10 @@ fn next_break(rest: &str, first: usize, word_end: usize) -> usize {
     word_end
 }
 
+/// A launcher login the server refused. Not in the game's own messages.
+const TICKET_REFUSED: &str =
+    "The server did not accept the launcher's login. It may have expired, or the server may be down. Close the game and press Play in the launcher again.";
+
 /// A login refusal's (AC_REFUSE_LOGIN) line by code; none for 3 and codes the game's table doesn't know.
 fn login_refusal_message(code: u32) -> Option<usize> {
     Some(match code {
@@ -5127,6 +5133,10 @@ struct App {
     server_clock: actor::ServerClock,
     map_loaded: bool,
     fields: [String; 2],
+    /// The launcher's login, until it's sent: its token works once, so it never goes out again.
+    ticket: Option<rustnarok_client::launch::Ticket>,
+    /// The login last sent was the launcher's.
+    launcher_login: bool,
     /// Remember the ID for next time (the login window's save box).
     save_id: bool,
     /// The login window's account drop-down: the pick (of LOGIN_ACCOUNTS), and whether its list is open.
@@ -5220,14 +5230,26 @@ impl App {
 
     /// Sends the login (the dev switch's too, which skips the button's checks).
     fn send_login(&mut self) {
+        let [id, password] = self.fields.clone();
+        self.launcher_login = false;
+        self.request_login(move |server, version| net::login(server, version, &id, &password));
+    }
+
+    /// Sends the launcher's login. Its name stays in the login window, should the player end up there.
+    fn send_ticket(&mut self, ticket: rustnarok_client::launch::Ticket) {
+        self.fields = [ticket.username.clone(), String::new()];
+        self.launcher_login = true;
+        self.request_login(move |server, version| net::login_with_token(server, version, &ticket.username, &ticket.token));
+    }
+
+    fn request_login(&mut self, login: impl FnOnce(&str, u32) -> Result<LoginAccepted, LoginError> + Send + 'static) {
         self.reveal_password = false;
         self.wait(Wait::Login);
         let proxy = self.proxy.clone();
-        let [id, password] = self.fields.clone();
         let (server, version) = self.login_server();
         set_langtype(self.connections.get(self.connection));
         std::thread::spawn(move || {
-            let _ = proxy.send_event(NetEvent::Login(net::login(&server, version, &id, &password)));
+            let _ = proxy.send_event(NetEvent::Login(login(&server, version)));
         });
     }
 
@@ -5738,6 +5760,8 @@ impl ApplicationHandler<NetEvent> for App {
         if let Some((id, password)) = std::env::var("RUSTNAROK_CLIENT_LOGIN").ok().as_deref().and_then(|login| login.split_once(':')) {
             self.fields = [id.into(), password.into()];
             self.send_login();
+        } else if let Some(ticket) = self.ticket.take() {
+            self.send_ticket(ticket);
         }
     }
 
@@ -6201,7 +6225,18 @@ fn main() {
     {
         let _ = std::env::set_current_dir(folder);
     }
-    let grf_path = std::env::var("RUSTNAROK_CLIENT_GRF").unwrap_or_else(|_| "data.grf".into());
+    let ticket = rustnarok_client::launch::ticket(std::env::args_os().skip(1).map(|argument| argument.to_string_lossy().into_owned()));
+    let grf_path = std::env::var("RUSTNAROK_CLIENT_GRF").unwrap_or_else(|_| {
+        use rustnarok_client::launch::game_data;
+        // Started from another folder (a shortcut, a launcher): work in the client's own when the game is there.
+        if game_data(std::path::Path::new(".")).is_none()
+            && let Ok(exe) = std::env::current_exe()
+            && let Some(folder) = exe.parent().filter(|folder| game_data(folder).is_some())
+        {
+            let _ = std::env::set_current_dir(folder);
+        }
+        game_data(std::path::Path::new(".")).unwrap_or("data.grf").into()
+    });
     // A client folder's DATA.INI: the archives it lists.
     let grf = match grf_path.to_ascii_lowercase().ends_with(".ini") {
         true => Grf::open_data_ini(std::path::Path::new(&grf_path), None),
@@ -6354,8 +6389,11 @@ fn main() {
     loading_images.sort();
     let music = sound::music_table(&grf);
     let worlds = rustnarok_client::lua::worlds(&grf).unwrap_or_default();
-    // Several servers: the list comes first, as in the official client (dev logins take the first).
-    let picking = connections.len() > 1 && std::env::var_os("RUSTNAROK_CLIENT_SERVER").is_none() && std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none();
+    // Several servers: the list comes first, as in the official client (dev logins and the launcher's take the first).
+    let picking = connections.len() > 1
+        && ticket.is_none()
+        && std::env::var_os("RUSTNAROK_CLIENT_SERVER").is_none()
+        && std::env::var_os("RUSTNAROK_CLIENT_LOGIN").is_none();
     let quest_texts = quest::texts(&grf);
     let quest_filters = quest::Filters::load(&grf);
     let sound = sound::Settings::load();
@@ -6464,6 +6502,8 @@ fn main() {
         server_clock: actor::ServerClock::default(),
         map_loaded: false,
         fields: [saved_id().unwrap_or_default(), String::new()],
+        ticket,
+        launcher_login: false,
         save_id: saved_id().is_some(),
         account_kind: 0,
         account_list: false,
