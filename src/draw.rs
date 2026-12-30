@@ -734,6 +734,7 @@ impl App {
         game.player.step_blur(now, || crate::effects::pick(0, 13) == 0);
         let player_tint = effects::mix_tints(game.player.body_tint(), game.effects.body_tint(None, now));
         let player_tint = game.player.strike_colour(game.effects.body_tint(None, now)).or(player_tint);
+        let player_halo = crate::window::glass() && game.player.halo().is_some();
         let player_scale = unit_draw_scale(monster_sizes, game.player.kind, game.player.job, game.player.size_percent) * game.effects.body_scale(None, now);
         // The units the STR world effects' head rule is for.
         let head_owners = game.effects.world_head_owners();
@@ -751,6 +752,7 @@ impl App {
             actor::Seen::Whole => {
                 if let Some(sprites) = &mut game.player.sprites {
                     sprites.set_tint(player_tint);
+                    sprites.set_halo(player_halo);
                     let mut placed = sprites.frame(gpu, action, player_seen, head_direction, timing);
                     scale_frame(&mut placed, player_scale);
                     game.effects.reshape(None, now, &mut placed);
@@ -890,8 +892,10 @@ impl App {
             {
                 prop_units.push((id, actor.job, feet, actor.rot));
             }
+            let halo = !silhouette && crate::window::glass() && actor.halo().is_some();
             if let Some(sprites) = &mut actor.sprites {
                 sprites.set_tint(tint);
+                sprites.set_halo(halo);
                 let mut placed = sprites.frame(gpu, action, seen, head_direction, timing);
                 scale_frame(&mut placed, scale);
                 game.effects.reshape(Some(id), now, &mut placed);
@@ -1238,6 +1242,14 @@ impl App {
                 Owner::Unit(id) => game.units.get(id).map(actor::Actor::glow_flags),
                 Owner::Item(_) | Owner::SkillUnit(_) => None,
             };
+            // The Glass look's halo, a slow breath behind the body, in place of Assumptio's grown copies.
+            let halo = match owner {
+                Owner::Player => game.player.halo(),
+                Owner::Unit(id) => game.units.get(id).and_then(actor::Actor::halo),
+                Owner::Item(_) | Owner::SkillUnit(_) => None,
+            };
+            let halo = halo.filter(|_| crate::window::glass());
+            let glow = glow.map(|(flags, tint)| (if halo.is_some() { flags & !actor::GLOW_OUTLINE } else { flags }, tint));
             // An effect's strobe adds its flags and colour (Full Protection's).
             let effect_glow = match owner {
                 Owner::Player => game.effects.body_glow(None, now),
@@ -1280,6 +1292,16 @@ impl App {
                     let layer = DepthLayer { nudge: IN_FRONT, flat, ..DepthLayer::default() };
                     billboards.push((&assets.muted, *feet, place, assets.muted.size, [1.0; 4], 0.0, layer));
                 }
+            }
+            // Not while an effect moves the parts about.
+            let moved = shake.is_some() || glow.is_some_and(|(flags, _)| flags & (actor::GLOW_SWING | actor::GLOW_MANHOLE | actor::GLOW_DROP) != 0);
+            if let Some([red, green, blue]) = halo.filter(|_| !moved) {
+                let color = [red, green, blue, tint[3] * (0.84 + 0.16 * (seconds * 2.1).sin())];
+                let layer = DepthLayer { nudge: -2.0, flat, ..DepthLayer::default() };
+                billboards.extend(placements.iter().filter_map(|placed| {
+                    let (texture, position, size, angle) = sprites.halo_of(placed)?;
+                    Some((texture, *feet, position, size, color, angle, layer))
+                }));
             }
             for (index, &(key, position, size, angle)) in placements.iter().enumerate() {
                 // The swing turns every layer once round (a monster's too).
@@ -4221,6 +4243,12 @@ impl App {
             .collect();
         for (look, option) in [(skill_art::Look::Sight, actor::OPTION_SIGHT), (skill_art::Look::Ruwach, actor::OPTION_RUWACH)] {
             game.effects.watch_light(gpu, &self.effect_table, look, lights.iter().map(|&(unit, options, at)| (unit, options & option != 0, at)), now);
+        }
+        // A quicken's or Aura Blade's wind and light, on our own character only: a town's buffs would fill the screen with everyone's.
+        let seen = game.player.hide_option == 0 && !game.player.dead;
+        for (blade, on) in game.player.blades() {
+            let ours = feet_of_unit(None).map(|at| (None, on && seen, at));
+            game.effects.watch_light(gpu, &self.effect_table, skill_art::Look::Quickened(blade), ours, now);
         }
         game.effects.rises = rises;
         game.effects.facings = facings;

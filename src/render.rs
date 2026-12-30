@@ -1006,6 +1006,25 @@ pub fn glow(mut image: RgbaImage) -> RgbaImage {
     image
 }
 
+/// The most opaque a halo gets: the sprites' soft pass skips what is solid (159 and up, `SOLID` in world.rs).
+const HALO_ALPHA: u8 = 156;
+/// How many pixels a halo reaches past its sprite image on every side.
+pub const HALO_REACH: u32 = 8;
+
+/// A sprite image's shape in white, `HALO_REACH` bigger on every side and fading out from its edge; twice the pixels, so
+/// it fades smoothly.
+pub fn halo(image: &RgbaImage) -> RgbaImage {
+    use image::imageops;
+    let [width, height] = [image.width() + 2 * HALO_REACH, image.height() + 2 * HALO_REACH];
+    let mut shape = image::GrayImage::new(width, height);
+    for (x, y, pixel) in image.enumerate_pixels() {
+        shape.put_pixel(x + HALO_REACH, y + HALO_REACH, image::Luma([pixel.0[3]]));
+    }
+    let soft = imageops::resize(&imageops::blur(&shape, 3.2), width * 2, height * 2, imageops::FilterType::Triangle);
+    // The blur is half gone at the edge. Doubled, it's still full a pixel past it.
+    RgbaImage::from_fn(width * 2, height * 2, |x, y| image::Rgba([255, 255, 255, soft.get_pixel(x, y).0[0].saturating_mul(2).min(HALO_ALPHA)]))
+}
+
 /// STR textures are loaded with a black key too: a texel whose colour is 0 in the 16-bit format the game keeps the
 /// picture in becomes transparent. A BMP is A1R5G5B5 (r, g and b all below 8), a TGA A4R4G4B4 (all below 16).
 pub fn key_out_black(mut image: RgbaImage, tga: bool) -> RgbaImage {
@@ -1326,6 +1345,16 @@ mod tests {
         let filled = |image: &image::RgbaImage| image.pixels().map(|pixel| f32::from(pixel.0[3]) / 255.0).sum::<f32>();
         assert!((filled(&sharp) / 16.0 / filled(&disc) - 1.0).abs() < 0.03);
         assert!(sharp.enumerate_pixels().all(|(x, y, pixel)| matches!(pixel.0[3], 0 | 255) || (x as f32 - 50.0).hypot(y as f32 - 50.0) > 32.0));
+    }
+
+    #[test]
+    fn halo_fades_out_from_the_shape() {
+        let halo = super::halo(&image::RgbaImage::from_pixel(20, 20, image::Rgba([10, 20, 30, 255])));
+        assert_eq!(halo.dimensions(), (72, 72));
+        let row = [36, 10, 6, 3, 0].map(|x| halo.get_pixel(x, 36).0);
+        assert!(row.iter().all(|pixel| pixel[..3] == [255; 3]));
+        assert_eq!(row[0][3], super::HALO_ALPHA, "the soft pass draws it");
+        assert!(row.windows(2).all(|pair| pair[0][3] > pair[1][3]) && row[4][3] < 8, "{row:?}");
     }
 
     #[test]

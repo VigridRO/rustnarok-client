@@ -2884,6 +2884,16 @@ impl Game {
         if !on {
             self.effects.status_objects_off(key, shown);
         }
+        // A quicken or Aura Blade from an NPC or an item starts as the skill does, not again after a map load.
+        if on
+            && key.is_none()
+            && let Some(blade) = skill_art::Blade::of(status)
+            && !self.player.blades().contains(&(blade, true))
+            && self.player.loaded_at.is_none_or(|at| at.elapsed() >= actor::REPLAY_WINDOW)
+            && let Some(gpu) = gpu
+        {
+            self.effects.quicken(gpu, blade, None, Instant::now());
+        }
         let actor = match key {
             None => Some(&mut self.player),
             Some(id) => self.units.get_mut(&id),
@@ -2907,6 +2917,9 @@ impl Game {
         // Kagemusya leaves a grey copy behind it every tick.
         if shown.contains(&actor::KAGEMUSYA) {
             actor.shadow(on);
+        }
+        if status == actor::AURA_BLADE {
+            actor.aura_blade = on;
         }
         if actor::CURSED_CIRCLE.contains(&status) {
             actor.cursed = on;
@@ -4281,6 +4294,10 @@ impl Game {
             }
             mail::Action::Cancel => self.session.cancel_mail(),
             mail::Action::Say(id) => return Some(id),
+            mail::Action::Tell(line) => {
+                self.chat_line(line.to_owned(), CHAT_ERROR);
+                Ok(())
+            }
         };
         None
     }
@@ -4294,10 +4311,6 @@ impl Game {
         }
         if let Some(refused) = trade.refuse_offer(index) {
             return refused;
-            mail::Action::Tell(line) => {
-                self.chat_line(line.to_owned(), CHAT_ERROR);
-                Ok(())
-            }
         }
         match self.inventory.get(index).map(|item| u32::from(item.amount)) {
             Some(amount) if all => self.give(Asked::Trade(index), amount),
@@ -6126,6 +6139,24 @@ impl Game {
             return;
         }
         let target = (act.target != me).then_some(act.target);
+        // Our own blows under a quicken or Aura Blade, in the skin's look: with both on, one colour cuts up and the other down.
+        let struck = target.map_or(Some(self.player.cell), |id| self.units.get(&id).map(|actor| actor.cell));
+        if act.source == me
+            && from == HitFrom::Attack
+            && let [(_, quickened), (_, aura)] = self.player.blades()
+            && (quickened || aura)
+            && crate::window::glass()
+            && let Some(cell) = struck
+        {
+            let [east, north] = [0, 1].map(|n| (cell[n] - self.player.cell[n]) as f32);
+            let right = east * self.camera.yaw.cos() - north * self.camera.yaw.sin() >= 0.0;
+            let up = effects::pick(0, 1) == 0;
+            let blade = if quickened && (up || !aura) { skill_art::Blade::Gold } else { skill_art::Blade::Blue };
+            self.effects.mark(skill_art::Look::Flurry { right, up, blade }, None, hit_lands(hit_ms, act.source_speed));
+            if quickened {
+                self.player.echo();
+            }
+        }
         let hit = match target {
             None => Some(&self.player),
             Some(id) => self.units.get(&id),
