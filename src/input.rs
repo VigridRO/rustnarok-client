@@ -2175,6 +2175,10 @@ impl App {
                         }
                         match hit {
                             Some(pet::Hit::Close) => game.pet_window.frame.open = false,
+                            Some(pet::Hit::Minimize) => {
+                                game.pet_window.frame.minimized = !game.pet_window.frame.minimized;
+                                game.pet_window.typing = false;
+                            }
                             Some(pet::Hit::Rename) => game.ask_rename(),
                             Some(pet::Hit::NameBox) => {
                                 let name = game.pet.as_ref().map(|pet| game.pet_window.name(pet).to_owned()).unwrap_or_default();

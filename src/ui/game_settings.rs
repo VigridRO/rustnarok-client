@@ -53,6 +53,8 @@ const HEADING: [f32; 2] = [19.0, 12.0];
 /// bottom (at y 17): 177 wide, white in the same edge, rows 16 high from (1, 1), 5 shown: "<Basic Skin>", then the
 /// skins.
 const SKIN_TITLE: usize = 1497;
+/// Whether a player may pick a skin. Off: everyone has the Glass look, which our own windows are drawn for.
+const PICKS_SKIN: bool = false;
 const BASIC_SKIN: usize = 3090;
 const COMBO: [f32; 2] = [110.0, 9.0];
 const COMBO_SIZE: [f32; 2] = [182.0, 18.0];
@@ -173,7 +175,7 @@ const GLASS_BUTTON_TOP: f32 = 400.0;
 /// The cards, each under a heading `GLASS_HEAD` tall.
 const GLASS_HEAD: f32 = 36.0;
 const GLASS_SKIN_CARD: [f32; 4] = [18.0, 80.0, 604.0, 102.0];
-const GLASS_SOUND_CARD: [f32; 4] = [18.0, 194.0, 604.0, 168.0];
+const GLASS_SOUND_CARD: [f32; 4] = [18.0, if PICKS_SKIN { 194.0 } else { 80.0 }, 604.0, 168.0];
 const GLASS_HD_CARD: [f32; 4] = [18.0, 80.0, 604.0, 84.0];
 const GLASS_SCREEN_CARD: [f32; 4] = [18.0, 176.0, 604.0, 110.0];
 const GLASS_AUTO_CARD: [f32; 4] = [18.0, 80.0, 604.0, 130.0];
@@ -182,7 +184,7 @@ const GLASS_LABEL_X: f32 = 34.0;
 const GLASS_COMBO: [f32; 4] = [194.0, 134.0, 414.0, 30.0];
 const GLASS_LIST_ROW: f32 = 22.0;
 /// The sound rows, and what stands in each: the arrows, the slider, the volume's box, the Off box with its word.
-const GLASS_SOUND_TOP: f32 = 230.0;
+const GLASS_SOUND_TOP: f32 = GLASS_SOUND_CARD[1] + GLASS_HEAD;
 const GLASS_SOUND_ROW: f32 = 66.0;
 const GLASS_LESS: [f32; 2] = [194.0, 25.0];
 const GLASS_MORE: [f32; 2] = [486.0, 25.0];
@@ -428,7 +430,9 @@ impl GameSettings {
         controls.extend(GLASS_BUTTONS.map(|(x, _, _, hit)| (hit, [x, GLASS_BUTTON_TOP, HEX_SIZE[0], HEX_SIZE[1]])));
         match self.tab {
             BASIC => {
-                controls.push((Hit::SkinBox, GLASS_COMBO));
+                if PICKS_SKIN {
+                    controls.push((Hit::SkinBox, GLASS_COMBO));
+                }
                 for row in 0..SOUND_ROWS.len() {
                     let arrow = |[x, y]: [f32; 2]| glass_sound(row, [x, y, GLASS_ARROW[0], GLASS_ARROW[1]]);
                     controls.extend([
@@ -1043,9 +1047,11 @@ impl GameSettings {
         // The cards and what isn't a control.
         match self.tab {
             BASIC => {
-                card(layer, GLASS_SKIN_CARD, CardIcon::Theme, "INTERFACE THEME");
-                let label = worded(messages, (SKIN_TITLE, "Skin"));
-                shadowed(layer, label.trim().to_owned(), line([GLASS_LABEL_X, GLASS_COMBO[1]], GLASS_COMBO[3]), TEXT, true);
+                if PICKS_SKIN {
+                    card(layer, GLASS_SKIN_CARD, CardIcon::Theme, "INTERFACE THEME");
+                    let label = worded(messages, (SKIN_TITLE, "Skin"));
+                    shadowed(layer, label.trim().to_owned(), line([GLASS_LABEL_X, GLASS_COMBO[1]], GLASS_COMBO[3]), TEXT, true);
+                }
                 card(layer, GLASS_SOUND_CARD, CardIcon::Speaker, &heading(messages, SOUND_TITLE, "AUDIO SETTINGS"));
                 for (row, &label) in SOUND_LABELS.iter().enumerate() {
                     let [x, y, width, height] = glass_sound(row, [GLASS_LABEL_X, 0.0, 572.0, GLASS_SOUND_ROW]);
@@ -1315,6 +1321,15 @@ pub fn skin_folder(name: &str) -> PathBuf {
 pub fn skins() -> &'static [String] {
     static SKINS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     SKINS.get_or_init(|| with_builtin_skins(skins_in(&skins_root())))
+}
+
+/// The skin to start with, from the saved one: a skin no longer there (or named in another case) is the basic look.
+pub fn skin_in_use(saved: &str) -> &str {
+    match saved {
+        _ if !PICKS_SKIN => crate::window::GLASS_SKIN,
+        saved if skins().iter().any(|skin| skin == saved) => saved,
+        _ => "",
+    }
 }
 
 fn with_builtin_skins(mut names: Vec<String>) -> Vec<String> {
@@ -1750,16 +1765,14 @@ mod tests {
         [x + width / 2.0, y + height / 2.0]
     }
 
-    /// Each page of the Glass look, with the skin list shut and open: every control answers all over its place, is on
+    /// Each page of the Glass look: every control answers all over its place, is on
     /// whole pixels inside the window, covers no other, and is told to the test driver there.
     #[test]
     fn the_glass_look_takes_presses_where_it_draws() {
         let (mut window, ..) = glass_window();
-        window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
         assert_eq!(window.frame.position, [192.0, 165.0]);
-        for (tab, list) in (0..GLASS_TABS.len()).map(|tab| (tab, None)).chain([(BASIC, Some(0)), (BASIC, Some(2))]) {
-            (window.tab, window.list) = (tab, list);
-            let covered = |at| window.glass_list().is_some_and(|list| within(list, at));
+        for tab in 0..GLASS_TABS.len() {
+            window.tab = tab;
             let same = |a: Hit, b: Hit| a == b || matches!((a, b), (Hit::Track(a, _), Hit::Track(b, _)) if a == b);
             let controls = window.glass_controls();
             for (n, &(control, place)) in controls.iter().enumerate() {
@@ -1767,14 +1780,12 @@ mod tests {
                 assert!(place.iter().all(|side| side.fract() == 0.0), "{control:?} at {place:?}");
                 assert!(x >= 0.0 && y >= 0.0 && x + width <= GLASS_SIZE[0] && y + height <= GLASS_SIZE[1], "{control:?} at {place:?}");
                 for at in [[x, y], [x + width - 1.0, y], [x, y + height - 1.0], [x + width - 1.0, y + height - 1.0], centre(place)] {
-                    if matches!(control, Hit::Skin(_)) || !covered(at) {
-                        let hit = window.hit(window.frame.at(at)).unwrap();
-                        assert!(same(hit, control), "{control:?} hits {hit:?} at {at:?}");
-                    }
+                    let hit = window.hit(window.frame.at(at)).unwrap();
+                    assert!(same(hit, control), "{control:?} hits {hit:?} at {at:?}");
                 }
                 for &(other, [left, top, wide, tall]) in &controls[n + 1..] {
                     let apart = x + width <= left || left + wide <= x || y + height <= top || top + tall <= y;
-                    assert!(apart || matches!(control, Hit::Skin(_)), "{control:?} over {other:?}");
+                    assert!(apart, "{control:?} over {other:?}");
                 }
             }
             for (name, place) in window.button_boxes() {
@@ -1783,7 +1794,8 @@ mod tests {
         }
     }
 
-    /// Every control of the classic look is on the Glass look's pages, under the same name.
+    /// Every control of the classic look is on the Glass look's pages, under the same name, but the skin's while it's
+    /// not for players to pick.
     #[test]
     fn the_glass_look_keeps_every_control() {
         let mut classic = GameSettings::new([1024.0, 768.0], false);
@@ -1797,7 +1809,7 @@ mod tests {
         for (tab, wanted) in wanted.into_iter().enumerate() {
             glass.tab = tab;
             let shown = names(&glass);
-            assert!(wanted.iter().all(|name| shown.contains(name)), "page {tab}: {wanted:?} in {shown:?}");
+            assert!(wanted.iter().all(|name| shown.contains(name) != (name == "skin_box" && !PICKS_SKIN)), "page {tab}: {wanted:?} in {shown:?}");
         }
         glass.tab = BASIC;
         assert!(["sound_less:0", "sound_more:1", "sound_track:0"].iter().all(|name| names(&glass).iter().any(|shown| shown == name)));
@@ -1848,21 +1860,6 @@ mod tests {
         assert_eq!(window.click(Hit::Close, &mut sound, &mut graphics), Some(Action::Close));
     }
 
-    /// The Glass skin list: 5 rows under the box, the wheel shows the rest, a row picks.
-    #[test]
-    fn the_glass_skin_list_scrolls_and_picks() {
-        let (mut window, mut sound, mut graphics) = glass_window();
-        window.skins = (1..=6).map(|n| format!("skin {n}")).collect();
-        let row = |window: &GameSettings, line| window.frame.at(centre(glass_list_row(line)));
-        window.click(Hit::SkinBox, &mut sound, &mut graphics);
-        assert_eq!((window.hit(row(&window, 0)), window.hit(row(&window, 4))), (Some(Hit::Skin(0)), Some(Hit::Skin(4))));
-        assert!(window.wheel(row(&window, 1), 9));
-        assert_eq!(window.hit(row(&window, 4)), Some(Hit::Skin(6)));
-        assert!(!window.wheel(row(&window, 6), 1), "not over the list");
-        assert_eq!(window.click(Hit::Skin(6), &mut sound, &mut graphics), Some(Action::Graphics));
-        assert_eq!((graphics.skin.as_str(), window.glass_list()), ("skin 6", None));
-    }
-
     /// Scrolled (once Extras has more rows than it shows), each row's switch or arrows are on the line it's drawn on.
     #[test]
     fn the_glass_extras_scroll_by_rows() {
@@ -1881,6 +1878,12 @@ mod tests {
         assert_eq!(bar.at[1] + bar.height, window.frame.at([x, y + height])[1]);
         assert!(y + height <= GLASS_EXTRAS_CARD[1] + GLASS_EXTRAS_CARD[3] && GLASS_BAR[0] + GLASS_BAR[1] <= GLASS_EXTRAS_CARD[0] + GLASS_EXTRAS_CARD[2]);
         const { assert!(GLASS_EXTRAS_CARD[1] + GLASS_EXTRAS_CARD[3] < GLASS_BUTTON_TOP - 7.0) };
+    }
+
+    /// Whatever skin was saved before, a player who can't pick one gets the Glass look.
+    #[test]
+    fn a_saved_skin_gives_way_to_the_glass_look() {
+        assert_eq!(["", "valkyrie", "Glass"].map(skin_in_use), [window::GLASS_SKIN; 3]);
     }
 
     /// Other is empty in the classic look; the Glass look's Auto-Hunt opens the Vigrid Auto window.

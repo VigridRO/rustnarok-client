@@ -952,34 +952,6 @@ pub fn pet_tables(grf: &Grf) -> io::Result<PetTables> {
     Ok(PetTables { names: table("PetNameTable")?, illustrations: table("PetIllustNameTable")?, accessory_acts: table("PetAccActNameTable")?, food })
 }
 
-/// The client's pet evolution list (it may be missing).
-const PET_EVOLUTION: &str = "system\\PetEvolutionCln_true.lub";
-
-/// The eggs whose pets may eat by themselves: the list's `InsertPetAutoFeeding(egg)` calls.
-pub fn pet_auto_feeding(grf: &Grf) -> io::Result<HashSet<u32>> {
-    auto_feeding(grf.read(PET_EVOLUTION)?)
-}
-
-/// Runs the pet evolution list with `InsertPetAutoFeeding` collecting its eggs (the list's other calls do nothing).
-pub fn auto_feeding(source: Vec<u8>) -> io::Result<HashSet<u32>> {
-    let lua = new_lua()?;
-    let eggs = std::rc::Rc::new(std::cell::RefCell::new(HashSet::new()));
-    let found = eggs.clone();
-    let insert = lua
-        .create_function(move |_, egg: i64| {
-            if let Ok(egg) = u32::try_from(egg) {
-                found.borrow_mut().insert(egg);
-            }
-            Ok(())
-        })
-        .map_err(lua_error)?;
-    lua.globals().set("InsertPetAutoFeeding", insert).map_err(lua_error)?;
-    lua.load("setmetatable(_G, { __index = function() return function() end end })").exec().map_err(lua_error)?;
-    exec_bytes(&lua, PET_EVOLUTION, source)?;
-    let eggs = eggs.borrow().clone();
-    Ok(eggs)
-}
-
 /// The attendance check's event, from the System folder's CheckAttendance.lub: the days it runs (YYYYMMDD, both
 /// included) and each day's reward (an item and how many; item 0 is Vigrid's Quest Points), day 1 first.
 #[derive(Debug, Default, Clone, PartialEq)]

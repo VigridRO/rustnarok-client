@@ -1,8 +1,7 @@
 //! The player's pet: the pet window (Alt+J) with its picture, name, level, hunger, intimacy and accessory and the
 //! rename and feed buttons; the words for its hunger and intimacy; and what pets say (data\pettalktable.xml).
 
-use std::collections::HashSet;
-
+use image::RgbaImage;
 use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::{self, PetTables};
 use rustnarok_client::net::{self, Pet};
@@ -112,6 +111,35 @@ pub const LIST: [(usize, u8); 4] = [(592, net::PET_FEED), (593, net::PET_PERFORM
 const LIST_LINE: [u8; 4] = [0xCE, 0xCE, 0xCE, 0xFF];
 const LIST_HOVER: [u8; 4] = [0x73, 0x9C, 0xEF, 0xFF];
 const TEXT: [u8; 3] = [0, 0, 0];
+/// The Glass look: the portrait at the left, the rows at the right, each label after its gold bullet.
+const GLASS_WIDTH: f32 = 404.0;
+const GLASS_HEIGHT: f32 = 250.0;
+const GLASS_FRAME: [f32; 2] = [14.0, 46.0];
+const GLASS_BULLET: f32 = 146.0;
+const GLASS_LABEL: f32 = 158.0;
+const GLASS_VALUE: f32 = 222.0;
+/// The right end of every row.
+const GLASS_END: f32 = 390.0;
+const GLASS_ROW: f32 = 20.0;
+const GLASS_NAME: [f32; 4] = [204.0, 46.0, 118.0, 22.0];
+const GLASS_RENAME: [f32; 4] = [328.0, 46.0, 62.0, 22.0];
+const GLASS_COMMAND: [f32; 4] = [266.0, 82.0, 124.0, 22.0];
+/// The arrow's part of the command button.
+const GLASS_ARROW: f32 = 22.0;
+const GLASS_LIST_ROW: f32 = 21.0;
+const GLASS_LEVEL_TOP: f32 = 83.0;
+const GLASS_HUNGER_TOP: f32 = 106.0;
+const GLASS_INTIMACY_TOP: f32 = 127.0;
+const GLASS_BAR: [f32; 2] = [164.0, 148.0];
+const GLASS_ACCESSORY_TOP: f32 = 176.0;
+const GLASS_EQUIPPED_TOP: f32 = 194.0;
+const GLASS_AUTO_TOP: f32 = 216.0;
+const GLASS_LINES: [f32; 2] = [75.0, 169.0];
+const GLASS_TICK: f32 = 14.0;
+/// The hunger word by band: starving, hungry, neither, satisfied, stuffed.
+const GLASS_HUNGERS: [[u8; 3]; 5] = [[0xFF, 0x7A, 0x72], [0xFF, 0xB8, 0x5C], [0xF6, 0xF9, 0xFF], [0x72, 0xE6, 0x7E], [0x72, 0xE6, 0x7E]];
+/// How much bigger than itself the picture is drawn, at most.
+const GLASS_PICTURE_MOST: f32 = 1.15;
 /// A name may not be this long (bytes), nor hold an item link.
 const NAME_BYTES: usize = 24;
 pub const NAME_TOO_LONG: usize = 682;
@@ -157,6 +185,8 @@ impl Assets {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Hit {
     Close,
+    /// The Glass look's: down to the title bar and back.
+    Minimize,
     Rename,
     /// The name box: typing goes to it.
     NameBox,
@@ -169,37 +199,45 @@ pub enum Hit {
     Window,
 }
 
+/// A pet's picture, on white paper: pixel for pixel, and smooth for the Glass look, which draws it bigger.
+pub struct Picture {
+    plain: Texture,
+    smooth: Texture,
+}
+
+impl Picture {
+    pub fn new(gpu: &Gpu, image: RgbaImage) -> Self {
+        Self { plain: gpu.texture(&image, false), smooth: gpu.texture(&image, true) }
+    }
+}
+
+/// The folders pets' pictures are in: the older ones' in the Korean one, most of the newer ones' in the English one.
+fn picture_paths(name: &str) -> [String; 2] {
+    [format!("{UI}illust\\{name}"), format!("data\\texture\\userinterface\\illust\\{name}")]
+}
+
+/// The picture a pet's table names, from the first folder that has it.
+pub fn illustration(grf: &Grf, name: &str) -> Option<RgbaImage> {
+    picture_paths(name).iter().find_map(|path| crate::render::load_image(grf, path).ok())
+}
+
 pub struct PetWindow {
     pub frame: Frame,
     /// The picture, and the monster it's of.
-    pub picture: Option<(u16, Option<Texture>)>,
+    pub picture: Option<(u16, Option<Picture>)>,
     /// The name box's text once it's been typed in (None: the pet's name), and whether typing goes to it.
     pub name_text: Option<String>,
     pub typing: bool,
     /// The command list is open.
     pub list_open: bool,
-    /// The automatic feeding box, as the server last said; whether it shows (the pet's egg allows it); its label's
-    /// width.
+    /// The automatic feeding box, as the server last said, and its label's width.
     pub auto_feed: bool,
-    pub auto_allowed: bool,
     pub auto_label: f32,
-    /// The egg the pet hatched from (its item ID).
-    pub egg: Option<u32>,
 }
 
 impl Default for PetWindow {
     fn default() -> Self {
-        Self {
-            frame: Frame::new(POSITION, WIDTH),
-            picture: None,
-            name_text: None,
-            typing: false,
-            list_open: false,
-            auto_feed: false,
-            auto_allowed: false,
-            auto_label: 0.0,
-            egg: None,
-        }
+        Self { frame: Frame::new(POSITION, WIDTH), picture: None, name_text: None, typing: false, list_open: false, auto_feed: false, auto_label: 0.0 }
     }
 }
 
@@ -314,8 +352,6 @@ pub fn talk_lines<'a>(xml: &'a str, pet: &str, hunger: u8, act: u8) -> Vec<&'a s
 pub struct Data {
     pub tables: PetTables,
     talk: String,
-    /// The eggs whose pets may eat by themselves.
-    pub auto_eggs: HashSet<u32>,
 }
 
 impl Data {
@@ -326,7 +362,7 @@ impl Data {
         });
         let codepage = rustnarok_client::net::data_codepage();
         let talk = grf.read("data\\pettalktable.xml").map(|bytes| codepage.decode_without_bom_handling(&bytes).0.into_owned());
-        Self { tables, talk: talk.unwrap_or_default(), auto_eggs: auto_feeding_eggs(grf) }
+        Self { tables, talk: talk.unwrap_or_default() }
     }
 
     /// One of the lines the pet (a monster ID) has for the act at the hunger band, picked at random.
@@ -339,18 +375,37 @@ impl Data {
 
 impl PetWindow {
     pub fn height() -> f32 {
-        HEIGHT
+        if window::glass() { GLASS_HEIGHT } else { HEIGHT }
+    }
+
+    /// Fits the window to the skin in use, before each frame: its width, and small only where the look can be.
+    pub fn fit_skin(&mut self) {
+        let glass = window::glass();
+        self.frame.set_width(if glass { GLASS_WIDTH } else { WIDTH });
+        self.frame.minimized &= glass;
     }
 
     /// The list's row under a window-local point, while it's open.
     fn list_row(&self, local: [f32; 2]) -> Option<usize> {
-        // The list opens on the box itself: its first row where the box is.
-        let [x, top, width, _] = COMMAND_BOX;
-        (self.list_open && contains([x, top], [width, LIST.len() as f32 * LIST_ROW], local)).then(|| ((local[1] - top) / LIST_ROW) as usize)
+        let ([x, top, width, _], high) = Self::list_top();
+        (self.list_open && contains([x, top], [width, LIST.len() as f32 * high], local)).then(|| ((local[1] - top) / high) as usize)
+    }
+
+    /// The command list's first row and how high a row is: on the box itself, or under the Glass look's button.
+    fn list_top() -> ([f32; 4], f32) {
+        if window::glass() {
+            let [x, y, width, height] = GLASS_COMMAND;
+            ([x, y + height + 4.0, width, GLASS_LIST_ROW], GLASS_LIST_ROW)
+        } else {
+            (COMMAND_BOX, LIST_ROW)
+        }
     }
 
     /// The automatic feeding box's corner, after its label.
     fn auto_box(&self) -> [f32; 2] {
+        if window::glass() {
+            return [GLASS_LABEL + 10.0 + self.auto_label.ceil(), GLASS_AUTO_TOP + ((GLASS_ROW - GLASS_TICK) * 0.5).floor()];
+        }
         [LABEL + 10.0 + self.auto_label, AUTO_TOP]
     }
 
@@ -362,44 +417,52 @@ impl PetWindow {
     /// The buttons and boxes on screen (for the test driver): "rename", "pet_name", "pet_command", "pet_command:<n>",
     /// "pet_auto_feed".
     pub fn button_boxes(&self) -> Vec<(String, [f32; 4])> {
-        if !self.frame.open {
+        if !self.frame.open || self.frame.minimized {
             return Vec::new();
         }
         let place = |at: [f32; 2], size: [f32; 2]| {
             let [x, y] = self.frame.at(at);
             [x, y, size[0], size[1]]
         };
-        let [x, y, w, h] = NAME_BOX;
-        let [cx, cy, cw, ch] = COMMAND_AREA;
-        let mut boxes = vec![
-            ("rename".to_owned(), place(RENAME, RENAME_SIZE)),
-            ("pet_name".to_owned(), place([x, y], [w, h])),
-            ("pet_command".to_owned(), place([cx, cy], [cw, ch])),
-        ];
+        let mut boxes: Vec<_> = self.controls().into_iter().map(|(name, _, [x, y, w, h])| (name.to_owned(), place([x, y], [w, h]))).collect();
         if self.list_open {
-            let [lx, ly, lw, _] = COMMAND_BOX;
-            boxes.extend((0..LIST.len()).map(|row| (format!("pet_command:{row}"), place([lx, ly + row as f32 * LIST_ROW], [lw, LIST_ROW]))));
-        }
-        if self.auto_allowed {
-            boxes.push(("pet_auto_feed".to_owned(), place(self.auto_box(), AUTO_BOX)));
+            let ([x, top, w, _], high) = Self::list_top();
+            boxes.extend((0..LIST.len()).map(|row| (format!("pet_command:{row}"), place([x, top + row as f32 * high], [w, high]))));
         }
         boxes
     }
 
     pub fn hit(&self, cursor: [f32; 2]) -> Option<Hit> {
-        let local = self.frame.local(cursor, HEIGHT)?;
-        if let Some(row) = self.list_row(local) {
+        let glass = window::glass();
+        let local = if glass { crate::glass::tech_local(&self.frame, [GLASS_WIDTH, GLASS_HEIGHT], cursor) } else { self.frame.local(cursor, HEIGHT) }?;
+        if !self.frame.minimized
+            && let Some(row) = self.list_row(local)
+        {
             return Some(Hit::Command(row));
         }
-        Some(match self.frame.title_hit(local) {
-            Some(TitleHit::Close) => Hit::Close,
-            Some(_) => Hit::Window,
-            None if contains(RENAME, RENAME_SIZE, local) => Hit::Rename,
-            None if contains([NAME_BOX[0], NAME_BOX[1]], [NAME_BOX[2], NAME_BOX[3]], local) => Hit::NameBox,
-            None if contains([COMMAND_AREA[0], COMMAND_AREA[1]], [COMMAND_AREA[2], COMMAND_AREA[3]], local) => Hit::OpenList,
-            None if self.auto_allowed && contains(self.auto_box(), AUTO_BOX, local) => Hit::AutoFeed,
-            None => Hit::Window,
-        })
+        match if glass { crate::glass::tech_title_hit(GLASS_WIDTH, local) } else { self.frame.title_hit(local) } {
+            Some(TitleHit::Close) => return Some(Hit::Close),
+            Some(TitleHit::Minimize) if glass => return Some(Hit::Minimize),
+            Some(_) => return Some(Hit::Window),
+            None => {}
+        }
+        Some(self.controls().into_iter().find(|&(.., [x, y, w, h])| contains([x, y], [w, h], local)).map_or(Hit::Window, |(_, hit, _)| hit))
+    }
+
+    /// The window's buttons and boxes, but the open list's rows: the test driver's name, the press, and the place.
+    fn controls(&self) -> [(&'static str, Hit, [f32; 4]); 4] {
+        let [rename, name, command, tick] = if window::glass() {
+            [GLASS_RENAME, GLASS_NAME, GLASS_COMMAND, [GLASS_TICK; 4]]
+        } else {
+            [[RENAME[0], RENAME[1], RENAME_SIZE[0], RENAME_SIZE[1]], NAME_BOX, COMMAND_AREA, [0.0, 0.0, AUTO_BOX[0], AUTO_BOX[1]]]
+        };
+        let [x, y] = self.auto_box();
+        [
+            ("rename", Hit::Rename, rename),
+            ("pet_name", Hit::NameBox, name),
+            ("pet_command", Hit::OpenList, command),
+            ("pet_auto_feed", Hit::AutoFeed, [x, y, tick[2], tick[3]]),
+        ]
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -408,6 +471,7 @@ impl PetWindow {
         layer: &mut Layer<'a>,
         chrome: &'a Chrome,
         assets: &'a Assets,
+        glass: &'a crate::glass::Assets,
         font: &Font,
         messages: &[String],
         pet: &Pet,
@@ -417,6 +481,9 @@ impl PetWindow {
     ) {
         if !self.frame.open {
             return;
+        }
+        if window::glass() {
+            return self.draw_glass(layer, glass, font, messages, pet, job, pointer.0, blink);
         }
         let frame = &self.frame;
         let at = |local: [f32; 2]| frame.at(local);
@@ -435,7 +502,7 @@ impl PetWindow {
         let [left, right] = &assets.corners;
         layer.sprites.push((left, at([0.0, HEIGHT - CORNER]), left.size));
         layer.sprites.push((right, at([WIDTH - CORNER, HEIGHT - CORNER]), right.size));
-        let picture = self.picture.as_ref().and_then(|(_, picture)| picture.as_ref()).unwrap_or(&assets.no_picture);
+        let picture = self.picture.as_ref().and_then(|(_, picture)| picture.as_ref()).map_or(&assets.no_picture, |picture| &picture.plain);
         layer.sprites.push((picture, at(PICTURE), picture.size));
         // Name (edited in place), its rename button, level.
         layer.texts.push((message(NAME).to_owned(), at([LABEL, NAME_TOP]), TEXT));
@@ -472,12 +539,9 @@ impl PetWindow {
         }
         layer.texts.push((message(ACCESSORY).to_owned(), at([LABEL, ACCESSORY_TOP]), TEXT));
         layer.texts.push((message(if pet.accessory != 0 { EQUIPPED } else { UNEQUIPPED }).to_owned(), at([LABEL, EQUIPPED_TOP]), TEXT));
-        // Automatic feeding, when the pet's egg allows it.
-        if self.auto_allowed {
-            layer.texts.push((message(AUTO_FEED).to_owned(), at([LABEL, AUTO_TOP]), TEXT));
-            let check = &assets.check[usize::from(self.auto_feed)];
-            layer.sprites.push((check, at(self.auto_box()), AUTO_BOX));
-        }
+        // Automatic feeding, on every pet: the server says whether it may.
+        layer.texts.push((message(AUTO_FEED).to_owned(), at([LABEL, AUTO_TOP]), TEXT));
+        layer.sprites.push((&assets.check[usize::from(self.auto_feed)], at(self.auto_box()), AUTO_BOX));
         // The open command list over everything, the window's text included.
         if self.list_open {
             let layer = layer.window();
@@ -495,9 +559,121 @@ impl PetWindow {
     }
 }
 
-/// The eggs whose pets may eat by themselves: `InsertPetAutoFeeding(egg)` calls in the client's pet evolution list.
-pub fn auto_feeding_eggs(grf: &Grf) -> HashSet<u32> {
-    lua::pet_auto_feeding(grf).unwrap_or_default()
+impl PetWindow {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_glass<'a>(
+        &'a self,
+        layer: &mut Layer<'a>,
+        glass: &'a crate::glass::Assets,
+        font: &Font,
+        messages: &[String],
+        pet: &Pet,
+        job: u16,
+        pointer: [f32; 2],
+        blink: bool,
+    ) {
+        use crate::glass::{GOLD_TEXT, MUTED, PET_FRAME, PET_PAW, TEXT, draw_label_button, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        // The words keep a leading space in the data.
+        let message = |id: usize| messages.get(id).map_or("", |text| text.trim());
+        let hit = self.hit(pointer);
+        let tech = &glass.tech;
+        let title = crate::glass::heading(messages, TITLE, "PET INFO");
+        tech.draw_frame(layer, glass, at([0.0; 2]), [GLASS_WIDTH, GLASS_HEIGHT], &title, font.ui_bold_width(&title), self.frame.minimized, pointer);
+        if self.frame.minimized {
+            return;
+        }
+        // The portrait: the pet on its paper, or a paw.
+        let middle =
+            |[w, h]: [f32; 2], down: f32| at([GLASS_FRAME[0] + ((PET_FRAME[0] - w) * 0.5).floor(), GLASS_FRAME[1] + ((PET_FRAME[1] - h) * 0.5 + down).floor()]);
+        if let Some(picture) = self.picture.as_ref().and_then(|(_, picture)| picture.as_ref()) {
+            layer.sprites.push((&glass.pet.paper, at(GLASS_FRAME), PET_FRAME));
+            let [w, h] = picture.smooth.size;
+            let scale = ((PET_FRAME[0] - 12.0) / w).min((PET_FRAME[1] - 12.0) / h).min(GLASS_PICTURE_MOST);
+            let size = [(w * scale).round(), (h * scale).round()];
+            layer.sprites.push((&picture.smooth, middle(size, 0.0), size));
+            layer.sprites.push((&glass.pet.shade, at(GLASS_FRAME), PET_FRAME));
+        } else {
+            layer.sprites.push((&glass.pet.frame, at(GLASS_FRAME), PET_FRAME));
+            layer.sprites.push((&glass.pet.paw, middle(PET_PAW, -10.0), PET_PAW));
+            let words = "No Image";
+            shadowed(layer, words.to_owned(), middle([font.width(words), font.line_height()], 42.0), MUTED, false);
+        }
+        // The rows' labels.
+        let line = |x: f32, top: f32| at([x, top + ((GLASS_ROW - font.line_height()) * 0.5).floor()]);
+        let name_top = GLASS_NAME[1] + 1.0;
+        for (id, top) in [
+            (NAME, name_top),
+            (LEVEL, GLASS_LEVEL_TOP),
+            (HUNGER, GLASS_HUNGER_TOP),
+            (INTIMACY, GLASS_INTIMACY_TOP),
+            (ACCESSORY, GLASS_ACCESSORY_TOP),
+            (AUTO_FEED, GLASS_AUTO_TOP),
+        ] {
+            let bullet = &glass.pet.bullets[0];
+            layer.sprites.push((bullet, at([GLASS_BULLET, top + ((GLASS_ROW - bullet.size[1]) * 0.5).floor()]), bullet.size));
+            shadowed(layer, message(id).to_owned(), line(GLASS_LABEL, top), GOLD_TEXT, false);
+        }
+        for y in GLASS_LINES {
+            layer.sprites.push((&tech.rule_line, at([GLASS_BULLET, y]), [GLASS_END - GLASS_BULLET, 1.0]));
+        }
+        // The name in its box, and its button.
+        let [x, y, w, h] = GLASS_NAME;
+        (if self.typing { &glass.slot_cyan } else { &glass.input }).draw(layer, at([x, y]), [w, h]);
+        let place = line(x + 8.0, name_top);
+        let shown = window::fit(font, self.name(pet), w - 16.0);
+        let end = font.width(&shown);
+        shadowed(layer, shown, place, TEXT, false);
+        if self.typing && blink {
+            layer.sprites.push((&glass.caret, [place[0] + end + 1.0, place[1]], [1.0, font.line_height()]));
+        }
+        let [x, y, w, h] = GLASS_RENAME;
+        draw_label_button(layer, glass, font, at([x, y]), [w, h], "Modify", true, true, hit == Some(Hit::Rename));
+        // The level, the command button with its arrow, hunger, intimacy, the accessory.
+        shadowed(layer, pet.level.to_string(), line(GLASS_VALUE, GLASS_LEVEL_TOP), TEXT, true);
+        let [x, y, w, h] = GLASS_COMMAND;
+        let lit = self.list_open || hit == Some(Hit::OpenList);
+        tech.btn_primary[usize::from(lit)].draw(layer, at([x, y]), [w, h]);
+        let color = if lit { GOLD_TEXT } else { TEXT };
+        shadowed(layer, COMMAND_TEXT.to_owned(), crate::glass::centred_text(font, at([x, y]), [w - GLASS_ARROW, h], COMMAND_TEXT, true), color, true);
+        layer.sprites.push((&tech.line_gold, at([x + w - GLASS_ARROW, y + 3.0]), [1.0, h - 6.0]));
+        let arrow = &tech.icon_down_cyan;
+        let inset = [(GLASS_ARROW - arrow.size[0]) * 0.5, (h - arrow.size[1]) * 0.5].map(f32::floor);
+        layer.sprites.push((arrow, at([x + w - GLASS_ARROW + inset[0], y + inset[1]]), arrow.size));
+        let hunger = if pet.hunger > 100 { MUTED } else { GLASS_HUNGERS[usize::from(hunger_band(pet.hunger))] };
+        shadowed(layer, message(hunger_word(pet.hunger)).to_owned(), line(GLASS_VALUE, GLASS_HUNGER_TOP), hunger, true);
+        shadowed(layer, message(intimacy_word(job, pet.intimacy)).to_owned(), line(GLASS_VALUE, GLASS_INTIMACY_TOP), TEXT, true);
+        glass.pet.draw_bar(layer, at(GLASS_BAR), intimacy_bar(job, pet.intimacy));
+        let (worn, color) = if pet.accessory != 0 { (EQUIPPED, TEXT) } else { (UNEQUIPPED, MUTED) };
+        shadowed(layer, message(worn).to_owned(), line(GLASS_LABEL, GLASS_EQUIPPED_TOP), color, false);
+        // Automatic feeding, on every pet: the server says whether it may.
+        layer.sprites.push((&tech.tick[usize::from(self.auto_feed)], at(self.auto_box()), [GLASS_TICK; 2]));
+        if self.list_open {
+            self.draw_glass_list(layer.window(), glass, font, messages, hit);
+        }
+    }
+
+    /// The open command list over everything, the window's text included.
+    fn draw_glass_list<'a>(&self, layer: &mut Layer<'a>, glass: &'a crate::glass::Assets, font: &Font, messages: &[String], hit: Option<Hit>) {
+        use crate::glass::{GOLD_TEXT, TEXT, shadowed};
+        let at = |local: [f32; 2]| self.frame.at(local);
+        let ([x, top, w, _], high) = Self::list_top();
+        let (corner, size) = (at([x - 2.0, top - 3.0]), [w + 4.0, LIST.len() as f32 * high + 6.0]);
+        glass.draw_solid(layer, corner, size);
+        glass.tech.tab_gold.draw(layer, corner, size);
+        for (row, (label, _)) in LIST.iter().enumerate() {
+            let y = top + row as f32 * high;
+            let lit = hit == Some(Hit::Command(row));
+            if lit {
+                glass.tech.btn_primary[0].draw(layer, at([x + 1.0, y]), [w - 2.0, high]);
+            }
+            let bullet = &glass.pet.bullets[1];
+            layer.sprites.push((bullet, at([x + 7.0, y + ((high - bullet.size[1]) * 0.5).floor()]), bullet.size));
+            let words = messages.get(*label).map_or("", |text| text.trim());
+            let place = at([x + 18.0, y + ((high - font.line_height()) * 0.5).floor()]);
+            shadowed(layer, window::fit(font, words, w - 24.0), place, if lit { GOLD_TEXT } else { TEXT }, false);
+        }
+    }
 }
 
 /// The automatic feeding label's message, for its width.
@@ -579,12 +755,10 @@ mod tests {
         let row0 = boxes.iter().find(|(name, _)| name == "pet_command:0").unwrap().1;
         assert_eq!(row0[1] - window.frame.position[1], 44.0);
         assert_eq!(LIST.map(|(_, command)| command), [net::PET_FEED, net::PET_PERFORM, net::PET_UNEQUIP, net::PET_RETURN]);
-        // The automatic feeding box after its label, only when the egg allows it.
+        // The automatic feeding box after its label.
         window.list_open = false;
         let corner = window.auto_box();
         assert_eq!(corner, [200.0, 159.0]);
-        assert_eq!(window.hit(at(offset(corner, [1.0, 1.0]))), Some(Hit::Window));
-        window.auto_allowed = true;
         assert_eq!(window.hit(at(offset(corner, [1.0, 1.0]))), Some(Hit::AutoFeed));
         // The box shows the typed name, else the pet's.
         let pet = Pet { name: "Poring".into(), ..Pet::default() };
@@ -594,9 +768,40 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_eggs_that_feed_themselves() {
-        let source = b"InsertPetAutoFeeding(9001)\nInsertEvolutionRecipeLGU(9001, 9002, 1, 2)\nInsertPetAutoFeeding(9002)\n".to_vec();
-        assert_eq!(lua::auto_feeding(source).unwrap(), HashSet::from([9001, 9002]));
+    fn the_glass_look_takes_presses_where_it_draws() {
+        window::TEST_GLASS.set(true);
+        let mut window = PetWindow { auto_label: 100.0, ..PetWindow::default() };
+        window.frame.open = true;
+        window.fit_skin();
+        let middle = |[x, y, w, h]: [f32; 4]| [x + w * 0.5, y + h * 0.5];
+        let hits = |window: &PetWindow| -> Vec<Hit> { window.button_boxes().into_iter().map(|(_, area)| window.hit(middle(area)).unwrap()).collect() };
+        assert_eq!(hits(&window), [Hit::Rename, Hit::NameBox, Hit::OpenList, Hit::AutoFeed]);
+        // Nothing overlaps or leaves the window.
+        let boxes = window.controls().map(|(.., area)| area);
+        for (n, [x, y, w, h]) in boxes.into_iter().enumerate() {
+            assert!(x >= GLASS_BULLET && x + w <= GLASS_END && y + h <= GLASS_HEIGHT - 10.0);
+            assert!(boxes[..n].iter().all(|&[ox, oy, ow, oh]| x >= ox + ow || ox >= x + w || y >= oy + oh || oy >= y + h));
+        }
+        // The list opens under its button, which shuts it again; it takes the presses over what it covers.
+        window.list_open = true;
+        assert_eq!(hits(&window)[4..], [0, 1, 2, 3].map(Hit::Command));
+        assert_eq!(window.hit(window.frame.at(middle(GLASS_COMMAND))), Some(Hit::OpenList));
+        // Down to its title bar only the buttons there and the bar are left; the classic look has no small form.
+        let [minimize, close] = crate::glass::tech_title_buttons(GLASS_WIDTH).map(|area| window.frame.at(middle(area)));
+        assert_eq!([window.hit(minimize), window.hit(close)], [Some(Hit::Minimize), Some(Hit::Close)]);
+        window.frame.minimized = true;
+        assert!(window.button_boxes().is_empty());
+        assert_eq!([window.hit(window.frame.at([60.0, 20.0])), window.hit(window.frame.at([60.0, 120.0]))], [Some(Hit::Window), None]);
+        window::TEST_GLASS.set(false);
+        window.fit_skin();
+        assert!(!window.frame.minimized);
+    }
+
+    #[test]
+    fn looks_for_a_picture_in_both_folders() {
+        let [korean, english] = picture_paths("pet_hornet.bmp");
+        assert_eq!(korean, format!("{UI}illust\\pet_hornet.bmp"));
+        assert_eq!(english, "data\\texture\\userinterface\\illust\\pet_hornet.bmp");
     }
 
     #[test]
