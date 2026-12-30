@@ -2580,9 +2580,10 @@ impl App {
             }
             MapEvent::CartCount { most, weight, max_weight, .. } => game.cart.cart = Some((most, [weight, max_weight])),
             MapEvent::CartAdded(item) => game.cart.add(item),
-            // The cart's list is emptied and its window closed.
+            // The cart's list is emptied and its window closed; without its count there is no cart, so its buttons go too.
             MapEvent::CartOff => {
                 game.cart.clear();
+                game.cart.cart = None;
                 game.cart.frame.open = false;
                 game.cart.clear_search();
             }
@@ -4448,10 +4449,10 @@ impl App {
                 }
                 // The all-jobs mount puts anyone's body on its job's mount; the Madogear's type swaps the robot for the suit.
                 if let Some((bit, worn)) = actor::status_look(kind, on, value) {
-                    let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
                     if id == game.account_id && bit == actor::MADO_SUIT_LOOK {
                         save_mado_suit(game.me.id, worn);
                     }
+                    let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
                     if let Some(actor) = actor
                         && let Some(look) = &mut actor.look
                     {
