@@ -4258,7 +4258,16 @@ impl Game {
             mail::Action::Write(to) => self.session.start_mail(&to),
             mail::Action::Claim { kind, id, zeny } => self.session.claim_mail(kind, id, zeny),
             mail::Action::Delete(kind, id) => self.session.delete_mail(kind, id),
-            mail::Action::ClaimAll(claims) => claims.into_iter().try_for_each(|(kind, id, zeny)| self.session.claim_mail(kind, id, zeny)),
+            // Read first: the server keeps a mail unread though everything in it was taken.
+            mail::Action::ClaimAll(claims) => {
+                let mut read = None;
+                claims.into_iter().try_for_each(|(kind, id, zeny)| {
+                    if read.replace(id) != Some(id) {
+                        self.session.read_mail(kind, id)?;
+                    }
+                    self.session.claim_mail(kind, id, zeny)
+                })
+            }
             mail::Action::DeleteAll(mails) => mails.into_iter().try_for_each(|(kind, id)| self.session.delete_mail(kind, id)),
             mail::Action::Check(name) => self.session.check_receiver(&name),
             mail::Action::Detach(index, amount) => self.session.attach_to_mail(index, amount, false),
@@ -4285,6 +4294,10 @@ impl Game {
         }
         if let Some(refused) = trade.refuse_offer(index) {
             return refused;
+            mail::Action::Tell(line) => {
+                self.chat_line(line.to_owned(), CHAT_ERROR);
+                Ok(())
+            }
         }
         match self.inventory.get(index).map(|item| u32::from(item.amount)) {
             Some(amount) if all => self.give(Asked::Trade(index), amount),
