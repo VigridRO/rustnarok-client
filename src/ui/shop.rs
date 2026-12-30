@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use rustnarok_client::grf::Grf;
 use rustnarok_client::lua::ItemInfo;
-use rustnarok_client::net::{BuyingItem, ITEM_ARMOR, ITEM_PET_ARMOR, ITEM_PET_EGG, ITEM_WEAPON, InventoryItem, MapSession, MarketKind};
+use rustnarok_client::net::{BuyingItem, ITEM_ARMOR, ITEM_CARD, ITEM_PET_ARMOR, ITEM_PET_EGG, ITEM_WEAPON, InventoryItem, MapSession, MarketKind};
 use rustnarok_client::text::Font;
 
 use crate::inventory;
@@ -26,6 +26,11 @@ const GLASS_HEADER_H: f32 = 36.0;
 const GLASS_SPLIT_X: f32 = 382.0;
 const GLASS_SEARCH_RECT: [f32; 4] = [18.0, 68.0, 344.0, 26.0];
 const GLASS_SEARCH_CLEAR: [f32; 4] = [340.0, 71.0, 20.0, 20.0];
+/// Selling to an NPC: the search is shorter, and the kinds of items (`KINDS`) are buttons beside it.
+const GLASS_SELL_SEARCH_W: f32 = 124.0;
+const GLASS_KIND: [f32; 4] = [148.0, 68.0, 40.0, 26.0];
+const GLASS_KIND_STEP: f32 = 43.5;
+const KINDS: [&str; 5] = ["All", "Use", "Equip", "Card", "Etc"];
 const GLASS_GOODS_X: f32 = 18.0;
 /// A total over the points held.
 const SHORT_RED: [u8; 3] = [0xFF, 0x8E, 0x8E];
@@ -276,6 +281,8 @@ pub enum Hit {
     /// Glass unified shop search field and its clear button.
     Search,
     SearchClear,
+    /// A kind of items to list (`KINDS`).
+    Kind(usize),
     /// The costume shop's fitting room: a turn arrow (true left) and CLEAR; and the shown item's web page.
     Turn(bool),
     FitClear,
@@ -336,6 +343,8 @@ pub struct Shop {
     pub search: String,
     pub typing: bool,
     filtered: Vec<usize>,
+    /// Selling to an NPC in the Glass look: the kind of items listed, of `KINDS`.
+    kind: usize,
     /// A costume shop's fitting room (`look_over`): it takes the window's place in the Glass look.
     fitting: Option<fitting::Fitting>,
 }
@@ -385,6 +394,11 @@ pub struct Points {
     pub owner: String,
 }
 
+/// The button of `KINDS` an item type is under, besides "All": the inventory's tabs, with cards on their own.
+fn kind_of(kind: u8) -> usize {
+    if kind == ITEM_CARD { 3 } else { [1, 2, 4][inventory::tab_of(kind)] }
+}
+
 impl Shop {
     pub fn new(selling: bool, offers: Vec<Offer>) -> Self {
         let mut frames = POSITIONS.map(|position| {
@@ -421,6 +435,7 @@ impl Shop {
             search: String::new(),
             typing: false,
             filtered: Vec::new(),
+            kind: 0,
             fitting: None,
         }
     }
@@ -480,6 +495,11 @@ impl Shop {
     /// The unified Glass panel's size.
     fn glass_size(&self) -> [f32; 2] {
         if self.is_fitting() { fitting::SIZE } else { [GLASS_W, GLASS_H] }
+    }
+
+    /// The first row a list shows: where it was scrolled to, or less once rows left it.
+    fn first_row(&self, window: usize) -> usize {
+        self.scroll[window].min(self.rows(window).len().saturating_sub(self.visible_rows(window)))
     }
 
     /// Visible row count in `window` (goods = 0, deal = 1).
@@ -644,7 +664,7 @@ impl Shop {
             } else {
                 ([GLASS_DEAL_BAR_X, GLASS_DEAL_Y], GLASS_DEAL_ROWS as f32 * GLASS_DEAL_STEP - 3.0)
             };
-            return window::ScrollBar { at: frame.at(at), height, shown, rows, first: self.scroll[window], size: 10.0 };
+            return window::ScrollBar { at: frame.at(at), height, shown, rows, first: self.first_row(window), size: 10.0 };
         }
         let frame = &self.frames[window];
         let rows = if frame.open && !frame.minimized { self.rows(window).len() } else { 0 };
@@ -655,7 +675,7 @@ impl Shop {
             height,
             shown,
             rows,
-            first: self.scroll[window],
+            first: self.first_row(window),
             size: window::ScrollBar::WIDTH,
         }
     }
@@ -708,7 +728,7 @@ impl Shop {
         match self.hit(cursor)? {
             Hit::Title(window, _) | Hit::Row(window, _) | Hit::Resize(window) | Hit::Window(window) => Some(window),
             Hit::Deal | Hit::Cancel => Some(1),
-            Hit::Whole | Hit::Search | Hit::SearchClear | Hit::Turn(_) | Hit::FitClear | Hit::Page => Some(0),
+            Hit::Whole | Hit::Search | Hit::SearchClear | Hit::Kind(_) | Hit::Turn(_) | Hit::FitClear | Hit::Page => Some(0),
         }
     }
 
@@ -809,14 +829,39 @@ impl Shop {
         self.offers.get(offer).map_or(0, |offer| u32::from(offer.have).saturating_sub(dealt))
     }
 
-    /// The rows a window lists: offers (selling to an NPC, those with some left; in Glass, filtered by search), or
+    /// Whether the kinds of items are there to pick from: selling to an NPC in the Glass look.
+    fn has_kinds(&self) -> bool {
+        self.moves_rows() && crate::window::glass()
+    }
+
+    fn kind_rect(kind: usize) -> [f32; 4] {
+        let [x, y, w, h] = GLASS_KIND;
+        [x + kind as f32 * GLASS_KIND_STEP, y, w, h]
+    }
+
+    /// The Glass search box, and its clear button at the box's end.
+    fn search_rects(&self) -> [[f32; 4]; 2] {
+        let (mut search, mut clear) = (GLASS_SEARCH_RECT, GLASS_SEARCH_CLEAR);
+        if self.has_kinds() {
+            clear[0] -= search[2] - GLASS_SELL_SEARCH_W;
+            search[2] = GLASS_SELL_SEARCH_W;
+        }
+        [search, clear]
+    }
+
+    /// Whether the goods list an offer: selling to an NPC, some of it is left and it's of the picked kind.
+    fn listed(&self, offer: usize) -> bool {
+        !self.moves_rows() || (self.left(offer) > 0 && (!self.has_kinds() || self.kind == 0 || kind_of(self.offers[offer].kind) == self.kind))
+    }
+
+    /// The rows a window lists: offers (`listed`; in Glass, filtered by search), or
     /// the deal's offers with their amounts.
     fn rows(&self, window: usize) -> Vec<(usize, Option<u32>)> {
         if window == 0 {
             if !self.search.trim().is_empty() {
-                return self.filtered.iter().copied().filter(|&offer| !self.moves_rows() || self.left(offer) > 0).map(|offer| (offer, None)).collect();
+                return self.filtered.iter().copied().filter(|&offer| self.listed(offer)).map(|offer| (offer, None)).collect();
             }
-            (0..self.offers.len()).filter(|&offer| !self.moves_rows() || self.left(offer) > 0).map(|offer| (offer, None)).collect()
+            (0..self.offers.len()).filter(|&offer| self.listed(offer)).map(|offer| (offer, None)).collect()
         } else {
             self.deal.iter().map(|&(offer, amount)| (offer, Some(amount))).collect()
         }
@@ -856,11 +901,18 @@ impl Shop {
             if self.bar(1).hit(cursor).is_some() {
                 return Some(Hit::Window(1));
             }
-            if !self.search.is_empty() && contains([GLASS_SEARCH_CLEAR[0], GLASS_SEARCH_CLEAR[1]], [GLASS_SEARCH_CLEAR[2], GLASS_SEARCH_CLEAR[3]], local) {
+            let on = |[x, y, w, h]: [f32; 4]| contains([x, y], [w, h], local);
+            let [search, clear] = self.search_rects();
+            if !self.search.is_empty() && on(clear) {
                 return Some(Hit::SearchClear);
             }
-            if contains([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]], [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]], local) {
+            if on(search) {
                 return Some(Hit::Search);
+            }
+            if self.has_kinds()
+                && let Some(kind) = (0..KINDS.len()).find(|&kind| on(Self::kind_rect(kind)))
+            {
+                return Some(Hit::Kind(kind));
             }
             if contains([GLASS_BTN_DEAL[0], GLASS_BTN_DEAL[1]], [GLASS_BTN_DEAL[2], GLASS_BTN_DEAL[3]], local) {
                 return Some(Hit::Deal);
@@ -877,7 +929,7 @@ impl Shop {
                 let rel_y = local[1] - GLASS_GOODS_Y;
                 let slot = (rel_y / GLASS_GOODS_STEP) as usize;
                 if slot < GLASS_GOODS_ROWS && (rel_y - slot as f32 * GLASS_GOODS_STEP) <= GLASS_GOODS_ROW_H {
-                    let idx = slot + self.scroll[0];
+                    let idx = slot + self.first_row(0);
                     if let Some(&(offer, _)) = self.rows(0).get(idx) {
                         return Some(Hit::Row(0, offer));
                     }
@@ -889,7 +941,7 @@ impl Shop {
                 let rel_y = local[1] - GLASS_DEAL_Y;
                 let slot = (rel_y / GLASS_DEAL_STEP) as usize;
                 if slot < GLASS_DEAL_ROWS && (rel_y - slot as f32 * GLASS_DEAL_STEP) <= GLASS_DEAL_ROW_H {
-                    let idx = slot + self.scroll[1];
+                    let idx = slot + self.first_row(1);
                     if idx < self.deal.len() {
                         return Some(Hit::Row(1, idx));
                     }
@@ -922,7 +974,7 @@ impl Shop {
             let top = TITLE_HEIGHT;
             if local[1] >= top && local[1] < top + self.rows[window] as f32 * ROW {
                 // The goods' rows are offers (some may be hidden), the deal's its rows.
-                let row = ((local[1] - top) / ROW) as usize + self.scroll[window];
+                let row = ((local[1] - top) / ROW) as usize + self.first_row(window);
                 if let Some(&(offer, _)) = self.rows(window).get(row) {
                     return Some(Hit::Row(window, if window == 0 { offer } else { row }));
                 }
@@ -939,6 +991,10 @@ impl Shop {
             Hit::Title(window, title) => self.frames[window].click_title(title),
             Hit::Search => self.typing = true,
             Hit::SearchClear => self.clear_search(),
+            Hit::Kind(kind) => {
+                self.kind = kind;
+                self.scroll[0] = 0;
+            }
             Hit::Row(window, row) => {
                 self.selected[window] = Some(row);
                 self.try_on(window, row);
@@ -1175,7 +1231,7 @@ impl Shop {
             let shown = self.visible_rows(window);
             let most = self.rows(window).len().saturating_sub(shown);
             let step = shown.saturating_sub(1).clamp(1, 3) as i32;
-            self.scroll[window] = (self.scroll[window] as i32 + rows * step).clamp(0, most as i32) as usize;
+            self.scroll[window] = (self.first_row(window) as i32 + rows * step).clamp(0, most as i32) as usize;
             return;
         }
         for (window, frame) in self.frames.iter().enumerate() {
@@ -1183,7 +1239,7 @@ impl Shop {
                 let most = self.rows(window).len().saturating_sub(self.rows[window]);
                 // As the inventory: up to 3 rows a notch, one less than it shows.
                 let step = self.rows[window].saturating_sub(1).clamp(1, 3) as i32;
-                self.scroll[window] = (self.scroll[window] as i32 + rows * step).clamp(0, most as i32) as usize;
+                self.scroll[window] = (self.first_row(window) as i32 + rows * step).clamp(0, most as i32) as usize;
             }
         }
     }
@@ -1264,8 +1320,9 @@ impl Shop {
             for row in 0..self.rows[window] {
                 layer.sprites.push((&assets.cell, frame.at([icon_x - 4.0, TITLE_HEIGHT + row as f32 * ROW]), assets.cell.size));
             }
-            for (place, (offer_index, amount)) in self.rows(window).into_iter().enumerate().skip(self.scroll[window]).take(self.rows[window]) {
-                let top = TITLE_HEIGHT + (place - self.scroll[window]) as f32 * ROW;
+            let first = self.first_row(window);
+            for (place, (offer_index, amount)) in self.rows(window).into_iter().enumerate().skip(first).take(self.rows[window]) {
+                let top = TITLE_HEIGHT + (place - first) as f32 * ROW;
                 let offer = &self.offers[offer_index];
                 if self.selected[window] == Some(if window == 0 { offer_index } else { place }) {
                     let [x, y] = SELECTED_BOX;
@@ -1359,7 +1416,7 @@ impl Shop {
             let item = offer.described();
             let text = inventory::option_text(messages, &offer.name(items, naming, messages), &item);
             let frame = &self.frames[window];
-            let top = TITLE_HEIGHT + (row - self.scroll[window]) as f32 * ROW;
+            let top = TITLE_HEIGHT + row.saturating_sub(self.first_row(window)) as f32 * ROW;
             let on_icon = (TIP_STEP[0]..TIP_STEP[0] + TIP_STEP[1]).contains(&(pointer.0[0] - frame.position[0]));
             let corner = if on_icon { [TIP_STEP[0], top - TIP_ABOVE] } else { [NAME[0] - 6.0, top + NAME[1] - 4.0] };
             window::tooltip(layer.window(), chrome, font, &text, frame.at(corner), inventory::name_color(&item, items));
@@ -1372,7 +1429,7 @@ impl Shop {
             let item = offer.described();
             let text = tooltip_text(&offer.name(items, naming, messages), offer, count, self.selling, self.units().1);
             let place = if window == 0 { self.rows(0).iter().position(|&(offer, _)| offer == row).unwrap_or(row) } else { row };
-            let top = TITLE_HEIGHT + place.saturating_sub(self.scroll[window]) as f32 * ROW - TIP_ABOVE;
+            let top = TITLE_HEIGHT + place.saturating_sub(self.first_row(window)) as f32 * ROW - TIP_ABOVE;
             let x = tip_x(pointer.0[0] - frame.position[0]);
             window::tooltip(layer.window(), chrome, font, &text, frame.at([x, top]), inventory::name_color(&item, items));
         }
@@ -1454,34 +1511,48 @@ impl Shop {
         crate::glass::shadowed(layer, left_title.to_owned(), at([GLASS_GOODS_X + 18.0, 45.0]), crate::glass::GOLD_TEXT, true);
 
         // Live Search bar (`Search items...`).
+        let [search, clear] = self.search_rects();
         let search_tile = if self.typing { &glass.slot_cyan } else { &glass.slot };
-        search_tile.draw(layer, at([GLASS_SEARCH_RECT[0], GLASS_SEARCH_RECT[1]]), [GLASS_SEARCH_RECT[2], GLASS_SEARCH_RECT[3]]);
-        layer.sprites.push((&glass.tech.icon_search, at([GLASS_SEARCH_RECT[0] + 8.0, GLASS_SEARCH_RECT[1] + 6.0]), [14.0, 14.0]));
-        let sx = GLASS_SEARCH_RECT[0] + 28.0;
-        let sy = GLASS_SEARCH_RECT[1] + ((GLASS_SEARCH_RECT[3] - font.line_height()) * 0.5).floor();
+        search_tile.draw(layer, at([search[0], search[1]]), [search[2], search[3]]);
+        layer.sprites.push((&glass.tech.icon_search, at([search[0] + 8.0, search[1] + 6.0]), [14.0, 14.0]));
+        let sx = search[0] + 28.0;
+        let sy = search[1] + ((search[3] - font.line_height()) * 0.5).floor();
         if self.search.is_empty() && !self.typing {
             crate::glass::shadowed(layer, "Search items...".to_owned(), at([sx, sy]), crate::glass::MUTED, false);
         } else {
-            let shown_q = window::fit(font, &self.search, GLASS_SEARCH_RECT[2] - 52.0);
+            let shown_q = window::fit(font, &self.search, search[2] - 52.0);
             let qw = font.width(&shown_q);
             crate::glass::shadowed(layer, shown_q, at([sx, sy]), crate::glass::TEXT, false);
             if self.typing && caret {
-                layer.sprites.push((&glass.tech.line_cyan, at([sx + qw + 1.0, GLASS_SEARCH_RECT[1] + 5.0]), [1.5, 16.0]));
+                layer.sprites.push((&glass.tech.line_cyan, at([sx + qw + 1.0, search[1] + 5.0]), [1.5, 16.0]));
             }
             if !self.search.is_empty() {
                 let clr_hov = hit == Some(Hit::SearchClear);
-                let cx = GLASS_SEARCH_CLEAR[0] + ((GLASS_SEARCH_CLEAR[2] - font.width("×")) * 0.5).floor();
-                let cy = GLASS_SEARCH_CLEAR[1] + ((GLASS_SEARCH_CLEAR[3] - font.line_height()) * 0.5).floor();
+                let cx = clear[0] + ((clear[2] - font.width("×")) * 0.5).floor();
+                let cy = clear[1] + ((clear[3] - font.line_height()) * 0.5).floor();
                 crate::glass::shadowed(layer, "×".to_owned(), at([cx, cy]), if clr_hov { crate::glass::GOLD_TEXT } else { crate::glass::MUTED }, true);
+            }
+        }
+        if self.has_kinds() {
+            for (kind, label) in KINDS.into_iter().enumerate() {
+                let [x, y, w, h] = Self::kind_rect(kind);
+                let (open, hovered) = (self.kind == kind, hit == Some(Hit::Kind(kind)));
+                let (skin, color) = match (open, hovered) {
+                    (true, _) => (&glass.tech.btn_primary[usize::from(hovered)], crate::glass::TEXT),
+                    (false, true) => (&glass.tech.tab_gold, crate::glass::GOLD_TEXT),
+                    (false, false) => (&glass.tech.tab_dark, crate::glass::MUTED),
+                };
+                skin.draw(layer, at([x, y]), [w, h]);
+                crate::glass::shadowed(layer, label.to_owned(), crate::glass::centred_text(font, at([x, y]), [w, h], label, open), color, open);
             }
         }
 
         // 5. Left column item rows (8 sleek chamfered rounded rows with icon slot, bold white name, gold price).
         let goods = self.rows(0);
-        let goods_scroll = self.scroll[0].min(goods.len().saturating_sub(GLASS_GOODS_ROWS));
+        let goods_scroll = self.first_row(0);
         let unit = self.units().0;
         if goods.is_empty() {
-            let empty_msg = if self.search.is_empty() { "No items available." } else { "No matching items." };
+            let empty_msg = if self.search.is_empty() && self.kind == 0 { "No items available." } else { "No matching items." };
             let ex = GLASS_GOODS_X + ((GLASS_GOODS_W - font.width(empty_msg)) * 0.5).floor();
             crate::glass::shadowed(layer, empty_msg.to_owned(), at([ex, GLASS_GOODS_Y + 60.0]), crate::glass::MUTED, false);
         }
@@ -1559,7 +1630,8 @@ impl Shop {
             let box_tile = if self.whole { &glass.slot_cyan } else { &glass.slot };
             box_tile.draw(layer, at(box_at), [14.0, 14.0]);
             if self.whole {
-                crate::glass::shadowed(layer, "✓".to_owned(), at([box_at[0] + 2.0, box_at[1] - 1.0]), [0x82, 0xE6, 0xFF], true);
+                // A picture: the fonts of a player's machine may have no tick.
+                layer.sprites.push((&glass.guide.check, at([box_at[0] + 1.0, box_at[1] + 1.0]), [12.0, 12.0]));
             }
             let lbl = message(WHOLE_MESSAGE);
             let lbl = if lbl.is_empty() { "Sell Whole Stack" } else { lbl };
@@ -1584,7 +1656,7 @@ impl Shop {
         crate::glass::shadowed(layer, right_title.to_owned(), at([GLASS_DEAL_BOX[0] + 18.0, 45.0]), crate::glass::GOLD_TEXT, true);
         glass.slot.draw(layer, at([GLASS_DEAL_BOX[0], GLASS_DEAL_BOX[1]]), [GLASS_DEAL_BOX[2], GLASS_DEAL_BOX[3]]);
 
-        let deal_scroll = self.scroll[1].min(self.deal.len().saturating_sub(GLASS_DEAL_ROWS));
+        let deal_scroll = self.first_row(1);
         let shown_deals = self.deal.len().saturating_sub(deal_scroll).min(GLASS_DEAL_ROWS);
         for (slot, &(offer_index, amount)) in self.deal.iter().skip(deal_scroll).take(GLASS_DEAL_ROWS).enumerate() {
             let place = deal_scroll + slot;
@@ -1750,6 +1822,14 @@ impl Shop {
                 let whole = self.frames[0].at([GLASS_WHOLE_RECT[0], GLASS_WHOLE_RECT[1]]);
                 boxes.push(("shop_whole", [whole[0], whole[1], GLASS_WHOLE_RECT[2], GLASS_WHOLE_RECT[3]]));
             }
+            if self.has_kinds() {
+                let names = ["shop_kind:all", "shop_kind:use", "shop_kind:equip", "shop_kind:card", "shop_kind:etc"];
+                boxes.extend(names.into_iter().enumerate().map(|(kind, name)| {
+                    let [x, y, w, h] = Self::kind_rect(kind);
+                    let [x, y] = self.frames[0].at([x, y]);
+                    (name, [x, y, w, h])
+                }));
+            }
             return boxes;
         }
         let (deal, cancel) = self.deal_button(1);
@@ -1776,15 +1856,16 @@ impl Shop {
         if self.is_fitting() {
             return self.fitting_rows();
         }
+        let first = self.first_row(0);
         if crate::window::glass() {
             return self
                 .rows(0)
                 .into_iter()
                 .enumerate()
-                .skip(self.scroll[0])
+                .skip(first)
                 .take(GLASS_GOODS_ROWS)
                 .map(|(place, (offer, _))| {
-                    let top = self.frames[0].at([GLASS_GOODS_X, GLASS_GOODS_Y + (place - self.scroll[0]) as f32 * GLASS_GOODS_STEP]);
+                    let top = self.frames[0].at([GLASS_GOODS_X, GLASS_GOODS_Y + (place - first) as f32 * GLASS_GOODS_STEP]);
                     (self.offers[offer].item, [top[0], top[1], GLASS_GOODS_W, GLASS_GOODS_ROW_H])
                 })
                 .collect();
@@ -1792,10 +1873,10 @@ impl Shop {
         self.rows(0)
             .into_iter()
             .enumerate()
-            .skip(self.scroll[0])
+            .skip(first)
             .take(self.rows[0])
             .map(|(place, (offer, _))| {
-                let top = self.frames[0].at([0.0, TITLE_HEIGHT + (place - self.scroll[0]) as f32 * ROW]);
+                let top = self.frames[0].at([0.0, TITLE_HEIGHT + (place - first) as f32 * ROW]);
                 (self.offers[offer].item, [top[0], top[1], self.width, ROW])
             })
             .collect()
@@ -2401,5 +2482,63 @@ mod tests {
         assert_eq!(shop.rows(0), [(2, None)]);
         shop.clear_search();
         assert_eq!(shop.rows(0).len(), 3);
+    }
+
+    #[test]
+    fn selling_from_the_lists_end_keeps_its_rows_under_the_pointer() {
+        crate::window::TEST_GLASS.set(true);
+        let mut shop = Shop::new(true, (0..20).map(|n| offer(900 + n, 5, 7, 3)).collect());
+        shop.whole = true;
+        // Scrolled to the end, each stack sold makes the list shorter: what's pressed stays what's drawn.
+        shop.scroll[0] = 20 - GLASS_GOODS_ROWS;
+        for sold in 1..=20 {
+            let row = shop.row_boxes().last().expect("a row to press").1;
+            let hit = shop.hit([row[0] + 100.0, row[1] + 10.0]).unwrap();
+            assert!(matches!(hit, Hit::Row(0, _)), "{sold}: {hit:?}");
+            assert_eq!(shop.row_boxes().len(), GLASS_GOODS_ROWS.min(21 - sold), "no empty rows while there are more above");
+            shop.click(hit);
+            shop.click(hit);
+            assert_eq!(shop.deal.len(), sold);
+        }
+        // The deal's list too, as its rows go back.
+        let deal = [GLASS_DEAL_X + 50.0, GLASS_DEAL_Y + (GLASS_DEAL_ROWS - 1) as f32 * GLASS_DEAL_STEP + 10.0];
+        shop.scroll[1] = shop.deal.len() - GLASS_DEAL_ROWS;
+        for left in (GLASS_DEAL_ROWS..20).rev() {
+            let hit = shop.hit(shop.frames[0].at(deal)).unwrap();
+            assert_eq!(hit, Hit::Row(1, left));
+            shop.click(hit);
+            shop.click(hit);
+            assert_eq!(shop.deal.len(), left);
+        }
+    }
+
+    #[test]
+    fn selling_lists_a_kind_of_items() {
+        crate::window::TEST_GLASS.set(true);
+        let mut shop = Shop::new(true, vec![offer(501, 5, 7, 0), offer(1201, 5, 1, ITEM_WEAPON), offer(4001, 5, 2, ITEM_CARD), offer(909, 5, 9, 3)]);
+        let goods = |shop: &Shop| shop.row_boxes().into_iter().map(|(item, _)| item).collect::<Vec<_>>();
+        let press = |shop: &mut Shop, name: &str| {
+            let [x, y, w, h] = shop.button_boxes().into_iter().find(|(own, _)| *own == name).unwrap().1;
+            let hit = shop.hit([x + w / 2.0, y + h / 2.0]).unwrap();
+            shop.click(hit);
+        };
+        for (name, items) in [
+            ("shop_kind:use", vec![501]),
+            ("shop_kind:equip", vec![1201]),
+            ("shop_kind:card", vec![4001]),
+            ("shop_kind:etc", vec![909]),
+            ("shop_kind:all", vec![501, 1201, 4001, 909]),
+        ] {
+            press(&mut shop, name);
+            assert_eq!(goods(&shop), items, "{name}");
+        }
+        // What's in the deal stays there whatever is listed.
+        shop.add(0, 7);
+        press(&mut shop, "shop_kind:card");
+        assert_eq!((shop.deal.clone(), goods(&shop)), (vec![(0, 7)], vec![4001]));
+        // Buying has no kinds, and its search box is as wide as before.
+        let buying = Shop::new(false, vec![offer(501, 50, 0, 0)]);
+        assert!(!buying.button_boxes().iter().any(|(name, _)| name.starts_with("shop_kind")));
+        assert_eq!(buying.search_rects()[0], GLASS_SEARCH_RECT);
     }
 }
