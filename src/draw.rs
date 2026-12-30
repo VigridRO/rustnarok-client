@@ -631,8 +631,7 @@ impl App {
         let pointer = (self.cursor, self.mouse_down);
         let pet_window = &mut game.pet_window;
         pet_window.auto_label = font.width(messages.get(pet::AUTO_FEED_LABEL).map_or("", String::as_str));
-        // ponytail: the box only hides; rathena itself refuses feeding by itself to a pet it doesn't allow.
-        pet_window.auto_allowed = pet_window.egg.is_some_and(|egg| self.pets.auto_eggs.contains(&egg));
+        pet_window.fit_skin();
         let players_first = game.players_first(self.modifiers.shift_key());
         let message = |id: usize| messages.get(id).map_or("", String::as_str);
 
@@ -2840,7 +2839,7 @@ impl App {
                 Panel::Pet => {
                     if let Some(pet) = &game.pet {
                         let blink = (game.entered.elapsed().as_millis() / CARET_BLINK.as_millis()).is_multiple_of(2);
-                        game.pet_window.draw(&mut layer, &assets.chrome, &assets.pet, font, messages, pet, game.me.job, pointer, blink);
+                        game.pet_window.draw(&mut layer, &assets.chrome, &assets.pet, &assets.glass, font, messages, pet, game.me.job, pointer, blink);
                     }
                 }
                 Panel::Mercenary => {

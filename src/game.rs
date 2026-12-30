@@ -5701,10 +5701,7 @@ impl Game {
             (Picking::SkillSelect(why), skill) => self.session.select_skill(why, skill.map_or(0, |skill| skill.id as u16)),
             (Picking::Upgrade, item) => self.session.upgrade_weapon(item.map_or(u32::MAX, |item| u32::from(item.index))),
             // An egg list left unanswered is let go (rathena drops it on the next skill).
-            (Picking::Hatch, Some(egg)) => {
-                self.pet_window.egg = Some(egg.id);
-                self.session.hatch(egg.index)
-            }
+            (Picking::Hatch, Some(egg)) => self.session.hatch(egg.index),
             (Picking::Hatch, None) => Ok(()),
         };
     }

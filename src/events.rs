@@ -2065,9 +2065,6 @@ impl App {
                         game.chat_line_kind(line, CHAT_ERROR, chat::Kind::DamagedEquipment);
                     }
                 }
-                if let Some(egg) = items.iter().find(|item| inventory::hidden_egg(item)) {
-                    game.pet_window.egg = Some(egg.id);
-                }
                 game.inventory.extend(items.into_iter().filter(|item| !inventory::hidden_egg(item)).collect());
             }
             MapEvent::BoundOnEquip(index) => {
@@ -3474,8 +3471,8 @@ impl App {
             MapEvent::PetInfo(pet) => {
                 // Its picture, loaded when it's another monster's.
                 if game.pet_window.picture.as_ref().is_none_or(|(monster, _)| *monster != pet.monster) {
-                    let path = pets.tables.illustrations.get(&pet.monster).map(|name| format!("{UI}illust\\{name}"));
-                    let picture = gpu.zip(path).and_then(|(gpu, path)| gpu.try_load_texture(grf, &path, false).ok());
+                    let image = pets.tables.illustrations.get(&pet.monster).and_then(|name| pet::illustration(grf, name));
+                    let picture = gpu.zip(image).map(|(gpu, image)| pet::Picture::new(gpu, image));
                     game.pet_window.picture = Some((pet.monster, picture));
                 }
                 game.pet = Some(pet);

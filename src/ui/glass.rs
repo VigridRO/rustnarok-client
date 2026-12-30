@@ -17,6 +17,7 @@ mod chart_art;
 mod db_art;
 mod deal_art;
 mod door_art;
+mod pet_art;
 mod quest_art;
 mod tip_art;
 pub use atlas_art::{ATLAS_BEAD, ATLAS_DOT, ATLAS_PIN, ATLAS_RING, AtlasArt, WAY_MARK, WAY_TURNS, erase_boxes, night_map, way_mark};
@@ -29,6 +30,7 @@ pub use chart_art::{CHART, chart};
 pub use db_art::{DB_HERO, DB_PIN, DB_PIN_TIP, DbArt, DbIcon};
 pub use deal_art::{BADGE, DealArt, DealIcon, GLOW};
 pub use door_art::{DOOR_ICON, DOOR_SWITCH, DoorArt, DoorIcon, LOADS, SERVER_TILE};
+pub use pet_art::{PET_FRAME, PET_PAW, PetArt};
 pub use quest_art::{QUEST_FEET, QUEST_STAGE, QuestArt};
 pub use tip_art::{SCHOLAR, TipArt, TipIcon};
 
@@ -280,6 +282,7 @@ pub struct Assets {
     pub deal: DealArt,
     pub cart: CartArt,
     pub door: DoorArt,
+    pub pet: PetArt,
     pub db: DbArt,
     pub book: BookArt,
     pub atlas: AtlasArt,
@@ -401,6 +404,7 @@ impl Assets {
             deal: DealArt::load(gpu),
             cart: CartArt::load(gpu),
             door: DoorArt::load(gpu),
+            pet: PetArt::load(gpu),
             db: DbArt::load(gpu),
             book: BookArt::load(gpu),
             atlas: AtlasArt::load(gpu),

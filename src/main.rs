@@ -6531,10 +6531,7 @@ fn main() {
     let quest_filters = quest::Filters::load(&grf);
     let sound = sound::Settings::load();
     let mut graphics = options::GraphicsSettings::load();
-    // A saved skin no longer there (or named in another case) is the basic look again, and forgotten.
-    if !game_settings::skins().contains(&graphics.skin) {
-        graphics.skin.clear();
-    }
+    graphics.skin = game_settings::skin_in_use(&graphics.skin).to_owned();
     grf.set_skin(&graphics.skin, &game_settings::skin_folder(&graphics.skin));
     set_ui_rows(graphics.ui_rows());
     let font = Font::named(&graphics.font);
