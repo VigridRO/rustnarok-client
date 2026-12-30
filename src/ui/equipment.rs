@@ -936,7 +936,7 @@ impl Equipment {
     /// The preview's look on this tab (`preview_look`). In Glass, General and Costume show the mount too.
     pub fn preview_look(&self, base: &Look, worn: &[(u32, u16)]) -> Look {
         let mounted = crate::window::glass() && self.tab != DAMAGE_TAB;
-        let option = if mounted { base.option & (crate::actor::MOUNTS | crate::actor::ALL_RIDING_LOOK) } else { 0 };
+        let option = if mounted { base.option & (crate::actor::MOUNTS | crate::actor::STATUS_LOOKS) } else { 0 };
         Look { option, ..preview_look(base, self.tab == 1, worn) }
     }
 

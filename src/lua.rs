@@ -427,7 +427,7 @@ fn load_sky(grf: &Grf) -> io::Result<Lua> {
     loaded.then_some(lua).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "map sky"))
 }
 
-/// `IsExistMapSkyData`, `GetBackgroundColor` and `IsBackGroundFog`. A file that only has the `MapSkyData` table is
+/// `IsExistMapSkyData`, `GetBackgroundColor` (one value, or red, green and blue) and `IsBackGroundFog`. A file that only has the `MapSkyData` table is
 /// read from that instead.
 fn sky_from_lua(lua: &Lua, key: &str) -> Option<SkyRow> {
     if lua.globals().contains_key("IsExistMapSkyData").unwrap_or(false) {
@@ -435,7 +435,11 @@ fn sky_from_lua(lua: &Lua, key: &str) -> Option<SkyRow> {
         if !lua_truth(&exists) {
             return None;
         }
-        let color = call_value(lua, "GetBackgroundColor", key).and_then(lua_rgb);
+        let color =
+            lua.globals().get::<mlua::Function>("GetBackgroundColor").ok().and_then(|color| color.call::<mlua::MultiValue>(key).ok()).and_then(|values| {
+                let channels: Vec<u8> = values.iter().filter_map(lua_channel).collect();
+                channels.try_into().ok().or_else(|| values.into_iter().next().and_then(lua_rgb))
+            });
         let fog = call_value(lua, "IsBackGroundFog", key).is_some_and(|value| lua_truth(&value));
         return Some(SkyRow { color, fog });
     }
@@ -793,12 +797,24 @@ fn lua_truth(value: &mlua::Value) -> bool {
     }
 }
 
-/// `#RRGGBB`, `0xRRGGBB`, or `0xAARRGGBB`.
+/// A colour's red, green or blue.
+fn lua_channel(value: &mlua::Value) -> Option<u8> {
+    match value {
+        mlua::Value::Integer(number) => Some((*number).clamp(0, 255) as u8),
+        mlua::Value::Number(number) => Some(number.clamp(0.0, 255.0) as u8),
+        _ => None,
+    }
+}
+
+/// `#RRGGBB`, `0xRRGGBB`, `0xAARRGGBB`, or `{ red, green, blue }`.
 fn lua_rgb(value: mlua::Value) -> Option<[u8; 3]> {
     match value {
         mlua::Value::String(text) => rgb_text(&decode(&text)),
         mlua::Value::Integer(number) => rgb_number(number as u32),
         mlua::Value::Number(number) => rgb_number(number as u32),
+        mlua::Value::Table(channels) => {
+            channels.sequence_values::<mlua::Value>().flatten().filter_map(|channel| lua_channel(&channel)).collect::<Vec<_>>().try_into().ok()
+        }
         _ => None,
     }
 }
@@ -3926,6 +3942,27 @@ mod tests {
         assert_eq!(super::sky_from_lua(&lua, "gef_fild07.rsw"), Some(super::SkyRow { color: None, fog: true }));
         assert_eq!(super::sky_from_lua(&lua, "izlude.rsw"), None);
         assert_eq!(super::clear_color(super::sky_from_lua(&lua, "izlude.rsw"), None), [0.0; 3]);
+    }
+
+    #[test]
+    fn a_sky_colour_may_be_three_numbers() {
+        // The table holds { red, green, blue }, and the function gives them one by one.
+        let table = r#"MapSkyData = { ["thana_boss.rsw"] = { BG_Color = { 224, 213, 194 } }, ["einbroch.rsw"] = {} }"#;
+        let functions = r#"
+            function IsExistMapSkyData(name) return MapSkyData[name] ~= nil end
+            function GetBackgroundColor(name)
+                local color = MapSkyData[name].BG_Color
+                if color == nil then return 0, 0, 0 end
+                return color[1], color[2], color[3]
+            end
+            function IsBackGroundFog(name) return false end
+        "#;
+        for source in [table.to_string(), format!("{table}\n{functions}")] {
+            let lua = super::new_lua().unwrap();
+            super::exec_bytes(&lua, "mapskydata", source.into_bytes()).unwrap();
+            assert_eq!(super::sky_from_lua(&lua, "thana_boss.rsw"), Some(super::SkyRow { color: Some([224, 213, 194]), fog: false }));
+            assert_eq!(super::clear_color(super::sky_from_lua(&lua, "einbroch.rsw"), None), [0.0; 3]);
+        }
     }
 
     #[test]

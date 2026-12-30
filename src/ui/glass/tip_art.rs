@@ -50,7 +50,7 @@ pub const SCHOLAR: [f32; 2] = [92.0, 92.0];
 
 impl TipArt {
     pub fn load(gpu: &Gpu) -> Self {
-        let shape = |[w, h]: [u32; 2], color: [u8; 3], d: &dyn Fn(f32, f32) -> f32| gpu.texture_hd(&fill([w, h], color, d), HD as f32);
+        let shape = |[w, h]: [u32; 2], color: [u8; 3], d: &(dyn Fn(f32, f32) -> f32 + Sync)| gpu.texture_hd(&fill([w, h], color, d), HD as f32);
         let chevron = |px: f32, py: f32, points: [[f32; 2]; 3]| seg_dist(px, py, points[0], points[1]).min(seg_dist(px, py, points[1], points[2]));
         let double =
             |px: f32, py: f32| [1.4, 5.0].map(|x| chevron(px, py, [[x, 1.4], [x + 2.8, 4.5], [x, 7.6]]) - 0.65).into_iter().fold(f32::INFINITY, f32::min);
@@ -78,7 +78,7 @@ impl TipArt {
     }
 }
 
-fn fill([w, h]: [u32; 2], [r, g, b]: [u8; 3], d: &dyn Fn(f32, f32) -> f32) -> RgbaImage {
+fn fill([w, h]: [u32; 2], [r, g, b]: [u8; 3], d: &(dyn Fn(f32, f32) -> f32 + Sync)) -> RgbaImage {
     ssaa_image(w, h, |px, py| [r, g, b, (255.0 * (0.5 - d(px, py)).clamp(0.0, 1.0)).round() as u8])
 }
 

@@ -1037,7 +1037,7 @@ impl Game {
             esc(SkillApplyAsked, asked(self.apply_asked)),
             esc(CardPicture, self.card_view.as_ref().is_some_and(|view| view.hit(cursor).is_some())),
             esc(CardInfo, self.card_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
-            esc(ItemInfo, self.item_window.as_ref().is_some_and(|window| window.hit(cursor).is_some())),
+            esc(ItemInfo, self.described_at(cursor).is_some()),
             esc(Amount, self.amount.as_ref().is_some_and(|amount| amount.hit(cursor, message, [0.0; 2]).is_some())),
             esc(PartyInvite, carded(self.party_invite.is_some())),
             self.reason_box.as_ref().is_some_and(|reason| reason.hit(cursor, screen()).is_some()).then_some(Top::GuildReason),
@@ -1101,7 +1101,7 @@ impl Game {
             esc(MyShop, self.my_shop.as_ref().is_some_and(|shop| shop.hit(cursor).is_some())),
             esc(VendSetup, self.vend_setup.as_ref().is_some_and(|setup| setup.covers(cursor))),
             esc(ChatRoom, self.room.as_ref().is_some_and(|room| room.hit(cursor).is_some())),
-            esc(DealChoice, self.deal_choice.is_some() && contains(self.deal_frame.position, shop::DEAL_SIZE, cursor)),
+            esc(DealChoice, self.deal_choice.is_some() && contains(self.deal_frame.position, shop::deal_size(self.deal_frame.minimized), cursor)),
             self.deal_confirm.as_ref().is_some_and(|confirm| confirm.hit(cursor).is_some()).then_some(Top::ConfirmDeal),
             esc(Shop, self.shop.as_ref().is_some_and(|shop| shop.covers(cursor))),
             self.forge.as_ref().is_some_and(|forge| forge.covers(cursor)).then_some(Top::MakingMaterial),
@@ -1367,6 +1367,36 @@ impl Game {
         }
     }
 
+    /// With compare on, keeps the worn piece's window beside the description of what would take its place; else shuts it.
+    pub(crate) fn settle_compare(&mut self) {
+        let alone = self.equip_preview.as_ref().is_some_and(|preview| preview.alone);
+        let beside = self.item_window.as_ref().filter(|_| self.inventory.compare && !alone);
+        let worn = beside.and_then(|window| Some((window.position, iteminfo::compared(&window.shown, &self.inventory.items)?)));
+        let Some((position, worn)) = worn else {
+            self.compare_window = None;
+            return;
+        };
+        let shown = iteminfo::Shown::of(worn);
+        // The same piece keeps its scrolling and height.
+        let mut window = self.compare_window.take().filter(|window| window.shown.same_item(&shown)).unwrap_or_else(|| iteminfo::ItemWindow::new(shown.clone()));
+        window.shown = shown;
+        window.compare = true;
+        window.position = iteminfo::compare_place(position);
+        self.compare_window = Some(window);
+    }
+
+    /// The description at `cursor`: the worn piece's (true, drawn over the other) or the item's, and what of it is there.
+    pub(crate) fn described_at(&self, cursor: [f32; 2]) -> Option<(bool, iteminfo::Hit)> {
+        let window = self.item_window.as_ref()?;
+        let beside = self.compare_window.as_ref().and_then(|window| window.hit(cursor));
+        beside.map(|hit| (true, hit)).or_else(|| window.hit(cursor).map(|hit| (false, hit)))
+    }
+
+    /// The worn piece's description or the item's.
+    pub(crate) fn description_mut(&mut self, beside: bool) -> Option<&mut iteminfo::ItemWindow> {
+        if beside { self.compare_window.as_mut() } else { self.item_window.as_mut() }
+    }
+
     /// Opens an item's description where the window was last, in place of the one shown.
     pub(crate) fn show_item(&mut self, shown: iteminfo::Shown) {
         if let Some(window) = &self.item_window {
@@ -1378,6 +1408,7 @@ impl Game {
             window.position = iteminfo::place_for_two(window.position);
         }
         self.item_window = Some(window);
+        self.compare_window = None;
         // Over the inventory it was picked in, also when it was open under it.
         escape::touch(&mut self.esc_order, escape::WindowId::ItemInfo);
         self.front.raise(Top::Esc(escape::WindowId::ItemInfo));
@@ -4640,7 +4671,7 @@ impl Game {
             own(&mut self.say.frame, say).shown(said),
             own(&mut self.achievement_window.frame, achievement::height()),
             own(&mut self.memorial.frame, memorial),
-            own(&mut self.deal_frame, shop::DEAL_SIZE[1]),
+            own(&mut self.deal_frame, shop::deal_size(false)[1]),
             title(&mut self.queue_window.frame, battle_queue::HEIGHT, Top::Esc(BattleQueue)),
             own(&mut self.vigrid_db.frame, vigrid_db::window_height()),
             own(&mut self.vigrid_auto.frame, vigrid_auto::window_height()),

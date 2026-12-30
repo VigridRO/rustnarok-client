@@ -472,6 +472,8 @@ impl App {
                     achievements: HashMap::new(),
                     achievement_window: achievement::AchievementWindow::default(),
                     item_window: None,
+                    compare_window: None,
+                    compare_lines: 0,
                     card_window: None,
                     card_place: iteminfo::CARD_PLACE,
                     card_lines: 0,
@@ -4444,13 +4446,13 @@ impl App {
                 if id == game.account_id && kind == ALL_RIDING {
                     game.riding = on;
                 }
-                // The all-jobs mount puts anyone's body on its job's mount.
-                if kind == ALL_RIDING {
+                // The all-jobs mount puts anyone's body on its job's mount; the Madogear's type swaps the robot for the suit.
+                if let Some((bit, worn)) = actor::status_look(kind, on, value) {
                     let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
                     if let Some(actor) = actor
                         && let Some(look) = &mut actor.look
                     {
-                        let option = if on { look.option | actor::ALL_RIDING_LOOK } else { look.option & !actor::ALL_RIDING_LOOK };
+                        let option = if worn { look.option | bit } else { look.option & !bit };
                         if look.option != option {
                             look.option = option;
                             actor.sprites = SpriteSet::player(grf, look, look_tables);
@@ -4524,8 +4526,8 @@ impl App {
                 if let Some(actor) = actor
                     && let Some(look) = &mut actor.look
                 {
-                    // The all-jobs mount comes as a status, not an option bit: keep it.
-                    let body = option & actor::BODY_OPTIONS | look.option & actor::ALL_RIDING_LOOK;
+                    // The all-jobs mount and the Madogear's type come as statuses, not option bits: keep them.
+                    let body = option & actor::BODY_OPTIONS | look.option & actor::STATUS_LOOKS;
                     if look.option != body {
                         look.option = body;
                         actor.sprites = SpriteSet::player(grf, look, look_tables);
@@ -4742,6 +4744,8 @@ impl App {
                 // the deal closes it.
                 game.deal_choice = Some(npc);
                 game.deal_frame.open = true;
+                game.deal_frame.minimized = false;
+                game.deal_frame.set_width(shop::deal_size(false)[0]);
                 // Dev switch: answer at once.
                 if let Ok(deal) = std::env::var("RUSTNAROK_CLIENT_DEAL") {
                     game.choose_deal(deal.starts_with("sell"));

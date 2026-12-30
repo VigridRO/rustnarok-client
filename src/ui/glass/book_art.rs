@@ -104,7 +104,7 @@ pub struct BookArt {
 impl BookArt {
     pub fn load(gpu: &Gpu) -> Self {
         let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
-        let nine = |[w, h]: [u32; 2], cap: u32, sample: &dyn Fn(f32, f32) -> [u8; 4]| NineSlice {
+        let nine = |[w, h]: [u32; 2], cap: u32, sample: &(dyn Fn(f32, f32) -> [u8; 4] + Sync)| NineSlice {
             cap: cap as f32,
             parts: slice_nine(gpu, &ssaa_image(w, h, sample), cap),
         };
@@ -150,7 +150,7 @@ impl BookArt {
             compass: tex(ssaa_image(COMPASS as u32, COMPASS as u32, compass)),
             // Far off and out of focus: its own size is enough.
             night: gpu.texture_hd(
-                &RgbaImage::from_fn(BOOK_NIGHT[0] as u32, BOOK_NIGHT[1] as u32, |x, y| {
+                &super::painted_rows(BOOK_NIGHT[0] as u32, BOOK_NIGHT[1] as u32, |x, y| {
                     image::Rgba(super::book_scene::night(x as f32 + 0.5, y as f32 + 0.5, BOOK_NIGHT))
                 }),
                 1.0,
@@ -179,10 +179,10 @@ impl BookArt {
                 .collect(),
             ribbon: tex(ssaa_image(BOOK_RIBBON[0] as u32, BOOK_RIBBON[1] as u32, ribbon)),
             // Its edges are soft by themselves: one sample a pixel does.
-            hall: tex(RgbaImage::from_fn(BOOK_HALL[0] as u32 * HD, BOOK_HALL[1] as u32 * HD, |x, y| {
+            hall: tex(super::painted_rows(BOOK_HALL[0] as u32 * HD, BOOK_HALL[1] as u32 * HD, |x, y| {
                 image::Rgba(super::book_scene::hall((x as f32 + 0.5) / HD as f32, (y as f32 + 0.5) / HD as f32))
             })),
-            grove: tex(RgbaImage::from_fn(BOOK_GROVE[0] as u32 * HD, BOOK_GROVE[1] as u32 * HD, |x, y| {
+            grove: tex(super::painted_rows(BOOK_GROVE[0] as u32 * HD, BOOK_GROVE[1] as u32 * HD, |x, y| {
                 image::Rgba(super::book_scene::grove((x as f32 + 0.5) / HD as f32, (y as f32 + 0.5) / HD as f32))
             })),
             ranks: [

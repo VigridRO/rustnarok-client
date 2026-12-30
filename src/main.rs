@@ -1389,6 +1389,9 @@ struct Game {
     achievement_window: achievement::AchievementWindow,
     /// The item description window, and how many lines its text wraps to.
     item_window: Option<iteminfo::ItemWindow>,
+    /// The worn piece beside it (compare on), kept in step with it each frame, and its text's lines.
+    compare_window: Option<iteminfo::ItemWindow>,
+    compare_lines: usize,
     /// A card's own window, opened from a description's strip, where it opens, and its text's lines.
     card_window: Option<iteminfo::ItemWindow>,
     card_place: [f32; 2],

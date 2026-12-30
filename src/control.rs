@@ -1291,12 +1291,12 @@ fn game_state(app: &App, game: &Game) -> Value {
         })
     });
     // The deal-type box's Buy, Sell and Cancel.
-    let deal_buttons = app.assets.as_ref().filter(|_| game.deal_choice.is_some()).into_iter().flat_map(|assets| {
-        let dialog = game.deal_frame.position;
-        ["deal_buy", "deal_sell", "deal_cancel"].into_iter().zip(crate::DEAL_BUTTONS).zip(assets.shop_buttons()).map(move |((name, place), images)| {
-            let [x, y] = crate::offset(dialog, place);
-            json!({"kind": "button", "name": name, "box": [x, y, images[0].size[0], images[0].size[1]]})
-        })
+    let deal_buttons = game.deal_choice.iter().flat_map(|_| {
+        let [left, top] = game.deal_frame.position;
+        ["deal_buy", "deal_sell", "deal_cancel"]
+            .into_iter()
+            .zip(crate::shop::deal_buttons(game.deal_frame.minimized))
+            .map(move |(name, (_, [x, y, w, h]))| json!({"kind": "button", "name": name, "box": [left + x, top + y, w, h]}))
     });
     // The amount box's buttons (OK and Cancel, or OK alone).
     let amount_buttons = app.assets.as_ref().and_then(|assets| game.amount.as_ref().map(|amount| (assets, amount))).into_iter().flat_map(|(assets, amount)| {
@@ -1453,6 +1453,7 @@ fn game_state(app: &App, game: &Game) -> Value {
                 .iter()
                 .chain(&game.item_window)
                 .flat_map(|window| window.button_boxes(&app.items))
+                .chain(game.compare_window.iter().flat_map(|window| window.button_boxes(&app.items)).map(|(name, area)| (format!("worn:{name}"), area)))
                 .map(|(name, area)| json!({"kind": "button", "name": name, "box": area})),
         )
         .chain(game.hotkeys.slot_boxes().into_iter().map(|(slot, area)| json!({"kind": "hotkey", "slot": slot, "box": area})))
@@ -2461,6 +2462,7 @@ fn game_state(app: &App, game: &Game) -> Value {
     state["inventory_window"] = json!({"size": game.inventory.window_size(), "cells": game.inventory.size(), "position": game.inventory.frame.position});
     // The inventory items with the new mark, by index.
     state["inventory_new"] = game.inventory.new_marked().into();
+    state["compare_window_box"] = json!(game.compare_window.as_ref().map(|window| window.area()));
     state["item_window_box"] = json!(game.item_window.as_ref().map(|window| window.area()));
     // The equipment window's View Costume box.
     state["costumes_shown"] = game.equipment.costumes_shown.into();
@@ -2787,6 +2789,7 @@ const FIELD_GRADES: &[(&str, Grade)] = {
         ("inventory_window", Fair),
         ("item_window", Fair),
         ("equipment_at", Fair),
+        ("compare_window_box", Fair),
         ("item_window_box", Fair),
         ("other_equipment_at", Fair),
         ("level_ups", Fair),

@@ -20,6 +20,18 @@ pub const WALK: usize = 1;
 
 /// The status (EFST_ON_PUSH_CART) a unit pushing a cart has; its value is the cart's type.
 pub const PUSH_CART: u16 = 673;
+/// The status (EFST_MADOGEAR_TYPE) of a unit in a Madogear; its value is the type (rathena's e_mado_type).
+pub const MADOGEAR_TYPE: u16 = 1149;
+const MADO_SUIT: i32 = 2;
+
+/// The look bit a status puts on a body, if it is one that does: whether it is `on`, with its `value`.
+pub fn status_look(kind: u16, on: bool, value: i32) -> Option<(u32, bool)> {
+    match kind {
+        crate::ALL_RIDING => Some((ALL_RIDING_LOOK, on)),
+        MADOGEAR_TYPE => Some((MADO_SUIT_LOOK, on && value == MADO_SUIT)),
+        _ => None,
+    }
+}
 /// EFST_CHANGE_SIZE and EFST_CHANGE_SIZE_MONSTER (status.hpp). val1 on ZC_MSG_STATE_CHANGE3 is the size in percent.
 pub const CHANGE_SIZE: u16 = 1420;
 pub const CHANGE_SIZE_MONSTER: u16 = 1421;
@@ -159,6 +171,17 @@ pub fn job_sprites(job: u16) -> Option<JobSprites> {
     TABLE.get(&job).copied()
 }
 
+/// The names of a job's body under `option`: `job_sprites`, or the Madogear suit's. A Mechanic's suit has no .imf of its
+/// own.
+fn worn_sprites(job: u16, option: u32) -> Option<JobSprites> {
+    let names = job_sprites(job)?;
+    Some(match job {
+        4086 | 4087 | 4112 if option & MADO_SUIT_LOOK != 0 => JobSprites { body: "마도아머", palette: "미케닉_마도아머", ..names },
+        4279 if option & MADO_SUIT_LOOK != 0 => JobSprites { body: "meister_madogear2", imf: "meister_madogear2", palette: "meister_madogear2", ..names },
+        _ => names,
+    })
+}
+
 /// Lines of job, body, imf, palette and weapon names, tab-separated; `#` starts a comment line.
 fn parse_job_sprites(text: &'static str) -> HashMap<u16, JobSprites> {
     text.lines()
@@ -191,6 +214,11 @@ pub const MOUNTS: u32 = RIDING | DRAGONS[0] | DRAGONS[1] | DRAGONS[2] | DRAGONS[
 /// Not a rathena option bit (theirs stop at 0x2000_0000): the all-jobs mount of the halter-lead items (status 613),
 /// kept in `Look::option` so every body choice through `sprite_job` sees it. It never comes from the server.
 pub const ALL_RIDING_LOOK: u32 = 0x8000_0000;
+/// Kept there the same way: the Madogear is the suit (Mado Strengthening Suit), not the robot. The option word says only
+/// that one is worn; the status MADOGEAR_TYPE says which.
+pub const MADO_SUIT_LOOK: u32 = 0x4000_0000;
+/// What of `Look::option` came as a status, so a new option word leaves it.
+pub const STATUS_LOOKS: u32 = ALL_RIDING_LOOK | MADO_SUIT_LOOK;
 /// The body each job rides on with the all-jobs mount, applied after the outfits and class mounts above (so a Knight
 /// on a Peco or in the wedding dress stays as he is).
 const ALL_RIDING_BODIES: [(u16, u16); 157] = [
@@ -719,10 +747,9 @@ pub fn left_weapon(look: &Look, tables: &LookTables) -> bool {
 }
 
 /// The glow file (no extension) of a body that never draws a weapon, for drawn job `job`; None for every other body.
-/// The Taekwon's only shows with the body style of its own job; `madogear` is the Madogear type (2 the suit).
-pub fn body_glow(job: u16, sex: &str, style: u16, madogear: u8, names: Option<&JobSprites>) -> Option<Option<String>> {
+/// The Taekwon's only shows with the body style of its own job; `suit`: its Madogear is the suit.
+pub fn body_glow(job: u16, sex: &str, style: u16, suit: bool, names: Option<&JobSprites>) -> Option<Option<String>> {
     let path = |file: String| Some(format!("data\\sprite\\인간족\\{file}"));
-    let suit = madogear == 2;
     Some(match job {
         4047 | 4048 | 4226 | 4238 | 4239 | 4241 | 4243 | 4244 | 4302 | 4316 => names?.weapon_path("인간족", sex, "_발광"),
         4046 | 4225 => (style == job).then(|| format!("data\\sprite\\인간족\\태권소년\\태권소년_{sex}_발광")),
@@ -988,7 +1015,7 @@ impl SpriteSet {
         // A GM's clothes hide them all. ponytail: the data has none cut for a Doram, who keeps their own.
         let gm = look.gm && !is_doram(look.job) && grf.contains(&format!("data\\sprite\\인간족\\몸통\\{sex}\\{}_{sex}.act", GM_SPRITES.body));
         let job = if gm { look.job } else { sprite_job(look.job, look.option) };
-        let names = if gm { GM_SPRITES } else { job_sprites(job)? };
+        let names = if gm { GM_SPRITES } else { worn_sprites(job, look.option)? };
         let clothes_color = if gm { 0 } else { look.clothes_color };
         let class = names.body;
         let race = if is_doram(look.job) { "도람족" } else { "인간족" };
@@ -1029,12 +1056,11 @@ impl SpriteSet {
         let bottom = (!orcish).then(|| headgear(look.head_bottom, Part::HeadBottom)).flatten();
         let mid = (!orcish && look.head_mid != look.head_bottom).then(|| headgear(look.head_mid, Part::HeadMid)).flatten();
         let top = (!orcish && look.head_top != look.head_bottom && look.head_top != look.head_mid).then(|| headgear(look.head_top, Part::HeadTop)).flatten();
-        // Some bodies hold no weapon sprite, only a glow of their own. ponytail: the Madogear type isn't tracked per
-        // unit yet, so type 0.
+        // Some bodies hold no weapon sprite, only a glow of their own.
         // On the all-jobs mount neither the weapon nor its glow is drawn.
         let weapon = if look.option & ALL_RIDING_LOOK != 0 {
             None
-        } else if let Some(glow) = body_glow(job, sex, look.body, 0, Some(&names)) {
+        } else if let Some(glow) = body_glow(job, sex, look.body, look.option & MADO_SUIT_LOOK != 0, Some(&names)) {
             Some((None, glow.and_then(|path| load(path, None, Part::WeaponGlow))))
         // Two weapons: one sprite for both hands, named by the pair's type alone; its glow only for some types.
         } else if left_weapon(look, tables) {
@@ -3231,9 +3257,9 @@ impl Actor {
         if self.look.is_some() { sprite_job(self.job, self.body_option()) } else { self.job }
     }
 
-    /// The server's option word plus the all-jobs mount, which only the look holds.
+    /// The server's option word plus what only the look holds (`STATUS_LOOKS`).
     pub fn body_option(&self) -> u32 {
-        self.option | self.look.as_ref().map_or(0, |look| look.option & ALL_RIDING_LOOK)
+        self.option | self.look.as_ref().map_or(0, |look| look.option & STATUS_LOOKS)
     }
 
     /// Plays `action` once at its ACT pace times `scale` (attack, flinch), or holds its last frame (death).
@@ -3778,7 +3804,7 @@ mod tests {
 
     #[test]
     fn some_bodies_draw_only_their_own_glow() {
-        let glow = |job: u16, sex: &str, style: u16, madogear: u8| body_glow(job, sex, style, madogear, job_sprites(job).as_ref());
+        let glow = |job: u16, sex: &str, style: u16, suit: u8| body_glow(job, sex, style, suit == 2, job_sprites(job).as_ref());
         let file = |name: &str| Some(Some(format!("data\\sprite\\인간족\\{name}")));
         assert_eq!(glow(4047, "남", 0, 0), file("권성\\권성_남_발광"));
         // GRF names ignore case: this is sky_emperor\sky_emperor_여_발광.
@@ -4425,6 +4451,19 @@ mod tests {
         assert_eq!(chosen_body(4054, "costume", "normal", true), "normal");
     }
 
+    /// The Madogear's status says whether it is the robot or the suit, and the suit has files of its own.
+    #[test]
+    fn a_madogear_suit_has_its_own_body() {
+        assert_eq!(status_look(MADOGEAR_TYPE, true, 2), Some((MADO_SUIT_LOOK, true)));
+        assert_eq!([(true, 0), (false, 2)].map(|(on, value)| status_look(MADOGEAR_TYPE, on, value)), [Some((MADO_SUIT_LOOK, false)); 2]);
+        assert_eq!(status_look(PUSH_CART, true, 2), None);
+        let body = |job: u16, option: u32| worn_sprites(sprite_job(job, option), option).unwrap().body;
+        assert_eq!([4058, 4253].map(|job| body(job, MADOGEAR)), ["마도기어", "meister_madogear1"]);
+        assert_eq!([4058, 4064, 4100, 4253].map(|job| body(job, MADOGEAR | MADO_SUIT_LOOK)), ["마도아머", "마도아머", "마도아머", "meister_madogear2"]);
+        // Out of it, a bit left over changes nothing.
+        assert_eq!(body(4253, MADO_SUIT_LOOK), "MEISTER");
+    }
+
     #[test]
     fn the_all_jobs_mount_rides_on_the_class_body() {
         assert_eq!([sprite_job(0, ALL_RIDING_LOOK), sprite_job(7, ALL_RIDING_LOOK), sprite_job(4061, ALL_RIDING_LOOK)], [4124, 4199, 4133]);
@@ -4433,7 +4472,7 @@ mod tests {
         assert_eq!([sprite_job(4252, ALL_RIDING_LOOK), sprite_job(4316, ALL_RIDING_LOOK), sprite_job(4355, ALL_RIDING_LOOK)], [4265, 4309, 4360]);
         // Every mount body has names to load, and the server's option word can't carry the bit.
         assert!(ALL_RIDING_BODIES.iter().all(|&(_, to)| job_sprites(to).is_some()));
-        assert_eq!(BODY_OPTIONS & ALL_RIDING_LOOK, 0);
+        assert_eq!(BODY_OPTIONS & STATUS_LOOKS, 0);
     }
 
     #[test]

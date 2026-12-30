@@ -769,13 +769,45 @@ pub const STATUS_HUD_WIDTH: f32 = 328.0;
 pub const STATUS_HUD_FULL_H: [f32; 2] = [144.0, 166.0];
 pub const STATUS_HUD_MINI_H: [f32; 2] = [88.0, 108.0];
 
+/// The fewest pixels worth a thread of their own.
+const THREAD_PIXELS: u32 = 2048;
+
+/// `RgbaImage::from_fn` with the rows shared out over the processor's cores: the skin's pictures are drawn at every start.
+fn painted_rows(w: u32, h: u32, pixel: impl Fn(u32, u32) -> Rgba<u8> + Sync) -> RgbaImage {
+    static CORES: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| std::thread::available_parallelism().map_or(1, |cores| cores.get() as u32));
+    let threads = (w * h / THREAD_PIXELS).min(*CORES).min(h);
+    if threads < 2 {
+        return RgbaImage::from_fn(w, h, pixel);
+    }
+    let mut image = RgbaImage::new(w, h);
+    let row = w as usize * 4;
+    // Each thread takes the next row that is left, as some rows are far more work than others.
+    let rows = std::sync::Mutex::new(image.chunks_exact_mut(row).enumerate());
+    let work = || {
+        loop {
+            let next = rows.lock().unwrap().next();
+            let Some((y, line)) = next else { break };
+            for (x, out) in line.chunks_exact_mut(4).enumerate() {
+                out.copy_from_slice(&pixel(x as u32, y as u32).0);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads {
+            scope.spawn(work);
+        }
+        work();
+    });
+    image
+}
+
 /// Renders a procedural RGBA texture at `HD`× (2×) physical resolution with 2×2 supersampled anti-aliasing (16×
 /// effective subpixel precision per logical pixel) so diagonal gold bevels, hexagonal vertices, chamfered corners,
 /// vector icons, and chevron tips render razor-sharp at any DPI or UI scale.
-fn ssaa_image(w: u32, h: u32, sample: impl Fn(f32, f32) -> [u8; 4]) -> RgbaImage {
+fn ssaa_image(w: u32, h: u32, sample: impl Fn(f32, f32) -> [u8; 4] + Sync) -> RgbaImage {
     const OFFSETS: [[f32; 2]; 4] = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
     let inv = 1.0 / HD as f32;
-    RgbaImage::from_fn(w * HD, h * HD, |x, y| {
+    painted_rows(w * HD, h * HD, |x, y| {
         let (mut r, mut g, mut b, mut a) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
         for [ox, oy] in OFFSETS {
             let c = sample((x as f32 + ox) * inv, (y as f32 + oy) * inv);
@@ -1492,7 +1524,7 @@ impl GuideArt {
             NineSlice::bake(gpu, cap, spec)
         };
         // A shape by its signed distance, in one colour.
-        let shape = |[w, h]: [u32; 2], [r, g, b]: [u8; 3], d: &dyn Fn(f32, f32) -> f32| {
+        let shape = |[w, h]: [u32; 2], [r, g, b]: [u8; 3], d: &(dyn Fn(f32, f32) -> f32 + Sync)| {
             tex(ssaa_image(w, h, |px, py| [r, g, b, (255.0 * (0.5 - d(px, py)).clamp(0.0, 1.0)).round() as u8]))
         };
         let (gold, blue) = ([0xF2, 0xCC, 0x7C], [0x7C, 0xD2, 0xFF]);
@@ -5057,6 +5089,15 @@ fn chrome_text_button_hd(part: usize, fill_col: [u8; 4], edge: [u8; 4], shade: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The threads change nothing in a picture: every row lands in its own place.
+    #[test]
+    fn a_picture_painted_on_threads_is_the_same() {
+        let pixel = |x: u32, y: u32| Rgba([x as u8, y as u8, (x * y) as u8, (x ^ y) as u8]);
+        for [w, h] in [[1, 1], [8, 8], [700, 3], [3, 1400], [301, 257]] {
+            assert!(super::painted_rows(w, h, pixel) == RgbaImage::from_fn(w, h, pixel), "{w}x{h}");
+        }
+    }
 
     #[test]
     fn an_items_card_is_white_with_round_corners_and_the_picture_in_its_middle() {

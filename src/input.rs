@@ -242,10 +242,11 @@ impl App {
                     links::Target::Tip(None) | links::Target::Picture(_) | links::Target::Emotion(_) => {}
                 }
             }
-            Scene::Game(game) if game.deal_choice.is_some() => match shop::deal_hit(game.deal_frame.position, cursor) {
+            Scene::Game(game) if game.deal_choice.is_some() => match shop::deal_hit(game.deal_frame.position, game.deal_frame.minimized, cursor) {
                 Some(shop::DealHit::Buy) => game.choose_deal(false),
                 Some(shop::DealHit::Sell) => game.choose_deal(true),
                 Some(shop::DealHit::Cancel) => game.close_deal_choice(),
+                Some(shop::DealHit::Minimize) => game.deal_frame.click_title(TitleHit::Minimize),
                 _ => {}
             },
             // The world map covers the screen; its close button closes it.
@@ -604,28 +605,27 @@ impl App {
                 _ => {}
             },
             // The item description window: its close button or a card's picture (a click on a card in the strip does nothing).
-            Scene::Game(game) if on(Esc(W::ItemInfo)) => match game.item_window.as_ref().unwrap().hit(cursor) {
-                Some(iteminfo::Hit::Close) => {
-                    game.item_window = None;
-                    game.card_view = None;
-                }
-                Some(iteminfo::Hit::View) => {
-                    let item = game.item_window.as_ref().unwrap().shown.item;
-                    game.toggle_card_view(item, &self.card_pictures, &self.items);
-                }
-                Some(iteminfo::Hit::Id) => set_clipboard(&game.item_window.as_mut().unwrap().copy_id()),
-                Some(iteminfo::Hit::Moves) => game.item_window.as_mut().unwrap().toggle_moves(),
-                Some(iteminfo::Hit::Preview) => {
-                    if let Some(piece) = game.item_window.as_ref().unwrap().piece {
-                        game.toggle_preview(piece);
+            Scene::Game(game) if on(Esc(W::ItemInfo)) => {
+                let Some((beside, hit)) = game.described_at(cursor) else { return };
+                let Some(window) = game.description_mut(beside) else { return };
+                let (item, piece) = (window.shown.item, window.piece);
+                match hit {
+                    iteminfo::Hit::Close => {
+                        game.item_window = None;
+                        game.card_view = None;
                     }
+                    iteminfo::Hit::View => game.toggle_card_view(item, &self.card_pictures, &self.items),
+                    iteminfo::Hit::Id => set_clipboard(&window.copy_id()),
+                    iteminfo::Hit::Moves => window.toggle_moves(),
+                    iteminfo::Hit::Preview => {
+                        if let Some(piece) = piece {
+                            game.toggle_preview(piece);
+                        }
+                    }
+                    iteminfo::Hit::Page => open_page(game, &iteminfo::page_address(item)),
+                    _ => {}
                 }
-                Some(iteminfo::Hit::Page) => {
-                    let page = iteminfo::page_address(game.item_window.as_ref().unwrap().shown.item);
-                    open_page(game, &page);
-                }
-                _ => {}
-            },
+            }
             // A player's card stays up for its switch: Block Chat turns under the pointer.
             Scene::Game(game) if game.menu.as_ref().is_some_and(|menu| menu.switch_at(cursor).is_some()) => {
                 if let Some(Choice::Block(id)) = game.menu.as_ref().and_then(|menu| menu.switch_at(cursor))
@@ -2481,8 +2481,10 @@ impl App {
             if let Some(view) = &mut game.card_view {
                 view.drag_to(self.cursor);
             }
-            if let Some(window) = &mut game.item_window {
-                window.drag_to(self.cursor);
+            match (&mut game.item_window, &mut game.compare_window) {
+                (Some(window), Some(beside)) => iteminfo::drag_pair(window, beside, self.cursor),
+                (Some(window), None) => window.drag_to(self.cursor),
+                _ => {}
             }
             if let Some(window) = &mut game.card_window {
                 window.drag_to(self.cursor);
@@ -3003,8 +3005,11 @@ impl App {
                 });
             }
             // A right press on a card in a description's strip: the card's own window (the description stays).
-            let card =
-                if state == ElementState::Pressed { game.item_window.as_ref().and_then(|window| window.card_under(self.cursor, &self.items)) } else { None };
+            let card = if state == ElementState::Pressed {
+                game.described_at(self.cursor).and_then(|(beside, _)| game.description_mut(beside)?.card_under(self.cursor, &self.items))
+            } else {
+                None
+            };
             if let Some((card, enchant)) = card {
                 game.show_card(card, enchant);
             }
@@ -3135,7 +3140,7 @@ impl App {
             let on_shop = game.shop.as_ref().is_some_and(|shop| shop.covers(self.cursor));
             let on_pick = game.pick.as_ref().is_some_and(|(list, _)| list.covers(self.cursor));
             let on_merge = game.merge.as_ref().is_some_and(|merge| merge.hit(self.cursor).is_some());
-            let on_item = game.item_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some());
+            let on_item = game.described_at(self.cursor);
             let on_card = game.card_window.as_ref().is_some_and(|window| window.hit(self.cursor).is_some());
             let on_setup = game.vend_setup.as_ref().is_some_and(|setup| setup.covers(self.cursor));
             let on_buying_setup = game.buying_setup.as_ref().is_some_and(|setup| setup.hit(self.cursor, &game.inventory.items).is_some());
@@ -3224,9 +3229,12 @@ impl App {
                     let lines = game.card_lines;
                     game.card_window.as_mut().unwrap().scroll_by(rows, lines);
                 }
-                _ if on_item => {
-                    let lines = game.item_lines;
-                    game.item_window.as_mut().unwrap().scroll_by(rows, lines);
+                _ if on_item.is_some() => {
+                    let beside = on_item.is_some_and(|(beside, _)| beside);
+                    let lines = if beside { game.compare_lines } else { game.item_lines };
+                    if let Some(window) = game.description_mut(beside) {
+                        window.scroll_by(rows, lines);
+                    }
                 }
                 _ if on_shop => game.shop.as_mut().unwrap().scroll_by(self.cursor, rows),
                 _ if game.skill_description.as_ref().is_some_and(|window| window.contains(self.cursor)) => {
@@ -3546,6 +3554,7 @@ impl App {
                     | game.shop.as_mut().is_some_and(|shop| shop.frames.iter_mut().fold(false, |moved, frame| frame.drop_drag() | moved))
                     | game.card_view.as_mut().is_some_and(|view| view.drop_drag())
                     | game.item_window.as_mut().is_some_and(|window| window.drop_drag())
+                    | game.compare_window.as_mut().is_some_and(|window| window.drop_drag())
                     | game.card_window.as_mut().is_some_and(|window| window.drop_drag())
                     | game.mail.drop_drag()
                     | game.synthesis.as_mut().is_some_and(|window| window.drop_thumb())
@@ -3994,11 +4003,22 @@ impl App {
         // over it).
         if let Scene::Game(game) = &mut self.scene
             && matches!(top, Some(Esc(W::CardInfo | W::ItemInfo)))
-            && let Some((window, hit)) =
-                [&mut game.card_window, &mut game.item_window].into_iter().flatten().find_map(|window| window.hit(cursor).map(|hit| (window, hit)))
         {
+            let card = game.card_window.as_ref().filter(|_| top == Some(Esc(W::CardInfo))).and_then(|window| window.hit(cursor));
+            let (beside, hit) = match card {
+                Some(hit) => (false, hit),
+                None => match game.described_at(cursor) {
+                    // The two go together: the worn piece's title moves the description, and that one its neighbour.
+                    Some((true, iteminfo::Hit::Grip)) => (false, iteminfo::Hit::Grip),
+                    Some(at) => at,
+                    None => return,
+                },
+            };
+            let window = if card.is_some() { game.card_window.as_mut() } else { game.description_mut(beside) };
+            let Some(window) = window else { return };
             match hit {
                 iteminfo::Hit::Grip => window.start_drag(cursor),
+                iteminfo::Hit::Thumb => window.start_thumb(cursor),
                 iteminfo::Hit::Resize => window.start_resize(cursor),
                 _ => {}
             }
@@ -4071,7 +4091,7 @@ impl App {
         // The deal-type box (Buy / Sell / Cancel) is dragged by its body.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::DealChoice))
-            && let Some(hit) = shop::deal_hit(game.deal_frame.position, cursor)
+            && let Some(hit) = shop::deal_hit(game.deal_frame.position, game.deal_frame.minimized, cursor)
         {
             if hit == shop::DealHit::Body {
                 game.deal_frame.start_drag(cursor);
