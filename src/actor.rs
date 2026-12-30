@@ -887,16 +887,8 @@ pub fn attack_action(job: u16, sex: u8, weapon_type: u32) -> usize {
 }
 
 /// Identifies a decoded image: layer, image kind, index, the layer's tint, and how it was turned ahead of time for a
-/// flat preview (`SpriteSet::flat_frame`): 0 upright, else degrees clockwise, plus 360 when mirrored first. `HALO` there is
-/// its halo.
+/// flat preview (`SpriteSet::flat_frame`): 0 upright, else degrees clockwise, plus 360 when mirrored first.
 pub type ImageKey = (usize, u32, usize, [u8; 4], u16);
-
-const HALO: u16 = u16::MAX;
-
-/// The halo of an image, whatever its tint.
-fn halo_key(key: ImageKey) -> ImageKey {
-    (key.0, key.1, key.2, [255; 4], HALO)
-}
 
 /// One image of a frame: which image, top-left offset from the feet, size (negative width = mirrored), and degrees
 /// to turn it clockwise about its middle.
@@ -985,8 +977,6 @@ pub struct SpriteSet {
     delay: std::cell::Cell<Option<(usize, f32)>>,
     /// Its frames drawn sharpened (`render::sharpen_4x`): the ones worked out so far, before any tint.
     sharp: Option<HashMap<(usize, u32, usize), RgbaImage>>,
-    /// Whether its frames come with their halos (`halo_of`).
-    halo: bool,
 }
 
 impl SpriteSet {
@@ -1173,7 +1163,6 @@ impl SpriteSet {
             unmounted,
             delay: Default::default(),
             sharp: None,
-            halo: false,
         })
     }
 
@@ -1204,7 +1193,6 @@ impl SpriteSet {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
-            halo: false,
         })
     }
 
@@ -1286,7 +1274,6 @@ impl SpriteSet {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
-            halo: false,
         })
     }
 
@@ -1303,22 +1290,6 @@ impl SpriteSet {
         self.tint = tint;
     }
 
-    /// Whether the frames from here on have halos behind them.
-    pub fn set_halo(&mut self, on: bool) {
-        self.halo = on;
-    }
-
-    /// The halo behind a placed image, and its place. None for a faint image or a weapon's trail.
-    pub fn halo_of(&self, &(key, position, size, angle): &Placed) -> Option<(&Texture, [f32; 2], [f32; 2], f32)> {
-        if !self.halo || key.3[3] < 128 || self.layers.get(key.0).is_some_and(|layer| layer.part == Part::WeaponGlow) {
-            return None;
-        }
-        let (image, halo) = (self.texture_of(key)?, self.texture_of(halo_key(key))?);
-        // It keeps the image's zoom, mirroring and middle.
-        let grown: [f32; 2] = std::array::from_fn(|axis| size[axis] * halo.size[axis] / image.size[axis]);
-        Some((halo, std::array::from_fn(|axis| position[axis] + (size[axis] - grown[axis]) / 2.0), grown, angle))
-    }
-
     /// Places the frame of `action` facing `direction` (head turned `head_direction`: 0 straight, 1 and 2 to the sides)
     /// at `timing`, decoding any images not seen yet.
     pub fn frame(&mut self, gpu: &Gpu, action: usize, direction: u8, head_direction: u16, timing: Timing) -> Vec<Placed> {
@@ -1330,9 +1301,6 @@ impl SpriteSet {
         let mut placed = self.place(index, head_direction, timing);
         for &(key, ..) in &placed {
             self.decode(gpu, key);
-            if self.halo {
-                self.decode(gpu, halo_key(key));
-            }
         }
         placed.retain(|(key, ..)| self.textures.contains_key(key));
         placed
@@ -1388,9 +1356,6 @@ impl SpriteSet {
         );
         let texture = shared(&TEXTURES, &file, || {
             let read = || layer.spr.image(key.1, key.2, layer.palette.as_deref());
-            if key.4 == HALO {
-                return Some(gpu.texture_hd(&crate::render::halo(&read()?), 2.0));
-            }
             let sharpened = sharp.is_some();
             let mut image = match sharp {
                 Some(done) => match done.entry((key.0, key.1, key.2)) {
@@ -3081,21 +3046,10 @@ impl Actor {
         self.echo_due = true;
     }
 
-    /// The colour of the Glass look's halo behind a player: a quicken's gold, else Aura Blade's blue, else Assumptio's
-    /// pale blue. It stands in for the
-    /// grown copies Assumptio draws over the face.
-    pub fn halo(&self) -> Option<[f32; 3]> {
-        if self.kind != 0 {
-            return None;
-        }
-        if self.quickened() {
-            return Some([1.0, 0.80, 0.16]);
-        }
-        if self.aura_blade {
-            return Some([0.25, 0.62, 1.0]);
-        }
+    /// Whether Assumptio's grown copies are all its light: the Glass look leaves them out on players, as they cover the face.
+    pub fn outlined(&self) -> bool {
         let flags = self.glow_flags().0;
-        (flags & GLOW_OUTLINE != 0 && flags & GLOW_ADDITIVE == 0).then_some([0.70, 0.87, 1.0])
+        self.kind == 0 && flags & GLOW_OUTLINE != 0 && flags & GLOW_ADDITIVE == 0
     }
 
     /// A status that leaves copies behind it comes on or goes off.
@@ -4919,7 +4873,6 @@ mod tests {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
-            halo: false,
         };
         // A new cart stands on its leader's spot, facing its way (south, 0).
         let mut cart = Cart::new(sprites, [50.0, 50.0], 0);
@@ -5222,7 +5175,6 @@ mod tests {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
-            halo: false,
         }
     }
 
@@ -5332,7 +5284,6 @@ mod tests {
             unmounted: unmounted.map(Rc::new),
             delay: Default::default(),
             sharp: None,
-            halo: false,
         }
     }
 
@@ -5490,26 +5441,18 @@ mod tests {
     }
 
     #[test]
-    fn halos_are_gold_for_quickens_and_blue_for_assumptio() {
+    fn only_assumptio_on_a_player_is_outlined() {
         let mut actor = Actor::new("Mechanic".into(), None, [0, 0], 0, 150);
-        assert_eq!(actor.halo(), None);
+        assert!(!actor.outlined());
         actor.glow(110, &[375], true);
-        let blue = actor.halo().unwrap();
-        assert!(blue[2] > blue[0]);
-        actor.blur(2, true);
-        let gold = actor.halo().unwrap();
-        assert!(gold[0] > gold[2]);
-        // Overthrust has none of its own, and Marionette keeps its pink copies.
-        actor.blur(2, false);
-        actor.glow(110, &[], false);
-        actor.blur(25, true);
-        assert_eq!(actor.halo(), None);
-        actor.glow(121, &[396], true);
-        assert_eq!(actor.halo(), None);
-        actor.glow(121, &[], false);
-        actor.blur(2, true);
+        assert!(actor.outlined());
         actor.kind = 5;
-        assert_eq!(actor.halo(), None, "a monster");
+        assert!(!actor.outlined(), "a monster");
+        // Marionette keeps its pink copies.
+        actor.kind = 0;
+        actor.glow(110, &[], false);
+        actor.glow(121, &[396], true);
+        assert!(!actor.outlined());
     }
 
     #[test]
