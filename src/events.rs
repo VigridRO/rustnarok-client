@@ -472,6 +472,8 @@ impl App {
                     achievements: HashMap::new(),
                     achievement_window: achievement::AchievementWindow::default(),
                     item_window: None,
+                    compare_window: None,
+                    compare_lines: 0,
                     card_window: None,
                     card_place: iteminfo::CARD_PLACE,
                     card_lines: 0,

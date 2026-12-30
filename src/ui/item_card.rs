@@ -427,6 +427,10 @@ impl Card {
             if y + height < top || y > bottom {
                 continue;
             }
+            // A line the edge cuts through waits until all of it shows.
+            if !matches!(part, Part::Box(..) | Part::Split(..)) && (y < top - 1.0 || y + font.line_height() > bottom + 1.0) {
+                continue;
+            }
             match part {
                 Part::Heading(y, words) => {
                     let bullet = &glass.tech.bullet_diamond;

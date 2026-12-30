@@ -2224,21 +2224,9 @@ impl App {
         pick_icons.extend(game.upgrade.as_ref().map(|window| window.icons(items, &game.inventory.items)).unwrap_or_default());
         pick_icons.extend(game.achievement_window.icons(achievement_info));
         pick_icons.extend(game.roulette.as_ref().map(|window| window.icons(items)).unwrap_or_default());
-        // With compare on, the description's item next to what's worn in its slot.
-        let compared = game
-            .item_window
-            .as_ref()
-            .filter(|window| game.inventory.compare && !window.compare && !game.equip_preview.as_ref().is_some_and(|preview| preview.alone))
-            .and_then(|window| Some((window.position, iteminfo::compared(&window.shown, &game.inventory.items)?)))
-            .map(|(position, worn)| {
-                let mut window = iteminfo::ItemWindow::new(iteminfo::Shown::of(worn));
-                window.compare = true;
-                window.position = iteminfo::compare_place(position);
-                window
-            });
         let mut trade_icons = game.trade.as_ref().map(|trade| trade.icons(items)).unwrap_or_default();
         if is_glass {
-            for window in game.item_window.iter().chain(&game.card_window).chain(&compared) {
+            for window in game.item_window.iter().chain(&game.card_window).chain(&game.compare_window) {
                 let Some(path) = window.picture(items) else { continue };
                 icons.entry(iteminfo::shown_key(&path)).or_insert_with(|| {
                     // The skin's own picture, else the data's.
@@ -2249,7 +2237,7 @@ impl App {
         }
         trade_icons.extend(game.item_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
         trade_icons.extend(game.card_window.as_ref().map(|window| window.images(items)).unwrap_or_default());
-        trade_icons.extend(compared.iter().flat_map(|window| window.images(items)));
+        trade_icons.extend(game.compare_window.iter().flat_map(|window| window.images(items)));
         trade_icons.extend(game.card_view.iter().map(|view| view.path.clone()));
         trade_icons.extend(game.quest_window.icons(&game.quests, quest_texts, items));
         if game.vend_setup.is_some() {
@@ -2761,6 +2749,9 @@ impl App {
         };
         // The Handbook covers most of the screen: what's under it shows no hover text through it.
         let under = if game.vigrid_db.covers(pointer.0) { [-1.0; 2] } else { pointer.0 };
+        // An item under a description over the bag has no hint.
+        let described = matches!(game.top_at(pointer.0, assets.message.size), Some(Top::Esc(W::ItemInfo | W::CardInfo)));
+        let bag_pointer = if described { [-1.0; 2] } else { pointer.0 };
         for &id in &game.windows {
             let mut layer = Layer::of(Top::Panel(id));
             match id {
@@ -2823,7 +2814,7 @@ impl App {
                     items,
                     messages,
                     font,
-                    pointer.0,
+                    bag_pointer,
                     (card_names, &game.char_names, self.graphics.item_options.then_some(option_texts)),
                 ),
                 Panel::Cart if game.cart.cart.is_some() => game.cart.draw(
@@ -2836,7 +2827,7 @@ impl App {
                     items,
                     messages,
                     font,
-                    pointer.0,
+                    bag_pointer,
                     (card_names, &game.char_names, self.graphics.item_options.then_some(option_texts)),
                 ),
                 Panel::Cart => {}
@@ -3711,14 +3702,16 @@ impl App {
         // The description and the worn piece beside it, their option rows level.
         let unix_now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
         let names = (card_names, &messages[..], &game.char_names);
-        let mut compared = compared.map(|mut window| {
+        let (mut compare_lines, mut compare_options) = Default::default();
+        if let Some(window) = &mut game.compare_window {
             let (lines, options) = window.layout(items, messages, unix_now, option_texts);
+            game.compare_lines = lines.len();
             if is_glass {
                 window.arrange(&lines, items, &assets.item_window.moves, font);
                 window.write_name(gpu, font, items, names);
             }
-            (window, lines, options)
-        });
+            (compare_lines, compare_options) = (lines, options);
+        }
         let (mut item_lines, mut item_options, mut card_lines) = Default::default();
         if let Some(window) = &mut game.item_window {
             let (lines, options) = window.layout(items, messages, unix_now, option_texts);
@@ -3727,7 +3720,7 @@ impl App {
                 window.arrange(&lines, items, &assets.item_window.moves, font);
                 window.write_name(gpu, font, items, names);
             }
-            if let Some((beside, ..)) = &mut compared {
+            if let Some(beside) = &mut game.compare_window {
                 iteminfo::pair(window, beside);
             }
             (item_lines, item_options) = (lines, options);
@@ -3750,7 +3743,7 @@ impl App {
                 pointer.0,
             ));
         }
-        if let Some((window, lines, options)) = &compared {
+        if let Some(window) = &game.compare_window {
             item_links.extend(window.draw(
                 shop_layer.esc(W::ItemInfo),
                 &mut tooltip,
@@ -3761,8 +3754,8 @@ impl App {
                 items,
                 names,
                 font,
-                lines,
-                options,
+                &compare_lines,
+                &compare_options,
                 false,
                 pointer.0,
             ));

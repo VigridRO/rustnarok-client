@@ -40,6 +40,10 @@ const GLASS_BODY: [f32; 2] = [16.0, 168.0];
 const GLASS_LINE: f32 = 18.0;
 const GLASS_LEAST_BODY: f32 = 54.0;
 const GLASS_MOST_HEIGHT: f32 = 590.0;
+/// On a screen with room under it the window grows this far, so less of a long text needs scrolling.
+const GLASS_TALL: f32 = 760.0;
+/// The scroll bar's column, wider than what is drawn of it: its left edge from the window's right one, and its width.
+const GLASS_BAR: [f32; 2] = [16.0, 14.0];
 const GLASS_STRIP: f32 = 66.0;
 const GLASS_FOOT: f32 = 44.0;
 const GLASS_BUTTON_H: f32 = 25.0;
@@ -649,18 +653,31 @@ pub fn option_text(texts: &HashMap<u16, String>, option: &ItemOption) -> Option<
 }
 
 /// The description and the compare window beside it: both take the longer option list and the taller height, so
-/// their rows sit level. Only two with card strips: an unidentified item's description has neither rows nor a strip.
+/// their rows sit level. The rows only with two card strips: an unidentified item's description has neither rows nor a
+/// strip, and in the classic look its own height.
 /// Call it after both windows' `set_rows`, which clears what it sets.
 pub fn pair(description: &mut ItemWindow, compare: &mut ItemWindow) {
-    if !(description.shows_strip() && compare.shows_strip()) {
+    if description.shows_strip() && compare.shows_strip() {
+        let rows = description.rows.max(compare.rows);
+        description.rows = rows;
+        compare.rows = rows;
+    } else if !window::glass() {
         return;
     }
-    let rows = description.rows.max(compare.rows);
-    description.rows = rows;
-    compare.rows = rows;
     let floor = description.total().max(compare.total());
     description.floor = floor;
     compare.floor = floor;
+}
+
+/// Follows the pointer with both: the worn piece's window sits by the description, and either one's grip sizes both.
+pub fn drag_pair(description: &mut ItemWindow, compare: &mut ItemWindow, cursor: [f32; 2]) {
+    description.drag_to(cursor);
+    compare.drag_to(cursor);
+    if description.resizing.is_some() {
+        compare.take_height(description);
+    } else if compare.resizing.is_some() {
+        description.take_height(compare);
+    }
 }
 
 /// The worn piece a description compares with: the first worn where the item goes (ammo by the ammo slot), unless
@@ -811,6 +828,8 @@ pub enum Hit {
     Preview,
     /// Anywhere else, the card strip too (a click there does nothing).
     Window,
+    /// Glass: the scroll bar.
+    Thumb,
 }
 
 /// What names an item: its cards' words, the game's messages, and its maker.
@@ -825,6 +844,8 @@ pub struct ItemWindow {
     drag: Option<[f32; 2]>,
     /// Held by the height grip: where the press was, and the height then.
     resizing: Option<(f32, f32)>,
+    /// Glass: the scroll thumb is held, this far down it.
+    thumb: Option<f32>,
     /// The text's and strip's height; the option rows come on top.
     height: f32,
     /// Option rows, and the least height, which the window beside it sets (`pair`).
@@ -848,7 +869,7 @@ pub struct ItemWindow {
     /// Active card/enchant cell indices (`0..4`) shown in the Glass bottom strip; empty hides the strip cleanly
     /// for items with 0 card slots and 0 enchants.
     glass_cells: Vec<usize>,
-    /// The compare window: its own look, and its close button does nothing.
+    /// The compare window: its own look, and it has no close button (it goes with the description).
     pub compare: bool,
 }
 
@@ -870,6 +891,7 @@ impl ItemWindow {
             scroll: 0,
             drag: None,
             resizing: None,
+            thumb: None,
             height: BASE_HEIGHT,
             rows: 0,
             floor: 0.0,
@@ -961,10 +983,12 @@ impl ItemWindow {
         let category = glass_category(&self.shown, info, lines);
         self.card = item_card::Card::of(lines, timed, info.map_or("", |info| &info.name), category, rules, &|text| font.width(text), font.line_height());
         self.glass_lines.set((self.card.height / GLASS_LINE).ceil() as usize);
-        let known = self.shown.identified && !self.compare;
+        let known = self.shown.identified;
         // A garment's text has no position, only its type.
         let kind = description_type(lines);
-        self.piece = info.filter(|_| known).and_then(|info| equip_preview::Piece::of(&self.shown, info, self.card.position.as_deref().or(kind.as_deref())));
+        self.piece = info
+            .filter(|_| known && !self.compare)
+            .and_then(|info| equip_preview::Piece::of(&self.shown, info, self.card.position.as_deref().or(kind.as_deref())));
         let weight = self.card.weight.as_ref().map_or(0.0, |weight| font.width(&item_card::weight_words(weight)).ceil() + 34.0 + 8.0);
         let chip = [GLASS_NAME[0] + weight, font.width(&format!("Item ID: {}", self.shown.item)).ceil() + 34.0];
         let page = font.width(PAGE_WORDS).ceil() + 36.0;
@@ -976,7 +1000,7 @@ impl ItemWindow {
         ];
         if !self.fitted {
             let around = self.body_y() + GLASS_FOOT + 6.0 + if self.shows_strip() { GLASS_STRIP } else { 0.0 };
-            let most = (GLASS_MOST_HEIGHT - self.rows as f32 * ROW).max(around + GLASS_LEAST_BODY);
+            let most = (self.most_height() - self.rows as f32 * ROW).max(around + GLASS_LEAST_BODY);
             let body = (self.card.height / GLASS_LINE).ceil() * GLASS_LINE;
             self.height = (around + body).clamp(around + GLASS_LEAST_BODY, most);
             self.fitted = true;
@@ -1082,7 +1106,9 @@ impl ItemWindow {
             .into_iter()
             .enumerate()
             .find(|&(n, _)| crate::window::glass() && self.button_at(n).is_some_and(|[x, y, w, h]| contains([x, y], [w, h], local)));
-        Some(if close_hit {
+        let on_bar =
+            crate::window::glass() && self.scroll_thumb().is_some_and(|[.., track]| contains([w - GLASS_BAR[0], self.body_y()], [GLASS_BAR[1], track], local));
+        Some(if close_hit && !self.compare {
             Hit::Close
         } else if let Some((_, hit)) = button {
             hit
@@ -1090,6 +1116,8 @@ impl ItemWindow {
             Hit::Resize
         } else if self.shown.card && contains(self.view_at(), VIEW_SIZE, local) {
             Hit::View
+        } else if on_bar {
+            Hit::Thumb
         } else if grip_drag {
             Hit::Grip
         } else {
@@ -1200,7 +1228,45 @@ impl ItemWindow {
 
     /// Held by the height grip.
     pub fn start_resize(&mut self, cursor: [f32; 2]) {
-        self.resizing = Some((cursor[1], self.height));
+        self.resizing = Some((cursor[1], self.total() - self.rows as f32 * ROW));
+    }
+
+    /// The least height of its text and strip.
+    fn least_height(&self) -> f32 {
+        if crate::window::glass() {
+            self.body_y() + GLASS_FOOT + 6.0 + GLASS_LEAST_BODY + if self.shows_strip() { GLASS_STRIP } else { 0.0 }
+        } else if self.shown.has_strip() {
+            LEAST_WITH_STRIP
+        } else {
+            BASE_HEIGHT
+        }
+    }
+
+    fn most_height(&self) -> f32 {
+        if crate::window::glass() { (crate::screen()[1] - self.position[1] - 12.0).clamp(GLASS_MOST_HEIGHT, GLASS_TALL) } else { MOST_HEIGHT }
+    }
+
+    /// The height of the window beside it, whose grip is held.
+    fn take_height(&mut self, held: &ItemWindow) {
+        self.height = (held.height + held.rows as f32 * ROW - self.rows as f32 * ROW).max(self.least_height());
+        self.fitted = true;
+    }
+
+    /// Glass: how far down the scroll bar its thumb is, how long it is, and the bar's length; None when all shows.
+    fn scroll_thumb(&self) -> Option<[f32; 3]> {
+        let (lines, shown) = (self.glass_lines.get(), self.shown_lines());
+        let last = lines.checked_sub(shown).filter(|&last| last > 0)?;
+        let track = shown as f32 * GLASS_LINE;
+        let thumb = (track * shown as f32 / lines as f32).clamp(16.0, track);
+        Some([(track - thumb) * self.scroll.min(last) as f32 / last as f32, thumb, track])
+    }
+
+    /// Held by the scroll bar: by its thumb, or a press beside it brings the thumb there.
+    pub fn start_thumb(&mut self, cursor: [f32; 2]) {
+        let Some([down, thumb, _]) = self.scroll_thumb() else { return };
+        let from = cursor[1] - self.position[1] - self.body_y() - down;
+        self.thumb = Some(if (0.0..=thumb).contains(&from) { from } else { thumb * 0.5 });
+        self.drag_to(cursor);
     }
 
     /// Follows the pointer: the window by its top band (`window::dragged_to`), or its height by the grip.
@@ -1208,20 +1274,19 @@ impl ItemWindow {
         if let Some(grab) = self.drag {
             self.position = window::dragged_to(offset(cursor, grab.map(|value| -value)), [win_width(), self.total()]);
         }
+        if let (Some(grab), Some([_, thumb, track])) = (self.thumb, self.scroll_thumb()) {
+            let last = self.glass_lines.get() - self.shown_lines();
+            let part = (cursor[1] - self.position[1] - self.body_y() - grab) / (track - thumb).max(1.0);
+            self.scroll = (part.clamp(0.0, 1.0) * last as f32).round() as usize;
+        }
         if let Some((from, height)) = self.resizing {
-            let (least, most) = if crate::window::glass() {
-                let strip = if self.shows_strip() { GLASS_STRIP } else { 0.0 };
-                (self.body_y() + GLASS_FOOT + 6.0 + GLASS_LEAST_BODY + strip, GLASS_MOST_HEIGHT)
-            } else {
-                (if self.shown.has_strip() { LEAST_WITH_STRIP } else { BASE_HEIGHT }, MOST_HEIGHT)
-            };
-            self.height = (height + cursor[1] - from).clamp(least, most);
+            self.height = (height + cursor[1] - from).clamp(self.least_height(), self.most_height());
             self.fitted = true;
         }
     }
 
     pub fn drop_drag(&mut self) -> bool {
-        self.drag.take().is_some() | self.resizing.take().is_some()
+        self.drag.take().is_some() | self.resizing.take().is_some() | self.thumb.take().is_some()
     }
 
     /// The wheel: 3 lines a notch, while the text is longer than the window shows.
@@ -1295,7 +1360,7 @@ impl ItemWindow {
                 glass.tech.draw_closing_frame(layer, glass, [x, y], [w, total_h], title, title_width, pointer);
             }
             glass.item_card.draw_corners(layer, [x, y], [w, total_h]);
-            let hit = self.hit(pointer).filter(|_| !self.compare);
+            let hit = self.hit(pointer);
             let art = &glass.item_card;
 
             // The portrait, gold round a graded piece.
@@ -1373,7 +1438,6 @@ impl ItemWindow {
             }
 
             // The body, cut to its place, scrolled by whole steps.
-            let shown = self.shown_lines() as f32 * GLASS_LINE;
             let last = self.glass_lines.get().saturating_sub(self.shown_lines());
             let scroll = self.scroll.min(last) as f32 * GLASS_LINE;
             let [body_x, body_y] = at([GLASS_BODY[0], self.body_y()]);
@@ -1381,12 +1445,12 @@ impl ItemWindow {
             layer.clipped(Some(view));
             let boxes = self.card.draw(layer, glass, [body_x, body_y - scroll], view, font);
             layer.clipped(None);
-            if last > 0 {
-                let (track, thumb) = (shown, (shown * shown / (self.glass_lines.get() as f32 * GLASS_LINE)).clamp(16.0, shown));
+            if let Some([down, thumb, track]) = self.scroll_thumb() {
                 let bar = [x + w - 12.0, body_y];
                 layer.sprites.push((&glass.scroll_track, bar, [4.0, track]));
-                let down = (track - thumb) * scroll / (last as f32 * GLASS_LINE);
-                layer.sprites.push((&glass.scroll_thumb, offset(bar, [0.0, down.floor()]), [4.0, thumb]));
+                // Wider under the pointer, to be seen as something to pull.
+                let (left, width) = if self.thumb.is_some() || hit == Some(Hit::Thumb) { (-1.0, 6.0) } else { (0.0, 4.0) };
+                layer.sprites.push((&glass.scroll_thumb, offset(bar, [left, down.floor()]), [width, thumb]));
             }
 
             // The buttons along the bottom.
@@ -2005,6 +2069,55 @@ mod tests {
         }
         crate::window::TEST_GLASS.set(false);
         assert_eq!(compare_place([0.0, 9.0]), [-WIDTH, 9.0]);
+    }
+
+    /// The worn piece beside a description scrolls, by the wheel and by its bar, and either one's grip sizes both.
+    #[test]
+    fn the_glass_compare_window_scrolls_and_sizes_with_its_neighbour() {
+        crate::window::TEST_GLASS.set(true);
+        let long = vec!["A line of what it does."; 80].join("\n");
+        let items = HashMap::from([
+            (7, ItemInfo { name: "Sword".into(), description: long.into(), slots: 2, ..Default::default() }),
+            (8, ItemInfo { name: "Lance".into(), description: "Short.".into(), ..Default::default() }),
+        ]);
+        let font = Font::load();
+        let lay = |window: &mut ItemWindow| {
+            let (lines, _) = window.layout(&items, &[], 0, &HashMap::new());
+            window.arrange(&lines, &items, &item_card::Moves::new(), &font);
+        };
+        let mut item = ItemWindow::new(shown(8, net::ITEM_WEAPON, [0; 4]));
+        let mut worn = ItemWindow { compare: true, ..ItemWindow::new(shown(7, net::ITEM_WEAPON, [0; 4])) };
+        let frame = |item: &mut ItemWindow, worn: &mut ItemWindow| {
+            lay(item);
+            lay(worn);
+            pair(item, worn);
+        };
+        frame(&mut item, &mut worn);
+        assert_eq!(item.total(), worn.total());
+        worn.scroll_by(1, 0);
+        frame(&mut item, &mut worn);
+        assert_eq!((worn.scroll, item.scroll), (3, 0));
+        // Its bar, pulled to the end and back; the short text beside it has none.
+        let at = |window: &ItemWindow, y: f32| offset(window.position, [GLASS_WIDTH - 10.0, window.body_y() + y]);
+        assert_eq!((worn.hit(at(&worn, 2.0)), item.hit(at(&item, 2.0))), (Some(Hit::Thumb), Some(Hit::Window)));
+        worn.start_thumb(at(&worn, 8.0));
+        worn.drag_to(at(&worn, 5000.0));
+        assert_eq!(worn.scroll, worn.glass_lines.get() - worn.shown_lines());
+        worn.drag_to(at(&worn, -5000.0));
+        assert_eq!(worn.scroll, 0);
+        assert!(worn.drop_drag());
+        // No close button, though its place is on the title bar.
+        let [x, y, w, h] = crate::glass::tech_title_buttons(GLASS_WIDTH)[1];
+        let close = offset(worn.position, [x + w * 0.5, y + h * 0.5]);
+        assert_eq!((item.hit(close), worn.hit(close)), (Some(Hit::Close), Some(Hit::Grip)));
+        // Shorter by the short one's grip: both.
+        let before = worn.total();
+        item.start_resize([0.0, 500.0]);
+        drag_pair(&mut item, &mut worn, [0.0, 400.0]);
+        item.drop_drag();
+        frame(&mut item, &mut worn);
+        assert_eq!((item.total(), worn.total()), (before - 100.0, before - 100.0));
+        crate::window::TEST_GLASS.set(false);
     }
 
     #[test]
