@@ -195,6 +195,8 @@ const LEFT_LONG: [usize; 3] = [2608, 2609, 2610];
 const NO_RECEIVER: usize = 2595;
 const BAD_TITLE: usize = 2596;
 const CLAIM_FIRST: usize = 2612;
+/// DELETE ALL with only unread mail there.
+const UNREAD_STAYS: &str = "Mail you haven't read is kept: open it first to delete it.";
 const NO_SUCH_NAME: usize = 2615;
 const DELETED: usize = 2907;
 const GREY: [u8; 3] = [0x80, 0x80, 0x80];
@@ -251,6 +253,11 @@ impl Assets {
 }
 
 /// Which tab a mail shows under: NPC mail under notices, returned mail under returns, the rest under mail.
+/// Whether an attendance reward's mail, which always comes with an item, has had it taken: it says no more than that.
+fn emptied(mail: &MailHeader) -> bool {
+    mail.title.starts_with("<MSG>3456") && mail.flags & (MAIL_ITEM | MAIL_ZENY) == 0
+}
+
 fn tab_of(mail: &MailHeader) -> usize {
     if mail.kind == 2 {
         2
@@ -371,6 +378,8 @@ pub enum Action {
     ClaimAll(Vec<(u8, u64, bool)>),
     /// Delete many mails: (kind, id).
     DeleteAll(Vec<(u8, u64)>),
+    /// A line of our own for the chat.
+    Tell(&'static str),
     /// Ask whose that name is.
     Check(String),
     /// Take an attached item (index, amount) back out.
@@ -886,11 +895,20 @@ impl Mail {
                     .collect();
                 return (!claims.is_empty()).then_some(Action::ClaimAll(claims));
             }
-            // Unread mail stays, and so does mail still holding items or zeny (the server refuses to delete it anyway).
+            // Unread mail stays, and so does mail still holding items or zeny (the server refuses to delete it anyway). When
+            // nothing goes, it says why.
             ListHit::DeleteAll => {
+                let shown = list.shown();
+                let holds = |mail: &MailHeader| mail.flags & (MAIL_ITEM | MAIL_ZENY) != 0;
                 let doomed: Vec<(u8, u64)> =
-                    list.shown().into_iter().filter(|mail| mail.read && mail.flags & (MAIL_ITEM | MAIL_ZENY) == 0).map(|mail| (mail.kind, mail.id)).collect();
-                return (!doomed.is_empty()).then_some(Action::DeleteAll(doomed));
+                    shown.iter().filter(|mail| !holds(mail) && (mail.read || emptied(mail))).map(|mail| (mail.kind, mail.id)).collect();
+                return if !doomed.is_empty() {
+                    Some(Action::DeleteAll(doomed))
+                } else if shown.iter().any(|mail| holds(mail)) {
+                    Some(Action::Say(CLAIM_FIRST))
+                } else {
+                    (!shown.is_empty()).then_some(Action::Tell(UNREAD_STAYS))
+                };
             }
             ListHit::Title(_) | ListHit::Write | ListHit::SearchField | ListHit::Window => {}
         }
@@ -972,6 +990,9 @@ impl Mail {
                 self.list.page = self.list.page.min(self.list.pages() - 1);
             }
             MapEvent::MailRead { id, text, zeny, items, .. } => {
+                if let Some(mail) = self.list.mails.iter_mut().find(|mail| mail.id == id) {
+                    mail.read = true;
+                }
                 if let Some(letter) = self.letter.as_mut().filter(|letter| letter.mail.id == id) {
                     (letter.text, letter.zeny, letter.items) = (text, zeny, items);
                 }
@@ -1842,6 +1863,22 @@ mod tests {
         assert_eq!(mail.click(Hit::List(ListHit::GetAll)), Some(Action::ClaimAll(vec![(0, 1, false), (0, 1, true), (0, 4, false)])));
         // Only read mail with nothing left in it goes.
         assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::DeleteAll(vec![(0, 2)])));
+        // Taking everything reads it (`Game::mail_action`), so it can all go then; a letter nobody opened stays.
+        for id in [1, 4] {
+            mail.event(MapEvent::MailRead { kind: 0, id, text: String::new(), zeny: 0, items: Vec::new() });
+            mail.event(MapEvent::MailClaimed { id, zeny: false, result: 0 });
+        }
+        mail.event(MapEvent::MailClaimed { id: 1, zeny: true, result: 0 });
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::DeleteAll(vec![(0, 1), (0, 2), (0, 4)])));
+        for id in [1, 2, 4] {
+            mail.event(MapEvent::MailDeleted { id });
+        }
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::Tell(UNREAD_STAYS)));
+        // A mail still holding its item says so; an attendance reward taken before goes, read or not.
+        mail.list.tab = 0;
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::Say(CLAIM_FIRST)));
+        mail.event(MapEvent::MailList(vec![self::mail(6, 0, MAIL_NPC, "<MSG>3456,4</MSG>")]));
+        assert_eq!(mail.click(Hit::List(ListHit::DeleteAll)), Some(Action::DeleteAll(vec![(0, 6)])));
         // Nothing to take or delete: no request.
         mail.list.tab = 2;
         assert_eq!(mail.click(Hit::List(ListHit::GetAll)), None);

@@ -1,5 +1,6 @@
 //! Characters: layered player sprites (body + head with dye palettes) and movement along a path of cells.
 
+use crate::prims::skill_art::Blade;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -886,8 +887,16 @@ pub fn attack_action(job: u16, sex: u8, weapon_type: u32) -> usize {
 }
 
 /// Identifies a decoded image: layer, image kind, index, the layer's tint, and how it was turned ahead of time for a
-/// flat preview (`SpriteSet::flat_frame`): 0 upright, else degrees clockwise, plus 360 when mirrored first.
+/// flat preview (`SpriteSet::flat_frame`): 0 upright, else degrees clockwise, plus 360 when mirrored first. `HALO` there is
+/// its halo.
 pub type ImageKey = (usize, u32, usize, [u8; 4], u16);
+
+const HALO: u16 = u16::MAX;
+
+/// The halo of an image, whatever its tint.
+fn halo_key(key: ImageKey) -> ImageKey {
+    (key.0, key.1, key.2, [255; 4], HALO)
+}
 
 /// One image of a frame: which image, top-left offset from the feet, size (negative width = mirrored), and degrees
 /// to turn it clockwise about its middle.
@@ -976,6 +985,8 @@ pub struct SpriteSet {
     delay: std::cell::Cell<Option<(usize, f32)>>,
     /// Its frames drawn sharpened (`render::sharpen_4x`): the ones worked out so far, before any tint.
     sharp: Option<HashMap<(usize, u32, usize), RgbaImage>>,
+    /// Whether its frames come with their halos (`halo_of`).
+    halo: bool,
 }
 
 impl SpriteSet {
@@ -1162,6 +1173,7 @@ impl SpriteSet {
             unmounted,
             delay: Default::default(),
             sharp: None,
+            halo: false,
         })
     }
 
@@ -1192,6 +1204,7 @@ impl SpriteSet {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
+            halo: false,
         })
     }
 
@@ -1273,6 +1286,7 @@ impl SpriteSet {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
+            halo: false,
         })
     }
 
@@ -1289,6 +1303,22 @@ impl SpriteSet {
         self.tint = tint;
     }
 
+    /// Whether the frames from here on have halos behind them.
+    pub fn set_halo(&mut self, on: bool) {
+        self.halo = on;
+    }
+
+    /// The halo behind a placed image, and its place. None for a faint image or a weapon's trail.
+    pub fn halo_of(&self, &(key, position, size, angle): &Placed) -> Option<(&Texture, [f32; 2], [f32; 2], f32)> {
+        if !self.halo || key.3[3] < 128 || self.layers.get(key.0).is_some_and(|layer| layer.part == Part::WeaponGlow) {
+            return None;
+        }
+        let (image, halo) = (self.texture_of(key)?, self.texture_of(halo_key(key))?);
+        // It keeps the image's zoom, mirroring and middle.
+        let grown: [f32; 2] = std::array::from_fn(|axis| size[axis] * halo.size[axis] / image.size[axis]);
+        Some((halo, std::array::from_fn(|axis| position[axis] + (size[axis] - grown[axis]) / 2.0), grown, angle))
+    }
+
     /// Places the frame of `action` facing `direction` (head turned `head_direction`: 0 straight, 1 and 2 to the sides)
     /// at `timing`, decoding any images not seen yet.
     pub fn frame(&mut self, gpu: &Gpu, action: usize, direction: u8, head_direction: u16, timing: Timing) -> Vec<Placed> {
@@ -1300,6 +1330,9 @@ impl SpriteSet {
         let mut placed = self.place(index, head_direction, timing);
         for &(key, ..) in &placed {
             self.decode(gpu, key);
+            if self.halo {
+                self.decode(gpu, halo_key(key));
+            }
         }
         placed.retain(|(key, ..)| self.textures.contains_key(key));
         placed
@@ -1355,6 +1388,9 @@ impl SpriteSet {
         );
         let texture = shared(&TEXTURES, &file, || {
             let read = || layer.spr.image(key.1, key.2, layer.palette.as_deref());
+            if key.4 == HALO {
+                return Some(gpu.texture_hd(&crate::render::halo(&read()?), 2.0));
+            }
             let sharpened = sharp.is_some();
             let mut image = match sharp {
                 Some(done) => match done.entry((key.0, key.1, key.2)) {
@@ -2546,6 +2582,10 @@ pub struct Actor {
     pub size_percent: Option<i32>,
     /// The statuses on that leave copies of the unit behind it (the quickens and the like), and the copies.
     blurs: Vec<u16>,
+    /// Aura Blade is on.
+    pub aura_blade: bool,
+    /// Two copies are left behind it on the next frame (`echo`).
+    echo_due: bool,
     /// Kagemusya is on: a copy is due every tick.
     shadowing: bool,
     shadow_due: bool,
@@ -2876,12 +2916,20 @@ pub fn ghost_alpha(age: Duration) -> f32 {
     (GHOST_FIRST - GHOST_FADE * (ticks + 1.0)).max(0.0) / 255.0
 }
 
+/// The quickens' statuses: Two-Hand Quicken's, One-Hand Quicken's and Spear Quicken's.
+pub const QUICKENS: [u16; 3] = [2, 161, 68];
+/// Aura Blade's status.
+pub const AURA_BLADE: u16 = 103;
+/// Their pale yellow.
+const QUICKEN_TINT: [u8; 3] = [255, 248, 210];
+
 /// The colour Make Blur multiplies a unit by while `status` is on: the quickens yellow, Overthrust pink, Energy Coat blue, else
-/// (Snap's) near white. Explosion Spirits' flickers (`step_blur`).
+/// (Snap's) near white. Explosion Spirits' flickers (`step_blur`). The official yellow is (200, 200, 0), which takes all the blue
+/// out of a unit. Vigrid's town buff puts it on everyone for 30 minutes, so ours is pale.
 pub fn blur_colour(status: u16) -> [u8; 3] {
     match status {
         WARG_DASH => [225, 225, 255],
-        2 | 161 | 68 => [200, 200, 0],
+        2 | 161 | 68 => QUICKEN_TINT,
         25 | 188 => [250, 150, 150],
         31 => [180, 180, 250],
         _ => [250, 250, 250],
@@ -2948,6 +2996,8 @@ impl Actor {
             held: None,
             size_percent: None,
             blurs: Vec::new(),
+            aura_blade: false,
+            echo_due: false,
             shadowing: false,
             shadow_due: false,
             blur_colour: [255; 3],
@@ -3014,6 +3064,38 @@ impl Actor {
     /// The body flags of every status on, and the first colour.
     pub fn glow_flags(&self) -> (u32, Option<[u8; 3]>) {
         (self.glows.iter().fold(0, |flags, &(_, each, _)| flags | each), self.glows.iter().find_map(|&(.., tint)| tint))
+    }
+
+    /// Whether a quicken is on.
+    pub fn quickened(&self) -> bool {
+        self.blurs.iter().any(|status| QUICKENS.contains(status))
+    }
+
+    /// The sword buffs that are on, as the skin shows them: a quicken's gold and Aura Blade's blue.
+    pub fn blades(&self) -> [(Blade, bool); 2] {
+        [(Blade::Gold, self.quickened()), (Blade::Blue, self.aura_blade)]
+    }
+
+    /// A quickened blow: two copies stand behind the unit for a moment.
+    pub fn echo(&mut self) {
+        self.echo_due = true;
+    }
+
+    /// The colour of the Glass look's halo behind a player: a quicken's gold, else Aura Blade's blue, else Assumptio's
+    /// pale blue. It stands in for the
+    /// grown copies Assumptio draws over the face.
+    pub fn halo(&self) -> Option<[f32; 3]> {
+        if self.kind != 0 {
+            return None;
+        }
+        if self.quickened() {
+            return Some([1.0, 0.80, 0.16]);
+        }
+        if self.aura_blade {
+            return Some([0.25, 0.62, 1.0]);
+        }
+        let flags = self.glow_flags().0;
+        (flags & GLOW_OUTLINE != 0 && flags & GLOW_ADDITIVE == 0).then_some([0.70, 0.87, 1.0])
     }
 
     /// A status that leaves copies behind it comes on or goes off.
@@ -3174,6 +3256,14 @@ impl Actor {
         if self.blur_due && !placed.is_empty() {
             self.blur_due = false;
             self.ghosts.push(Ghost { left: now, feet, placed: placed.to_vec(), tint: self.blur_colour, kind: GhostKind::Blur, launched: false });
+        }
+        if self.echo_due && !placed.is_empty() {
+            self.echo_due = false;
+            let (sin, cos) = self.rot.to_radians().sin_cos();
+            for far in [2.6, 1.3] {
+                let behind = [feet[0] - far * sin, feet[1], feet[2] + far * cos];
+                self.ghosts.push(Ghost { left: now, feet: behind, placed: placed.to_vec(), tint: self.blur_colour, kind: GhostKind::Blur, launched: false });
+            }
         }
         if self.strike_due && !placed.is_empty() {
             self.strike_due = false;
@@ -4829,6 +4919,7 @@ mod tests {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
+            halo: false,
         };
         // A new cart stands on its leader's spot, facing its way (south, 0).
         let mut cart = Cart::new(sprites, [50.0, 50.0], 0);
@@ -5131,6 +5222,7 @@ mod tests {
             unmounted: None,
             delay: Default::default(),
             sharp: None,
+            halo: false,
         }
     }
 
@@ -5240,6 +5332,7 @@ mod tests {
             unmounted: unmounted.map(Rc::new),
             delay: Default::default(),
             sharp: None,
+            halo: false,
         }
     }
 
@@ -5340,7 +5433,7 @@ mod tests {
         // The colours by status.
         assert_eq!(
             [2, 161, 68, 25, 188, 31, 7].map(blur_colour),
-            [[200, 200, 0], [200, 200, 0], [200, 200, 0], [250, 150, 150], [250, 150, 150], [180, 180, 250], [250, 250, 250]]
+            [QUICKEN_TINT, QUICKEN_TINT, QUICKEN_TINT, [250, 150, 150], [250, 150, 150], [180, 180, 250], [250, 250, 250]]
         );
         let mut actor = Actor::new("Knight".into(), None, [0, 0], 0, 150);
         let placed: Vec<Placed> = vec![((0, 0, 0, [255; 4], 0), [0.0; 2], [1.0; 2], 0.0)];
@@ -5353,23 +5446,23 @@ mod tests {
         actor.blur(2, true);
         actor.walk_frames = 200;
         actor.step_blur(tick(11), || false);
-        assert_eq!(actor.body_tint(), Some([200, 200, 0]));
+        assert_eq!(actor.body_tint(), Some(QUICKEN_TINT));
         actor.leave_ghost(tick(11), [1.0; 3], &placed);
         actor.step_blur(tick(15), || false);
         actor.leave_ghost(tick(15), [2.0; 3], &placed);
         actor.step_blur(tick(16), || false);
         actor.leave_ghost(tick(16), [3.0; 3], &placed);
         assert_eq!(actor.ghosts.iter().map(|ghost| ghost.feet[0]).collect::<Vec<_>>(), [1.0, 3.0]);
-        assert_eq!(actor.ghosts[0].tint, [200, 200, 0]);
+        assert_eq!(actor.ghosts[0].tint, QUICKEN_TINT);
         // Standing: the tick that is due leaves nothing.
         actor.walk_frames = 0;
         actor.step_blur(tick(21), || false);
         actor.leave_ghost(tick(21), [4.0; 3], &placed);
         assert_eq!(actor.ghosts.len(), 2);
-        // Off: the colour drifts back 8 a channel a tick (the blue needs 32).
+        // Off: the colour drifts back 8 a channel a tick.
         actor.blur(2, false);
         actor.step_blur(tick(22), || false);
-        assert_eq!(actor.body_tint(), Some([208, 208, 8]));
+        assert_eq!(actor.body_tint(), Some([255, 255, 218]));
         actor.step_blur(tick(22 + 31), || false);
         assert_eq!(actor.body_tint(), None);
         // Explosion Spirits flickers 250 / 200 and leaves no copies; Snap blurs for 100 ticks.
@@ -5394,6 +5487,29 @@ mod tests {
         // Cursed Circle darkens the body over any other state.
         actor.cursed = true;
         assert_eq!(actor.body_tint(), Some(CURSED_TINT));
+    }
+
+    #[test]
+    fn halos_are_gold_for_quickens_and_blue_for_assumptio() {
+        let mut actor = Actor::new("Mechanic".into(), None, [0, 0], 0, 150);
+        assert_eq!(actor.halo(), None);
+        actor.glow(110, &[375], true);
+        let blue = actor.halo().unwrap();
+        assert!(blue[2] > blue[0]);
+        actor.blur(2, true);
+        let gold = actor.halo().unwrap();
+        assert!(gold[0] > gold[2]);
+        // Overthrust has none of its own, and Marionette keeps its pink copies.
+        actor.blur(2, false);
+        actor.glow(110, &[], false);
+        actor.blur(25, true);
+        assert_eq!(actor.halo(), None);
+        actor.glow(121, &[396], true);
+        assert_eq!(actor.halo(), None);
+        actor.glow(121, &[], false);
+        actor.blur(2, true);
+        actor.kind = 5;
+        assert_eq!(actor.halo(), None, "a monster");
     }
 
     #[test]

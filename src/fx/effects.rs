@@ -4345,6 +4345,14 @@ impl Effects {
                 Target::Ground => Anchor::At(at),
                 Target::Lasting(unit) | Target::Kept(unit) => Anchor::Lasting(unit, at),
             };
+            if let (skill_art::Look::Quicken(blade), Some(unit)) = (look, anchor.unit()) {
+                // Aura Blade's status shows this effect too, again after every map load: ours has a look of its own then.
+                match target {
+                    Target::Status(None, _) => return,
+                    Target::Status(..) => {}
+                    _ => return self.quicken(gpu, blade, unit, now),
+                }
+            }
             // One that lasts has nothing to end it but its ground unit.
             if look.length().is_some() || matches!(anchor, Anchor::Lasting(..)) {
                 self.arts.push(Art { look, start: now, anchor, gone: None });
@@ -6639,7 +6647,10 @@ impl Effects {
             match (self.arts.iter().position(running), on) {
                 (Some(n), false) => self.arts[n].gone = Some(now),
                 (None, true) if self.own_look(gpu, look) => {
-                    self.play_sounds(table, look.effect(), at, now);
+                    // A quicken's sound came with its start; this shows again after every map load.
+                    if !matches!(look, skill_art::Look::Quickened(_)) {
+                        self.play_sounds(table, look.effect(), at, now);
+                    }
                     self.arts.push(Art { look, start: now, anchor: Anchor::Unit(unit), gone: None });
                 }
                 _ => {}
@@ -6647,8 +6658,23 @@ impl Effects {
         }
     }
 
+    /// A quicken or Aura Blade starts on `unit`: the skill and its status both say so, and it shows once.
+    pub fn quicken(&mut self, gpu: &Gpu, blade: skill_art::Blade, unit: Option<u32>, now: Instant) {
+        let look = skill_art::Look::Quicken(blade);
+        let shows = |art: &Art| art.look == look && art.anchor.unit() == Some(unit) && now.saturating_duration_since(art.start) < Duration::from_secs(1);
+        if !self.arts.iter().any(shows) && self.own_look(gpu, look) {
+            self.arts.push(Art { look, start: now, anchor: Anchor::Unit(unit), gone: None });
+        }
+    }
+
     /// Shows a mark on a unit (`None` = the player) from `start` on: found by Sight or Ruwach, or a blow a Safety Wall stopped.
     pub fn mark(&mut self, look: skill_art::Look, unit: Option<u32>, start: Instant) {
+        // Fast blows would pile their crescents up: one an eighth of a second is enough.
+        let flurry = |look: skill_art::Look| matches!(look, skill_art::Look::Flurry { .. });
+        let near = |art: &Art| flurry(art.look) && start.saturating_duration_since(art.start) < Duration::from_millis(125);
+        if flurry(look) && self.arts.iter().any(near) {
+            return;
+        }
         // Its pictures came with the skill itself.
         if !self.min && look.pictures().iter().all(|name| matches!(self.textures.get(*name), Some(Some(_)))) {
             self.arts.push(Art { look, start, anchor: Anchor::Unit(unit), gone: None });
