@@ -2234,7 +2234,7 @@ fn character_look(character: &Character, account: u32) -> Look {
         head_mid: character.head_mid,
         head_bottom: character.head_bottom,
         robe: character.robe,
-        option: character.option & actor::BODY_OPTIONS,
+        option: character.option & actor::BODY_OPTIONS | if in_mado_suit(character.id) { actor::MADO_SUIT_LOOK } else { 0 },
         body: character.body,
     }
 }
@@ -3881,6 +3881,22 @@ fn write_guide_done(character: &str, saved: &str) {
 fn write_small_windows(character: &str, saved: &str) {
     if let Some(path) = small_windows_path(character) {
         let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, saved));
+    }
+}
+
+/// Whether a character's Madogear was the suit when last seen in game. The character list says only that they are in one.
+// ponytail: known only on the computer they were last played on; elsewhere the list shows the robot until they enter.
+fn in_mado_suit(character: u32) -> bool {
+    settings_path(&format!("mado_suit_{character}")).is_some_and(|path| path.exists())
+}
+
+fn save_mado_suit(character: u32, worn: bool) {
+    if worn == in_mado_suit(character) {
+        return;
+    }
+    if let Some(path) = settings_path(&format!("mado_suit_{character}")) {
+        let _ =
+            if worn { path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "1")) } else { std::fs::remove_file(&path) };
     }
 }
 

@@ -4449,6 +4449,9 @@ impl App {
                 // The all-jobs mount puts anyone's body on its job's mount; the Madogear's type swaps the robot for the suit.
                 if let Some((bit, worn)) = actor::status_look(kind, on, value) {
                     let actor = if id == game.account_id { Some(&mut game.player) } else { game.units.get_mut(&id) };
+                    if id == game.account_id && bit == actor::MADO_SUIT_LOOK {
+                        save_mado_suit(game.me.id, worn);
+                    }
                     if let Some(actor) = actor
                         && let Some(look) = &mut actor.look
                     {
