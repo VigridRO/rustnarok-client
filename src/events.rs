@@ -4744,6 +4744,8 @@ impl App {
                 game.deal_frame.open = true;
                 // Dev switch: answer at once.
                 if let Ok(deal) = std::env::var("RUSTNAROK_CLIENT_DEAL") {
+                game.deal_frame.minimized = false;
+                game.deal_frame.set_width(shop::deal_size(false)[0]);
                     game.choose_deal(deal.starts_with("sell"));
                 }
             }

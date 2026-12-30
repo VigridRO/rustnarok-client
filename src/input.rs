@@ -242,10 +242,11 @@ impl App {
                     links::Target::Tip(None) | links::Target::Picture(_) | links::Target::Emotion(_) => {}
                 }
             }
-            Scene::Game(game) if game.deal_choice.is_some() => match shop::deal_hit(game.deal_frame.position, cursor) {
+            Scene::Game(game) if game.deal_choice.is_some() => match shop::deal_hit(game.deal_frame.position, game.deal_frame.minimized, cursor) {
                 Some(shop::DealHit::Buy) => game.choose_deal(false),
                 Some(shop::DealHit::Sell) => game.choose_deal(true),
                 Some(shop::DealHit::Cancel) => game.close_deal_choice(),
+                Some(shop::DealHit::Minimize) => game.deal_frame.click_title(TitleHit::Minimize),
                 _ => {}
             },
             // The world map covers the screen; its close button closes it.
@@ -4071,7 +4072,7 @@ impl App {
         // The deal-type box (Buy / Sell / Cancel) is dragged by its body.
         if let Scene::Game(game) = &mut self.scene
             && top == Some(Esc(W::DealChoice))
-            && let Some(hit) = shop::deal_hit(game.deal_frame.position, cursor)
+            && let Some(hit) = shop::deal_hit(game.deal_frame.position, game.deal_frame.minimized, cursor)
         {
             if hit == shop::DealHit::Body {
                 game.deal_frame.start_drag(cursor);

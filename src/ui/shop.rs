@@ -134,21 +134,82 @@ pub enum DealHit {
     Buy,
     Sell,
     Cancel,
+    /// The Glass box's `−`.
+    Minimize,
     Body,
 }
 
+/// The deal-type box in the Glass look: 8 px of it are the banner's, over the panel. Its buttons keep 14 px off the rim.
+const GLASS_DEAL_SIZE: [f32; 2] = [300.0, 140.0];
+const GLASS_DEAL_BUTTONS: [[f32; 4]; 3] = [[70.0, 102.0, 68.0, 24.0], [144.0, 102.0, 68.0, 24.0], [218.0, 102.0, 68.0, 24.0]];
+/// Rolled up, the panel's header alone.
+const GLASS_DEAL_ROLLED: f32 = crate::glass::TECH_HEADER_H + 2.0;
+
+/// How big the deal-type box is.
+pub fn deal_size(minimized: bool) -> [f32; 2] {
+    match (crate::window::glass(), minimized) {
+        (false, _) => DEAL_SIZE,
+        (true, false) => GLASS_DEAL_SIZE,
+        (true, true) => [GLASS_DEAL_SIZE[0], GLASS_DEAL_ROLLED],
+    }
+}
+
+/// Its Buy, Sell and Cancel, from its corner; none while it's rolled up.
+pub fn deal_buttons(minimized: bool) -> Vec<(DealHit, [f32; 4])> {
+    let places = if crate::window::glass() { GLASS_DEAL_BUTTONS } else { DEAL_BUTTONS.map(|[x, y]| [x, y, BUTTON[0], BUTTON[1]]) };
+    let shown = if minimized && crate::window::glass() { 0 } else { places.len() };
+    [DealHit::Buy, DealHit::Sell, DealHit::Cancel].into_iter().zip(places).take(shown).collect()
+}
+
 /// Where a click falls on the deal-type box: one of its buttons, or anywhere else on its body.
-pub fn deal_hit(position: [f32; 2], cursor: [f32; 2]) -> Option<DealHit> {
-    if !contains(position, DEAL_SIZE, cursor) {
+pub fn deal_hit(position: [f32; 2], minimized: bool, cursor: [f32; 2]) -> Option<DealHit> {
+    let size = deal_size(minimized);
+    if !contains(position, size, cursor) {
         return None;
     }
-    for (choice, place) in [DealHit::Buy, DealHit::Sell, DealHit::Cancel].into_iter().zip(DEAL_BUTTONS) {
-        if contains(offset(position, place), BUTTON, cursor) {
-            return Some(choice);
+    let on = |[x, y, w, h]: [f32; 4]| contains(offset(position, [x, y]), [w, h], cursor);
+    if crate::window::glass() {
+        let [minimize, close] = crate::glass::tech_title_buttons(size[0]);
+        if on(minimize) {
+            return Some(DealHit::Minimize);
+        }
+        if on(close) {
+            return Some(DealHit::Cancel);
         }
     }
-    Some(DealHit::Body)
+    Some(deal_buttons(minimized).into_iter().find(|&(_, place)| on(place)).map_or(DealHit::Body, |(hit, _)| hit))
 }
+
+/// Draws the deal-type box in the Glass look.
+pub fn draw_deal<'a>(
+    layer: &mut Layer<'a>,
+    glass: &'a crate::glass::Assets,
+    font: &Font,
+    (position, minimized): ([f32; 2], bool),
+    prompt: &str,
+    cursor: [f32; 2],
+) {
+    use crate::glass::{GOLD_TEXT, MUTED, TEXT, centred_text, shadowed};
+    const TITLE: &str = "NPC SHOP";
+    glass.tech.draw_frame(layer, glass, position, deal_size(minimized), TITLE, font.ui_bold_width(TITLE), minimized, cursor);
+    if minimized {
+        return;
+    }
+    let prompt = if prompt.is_empty() { "Select deal type." } else { prompt };
+    shadowed(layer, window::fit(font, prompt, GLASS_DEAL_SIZE[0] - 36.0), offset(position, [18.0, 59.0]), TEXT, false);
+    let hit = deal_hit(position, minimized, cursor);
+    for (kind, [x, y, w, h]) in deal_buttons(minimized) {
+        let (at, hovered) = (offset(position, [x, y]), hit == Some(kind));
+        let (label, skins, color) = match kind {
+            DealHit::Buy => ("Buy", &glass.tech.btn_primary, TEXT),
+            DealHit::Sell => ("Sell", &glass.tech.btn_secondary, GOLD_TEXT),
+            _ => ("Cancel", &glass.tech.btn_secondary, if hovered { TEXT } else { MUTED }),
+        };
+        skins[usize::from(hovered)].draw(layer, at, [w, h]);
+        shadowed(layer, label.to_owned(), centred_text(font, at, [w, h], label, true), color, true);
+    }
+}
+
 /// The selected row's fill: the skin's colour, pixel (2, 6) of colorchip.bmp, #567FCF without it.
 fn selection_color(chip: Option<[u8; 4]>) -> [u8; 4] {
     let [red, green, blue, _] = chip.unwrap_or([0x56, 0x7F, 0xCF, 0xFF]);
@@ -2442,15 +2503,15 @@ mod tests {
     fn drags_deal_type_box_and_clicks_buttons() {
         let pos = [377.0, 480.0];
         // Buttons still press:
-        assert_eq!(deal_hit(pos, [pos[0] + 144.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Buy));
-        assert_eq!(deal_hit(pos, [pos[0] + 189.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Sell));
-        assert_eq!(deal_hit(pos, [pos[0] + 234.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Cancel));
+        assert_eq!(deal_hit(pos, false, [pos[0] + 144.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Buy));
+        assert_eq!(deal_hit(pos, false, [pos[0] + 189.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Sell));
+        assert_eq!(deal_hit(pos, false, [pos[0] + 234.0 + 5.0, pos[1] + 96.0 + 5.0]), Some(DealHit::Cancel));
         // Any other part of the body is DealHit::Body:
-        assert_eq!(deal_hit(pos, [pos[0] + 10.0, pos[1] + 10.0]), Some(DealHit::Body));
-        assert_eq!(deal_hit(pos, [pos[0] + 100.0, pos[1] + 50.0]), Some(DealHit::Body));
+        assert_eq!(deal_hit(pos, false, [pos[0] + 10.0, pos[1] + 10.0]), Some(DealHit::Body));
+        assert_eq!(deal_hit(pos, false, [pos[0] + 100.0, pos[1] + 50.0]), Some(DealHit::Body));
         // Outside the box:
-        assert_eq!(deal_hit(pos, [pos[0] - 1.0, pos[1]]), None);
-        assert_eq!(deal_hit(pos, [pos[0] + 281.0, pos[1]]), None);
+        assert_eq!(deal_hit(pos, false, [pos[0] - 1.0, pos[1]]), None);
+        assert_eq!(deal_hit(pos, false, [pos[0] + 281.0, pos[1]]), None);
 
         // An ordinary frame dragged by its body:
         let mut frame = Frame::new(pos, DEAL_SIZE[0]);
@@ -2540,5 +2601,22 @@ mod tests {
         let buying = Shop::new(false, vec![offer(501, 50, 0, 0)]);
         assert!(!buying.button_boxes().iter().any(|(name, _)| name.starts_with("shop_kind")));
         assert_eq!(buying.search_rects()[0], GLASS_SEARCH_RECT);
+    }
+
+    #[test]
+    fn the_glass_deal_box_presses_what_it_draws() {
+        crate::window::TEST_GLASS.set(true);
+        let pos = [300.0, 200.0];
+        let [width, height] = deal_size(false);
+        for (kind, [x, y, w, h]) in deal_buttons(false) {
+            assert_eq!(deal_hit(pos, false, [pos[0] + x + w / 2.0, pos[1] + y + h / 2.0]), Some(kind));
+            assert!(x + w <= width - 14.0 && y + h <= height - 14.0, "{kind:?} keeps off the rim");
+        }
+        let [minimize, close] = crate::glass::tech_title_buttons(width).map(|[x, y, ..]| [pos[0] + x + 5.0, pos[1] + y + 5.0]);
+        assert_eq!([deal_hit(pos, false, minimize), deal_hit(pos, false, close)], [Some(DealHit::Minimize), Some(DealHit::Cancel)]);
+        // Rolled up only its header is there, with both title buttons.
+        assert_eq!([deal_hit(pos, true, minimize), deal_hit(pos, true, close)], [Some(DealHit::Minimize), Some(DealHit::Cancel)]);
+        assert_eq!(deal_hit(pos, true, [pos[0] + 100.0, pos[1] + 110.0]), None);
+        assert!(deal_buttons(true).is_empty());
     }
 }

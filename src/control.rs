@@ -1291,12 +1291,12 @@ fn game_state(app: &App, game: &Game) -> Value {
         })
     });
     // The deal-type box's Buy, Sell and Cancel.
-    let deal_buttons = app.assets.as_ref().filter(|_| game.deal_choice.is_some()).into_iter().flat_map(|assets| {
-        let dialog = game.deal_frame.position;
-        ["deal_buy", "deal_sell", "deal_cancel"].into_iter().zip(crate::DEAL_BUTTONS).zip(assets.shop_buttons()).map(move |((name, place), images)| {
-            let [x, y] = crate::offset(dialog, place);
-            json!({"kind": "button", "name": name, "box": [x, y, images[0].size[0], images[0].size[1]]})
-        })
+    let deal_buttons = game.deal_choice.iter().flat_map(|_| {
+        let [left, top] = game.deal_frame.position;
+        ["deal_buy", "deal_sell", "deal_cancel"]
+            .into_iter()
+            .zip(crate::shop::deal_buttons(game.deal_frame.minimized))
+            .map(move |(name, (_, [x, y, w, h]))| json!({"kind": "button", "name": name, "box": [left + x, top + y, w, h]}))
     });
     // The amount box's buttons (OK and Cancel, or OK alone).
     let amount_buttons = app.assets.as_ref().and_then(|assets| game.amount.as_ref().map(|amount| (assets, amount))).into_iter().flat_map(|(assets, amount)| {
