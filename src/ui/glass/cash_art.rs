@@ -35,7 +35,7 @@ pub struct CashArt {
 impl CashArt {
     pub fn load(gpu: &Gpu) -> Self {
         let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
-        let sized = |[w, h]: [f32; 2], ink: &dyn Fn(f32, f32) -> [u8; 4]| tex(ssaa_image(w as u32, h as u32, ink));
+        let sized = |[w, h]: [f32; 2], ink: &(dyn Fn(f32, f32) -> [u8; 4] + Sync)| tex(ssaa_image(w as u32, h as u32, ink));
         let [w, h] = CHEST.map(|side| side as u32 * HD);
         let chest = image::imageops::resize(&bake_chest(), w, h, image::imageops::FilterType::Triangle);
         let own = super::skin_pictures("cashshop").into_iter().filter_map(|name| own_banner(&super::skin_image(&name)?)).map(tex);

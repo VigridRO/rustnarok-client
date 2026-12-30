@@ -20,7 +20,7 @@ pub const QUEST_FEET: f32 = 230.0;
 impl QuestArt {
     pub fn load(gpu: &Gpu) -> Self {
         let tex = |image: RgbaImage| gpu.texture_hd(&image, HD as f32);
-        let shape = |[w, h]: [u32; 2], top: [u8; 3], bottom: [u8; 3], d: &dyn Fn(f32, f32) -> f32| {
+        let shape = |[w, h]: [u32; 2], top: [u8; 3], bottom: [u8; 3], d: &(dyn Fn(f32, f32) -> f32 + Sync)| {
             tex(ssaa_image(w, h, |px, py| {
                 let [r, g, b, _] = lerp_rgba([top[0], top[1], top[2], 255], [bottom[0], bottom[1], bottom[2], 255], py / h as f32);
                 [r, g, b, (255.0 * (0.5 - d(px, py)).clamp(0.0, 1.0)).round() as u8]
