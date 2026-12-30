@@ -39,8 +39,8 @@ const GLASS_ICON_TILE: f32 = 30.0;
 const GLASS_PEDESTAL: [f32; 4] = [196.0, 72.0, 146.0, 212.0];
 const GLASS_PREVIEW_FEET: [f32; 2] = [269.0, 244.0];
 const GLASS_AMMO: [f32; 4] = [202.0, 78.0, 30.0, 30.0];
-const GLASS_CART_ITEMS: [f32; 4] = [202.0, 254.0, 34.0, 20.0];
-const GLASS_DISMOUNT: [f32; 4] = [298.0, 242.0, 36.0, 36.0];
+const GLASS_CART_ITEMS: [f32; 4] = [206.0, 254.0, 46.0, 20.0];
+const GLASS_DISMOUNT: [f32; 4] = [286.0, 254.0, 46.0, 20.0];
 const GLASS_TITLES_WORN: [f32; 4] = [16.0, 72.0, 506.0, 28.0];
 const GLASS_TITLES_LIST: [f32; 4] = [16.0, 106.0, 506.0, 178.0];
 const GLASS_TITLE_ROW: f32 = 20.0;
@@ -64,8 +64,8 @@ const PREVIEW_SCALE: f32 = 2.6;
 const PREVIEW_KINDS: [&str; 3] = ["HIT", "CRIT", "MISS"];
 const GLASS_FOOTER_DIVIDER_Y: f32 = 291.0;
 const GLASS_SHOW_BOX: [f32; 4] = [16.0, 297.0, 152.0, 26.0];
-const GLASS_SWITCH_AT: [f32; 2] = [18.0, 303.0];
-const GLASS_SWITCH_LABEL: [f32; 2] = [53.0, 303.0];
+const GLASS_SWITCH_AT: [f32; 2] = [20.0, 301.0];
+const GLASS_SWITCH_LABEL_X: f32 = 64.0;
 const GLASS_SWAP_BTN: [f32; 4] = [348.0, 297.0, 84.0, 26.0];
 const GLASS_ATTRIBUTES_BTN: [f32; 4] = [226.0, 297.0, 116.0, 26.0];
 const GLASS_UNEQUIP_BTN: [f32; 4] = [438.0, 297.0, 84.0, 26.0];
@@ -1535,14 +1535,27 @@ impl Equipment {
 
         // Modern ice-blue pill toggle switch: Show Equipment (General) or View Costume (Costume).
         let (ticked, label_id) = if self.tab == 0 { (self.shown, SHOW_EQUIPMENT_MESSAGE) } else { (self.costumes_shown, VIEW_COSTUME_MESSAGE) };
-        let switch = &glass.switch[usize::from(ticked)];
+        let [bx, by, bw, bh] = GLASS_SHOW_BOX;
+        let switch_hover = contains(at([bx, by]), [bw, bh], cursor);
+        if switch_hover {
+            glass.slot_hover.draw(layer, at([bx, by]), [bw, bh]);
+        }
+        let switch = &glass.equip_switch[usize::from(ticked)];
         layer.sprites.push((switch, at(GLASS_SWITCH_AT), switch.size));
         let label = match message(label_id) {
             "" if label_id == VIEW_COSTUME_MESSAGE => VIEW_COSTUME_FALLBACK,
             "" => "Show Equip",
             text => text,
         };
-        crate::glass::shadowed(layer, label.to_owned(), at(GLASS_SWITCH_LABEL), crate::glass::TEXT, false);
+        let label = window::fit(font, label, bx + bw - 6.0 - GLASS_SWITCH_LABEL_X);
+        let colour = if switch_hover {
+            crate::glass::GOLD_TEXT
+        } else if ticked {
+            crate::glass::TEXT
+        } else {
+            GLASS_SLOT_TAG
+        };
+        crate::glass::shadowed(layer, label, at([GLASS_SWITCH_LABEL_X, by + ((bh - font.line_height()) * 0.5).floor()]), colour, false);
 
         let [ax, ay, aw, ah] = GLASS_ATTRIBUTES_BTN;
         let attributes_hover = contains(at([ax, ay]), [aw, ah], cursor);
@@ -1577,16 +1590,15 @@ impl Equipment {
         if self.tab != 0 {
             return;
         }
+        let stage_button = |layer: &mut Layer<'a>, [x, y, w, h]: [f32; 4], label: &str| {
+            crate::glass::draw_label_button(layer, glass, font, at([x, y]), [w, h], label, false, true, contains(at([x, y]), [w, h], cursor));
+        };
         if let Some(id) = self.dismount_name() {
-            let [dx, dy, dw, dh] = GLASS_DISMOUNT;
-            layer.sprites.push((&assets.dismount, at([dx, dy]), [dw, dh]));
+            stage_button(layer, GLASS_DISMOUNT, "Off");
             tip_id(tooltip, GLASS_DISMOUNT, id);
         }
         if self.cart {
-            let [cx, cy, cw, ch] = GLASS_CART_ITEMS;
-            let hovered = contains(at([cx, cy]), [cw, ch], cursor);
-            let button = &assets.cart_items[usize::from(hovered)];
-            layer.sprites.push((button, at([cx + 2.0, cy]), CART_ITEMS_SIZE));
+            stage_button(layer, GLASS_CART_ITEMS, "Items");
             tip_id(tooltip, GLASS_CART_ITEMS, CART_ITEMS_MESSAGE);
         }
     }

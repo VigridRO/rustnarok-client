@@ -267,6 +267,8 @@ pub struct Assets {
     pub shop_art: ShopArt,
     /// Modern pill toggle switches (off, on) for dark glass footers.
     pub switch: [Texture; 2],
+    /// The Equipment window's, a size up.
+    pub equip_switch: [Texture; 2],
     /// Nano-Banana-inspired Hexagonal Crest + stepped navy/gold plate + pointed chevron bars for the Glass Status HUD.
     pub status_hud: StatusHud,
     /// Shared Vigrid tech-fantasy chamfered navy/gold window frame, shield banner, stat rows, pills & raise buttons.
@@ -389,6 +391,7 @@ impl Assets {
             char_art: CharArt::load(gpu),
             shop_art: ShopArt::load(gpu),
             switch: [false, true].map(|on| gpu.texture_hd(&bake_switch(on, [28, 14]), HD as f32)),
+            equip_switch: [false, true].map(|on| gpu.texture_hd(&bake_switch(on, [36, 18]), HD as f32)),
             status_hud: StatusHud::load(gpu),
             tech: TechWindow::load(gpu),
             item_card: ItemCardArt::load(gpu),

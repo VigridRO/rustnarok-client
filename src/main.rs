@@ -2234,7 +2234,7 @@ fn character_look(character: &Character, account: u32) -> Look {
         head_mid: character.head_mid,
         head_bottom: character.head_bottom,
         robe: character.robe,
-        option: character.option & actor::BODY_OPTIONS,
+        option: character.option & actor::BODY_OPTIONS | if in_mado_suit(character.id) { actor::MADO_SUIT_LOOK } else { 0 },
         body: character.body,
     }
 }
@@ -3881,6 +3881,22 @@ fn write_guide_done(character: &str, saved: &str) {
 fn write_small_windows(character: &str, saved: &str) {
     if let Some(path) = small_windows_path(character) {
         let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(path, saved));
+    }
+}
+
+/// Whether a character's Madogear was the suit when last seen in game. The character list says only that they are in one.
+// ponytail: known only on the computer they were last played on; elsewhere the list shows the robot until they enter.
+fn in_mado_suit(character: u32) -> bool {
+    settings_path(&format!("mado_suit_{character}")).is_some_and(|path| path.exists())
+}
+
+fn save_mado_suit(character: u32, worn: bool) {
+    if worn == in_mado_suit(character) {
+        return;
+    }
+    if let Some(path) = settings_path(&format!("mado_suit_{character}")) {
+        let _ =
+            if worn { path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, "1")) } else { std::fs::remove_file(&path) };
     }
 }
 
@@ -5819,6 +5835,8 @@ impl ApplicationHandler<NetEvent> for App {
         set_dock_icon();
         // Windows shows a window white until something is drawn in it: there it shows once it's black (below).
         let window = event_loop.create_window(attributes.with_visible(!cfg!(windows))).expect("create window");
+        #[cfg(windows)]
+        set_class_icon(&window);
         let started = self.gpu_start.take().and_then(|thread| thread.join().ok()).unwrap_or_else(render::start);
         let mut gpu = Gpu::new(Arc::new(window), started);
         // The client draws its own cursor.
@@ -6227,6 +6245,36 @@ fn window_icon() -> Option<winit::window::Icon> {
     let image = image::load_from_memory(include_bytes!("../assets/vigrid.png")).ok()?.into_rgba8();
     let (width, height) = image.dimensions();
     winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+}
+
+/// Gives the window's class the exe's icon (build.rs), before the window shows. The taskbar asks a new window for its
+/// icon, but ours is loading and doesn't answer for seconds, and the taskbar keeps a blank one. A class icon is read
+/// without asking.
+#[cfg(windows)]
+fn set_class_icon(window: &Window) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> isize;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn LoadImageW(module: isize, name: *const u16, kind: u32, width: i32, height: i32, flags: u32) -> isize;
+        fn SetClassLongPtrW(window: isize, index: i32, value: isize) -> usize;
+    }
+    const IMAGE_ICON: u32 = 1;
+    /// GCLP_HICON and GCLP_HICONSM, each with its size in pixels.
+    const ICONS: [(i32, i32); 2] = [(-14, 48), (-34, 16)];
+    let Ok(RawWindowHandle::Win32(handle)) = window.window_handle().map(|handle| handle.as_raw()) else { return };
+    for (index, size) in ICONS {
+        // SAFETY: plain Win32 calls on this thread's own window; the icon (resource 1) lives as long as the program.
+        unsafe {
+            let icon = LoadImageW(GetModuleHandleW(std::ptr::null()), std::ptr::without_provenance(1), IMAGE_ICON, size, size, 0);
+            if icon != 0 {
+                SetClassLongPtrW(handle.hwnd.get(), index, icon);
+            }
+        }
+    }
 }
 
 /// The same picture as the Dock icon: run outside tools/bundle.sh's app (cargo run, the test driver), macOS shows a
